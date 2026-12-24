@@ -36,11 +36,11 @@ found": copy `assets/qooked` beside `id1` and start it with `-game qooked`. Qook
 ## Where Qooked differs from QuakeSpasm on purpose
 
 - One socket and one port for all players of a server, so that a router has to forward one port only.
-- Two players behind the same router can play together.
-- A connection that never says a word loses its seat to others after five seconds if the server is full.
 - When another program has the port of a server, the server tries again every five seconds.
 - `connect` with an address or with a name that has a dot goes there at once. Any other name is looked for in the local network first, and
   `connect` alone takes the only server there is, both as in QuakeSpasm.
+- Two players behind the same router can play together.
+- A connection that never says a word loses its seat to others after five seconds if the server is full.
 - `changelevel` to a map that does not exist does not end a dedicated server. Players of a coop game cannot use `ban`.
 - Line breaks in names become blanks.
 - The noise of a chainsaw moves with its owner.
