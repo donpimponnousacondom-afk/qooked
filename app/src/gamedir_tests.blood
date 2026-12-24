@@ -1,0 +1,234 @@
+namespace qooked.gamedir
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+/// Types a line and lets the program around do what the game asks for.
+priv fn say(mut g: host.Game, mut s: Setup, line: str) -> str needs { std.sys.Fs } {
+    let said: str = ""
+    g.cx.cmd.add("$line\n")
+    for _ in 0..5 {
+        let _ = g.frame(0.02)
+        said.push(g.log)
+        let _ = serve(mut g, mut s)
+    }
+    said
+}
+
+test "a game whose folder is missing, went away or is broken leaves the old one running" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        put("$root/id1/quake.rc", "echo hello\n")?
+        put("$root/gone/progs.dat", "x")?
+        put("$root/broken/pak0.pak", "PACKthis is no pak")?
+        put("$root/good/progs.dat", "x")?
+        put("$root/good/there.cfg", "echo it is there\n")?
+        let s: Setup = Setup { base: root.clone() }
+        let g: host.Game = host.Game.new(load(s)?, [])
+        g.mods = qooked.folders.games(root, "")
+        for name in ["nosuch", "..", "../id1", "a/b", "", "\"\"", "con:", "good;game nosuch"] {
+            let _ = say(mut g, mut s, "game $name")
+            if name.starts_with("good") { let _ = say(mut g, mut s, "game id1") }
+            assert q.same_nocase(g.cx.files.game, "id1")
+        }
+        std.sys.Fs.rename("$root/gone", "$root/away")?
+        for name in ["gone", "broken"] {
+            assert g.mods.contains(name)
+            assert say(mut g, mut s, "game $name").contains("Couldn't read the files of $name")
+            assert q.same_nocase(g.cx.files.game, "id1") && g.cx.files.has("quake.rc") && !g.quit
+        }
+        // And the way is still open for one that works.
+        let _ = say(mut g, mut s, "game good")
+        assert g.cx.files.game == "good" && say(mut g, mut s, "exec there.cfg").contains("it is there")
+    }
+}
+
+test "settings of id1 count in a mod until it has its own" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-mods")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        put("$root/base/id1/progs.dat", "x")?
+        put("$root/base/id1/quake.rc", "exec config.cfg\n")?
+        put("$root/base/one/progs.dat", "x")?
+        put("$root/base/two/progs.dat", "x")?
+        put("$root/base/two/config.cfg", "sensitivity 9\n")?
+        put("$root/mine/id1/config.cfg", "sensitivity 7\n")?
+        put("$root/mine/three/config.cfg", "sensitivity 5\n")?
+        let s: Setup = Setup { base: "$root/base", save: "$root/mine/id1", share: "$root/mine" }
+        let g: host.Game = host.Game.new(load(s)?, [])
+        g.mods = qooked.folders.games("$root/base", "")
+        for step in [("id1", 7.0f32), ("one", 7.0), ("two", 9.0), ("one", 7.0), ("id1", 7.0)] {
+            let (name, want): (str, f32) = step
+            let _ = say(mut g, mut s, "game $name")
+            assert g.cx.cv.f(.Sensitivity) == want && g.cx.files.save_dir == "$root/mine/$name"
+        }
+    }
+}
+
+test "nothing is written outside of the folder of the game, whoever asks" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        put("$root/data/id1/quake.rc", "echo hello\n")?
+        put("$root/me/id1/s0.sav", "x")?
+        let s: Setup = Setup { base: "$root/data", save: "$root/me/id1", share: "$root/me" }
+        let g: host.Game = host.Game.new(load(s)?, [])
+        for bad in ["../x.cfg", "a/../../x.sav", "$root/x.dem", "..\\x.cfg", ""] {
+            let _ = g.cx.take_out()
+            assert !write(mut g, bad, [1])
+            g.wants.push(host.Want.Write { path: bad.clone(), data: [1] })
+            g.wants.push(host.Want.Append { path: bad.clone(), data: [1], first: true })
+            let _ = serve(mut g, mut s)
+            assert g.cx.take_out().contains("would lie outside")
+        }
+        let names: Vec<str> = []
+        for dir in [root.clone(), "$root/me", "$root/me/id1"] { for e in std.sys.Fs.list(dir)? { names.push(e.name.clone()) } }
+        names.sort()
+        assert names == ["data", "id1", "me", "s0.sav"]
+    }
+}
+
+/// The files of three games and a player who has set something in id1.
+priv fn player(root: str) -> Setup needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("$root/data/id1/quake.rc", "exec config.cfg\n")?
+    put("$root/data/id1/progs.dat", "x")?
+    put("$root/data/id1/config.cfg", "sensitivity 1\n")?
+    put("$root/data/good/progs.dat", "x")?
+    put("$root/data/hipnotic/progs.dat", "x")?
+    put("$root/data/hipnotic/pack.txt", "x")?
+    put("$root/me/id1/config.cfg", "sensitivity 7\n")?
+    Setup { base: "$root/data", save: "$root/me/id1", share: "$root/me" }
+}
+
+test "a mission pack is one whatever its capitals and also under another mod" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = player(t.path())?
+        let g: host.Game = host.Game.new(load(s)?, [])
+        g.mods = qooked.folders.games(s.base, s.share)
+        assert say(mut g, mut s, "game good -hipnosis").contains("invalid mission pack argument")
+        assert say(mut g, mut s, "game id1 -hipnotic").contains("no mission pack arguments")
+        assert say(mut g, mut s, "game good -rogue").contains("No such game directory \"rogue\"")
+        assert g.cx.files.game == "id1" && !g.cx.files.hipnotic
+        let _ = say(mut g, mut s, "game HIPNOTIC")
+        assert g.cx.files.game == "hipnotic" && g.cx.files.hipnotic && !g.cx.files.rogue
+        let _ = say(mut g, mut s, "game good")
+        assert g.cx.files.game == "good" && !g.cx.files.hipnotic && !g.cx.files.has("pack.txt")
+        // The same game over a mission pack is another one.
+        let _ = say(mut g, mut s, "game good -hipnotic")
+        assert g.cx.files.game == "good" && g.cx.files.hipnotic && g.cx.files.has("pack.txt")
+        assert g.cx.files.save_dir == "${s.share}/good"
+        assert say(mut g, mut s, "game good -hipnotic").contains("is already \"good\"")
+        // And without it another one again.
+        let _ = say(mut g, mut s, "game good")
+        assert g.cx.files.game == "good" && !g.cx.files.hipnotic && say(mut g, mut s, "game good").contains("is already \"good\"")
+    }
+}
+
+test "the names of the saved games are those of this game" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = player(t.path())?
+        put("${s.share}/id1/Boss.sav", "x")?
+        // Saved with another Quake
+        put("${s.base}/id1/s1.sav", "x")?
+        put("${s.base}/id1/Boss.sav", "x")?
+        put("${s.share}/good/end.sav", "x")?
+        let g: host.Game = host.Game.new(load(s)?, [])
+        g.mods = qooked.folders.games(s.base, s.share)
+        // What makes a folder the game data
+        put("${s.base}/id1/gfx.wad", "x")?
+        assert saved_games(g, s) == ["Boss", "s1"]
+        let _ = say(mut g, mut s, "game good")
+        assert g.saved == ["end"]
+    }
+}
+
+test "what the player typed stays in the history when the game changes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = player(t.path())?
+        let g: host.Game = host.Game.new(load(s)?, [])
+        g.mods = ["good"]
+        ui.load_history(mut g.ui, "map start\ngod\n")
+        let _ = say(mut g, mut s, "game good")
+        assert g.cx.files.game == "good" && ui.history_text(g.ui) == "map start\ngod\n"
+    }
+}
+
+test "a recorded demo grows on the disk, and a disk that takes nothing is told once" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = player(t.path())?
+        let g: host.Game = host.Game.new(load(s)?, [])
+        let to: str = "${s.save}/run.dem"
+        put(to, "an older demo of the same name")?
+        // What a game without pictures complains about.
+        let _ = g.cx.take_out()
+        for (data, first) in [("-1\n", true), ("two", false), ("three", false)] {
+            g.wants.push(host.Want.Append { path: "run.dem", data: std.bytes.of_str(data), first })
+            let _ = serve(mut g, mut s)
+        }
+        assert std.sys.Fs.read(to)? == std.bytes.of_str("-1\ntwothree") && g.cx.take_out() == ""
+        // A folder stands where the file should go.
+        std.sys.Fs.make_dir_all("${s.save}/bad.dem")?
+        g.wants.push(host.Want.Append { path: "bad.dem", data: std.bytes.of_str("-1\n"), first: true })
+        let _ = serve(mut g, mut s)
+        assert g.cx.take_out().starts_with("ERROR: couldn't write ${s.save}/bad.dem")
+    }
+}
+
+/// The names in a folder.
+priv fn names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? { out.push(e.name.clone()) }
+    out.sort()
+    out
+}
+
+test "a file is written beside the old one, in the way of nobody, and nothing stays there" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = player(t.path())?
+        let g: host.Game = host.Game.new(load(s)?, [])
+        let _ = g.cx.take_out()
+        // Another program is at work on the same slot.
+        put("${s.save}/s0.sav", "old")?
+        put("${s.save}/s0.sav.new/theirs", "half")?
+        assert write(mut g, "s0.sav", std.bytes.of_str("new")) && g.cx.take_out() == ""
+        assert std.sys.Fs.read("${s.save}/s0.sav")? == std.bytes.of_str("new") && std.sys.Fs.read("${s.save}/s0.sav.new/theirs")? == std.bytes.of_str("half")
+        // A folder has the name of the file.
+        put("${s.save}/s1.sav/x", "x")?
+        assert !write(mut g, "s1.sav", std.bytes.of_str("new")) && g.cx.take_out() == "ERROR: couldn't write ${s.save}/s1.sav\n"
+        assert names(s.save)? == ["config.cfg", "s0.sav", "s0.sav.new", "s1.sav"] && names("${s.save}/s1.sav")? == ["x"]
+        assert write(mut g, "deep/er/s2.sav", std.bytes.of_str("new")) && names("${s.save}/deep/er")? == ["s2.sav"]
+    }
+}
+
+test "a game is saved when its file is there, and not before" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = Setup { base: "data/../full", save: t.path() }
+        if !(std.sys.Fs.exists("data/../full/id1/pak0.pak") ?? false) { s.base = "data" }
+        let g: host.Game = host.Game.new(load(s)?, [])
+        g.cx.cmd.text = "map start\n"
+        for _ in 0..30 { let _ = say(mut g, mut s, "") }
+        put("${s.save}/bad.sav/x", "x")?
+        let said: str = say(mut g, mut s, "save bad")
+        assert said.contains("Saving game to bad.sav") && said.contains("ERROR: couldn't write") && !said.contains("done.")
+        assert g.saved == []
+        said = say(mut g, mut s, "save good")
+        assert said.contains("Saving game to good.sav") && said.contains("done.") && g.saved == ["good"]
+    }
+}

@@ -1,0 +1,21 @@
+// What the settings (r_ cvars, pkg/q/src/cvar.blood) mean for a frame. `r_quality` chooses; r_renderscale and the switches of the
+// single passes refine. Passes read their own cvars themselves.
+namespace render
+
+pub fn quality_of(cx: q.Ctx, rays: bool) -> Quality {
+    let level: u32 = std.f32.clamp(cx.cv.f(.RQuality), 0.0, 4.0).to_u32()
+    if !rays || !cx.cv.on(.RRt) { level = 0 }
+    let out: Quality = match level {
+        0 => Quality { level, scale: 1.0, shadow_rays: 0, bounce_rays: 0, mirror_rays: 0, fog: 1, texture_scale: 2 }
+        1 => Quality { level, scale: 0.6, mirror_rough: 0.35, fog: 1, texture_scale: 2 }
+        2 => Quality { level, scale: 0.77, mirror_rough: 0.45, fog: 2, texture_scale: 2 }
+        3 => Quality { level, scale: 1.0, mirror_rough: 0.55, fog: 2, texture_scale: 4 }
+        _ => Quality { level, scale: 1.0, shadow_rays: 2, bounce_rays: 2, indirect_step: 1, mirror_rough: 0.7, fog: 3, texture_scale: 4 }
+    }
+    let scale: f32 = cx.cv.f(.RScale)
+    if scale > 0.0 { out.scale = std.f32.clamp(scale, 0.33, 1.0) }
+    // The haze goes. The map's own fog and the colour of water around the eye stay (`Fog.look`), and the coarse grid is enough for them.
+    if !cx.cv.on(.RFog) { out.fog = 1 }
+    out.relief = cx.cv.on(.RPom)
+    out
+}

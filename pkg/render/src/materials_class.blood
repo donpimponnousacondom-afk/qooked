@@ -1,0 +1,207 @@
+// What a texture is made of, told from its name, and the recipe for each class: how its relief, roughness and metal follow from
+// the pixels. Rough and not metal is the rule; a class has to earn anything else.
+namespace render
+
+// Material.kind
+pub const STUFF_STONE: u32 = 0
+pub const STUFF_BRICK: u32 = 1
+pub const STUFF_ROCK: u32 = 2
+pub const STUFF_METAL: u32 = 3
+/// Metal under rust, paint and dirt: bare only where it is grey or worn.
+pub const STUFF_RUST: u32 = 4
+pub const STUFF_WOOD: u32 = 5
+pub const STUFF_DIRT: u32 = 6
+pub const STUFF_CLOTH: u32 = 7
+pub const STUFF_FLESH: u32 = 8
+pub const STUFF_BONE: u32 = 9
+pub const STUFF_MARBLE: u32 = 10
+pub const STUFF_GLASS: u32 = 11
+/// Computers, screens, cables.
+pub const STUFF_TECH: u32 = 12
+pub const STUFF_PAINT: u32 = 13
+pub const STUFF_WATER: u32 = 14
+pub const STUFF_SLIME: u32 = 15
+pub const STUFF_LAVA: u32 = 16
+pub const STUFF_TELEPORT: u32 = 17
+pub const STUFF_SKY: u32 = 18
+/// Pure light: flames, bolts, lava balls.
+pub const STUFF_ENERGY: u32 = 19
+/// Weapons and armour: metal where grey, leather, wood and paint where coloured.
+pub const STUFF_GUN: u32 = 20
+/// Gold and silver things: the colour is the colour of the metal.
+pub const STUFF_GOLD: u32 = 21
+/// Monsters: skin, with metal where it is grey.
+pub const STUFF_ARMED: u32 = 22
+/// Tools of the map editor and signs: pixels stay as they are.
+pub const STUFF_PLAIN: u32 = 23
+/// Leaves, moss, grass.
+pub const STUFF_PLANT: u32 = 24
+pub const STUFFS: u32 = 25
+
+/// How a class turns brightness into relief and shine. The strengths are explained in shaders/mat_work.glsl.
+@derive(Copy)
+pub struct Recipe {
+    pub fine: f32 = 0.25
+    pub mid: f32 = 0.45
+    pub coarse: f32 = 0.35
+    pub seam: f32 = 0.7
+    pub seam_at: f32 = 0.7
+    pub deep: f32 = 0.0
+    pub deep_at: f32 = 1.2
+    /// Depth of the relief in texels, for the normals.
+    pub bump: f32 = 1.5
+    /// The same in map units for parallax, 0 for none.
+    pub relief: f32 = 1.2
+    pub rough: f32 = 0.86
+    pub rough_dark: f32 = 0.05
+    pub rough_light: f32 = 0.05
+    pub grain: f32 = 0.04
+    pub metal: f32 = 0.0
+    pub metal_colour: f32 = 0.0
+    pub metal_light: f32 = 0.0
+    pub metal_gain: f32 = 1.0
+    pub delight: f32 = 0.25
+    pub delight_wide: f32 = 0.15
+    pub cavity: f32 = 1.6
+    pub rough_min: f32 = 0.45
+    /// Fine detail: which picture (mat_detail.comp), how strong, and how many texels one tile covers.
+    pub fine_kind: u32 = 0
+    pub fine_strength: f32 = 0.55
+    pub fine_size: f32 = 24.0
+    pub reflectance: f32 = 0.04
+    /// Radiance of a white glowing texel.
+    pub glow: f32 = 6.0
+}
+
+pub fn recipe(kind: u32) -> Recipe {
+    match kind {
+        STUFF_BRICK => Recipe { bump: 1.9, relief: 1.6, seam: 0.9, seam_at: 0.6, rough: 0.90, fine_kind: 1, fine_strength: 0.6, cavity: 1.7 }
+        STUFF_ROCK => Recipe { fine: 0.35, mid: 0.6, coarse: 0.75, seam: 0.55, seam_at: 0.8, bump: 3.0, relief: 2.6, rough: 0.92, fine_strength: 0.75, delight: 0.3, cavity: 1.5 }
+        STUFF_METAL => Recipe {
+            fine: 0.12, mid: 0.40, coarse: 0.35, seam: 0.75, seam_at: 0.9, deep: 0.7, deep_at: 1.6, bump: 1.1, relief: 1.0
+            rough: 0.50, rough_dark: 0.14, rough_light: 0.12, grain: 0.10, metal: 0.72, metal_colour: 0.75, metal_light: 0.35, metal_gain: 2.6
+            delight: 0.25, cavity: 1.8, rough_min: 0.26, fine_kind: 2, fine_strength: 0.6, fine_size: 28.0
+        }
+        STUFF_RUST => Recipe {
+            fine: 0.18, mid: 0.45, coarse: 0.35, seam: 0.75, seam_at: 0.9, deep: 0.7, deep_at: 1.6, bump: 1.2, relief: 1.1
+            rough: 0.62, rough_dark: 0.14, rough_light: 0.14, grain: 0.10, metal: 0.45, metal_colour: 1.0, metal_light: 0.55, metal_gain: 2.4
+            delight: 0.25, cavity: 1.8, rough_min: 0.30, fine_kind: 3, fine_strength: 0.6, fine_size: 26.0
+        }
+        STUFF_WOOD => Recipe {
+            fine: 0.45, mid: 0.45, coarse: 0.2, seam: 0.8, seam_at: 1.0, bump: 1.1, relief: 0.8, rough: 0.78, rough_dark: 0.08, grain: 0.08
+            fine_kind: 4, fine_strength: 0.7, fine_size: 32.0, rough_min: 0.5
+        }
+        STUFF_DIRT => Recipe { fine: 0.45, mid: 0.6, coarse: 0.5, seam: 0.2, bump: 1.7, relief: 1.2, rough: 0.96, delight: 0.2, fine_kind: 7, fine_strength: 0.8, cavity: 1.2, rough_min: 0.7 }
+        STUFF_PLANT => Recipe { fine: 0.45, mid: 0.7, coarse: 0.4, seam: 0.4, bump: 1.8, relief: 1.2, rough: 0.82, delight: 0.2, fine_kind: 7, fine_strength: 0.5, cavity: 1.4, rough_min: 0.5 }
+        STUFF_CLOTH => Recipe { fine: 0.2, mid: 0.5, coarse: 0.6, seam: 0.4, bump: 1.0, relief: 0.0, rough: 0.94, fine_kind: 5, fine_strength: 0.6, fine_size: 16.0, rough_min: 0.6 }
+        STUFF_FLESH => Recipe {
+            fine: 0.2, mid: 0.55, coarse: 0.7, seam: 0.5, seam_at: 0.9, bump: 1.9, relief: 1.4, rough: 0.66, rough_dark: 0.05, rough_light: 0.10, grain: 0.05
+            delight: 0.2, cavity: 1.3, rough_min: 0.42, fine_kind: 6, fine_strength: 0.35
+        }
+        STUFF_BONE => Recipe { fine: 0.2, mid: 0.5, coarse: 0.7, seam: 0.7, seam_at: 0.8, bump: 2.2, relief: 1.8, rough: 0.70, fine_kind: 6, fine_strength: 0.35, delight: 0.25 }
+        STUFF_MARBLE => Recipe { fine: 0.10, mid: 0.25, coarse: 0.3, seam: 0.7, seam_at: 0.9, bump: 0.9, relief: 0.6, rough: 0.55, rough_dark: 0.12, grain: 0.10, delight: 0.15, fine_strength: 0.25, rough_min: 0.32 }
+        STUFF_GLASS => Recipe { fine: 0.05, mid: 0.2, coarse: 0.3, seam: 0.8, seam_at: 0.7, bump: 0.7, relief: 0.4, rough: 0.22, rough_dark: 0.45, delight: 0.0, fine_strength: 0.10, rough_min: 0.12, glow: 4.0 }
+        STUFF_TECH => Recipe {
+            fine: 0.2, mid: 0.5, coarse: 0.4, seam: 0.6, seam_at: 0.9, deep: 0.5, deep_at: 1.2, bump: 1.3, relief: 1.2
+            rough: 0.58, rough_dark: 0.10, rough_light: 0.12, grain: 0.06, metal: 0.45, metal_colour: 1.0, metal_light: 0.4, metal_gain: 2.4
+            cavity: 1.8, rough_min: 0.30, fine_kind: 2, fine_strength: 0.5, fine_size: 28.0, glow: 3.5
+        }
+        STUFF_PAINT => Recipe { fine: 0.1, mid: 0.3, coarse: 0.3, seam: 0.5, bump: 0.8, relief: 0.5, rough: 0.72, delight: 0.0, delight_wide: 0.0, fine_kind: 1, fine_strength: 0.3 }
+        STUFF_WATER => Recipe { fine: 0.1, mid: 0.4, coarse: 0.8, seam: 0.0, bump: 1.4, relief: 0.0, rough: 0.12, rough_dark: 0.0, rough_light: 0.0, grain: 0.0, delight: 0.1, cavity: 0.0, rough_min: 0.05, fine_strength: 0.0, reflectance: 0.02 }
+        STUFF_SLIME => Recipe { fine: 0.1, mid: 0.5, coarse: 0.8, seam: 0.0, bump: 1.8, relief: 0.0, rough: 0.28, rough_light: 0.05, grain: 0.0, delight: 0.1, cavity: 0.4, rough_min: 0.12, fine_strength: 0.0, reflectance: 0.03 }
+        STUFF_LAVA => Recipe { seam: 0.0, bump: 3.0, relief: 0.0, rough: 0.90, delight: 0.0, delight_wide: 0.0, cavity: 0.3, fine_strength: 0.0, glow: 3.3 }
+        STUFF_TELEPORT => Recipe { fine: 0.0, mid: 0.2, coarse: 0.4, seam: 0.0, bump: 0.5, relief: 0.0, rough: 0.35, delight: 0.0, delight_wide: 0.0, cavity: 0.0, rough_min: 0.1, fine_strength: 0.0, glow: 4.0 }
+        STUFF_SKY => Recipe { bump: 0.0, relief: 0.0, rough: 1.0, delight: 0.0, delight_wide: 0.0, cavity: 0.0, fine_strength: 0.0, glow: 1.0 }
+        STUFF_PLAIN => Recipe { bump: 0.0, relief: 0.0, rough: 0.9, delight: 0.0, delight_wide: 0.0, cavity: 0.0, fine_strength: 0.0 }
+        STUFF_ENERGY => Recipe { bump: 0.5, relief: 0.0, rough: 0.8, delight: 0.0, delight_wide: 0.0, cavity: 0.0, fine_strength: 0.0, glow: 6.0 }
+        STUFF_GUN => Recipe {
+            fine: 0.15, mid: 0.45, coarse: 0.35, seam: 0.6, seam_at: 1.0, bump: 0.9, relief: 0.0
+            rough: 0.46, rough_dark: 0.16, rough_light: 0.12, grain: 0.08, metal: 0.85, metal_colour: 1.0, metal_light: 0.25, metal_gain: 2.4
+            delight: 0.2, cavity: 1.3, rough_min: 0.24, fine_kind: 2, fine_strength: 0.35, fine_size: 48.0
+        }
+        STUFF_GOLD => Recipe {
+            fine: 0.1, mid: 0.4, coarse: 0.4, seam: 0.5, seam_at: 1.0, bump: 0.9, relief: 0.0
+            rough: 0.36, rough_dark: 0.18, rough_light: 0.08, grain: 0.05, metal: 0.95, metal_gain: 1.25
+            delight: 0.2, cavity: 1.2, rough_min: 0.20, fine_kind: 2, fine_strength: 0.3, fine_size: 48.0
+        }
+        STUFF_ARMED => Recipe {
+            fine: 0.15, mid: 0.5, coarse: 0.55, seam: 0.5, seam_at: 1.0, bump: 1.2, relief: 0.0
+            rough: 0.56, rough_dark: 0.12, rough_light: 0.10, grain: 0.06, metal: 0.70, metal_colour: 1.0, metal_light: 0.15, metal_gain: 2.2
+            delight: 0.2, cavity: 1.2, rough_min: 0.30, fine_kind: 6, fine_strength: 0.35, fine_size: 40.0
+        }
+        _ => Recipe {}
+    }
+}
+
+
+fn says(name: str, words: [str], kind: u32, mut out: u32) -> bool {
+    for w in words {
+        // "^" ties a word to the start of the name.
+        let hit: bool = if w.starts_with("^") { name.starts_with(w[1..]) } else { name.contains(w) }
+        if hit {
+            out = kind
+            return true
+        }
+    }
+    false
+}
+
+/// The class of a wall texture. Names of LibreQuake, which follow those of Quake: "med_" is the castle, "grk_" the temple, "may_"
+/// the jungle, "met_" iron, "t_", "tek_" and "aq" the base.
+pub fn kind_of_wall(full: str) -> u32 {
+    let name: str = std.text.ascii_lower_str(full)
+    let k: u32 = STUFF_STONE
+    if name.starts_with("sky") { return STUFF_SKY }
+    let liquid: bool = name.starts_with("*") || name.starts_with("!")
+    // Cut as bytes of Quake: the second one may be a letter that takes two bytes here.
+    if name.starts_with("+") && name.len() > 2 { name = q.fixed_name(q.to_bytes(name), 2, 14) }
+    if name.starts_with("{") || liquid { name = name[1..].clone() }
+    if says(name, ["skip", "^clip", "^hint", "^trigger", "^light", "^qr", "^char", "^black", "^origin"], STUFF_PLAIN, mut k) {
+        if name != "light2" { return k }
+    }
+    if says(name, ["lava"], STUFF_LAVA, mut k) { return k }
+    if says(name, ["slime"], STUFF_SLIME, mut k) { return k }
+    if liquid {
+        if says(name, ["tele", "soul_drain", "lasergrid"], STUFF_TELEPORT, mut k) { return k }
+        return STUFF_WATER
+    }
+    if says(name, ["water_f", "blood_f", "wfall"], STUFF_WATER, mut k) { return k }
+    if says(name, ["^flat_16", "^blink", "^ablink"], STUFF_ENERGY, mut k) { return k }
+    if says(name, ["^flat_", "^floor_", "^wall_", "^dot_", "^button", "^a_button"], STUFF_PAINT, mut k) { return k }
+    // Things made of several materials: the frame decides.
+    if says(name, ["^comp", "tscrn", "^term", "planet", "t_num", "^t_tech", "t_wire", "^w94", "^w17", "^rw3", "t_wall2", "t_wall6", "t_wall3b", "radio32", "^t_lit"], STUFF_TECH, mut k) { return k }
+    if says(name, ["met_cop", "^ecop", "rmet", "^t_blok01", "^t_blok02", "^t_blok03", "^t_blok07", "^t_flat01", "^t_rivs", "^t_trim1a", "^t_trim1b", "^t_trim1ca", "^t_trim2", "^t_wall", "^aq", "^plat_", "metalstrip", "tek_pipe", "^tlight1", "sliptop", "slipbot", "^crate", "^ammo", "^explob", "^hp", "grk_met", "grk_plat", "maya_end"], STUFF_RUST, mut k) {
+        if name != "crate4" && !name.starts_with("aqconc") { return k }
+    }
+    if says(name, ["wood", "plank", "crate4", "^crwd", "_wod", "med_roof", "med_dr1", "med_dr2a", "med_dr3", "med_metw", "crae3", "aqsect16"], STUFF_WOOD, mut k) { return k }
+    if says(name, ["med_book"], STUFF_CLOTH, mut k) { return k }
+    if says(name, ["glass", "brk9_win", "secret_gem"], STUFF_GLASS, mut k) { return k }
+    if says(name, ["bone", "skull", "teeth", "flesh5"], STUFF_BONE, mut k) { return k }
+    if says(name, ["flesh_rot1", "cobstn", "rock", "_rck", "cracks", "slat1_1", "uwall"], STUFF_ROCK, mut k) { return k }
+    if says(name, ["med_block"], STUFF_STONE, mut k) { return k }
+    // Floors of tiles in the base: brown and beige, a little polished.
+    if says(name, ["^t_flor1", "^tek_flr"], STUFF_MARBLE, mut k) { return k }
+    if says(name, ["^met", "med_cmet", "med_met", "med_trim", "med_door", "med_blu", "^t_", "^tek_", "techeye", "treadplate", "^door", "^edoor", "^fddoor", "^tele", "^butmet", "^flat4", "^lit8", "^light2", "^tlight", "^gkey", "^skey", "key", "grk_but", "grk_hbut", "grk_det", "basebtn", "^arrow", "sqbut", "sqshoot", "med_but", "med_sht", "gig2_mouth", "spotlight", "may_plat", "may_mshoot", "sq_lit", "atlight", "may_lite1", "may_lite3", "^gig2a", "^agig2a", "etrim", "med_telepad", "_grate"], STUFF_METAL, mut k) { return k }
+    if says(name, ["flesh", "flsh", "meat", "guts", "^eye", "^aeye", "eat_eye", "dopefish"], STUFF_FLESH, mut k) { return k }
+    if says(name, ["leaf", "grass", "lawn", "vines"], STUFF_PLANT, mut k) { return k }
+    if says(name, ["dirt", "_drt", "gravel", "^sand"], STUFF_DIRT, mut k) { return k }
+    if says(name, ["marb", "grk_pl", "may_tskull", "may_lite", "grk_lion", "grk_wall3", "altar"], STUFF_MARBLE, mut k) { return k }
+    if says(name, ["brick", "brk"], STUFF_BRICK, mut k) { return k }
+    STUFF_STONE
+}
+
+/// The class of a model's skin, by the name of the file.
+pub fn kind_of_skin(full: str) -> u32 {
+    let name: str = std.text.ascii_lower_str(full)
+    let slash: u64 = name.find("/") ?? name.len()
+    if slash < name.len() { name = name[slash + 1..].clone() }
+    let k: u32 = STUFF_FLESH
+    if says(name, ["^flame2", "^bolt", "^laser", "^lavaball", "^k_spike", "^w_spike", "^s_light", "^s_explod", "^s_bubble"], STUFF_ENERGY, mut k) { return k }
+    if says(name, ["_key", "^invisibl", "^h_mega"], STUFF_GOLD, mut k) { return k }
+    if says(name, ["^v_", "^g_", "^missile", "^grenade", "^spike", "^s_spike", "^flame", "^quaddama", "^armor"], STUFF_GUN, mut k) { return k }
+    if says(name, ["knight", "hellkn", "^soldier", "^player", "^enforcer", "h_guard", "h_player", "^ogre"], STUFF_ARMED, mut k) { return k }
+    if says(name, ["^backpack", "^suit", "^invulner"], STUFF_CLOTH, mut k) { return k }
+    if says(name, ["^b_"], STUFF_RUST, mut k) { return k }
+    if says(name, ["^end", "^teleport", "^boss"], STUFF_ROCK, mut k) { return k }
+    STUFF_FLESH
+}

@@ -1,0 +1,207 @@
+// Twenty seconds of play against QuakeSpasm: a player without a network turns, runs, jumps and shoots, and after every second all
+// fields of all entities, all bytes for clients and the random numbers must be those of C. The same script is `play` in
+// tools/parity/after_load.patch.
+namespace sv
+
+/// Which cells of an entity are texts.
+priv fn text_cells(vm: progs.Vm) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(vm.stride.to_u64(), false)
+    for d in vm.fields { if d.kind == progs.EV_STRING && d.ofs < vm.stride { out[d.ofs] = true } }
+    out
+}
+
+priv fn hash_more(h: u64, b: [u8]) -> u64 {
+    let out: u64 = h
+    for c in b { out = (out ^ c.to_u64()).wrapping_mul(0x100000001b3) }
+    out
+}
+priv fn hash_u32(h: u64, x: u32) -> u64 {
+    let out: u64 = h
+    for i in 0u32..4 { out = (out ^ ((x >> (i * 8)) & 255).to_u64()).wrapping_mul(0x100000001b3) }
+    out
+}
+
+priv fn hash_cells(sv: Server, texts: [bool]) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for e in 0u32..sv.vm.num_edicts {
+        if sv.vm.free[e] { continue }
+        h = hash_u32(h, e)
+        for f in 0u32..sv.vm.stride {
+            let v: u32 = sv.vm.u(e, f)
+            if texts[f] {
+                h = hash_more(h, q.to_bytes(sv.vm.text(v.to_i32())))
+                h = hash_more(h, [0u8])
+            } else { h = hash_u32(h, v) }
+        }
+    }
+    h
+}
+
+/// The player of `play` enters.
+priv fn enter_player(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    sv.active = true
+    sv.state = .Active
+    sv.vm.loading = false
+    cx.frametime = 0.1
+    physics(mut cx, mut sv)?
+    physics(mut cx, mut sv)?
+    sv.clients[0].edict = 1
+    sv.clients[0].active = true
+    sv.clients[0].spawned = true
+    execute(mut cx, mut sv, sv.vm.gu(progs.G_SETNEWPARMS))?
+    for i in 0u32..16 { sv.clients[0].spawn_parms[i] = sv.vm.gf(progs.G_PARM1 + i) }
+    sv.vm.clear_edict(1)
+    sv.vm.set_f(1, progs.E_COLORMAP, 1.0)
+    sv.vm.set_f(1, progs.E_TEAM, 1.0)
+    let name: i32 = sv.vm.new_text("player")
+    sv.vm.set_i(1, progs.E_NETNAME, name)
+    sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
+    sv.vm.set_gu(progs.G_SELF, 1)
+    execute(mut cx, mut sv, sv.vm.gu(progs.G_CLIENTCONNECT))?
+    sv.vm.set_gu(progs.G_SELF, 1)
+    execute(mut cx, mut sv, sv.vm.gu(progs.G_PUTCLIENTINSERVER))?
+    sv.vm.set_f(1, progs.E_FLAGS, (sv.vm.f(1, progs.E_FLAGS).to_i32() | q.FL_GODMODE).to_f32())
+    sv.vm.set_f(1, progs.E_ITEMS, (sv.vm.f(1, progs.E_ITEMS).to_i32() | 127).to_f32())
+    for f in progs.E_AMMO_SHELLS..progs.E_AMMO_CELLS + 1 { sv.vm.set_f(1, f, 200.0) }
+    cx.frametime = 1.0 / 72.0
+}
+
+/// What the player does in frame `i`.
+priv fn steer_player(mut sv: Server, i: i32) {
+    let yaw: f32 = ((i * 5) % 360).to_f32()
+    sv.vm.set_f(1, progs.E_V_ANGLE, ((i / 7) % 21 - 10).to_f32())
+    sv.vm.set_f(1, progs.E_V_ANGLE + 1, yaw)
+    sv.vm.set_f(1, progs.E_ANGLES + 1, yaw)
+    sv.vm.set_f(1, progs.E_BUTTON0, if i % 50 < 40 { 1.0 } else { 0.0 })
+    sv.vm.set_f(1, progs.E_BUTTON2, if i % 90 < 10 { 1.0 } else { 0.0 })
+    if i % 100 == 0 { sv.vm.set_f(1, progs.E_IMPULSE, (2 + (i / 100) % 7).to_f32()) }
+    if i % 72 < 50 {
+        let way: i32 = (i / 72) % 4
+        let speed: f32 = if way % 2 == 0 { 320.0 } else { -320.0 }
+        sv.vm.set_f(1, if way < 2 { progs.E_VELOCITY } else { progs.E_VELOCITY + 1 }, speed)
+    }
+}
+
+/// The last of the lines that the reference program prints, one a second.
+priv fn scripted_play(map: str, steps: i32) -> str needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let cx: q.Ctx = q.Ctx.new()
+    let sv: Server = boot_map(mut cx, map, 1, q.PROTOCOL_FITZQUAKE)?
+    let text: str = sv.models.bsps[sv.world_bsp].entities.clone()
+    load_entities(mut cx, mut sv, text)?
+    enter_player(mut cx, mut sv)?
+    let texts: Vec<bool> = text_cells(sv.vm)
+    let sent: u64 = 0xcbf29ce484222325
+    let count: u64 = 0
+    for i in 0..steps {
+        steer_player(mut sv, i)
+        physics(mut cx, mut sv)?
+        sent = hash_more(sent, sv.datagram.data)
+        sent = hash_more(sent, sv.reliable.data)
+        sent = hash_more(sent, sv.clients[0].message.data)
+        count += sv.datagram.len() + sv.reliable.len() + sv.clients[0].message.len()
+        sv.datagram.clear()
+        sv.reliable.clear()
+        sv.clients[0].message.clear()
+    }
+    let h: u64 = hash_cells(sv, texts)
+    "step ${steps - 1} edicts ${sv.vm.num_edicts} cells ${hex_u64(h)} sent $count ${hex_u64(sent)} seed ${hex_u32(cx.rng.seed)}"
+}
+
+priv fn hex_u64(x: u64) -> str { "${hex_u32((x >> 32).to_u32())}${hex_u32((x & 0xffff_ffff).to_u32())}" }
+
+struct Played { map: str, last: str }
+const PLAYED: [Played; 10] = [
+    Played { map: "start", last: "step 1439 edicts 61 cells f6c31d7d5d5b1588 sent 2791 385c148107f380b1 seed c2b30bb0" }
+    Played { map: "lq_e0m1", last: "step 1439 edicts 142 cells 55e4182625c533cd sent 2890 d51df29be0d4f80c seed 27fa4771" }
+    Played { map: "lq_e1m1", last: "step 1439 edicts 410 cells 4fd527caf7214dbf sent 2773 4b08f7a8de985121 seed fa20f7ad" }
+    Played { map: "lq_e1m4", last: "step 1439 edicts 502 cells cf71ce801adff831 sent 3787 25c779763665ac8e seed 24892a13" }
+    Played { map: "lq_e1m5", last: "step 1439 edicts 884 cells 4c07b1061c38c289 sent 5007 2503ca6dd48a7711 seed a5af94c0" }
+    Played { map: "lq_e2m4", last: "step 1439 edicts 686 cells ac9edd0e124a3f53 sent 6386 92b1be6b5a37a963 seed e5ce7a51" }
+    Played { map: "lq_e2m5", last: "step 1439 edicts 865 cells 82177110e176f8c9 sent 4384 d6cdbe473ef5083f seed d45e0dc9" }
+    Played { map: "lq_e3m4", last: "step 1439 edicts 633 cells 74d2adcf63efea21 sent 4495 b9975693d834b70c seed b60a31c9" }
+    Played { map: "lq_e4m3", last: "step 1439 edicts 662 cells 7ca5477a3c271203 sent 4310 986228ea70af08c1 seed c09559a5" }
+    Played { map: "lq_end", last: "step 1439 edicts 26 cells a4366d95fd2200a6 sent 2654 f3a8891cd5e41e2b seed 29b3c1ae" }
+]
+
+test "twenty seconds of play as in QuakeSpasm" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        for p in PLAYED {
+            let last: str = try { scripted_play(p.map, 1440)? } catch { q.Stop.Error(why) => why, _ => "stopped" }
+            if last != p.last { wrong.push("${p.map}: $last") }
+        }
+        assert(std.text.join(wrong, "\n") == "")
+    }
+}
+
+/// Broken programs may pass anything. No builtin may trap on it, and the machine must work afterwards.
+test "random parameters never trap" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = boot_map(mut cx, "start", 1, q.PROTOCOL_FITZQUAKE)?
+        let text: str = sv.models.bsps[sv.world_bsp].entities.clone()
+        load_entities(mut cx, mut sv, text)?
+        enter_player(mut cx, mut sv)?
+        let r: q.Rand = q.Rand { seed: 7 }
+        let odd: [f32; 12] = [0.0, -0.0, 1.0, -1.0, 255.0, 1.0e10, -1.0e10, 1.0e38, 0.5, -1.0e38, 4096.0, 100.0]
+        let failed: u32 = 0
+        for round in 0..200 {
+            for n in 0u32..540 {
+                if n > 120 && n < 395 { continue }
+                for g in progs.OFS_PARM0..progs.RESERVED_OFS {
+                    let kind: i32 = r.next() % 5
+                    let bits: u32 = (r.next().to_u32() << 17) ^ (r.next().to_u32() << 8) ^ r.next().to_u32()
+                    if kind == 0 { sv.vm.set_gu(g, bits) }
+                    else if kind == 1 { sv.vm.set_gu(g, bits % 200) }
+                    else if kind == 2 { sv.vm.set_gf(g, std.f32.from_bits(bits)) }
+                    else { sv.vm.set_gf(g, odd[bits % 12]) }
+                }
+                // Now and then `self` is no entity at all.
+                sv.vm.set_gu(progs.G_SELF, if r.next() % 8 == 0 { r.next().to_u32() << 9 } else { bits_ent(mut r, sv) })
+                sv.state = if round % 2 == 0 { .Loading } else { .Active }
+                if call_number(mut cx, mut sv, n, (r.next() % 9).to_u32()) != "ok" { failed += 1 }
+                let _ = cx.take_out()
+                sv.datagram.clear()
+                sv.reliable.clear()
+                cx.cmd.text = ""
+                if sv.signon.len() > 2 { sv.signon.truncate(1) }
+            }
+        }
+        assert(failed > 1000)
+        let .Some(fine) = sv.vm.function("SUB_Null") else { assert(false); return }
+        execute(mut cx, mut sv, fine)?
+    }
+}
+priv fn bits_ent(mut r: q.Rand, sv: Server) -> u32 { r.next().to_u32() % sv.vm.num_edicts }
+
+/// With a program that keeps the names of its builtins a map can use one as a touch function. C then runs whatever lies in memory.
+test "things that touch each other with a builtin end the game and not the program" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = boot_map(mut cx, "start", 1, q.PROTOCOL_FITZQUAKE)?
+        let walkmove: u32 = 0
+        for f in 0..sv.vm.funcs.len() { if sv.vm.funcs[f].first == -32 { walkmove = f.to_u32() } }
+        assert walkmove != 0
+        let pair: [u32; 2] = [0, 0]
+        for i in 0..2u64 {
+            let e: u32 = alloc_edict(mut cx, mut sv)?
+            pair[i] = e
+            sv.vm.set_f(e, progs.E_SOLID, q.SOLID_TRIGGER.to_f32())
+            sv.vm.set_f(e, progs.E_FLAGS, q.FL_FLY.to_f32())
+            sv.vm.set_u(e, progs.E_TOUCH, walkmove)
+            link_edict(mut cx, mut sv, e, false)?
+        }
+        sv.vm.set_gf(progs.OFS_PARM0, 0.0)
+        sv.vm.set_gf(progs.OFS_PARM1, 0.0)
+        for _ in 0..3 {
+            let got = try link_edict(mut cx, mut sv, pair[0], true)
+            assert got is .Err(q.Stop.Error(_))
+            assert cx.take_out().contains("stack overflow")
+        }
+        // Everything works afterwards, one builtin after the other too.
+        sv.vm.set_u(pair[0], progs.E_TOUCH, 0)
+        for _ in 0..100 { link_edict(mut cx, mut sv, pair[0], true)? }
+        let .Some(fine) = sv.vm.function("SUB_Null") else { assert(false); return }
+        execute(mut cx, mut sv, fine)?
+    }
+}

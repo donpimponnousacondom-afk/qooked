@@ -1,0 +1,99 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Light of all lamps, moving lights and the sun on each pixel, added up without shadows and without noise. One of them, picked by its
+// share of the sum, gets a ray. What comes out as noise is only the share of the sum that arrives:
+//   direct_diff  rgb sum of diffuse light, a how much of it changed since the last frame (0..1)
+//   direct_spec  rgb sum of the shine
+//   share        rgb share of the diffuse light that arrives, for each colour, a the same for the shine
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint share; uint rays;)
+#include "view.glsl"
+#include "brdf.glsl"
+#include "noise.glsl"
+#include "material.glsl"
+#include "lights.glsl"
+#include "rays.glsl"
+#include "direct.glsl"
+#include "direct_rays.glsl"
+
+vec3 sum_diff, sum_spec;
+float sum_lum, sum_change;
+// One lamp is remembered for each of red, green, blue and shine, with a chance of its share of that sum. Picking one of the four at the
+// end gives each lamp the average of its shares, so no share is ever divided by less than a part of itself: no fireflies.
+vec4 sums;
+uvec4 picked;
+vec4 dice;
+
+void add_lamp(uint number, Pixel p, vec3 f0) {
+  Light l = F.lights.at[number];
+  vec3 diff, spec, L;
+  float d;
+  lamp_on(l, p, f0, diff, spec, L, d);
+  vec4 c = vec4(diff, luminance(spec));
+  if (c.x + c.y + c.z + c.w <= 0.0) return;
+  sum_diff += diff;
+  sum_spec += spec;
+  sum_change += luminance(diff) * abs(1.0 - min(l.pad, 2.0));
+  sums += c;
+  // Weighted choice in one go; the random number is stretched again after each step, so one is enough.
+  vec4 chance = c / max(sums, vec4(1e-12));
+  bvec4 take = lessThan(dice, chance);
+  dice = mix((dice - chance) / max(1.0 - chance, vec4(1e-6)), dice / max(chance, vec4(1e-6)), take);
+  picked = mix(picked, uvec4(number), take);
+}
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(F.size)))) return;
+  Pixel p = read_pixel(px);
+  if (p.sky) {
+    imageStore(img2d[F.img.direct_diff], px, vec4(0));
+    imageStore(img2d[F.img.direct_spec], px, vec4(0));
+    imageStore(img2d[pc.share], px, vec4(1));
+    return;
+  }
+  vec3 f0 = specular_color(p);
+  sum_diff = sum_spec = vec3(0);
+  sum_change = 0.0;
+  sums = vec4(0);
+  picked = uvec4(NONE);
+  vec4 u = blue(px, 1u);
+  dice = vec4(u.x);
+
+  uvec2 list = light_list(p.pos, p.ng);
+  // One loop for all kinds, or the compiler writes out all this three times.
+  uint lamps = lamp_count(list);
+  for (uint i = 0; i < lamps; i++) add_lamp(lamp_number(i, list), p, f0);
+
+  // Shine gets rays as far as it is seen.
+  vec4 share = vec4(1);
+  float seen = luminance(sum_diff * diffuse_color(p)), shine = luminance(sum_spec);
+  float ws = clamp(shine / max(seen + shine, 1e-9), 0.1, 0.5);
+  vec4 mixing = vec4(vec3((1.0 - ws) / 3.0), ws) * vec4(greaterThan(sums, vec4(0)));
+  mixing /= max(dot(mixing, vec4(1)), 1e-9);
+  // Written before the rays, which need the registers.
+  imageStore(img2d[F.img.direct_diff], px, vec4(sum_diff, clamp(sum_change / max(luminance(sum_diff), 1e-9), 0.0, 1.0)));
+  imageStore(img2d[F.img.direct_spec], px, vec4(sum_spec, 0));
+#ifdef RAYS
+  if (pc.rays > 0 && dot(sums, vec4(1)) > 0.0) {
+    share = vec4(0);
+    for (uint k = 0; k < pc.rays; k++) {
+      vec4 v = k == 0 ? u : blue(px, 2u);
+      // More than one ray: the others take the choices of the other sums, turned round.
+      float x = fract(v.y + 0.5 * float(k));
+      uint which = x < mixing.x ? 0 : x < mixing.x + mixing.y ? 1 : x < mixing.x + mixing.y + mixing.z ? 2 : 3;
+      if (picked[which] == NONE) continue;
+      Light l = F.lights.at[picked[which]];
+      vec3 diff, spec, L;
+      float d;
+      lamp_on(l, p, f0, diff, spec, L, d);
+      vec4 part = vec4(diff, luminance(spec)) / max(sums, vec4(1e-12));
+      float chance = dot(mixing, part);
+      if (chance > 0.0) share += part / chance * arrives(l, p, L, d, v.zw);
+    }
+    share = mix(vec4(1), share / float(pc.rays), greaterThan(sums, vec4(0)));
+  }
+#endif
+  imageStore(img2d[pc.share], px, share);
+}

@@ -1,0 +1,52 @@
+// What nearly every function of the C source reaches through globals: settings, commands, files, the
+// console text, the clock and rand(). It is passed as `mut cx: q.Ctx`, always the first parameter.
+namespace q
+
+/// Leaves everything and goes back to the frame loop, like Host_Error and Host_EndGame in the C source.
+pub enum Stop {
+    /// Host_Error and Sys_Error: the game that runs is over, the program goes on.
+    Error(str)
+    /// Host_EndGame: disconnect without an error (the end of a demo, for example).
+    EndGame(str)
+    /// The program ends.
+    Quit
+}
+
+pub struct Ctx {
+    pub cv: Cvars
+    pub cmd: CmdBuf = CmdBuf {}
+    pub files: Files = Files {}
+    /// Text printed and not yet taken by the console. The host moves it there every frame.
+    pub out: str = ""
+    pub rng: Rand = Rand {}
+    /// Seconds since the program started (realtime in the C source).
+    pub realtime: f64 = 0.0
+    /// The length of this frame in seconds (host_frametime), after host_timescale and friends.
+    pub frametime: f64 = 0.0
+    pub framecount: u64 = 0
+}
+
+pub fn Ctx.new() -> Ctx { Ctx { cv: Cvars.new() } }
+
+/// Con_Printf.
+pub fn Ctx.print(mut cx: Ctx, s: str) { cx.out.push(s) }
+/// Con_DPrintf: only with `developer 1`.
+pub fn Ctx.dprint(mut cx: Ctx, s: str) { if cx.cv.on(.Developer) { cx.out.push(s) } }
+/// Con_Warning.
+pub fn Ctx.warn(mut cx: Ctx, s: str) { cx.out.push("Warning: $s") }
+/// Takes everything printed since the last call.
+pub fn Ctx.take_out(mut cx: Ctx) -> str { std.mem.take(mut cx.out) }
+
+/// rand() of the C library, 0..32767, always the same sequence for the same seed. The C reference
+/// build that tools/parity compares with uses exactly this one.
+pub struct Rand { pub seed: u32 = 1 }
+
+@overflow(wrap)
+pub fn Rand.next(mut r: Rand) -> i32 {
+    r.seed = r.seed * 1103515245 + 12345
+    ((r.seed >> 16) & 0x7fff).to_i32()
+}
+/// 0.0..1.0, as `(rand() & 0x7fff) / (float)0x7fff`.
+pub fn Rand.unit(mut r: Rand) -> f32 { r.next().to_f32() / 32767.0 }
+/// -1.0..1.0
+pub fn Rand.both(mut r: Rand) -> f32 { r.unit() * 2.0 - 1.0 }

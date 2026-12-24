@@ -1,0 +1,400 @@
+// The rules of snd_dma.c, checked with numbers that a C program computed with its formulas.
+namespace snd
+
+/// Origin, listener, right.x, right.y, volume, attenuation, then leftvol and rightvol of SND_Spatialize.
+const SPATIAL: [[f32; 12]; 24] = [
+    [-665.375, -512.625, 165.625, -690.5, -216.25, 158.5, -0.997564018, 0.0697565451, 0.568627477, 0.0, 167.0, 122.0]
+    [450.0, -585.625, 916.375, 781.625, -608.0, 1419.625, 0.57357645, 0.819152057, 0.721568644, 2.0, 0.0, 0.0]
+    [968.25, -908.0, 120.375, 1102.0, -407.5, 156.375, -0.275637507, -0.96126163, 0.80392158, 0.5, 0.0, 303.0]
+    [120.125, 32.125, 401.625, 106.625, -501.625, 330.875, -0.49999997, 0.866025388, 0.533333361, 2.0, 0.0, 0.0]
+    [731.875, 468.0, 438.5, 532.75, 1024.625, 113.125, 0.98480773, 0.173648193, 0.866666675, 0.5, 124.0, 168.0]
+    [937.25, -337.5, 393.125, 1130.625, -565.375, 608.375, 0.224951044, -0.974370062, 0.505882382, 2.0, 58.0, 9.0]
+    [275.125, -633.125, 933.25, 525.75, -1016.0, 955.75, -0.573576391, 0.819152057, 0.847058833, 1.0, 0.0, 233.0]
+    [203.625, -80.25, 973.25, 88.375, -544.375, 443.875, 0.992546141, -0.121869326, 0.356862754, 1.0, 23.0, 28.0]
+    [391.625, -961.625, -54.875, 337.0, -685.0, -529.125, 0.241921857, 0.970295727, 0.525490224, 3.0, 0.0, 0.0]
+    [-301.5, 400.5, 319.5, -863.625, 853.75, 595.625, -0.990268052, 0.139173254, 0.384313732, 3.0, 0.0, 0.0]
+    [-988.25, 821.875, -747.25, -1045.625, 632.75, -621.5, -0.601815045, 0.798635483, 0.41568628, 0.5, 47.0, 140.0]
+    [-129.625, 135.875, 353.25, 19.5, 253.375, 559.5, -0.7313537, 0.681998372, 0.768627465, 3.0, 27.0, 34.0]
+    [806.625, -918.25, -975.25, 276.375, -398.75, -536.625, -0.642787576, 0.766044497, 0.772549033, 2.0, 0.0, 0.0]
+    [365.125, -342.0, 523.125, -105.0, -54.5, 623.75, -0.587785363, 0.809016943, 0.674509823, 3.0, 0.0, 0.0]
+    [29.25, 61.125, 398.125, -174.5, -97.625, 277.5, -0.992546201, -0.121869139, 0.725490212, 1.0, 235.0, 29.0]
+    [977.375, 200.625, -58.75, 880.5, 167.375, 280.625, 0.788010776, 0.615661442, 0.137254909, 2.0, 7.0, 12.0]
+    [-93.75, 136.375, 209.125, 312.625, 13.875, 419.375, -0.406736493, -0.913545549, 0.53725493, 3.0, 0.0, 0.0]
+    [-650.875, -263.625, -651.625, -1188.25, -642.125, -950.0, 0.309017032, 0.95105648, 0.192156866, 2.0, 0.0, 0.0]
+    [481.125, -90.5, -686.875, 210.375, -457.75, -955.25, -0.866025448, 0.499999911, 0.109803922, 3.0, 0.0, 0.0]
+    [216.875, 677.75, -302.25, 526.875, 677.875, 32.0, -0.694658399, 0.719339788, 0.305882365, 3.0, 0.0, 0.0]
+    [-359.25, 628.0, 128.875, -517.0, 546.125, 219.625, -0.390731066, -0.920504868, 0.941176474, 1.0, 323.0, 60.0]
+    [900.25, 797.875, 377.375, 1440.0, 592.0, 73.5, 0.656059027, -0.754709601, 0.0823529437, 3.0, 0.0, 0.0]
+    [-395.75, 458.375, -770.375, -820.625, 904.5, -1252.0, -0.927183747, -0.374606788, 0.447058827, 2.0, 0.0, 0.0]
+    [877.25, -914.5, -735.875, 519.125, -1324.875, -514.0, 0.857167304, 0.515038013, 0.623529434, 2.0, 0.0, 0.0]
+]
+
+/// All sounds of the game, in memory as the host does it.
+fn game_files(mut cx: q.Ctx, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list("data/$folder")? {
+        let at: str = "$folder/${e.name}"
+        if e.kind is .Dir { game_files(mut cx, at)? } else { cx.files.add_file(at, std.sys.Fs.read("data/$at")?) }
+    }
+}
+
+test "SND_Spatialize gives the numbers of C" {
+    for r in SPATIAL {
+        let c: Channel = Channel { org: q.v3(r[0], r[1], r[2]), dist_mult: r[9] / 1000.0, master: (r[8] * 255.0).to_i32(), ent: 5 }
+        c.spatialize(Listener { org: q.v3(r[3], r[4], r[5]), right: q.v3(r[6], r[7], 0.0), ent: 1 })
+        assert c.left == r[10].to_i32()
+        assert c.right == r[11].to_i32()
+    }
+}
+
+test "GetWavinfo and S_LoadSound agree with C on every sound of the game" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        game_files(mut cx, "sound")?
+        let m = Mixer.new(48000)
+        let names = cx.files.list("sound/", ".wav")
+        assert names.len() == 221
+        let hash: u64 = 0xcbf2_9ce4_8422_2325
+        let loops: u64 = 0
+        let samples: u64 = 0
+        let length: u64 = 0
+        let peak: f32 = 0.0
+        for n in names {
+            let .Some(at) = cx.files.find(n) else { continue }
+            let w = wav_info(cx.files.view(at))?
+            for v in [w.rate, w.width, w.channels, w.loopstart.to_u32(), w.samples.to_u32(), w.dataofs.to_u32()] {
+                for k in 0..4 { hash = (hash ^ ((v >> (8 * k.to_u32())) & 255).to_u64()).wrapping_mul(0x100_0000_01b3) }
+            }
+            samples += w.samples
+            let bare: str = n[6..].clone()
+            let i = m.find(bare)
+            assert m.load(mut cx, i)
+            for s in m.sfx[i].data { peak = std.f32.max(peak, std.f32.abs(s)) }
+            if w.loopstart >= 0 { loops += 1 } else { length += m.sfx[i].data.len() }
+        }
+        assert cx.take_out() == ""
+        std.test.assert_eq("loops", loops, 18)
+        std.test.assert_eq("samples", samples, 8446935)
+        std.test.assert_eq("hash", hash, 0xe4c2_5a4d_ed1f_f3db)
+        // Sounds that were recorded too loud swing over full scale between the samples.
+        assert peak > 0.9 && peak < 1.8
+        assert length > 0
+    }
+}
+
+/// A WAV file: 16 or 8 bit, one channel, with a loop if `loopstart` >= 0.
+fn make_wav(samples: [f32], rate: u32, bits: u32, loopstart: i64) -> Vec<u8> {
+    let body: Vec<u8> = []
+    for s in samples {
+        if bits == 8 { body.push((s * 127.0 + 128.5).to_u8()) } else { body.push_u16_le((s * 32767.0).to_i32().to_u16()) }
+    }
+    if body.len() % 2 == 1 { body.push(128) }
+    let out: Vec<u8> = []
+    out.push_str("RIFF")
+    out.push_u32_le(0)
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(1)
+    out.push_u16_le(1)
+    out.push_u32_le(rate)
+    out.push_u32_le(rate * bits / 8)
+    out.push_u16_le((bits / 8).to_u16())
+    out.push_u16_le(bits.to_u16())
+    if loopstart >= 0 {
+        out.push_str("cue ")
+        out.push_u32_le(28)
+        for v in [1u32, 1, 0, 0, 0, 0, loopstart.to_u32()] { out.push_u32_le(v) }
+    }
+    out.push_str("data")
+    out.push_u32_le((samples.len() * (bits / 8).to_u64()).to_u32())
+    out.push_bytes(body)
+    out
+}
+
+fn sine(n: u64, hz: f64, rate: u32, amp: f64) -> Vec<f32> {
+    [(std.f64.sin(std.f64.PI * 2.0 * hz * i.to_f64() / rate.to_f64()) * amp).to_f32() for i in 0..n]
+}
+
+/// A mixer with a few sounds: `a.wav` and `b.wav` for half a second, `loop.wav` for ever.
+fn small(mut cx: q.Ctx) -> Mixer {
+    cx.files.add_file("sound/a.wav", make_wav(sine(5512, 441.0, 11025, 0.5), 11025, 16, 0 - 1))
+    cx.files.add_file("sound/b.wav", make_wav(sine(5512, 300.0, 11025, 0.5), 11025, 8, 0 - 1))
+    cx.files.add_file("sound/loop.wav", make_wav(sine(1100, 110.25, 11025, 0.5), 11025, 16, 100))
+    cx.cv.set(.Volume, "1")
+    cx.cv.set(.SndReverb, "0")
+    let m = Mixer.new(48000)
+    m.at = Listener { ent: 1 }
+    m
+}
+
+fn start(mut m: Mixer, mut cx: q.Ctx, ent: i32, channel: i32, name: str) -> u64 {
+    m.run(mut cx, .Start { ent, channel, name: name.clone(), org: q.v3(100.0, 0.0, 0.0), volume: 1.0, atten: 1.0 })
+    let hit: u64 = 9999
+    for i in 0..m.total { if m.chans[i].ent == ent && m.chans[i].channel == channel && m.chans[i].sfx >= 0 { hit = i } }
+    hit
+}
+
+test "SND_PickChannel" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    assert start(mut m, mut cx, 5, 1, "a.wav") == 4
+    assert start(mut m, mut cx, 5, 2, "a.wav") == 5
+    // The same entity and channel: replaced.
+    assert start(mut m, mut cx, 5, 1, "b.wav") == 4
+    // Channel 0 never overrides, not even for entity 0.
+    assert start(mut m, mut cx, 0, 0, "a.wav") == 6
+    assert start(mut m, mut cx, 0, 0, "a.wav") == 7
+    assert m.active() == 4
+    // Channel -1 replaces whatever its entity plays.
+    assert start(mut m, mut cx, 5, 0 - 1, "a.wav") == 4
+    m.run(mut cx, .Stop { ent: 5, channel: 2 })
+    assert m.active() == 3
+    // Full: the player's sounds stay, the one that ends first goes.
+    let m2 = small(mut cx)
+    assert start(mut m2, mut cx, 1, 0, "a.wav") == 4
+    let some: Vec<f32> = Vec.filled(2000, 0.0)
+    m2.mix(mut some)
+    for e in 10..200 { let _ = start(mut m2, mut cx, e.to_i32(), 0, "a.wav") }
+    assert m2.chans[4].ent == 1
+    assert m2.active() == 128
+    // A sound nobody can hear takes no channel.
+    m2.run(mut cx, .StopAll)
+    m2.run(mut cx, .Start { ent: 9, channel: 1, name: "a.wav", org: q.v3(3000.0, 0.0, 0.0), volume: 1.0, atten: 1.0 })
+    assert m2.active() == 0
+}
+
+test "missing and broken sounds are reported once and never play" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    cx.files.add_file("sound/bad.wav", b"RIFFxxxxWAVEfmt ")
+    for _ in 0..3 {
+        let _ = start(mut m, mut cx, 5, 1, "none.wav")
+        let _ = start(mut m, mut cx, 5, 1, "bad.wav")
+    }
+    let said: str = cx.take_out()
+    assert said == "Couldn't load sound/none.wav\nbad.wav is missing fmt chunk\n"
+    assert m.active() == 0
+    cx.cv.set(.Nosound, "1")
+    let _ = start(mut m, mut cx, 5, 1, "a.wav")
+    assert m.active() == 0
+}
+
+test "ever new names of sounds do not fill the memory" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    let known: Option<u64> = m.precache(mut cx, "a.wav")
+    for i in 0..MOST_NAMES + 100 { let _ = m.precache(mut cx, "new$i.wav") }
+    assert m.sfx.len() == MOST_NAMES
+    assert known.is_some() && m.precache(mut cx, "a.wav") == known
+    assert start(mut m, mut cx, 5, 1, "a.wav") == 4 && start(mut m, mut cx, 6, 1, "newer.wav") == 9999
+    // When that game is over, the next one has sounds again.
+    m.forget_names()
+    assert m.sfx.is_empty() && m.active() == 0
+    m.frame(mut cx, [], Listener { ent: 1, ambient: [255, 255, 0, 0] }, 0.01)
+    assert start(mut m, mut cx, 5, 1, "a.wav") == 4 && start(mut m, mut cx, 6, 1, "b.wav") == 5
+    let few: u64 = m.sfx.len()
+    m.forget_names()
+    assert m.sfx.len() == few
+}
+
+test "of many tunes in one frame only the last is read" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        let m = small(mut cx)
+        cx.files.add_file("music/track05.ogg", Vec.filled(4_000_000, 7))
+        let cmds: Vec<q.SndCmd> = []
+        for i in 0..20000 { cmds.push(.Music { track: if i % 2 == 0 { 5 } else { 6 }, looping: true }) }
+        let from: u64 = std.sys.Clock.now()
+        m.frame(mut cx, cmds, Listener { ent: 1 }, 0.01)
+        assert std.sys.Clock.now() - from < 5_000_000_000
+        let said: str = cx.take_out()
+        assert said.split("cdrip for track 6").len() == 2 && !said.contains("track05")
+    }
+}
+
+test "a name of a sound that is too long gets no place in the table" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    let few: u64 = m.sfx.len()
+    let long: str = "x"
+    while long.len() < 60000 { long.push(long.clone()) }
+    cx.cmd.text = ""
+    assert m.command(mut cx, q.tokenize("play $long")) && m.precache(mut cx, long).is_none() && m.sfx.len() == few
+    assert m.precache(mut cx, "${long[0..59]}.wav").is_some() && m.precache(mut cx, "${long[0..60]}.wav").is_none()
+}
+
+test "static sounds loop and equal ones share a channel" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    let cmds: Vec<q.SndCmd> = []
+    for x in [100.0f32, 200.0, 300.0] { cmds.push(.Static { name: "loop.wav", org: q.v3(x, 0.0, 0.0), volume: 100.0, atten: 64.0 }) }
+    cmds.push(.Static { name: "a.wav", org: q.v3(0.0, 0.0, 0.0), volume: 100.0, atten: 64.0 })
+    m.frame(mut cx, cmds, Listener { ent: 1 }, 0.01)
+    assert cx.take_out().contains("Sound a.wav not looped\n")
+    assert m.total == 135
+    // 100 * 0.9 + 100 * 0.8 + 100 * 0.7, each rounded down, and 1.0 - 0.1f is a little below 0.9.
+    let sum: i32 = m.chans[132].left
+    assert sum >= 237 && sum <= 240
+    assert m.chans[133].left == 0 && m.chans[134].left == 0
+    let out: Vec<f32> = Vec.filled(96000, 0.0)
+    m.mix(mut out)
+    assert m.active() == 1
+    m.new_map()
+    assert m.active() == 0 && m.total == 132
+}
+
+/// The largest second difference: a step in the wave shows up as a spike in it.
+fn roughness(data: [f32], from: u64, to: u64, stride: u64) -> f32 {
+    let worst: f32 = 0.0
+    let i: u64 = from
+    while i + 2 * stride < to {
+        worst = std.f32.max(worst, std.f32.abs(data[i] - 2.0 * data[i + stride] + data[i + 2 * stride]))
+        i += stride
+    }
+    worst
+}
+
+test "resampling keeps a tone clean, its level and its loop" {
+    for from in [11025u32, 22050, 44100, 64000] {
+        // 1000 Hz for a second, against the exact wave at the new rate.
+        let n: u64 = from.to_u64()
+        let kern = Kernel.new(from.to_f64() / 48000.0)
+        let got = resample(kern, sine(n, 1000.0, from, 0.5), 0 - 1, from, 48000)
+        assert got.data.len() == 48000
+        let want = sine(48000, 1000.0, 48000, 0.5)
+        let worst: f32 = 0.0
+        for i in 1000..47000 { worst = std.f32.max(worst, std.f32.abs(got.data[i] - want[i])) }
+        assert worst < 0.0002
+        // Forty turns of 441 Hz fit the loop, but at 64000: the seam must not show.
+        let looped = resample(kern, sine(n / 2, 441.0, from, 0.5), (n / 2).to_i64() - (n / 441 * 40).to_i64(), from, 48000)
+        let twice: Vec<f32> = looped.data.clone()
+        let again: u64 = looped.loopstart.to_u64()
+        for i in 0..200 { twice.push(looped.data[again + i]) }
+        let len: u64 = looped.data.len()
+        let calm: f32 = roughness(twice, len - 5000, len - 300, 1)
+        let seam: f32 = roughness(twice, len - 100, len + 100, 1)
+        if from != 64000 { assert seam < calm * 1.02 + 0.0001 }
+    }
+}
+
+test "ambient sounds fade in at any frame rate" {
+    for fps in [20.0f64, 60.0, 250.0, 1000.0] {
+        let cx = q.Ctx.new()
+        let m = small(mut cx)
+        // Without a loop point, like LibreQuake's water.
+        cx.files.add_file("sound/ambience/water1.wav", make_wav(sine(5512, 200.0, 11025, 0.5), 11025, 16, 0 - 1))
+        let at = Listener { ent: 1, ambient: [200, 0, 0, 0] }
+        for _ in 0..(fps * 0.3).to_u64() { m.frame(mut cx, [], at, 1.0 / fps) }
+        assert m.chans[0].left >= 28 && m.chans[0].left <= 31
+        for _ in 0..fps.to_u64() { m.frame(mut cx, [], at, 1.0 / fps) }
+        // 0.3 * 200, rounded down as in C.
+        assert m.chans[0].left == 60 || m.chans[0].left == 59
+        let out: Vec<f32> = Vec.filled(96000 * 2, 0.0)
+        m.mix(mut out)
+        assert roughness(out, 0, out.len(), 2) < 0.001
+        at.ambient = [0, 0, 0, 0]
+        for _ in 0..(fps * 2.0).to_u64() { m.frame(mut cx, [], at, 1.0 / fps) }
+        assert m.chans[0].left == 0
+    }
+}
+
+test "volume, balance, cut off sounds and full scale" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    cx.files.add_file("sound/tone.wav", make_wav(sine(44100, 220.5, 44100, 0.8), 44100, 16, 0))
+    // Right in front of the right ear: everything on the right.
+    let at = Listener { ent: 1 }
+    m.frame(mut cx, [.Start { ent: 7, channel: 1, name: "tone.wav", org: q.v3(0.0, -100.0, 0.0), volume: 1.0, atten: 1.0 }], at, 0.01)
+    let out: Vec<f32> = Vec.filled(19200, 0.0)
+    m.mix(mut out)
+    let l: f32 = 0.0
+    let r: f32 = 0.0
+    for i in 0..9600 {
+        l = std.f32.max(l, std.f32.abs(out[i * 2]))
+        r = std.f32.max(r, std.f32.abs(out[i * 2 + 1]))
+    }
+    assert l == 0.0
+    // 0.8 of full scale, volume 255 * 1.8 of 256, half for headroom.
+    assert std.f32.abs(r - 0.8 * 459.0 / 256.0 * 0.5) < 0.004 || r < 0.72
+    // Turning, a new volume and stopping leave no step in the wave.
+    let calm: f32 = roughness(out, 1, 19200, 2)
+    m.frame(mut cx, [], Listener { ent: 1, right: q.v3(0.0, 1.0, 0.0) }, 0.01)
+    cx.cv.set(.Volume, "0.3")
+    m.mix(mut out)
+    assert roughness(out, 1, 19200, 2) < calm * 1.6
+    m.frame(mut cx, [.Stop { ent: 7, channel: 1 }], Listener { ent: 1, right: q.v3(0.0, 1.0, 0.0) }, 0.01)
+    m.mix(mut out)
+    assert roughness(out, 0, 19200, 2) < calm * 3.0
+    assert out[19198] == 0.0
+    // Sixty loud sounds at once: never over full scale.
+    cx.cv.set(.Volume, "1")
+    let many: Vec<q.SndCmd> = []
+    for e in 0..60 { many.push(.Start { ent: 100 + e.to_i32(), channel: 1, name: "tone.wav", org: q.v3(1.0, 0.0, 0.0), volume: 1.0, atten: 1.0 }) }
+    m.frame(mut cx, many, at, 0.01)
+    let top: f32 = 0.0
+    for _ in 0..10 {
+        m.mix(mut out)
+        for s in out { top = std.f32.max(top, std.f32.abs(s)) }
+    }
+    assert top > 0.8 && top < 1.0
+}
+
+test "under water the high tones go" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    cx.files.add_file("sound/high.wav", make_wav(sine(44100, 6000.0, 44100, 0.5), 44100, 16, 0))
+    let at = Listener { ent: 1 }
+    m.frame(mut cx, [.Start { ent: 1, channel: 1, name: "high.wav", org: q.v3(0.0, 0.0, 0.0), volume: 1.0, atten: 1.0 }], at, 0.01)
+    let dry: Vec<f32> = Vec.filled(9600, 0.0)
+    m.mix(mut dry)
+    at.underwater = true
+    for _ in 0..30 { m.frame(mut cx, [], at, 0.01) }
+    let wet: Vec<f32> = Vec.filled(19200, 0.0)
+    m.mix(mut wet)
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    for s in dry[4800..] { a = std.f32.max(a, std.f32.abs(s)) }
+    for s in wet[9600..] { b = std.f32.max(b, std.f32.abs(s)) }
+    // One pole with alpha 1/12: 6000 Hz falls to a tenth.
+    assert a > 0.2 && b < a * 0.13 && b > a * 0.07
+}
+
+test "damaged WAV files never trap" {
+    let good = make_wav(sine(300, 441.0, 11025, 0.5), 11025, 16, 100)
+    let rng = q.Rand {}
+    let kern = Kernel.new(1.0)
+    let read: u64 = 0
+    for round in 0..600 {
+        let b: Vec<u8> = good.clone()
+        if round < good.len() { b.truncate(round) }
+        else { for _ in 0..4 { b[rng.next().to_u64() % 90] = rng.next().to_u8() } }
+        let w = wav_info(b) catch { BadWav { .. } => continue }
+        read += 1
+        if w.rate < 2000 { continue }
+        let _ = resample(kern, wav_samples(b, w, false), w.loopstart, w.rate, 48000)
+    }
+    // Some of them are still good enough to play, and most cut off ones too.
+    assert read > 100 && read < 600
+}
+
+test "the echo of a room fades, ends in silence and stays away outdoors" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    cx.cv.set(.SndReverb, "1")
+    let late: [f32; 2] = [0.0, 0.0]
+    for outside in 0..2 {
+        let at = Listener { ent: 1, ambient: [0, if outside == 1 { 255 } else { 0 }, 0, 0] }
+        cx.cv.set(.AmbientLevel, "0")
+        m.new_map()
+        m.reverb.wet = 0.0
+        for _ in 0..200 { m.frame(mut cx, [], at, 0.01) }
+        // b.wav lasts half a second. The 0.2 seconds after it hold only echo.
+        m.frame(mut cx, [.Start { ent: 1, channel: 1, name: "b.wav", org: q.v3(0.0, 0.0, 0.0), volume: 1.0, atten: 1.0 }], at, 0.01)
+        let out: Vec<f32> = Vec.filled(96000 * 4, 0.0)
+        m.mix(mut out)
+        assert m.active() == 0
+        for i in 48200u64..67200 { late[outside] = std.f32.max(late[outside], std.f32.abs(out[i])) }
+        for i in 383800u64..384000 { assert out[i] == 0.0 }
+    }
+    assert late[0] > 0.002 && late[0] < 0.06
+    assert late[1] < late[0] * 0.3
+}

@@ -1,0 +1,270 @@
+// Writes down what every frame did, in the format of the C reference (tools/parity/src/parity.c, docs/parity.md), so that
+// tools/parity/compare.py finds the first difference between the port and QuakeSpasm.
+namespace host
+
+const FNV_START: u64 = 0xcbf29ce484222325
+
+@inline @overflow(wrap)
+priv fn fnv_byte(h: u64, b: u8) -> u64 { (h ^ b.to_u64()) * 0x100000001b3 }
+priv fn fnv(h: u64, b: [u8]) -> u64 {
+    let n: u64 = h
+    for c in b { n = fnv_byte(n, c) }
+    n
+}
+@inline
+priv fn fnv_u(h: u64, v: u32) -> u64 {
+    fnv_byte(fnv_byte(fnv_byte(fnv_byte(h, (v & 255).to_u8()), ((v >> 8) & 255).to_u8()), ((v >> 16) & 255).to_u8()), (v >> 24).to_u8())
+}
+priv fn fnv_f(h: u64, v: f32) -> u64 { fnv_u(h, std.f32.to_bits(v)) }
+priv fn fnv_v(h: u64, v: q.Vec3) -> u64 { fnv_f(fnv_f(fnv_f(h, v.x), v.y), v.z) }
+priv fn fnv_s(h: u64, s: str) -> u64 { fnv_byte(fnv(h, q.to_bytes(s)), 0) }
+
+priv fn hex(v: u64, digits: u32) -> str {
+    let out: Vec<u8> = []
+    for i in 0..digits {
+        let d: u8 = ((v >> ((digits - 1 - i) * 4)) & 15).to_u8()
+        out.push(if d < 10 { '0' + d } else { 'a' + d - 10 })
+    }
+    out.into_str() ?? ""
+}
+priv fn bits(v: f32) -> str { hex(std.f32.to_bits(v).to_u64(), 8) }
+priv fn bits3(v: q.Vec3) -> str { "${bits(v.x)} ${bits(v.y)} ${bits(v.z)}" }
+priv fn bits64(v: f64) -> str { hex(std.f64.to_bits(v), 16) }
+
+const K_RAW: u8 = 0
+const K_STRING: u8 = 1
+const K_ENTITY: u8 = 2
+const K_SKIP: u8 = 3
+const K_NONE: u8 = 255
+
+/// Bytes of messages so far.
+@derive(Copy)
+struct Sum { n: u64 = 0, h: u64 = 0xcbf29ce484222325 }
+
+/// Switched on with `on`. The program takes `text` and `detail` after every frame.
+pub struct Trace {
+    pub on: bool = false
+    /// Print every value of the server in this frame.
+    pub detailed: bool = false
+    pub text: str = ""
+    pub detail: str = ""
+    /// What the client sends to the server.
+    pub clc: str = ""
+    field_kind: Vec<u8> = []
+    global_kind: Vec<u8> = []
+    kinds_for: u64 = 0
+    datagram: Sum = Sum {}
+    reliable: Sum = Sum {}
+    seed_in: u32 = 0
+    line: str = ""
+    server_ran: bool = false
+    /// v_blend
+    blend: [f32; 4] = [0.0; 4]
+    /// d_lightstylevalue
+    styles: [i32; 64] = [264; 64]
+    /// SV_SendClientMessages is running: goodbyes and "reconnect" don't count.
+    sending: bool = false
+}
+
+priv fn kind_of(kind: u32) -> u8 { if kind == progs.EV_STRING { K_STRING } else if kind == progs.EV_ENTITY { K_ENTITY } else { K_RAW } }
+
+/// Which cells hold offsets of texts: those are compared by content.
+priv fn find_kinds(mut t: Trace, vm: progs.Vm, map: u64) {
+    t.kinds_for = map
+    t.field_kind = Vec.filled(vm.stride.to_u64() + 4, K_RAW)
+    for d in vm.fields { if d.ofs < vm.stride && kind_of(d.kind) != K_RAW { t.field_kind[d.ofs] = kind_of(d.kind) } }
+    t.global_kind = Vec.filled(vm.num_globals.to_u64() + 4, K_NONE)
+    for i in 1..vm.defs.len() {
+        let kind: u32 = vm.defs[i].kind
+        if kind == progs.EV_VOID || kind >= progs.EV_POINTER || vm.defs[i].name.is_empty() { continue }
+        let n: u32 = if kind == progs.EV_VECTOR { 3 } else { 1 }
+        let k: u8 = kind_of(kind)
+        for j in vm.defs[i].ofs..vm.defs[i].ofs + n {
+            if j < vm.num_globals { t.global_kind[j] = if t.global_kind[j] == K_NONE || t.global_kind[j] == k { k } else { K_SKIP } }
+        }
+    }
+    for i in 0..vm.num_globals { if i < progs.RESERVED_OFS || t.global_kind[i] == K_NONE { t.global_kind[i] = K_SKIP } }
+}
+
+priv fn hash_cell(h: u64, vm: progs.Vm, kind: u8, v: u32) -> u64 {
+    if kind == K_STRING { return fnv_s(h, vm.text(v.to_i32())) }
+    if kind == K_SKIP { return h }
+    fnv_u(h, v)
+}
+
+fn Game.trace_spawn(mut g: Game, before: u32) {
+    if !g.trace.on { return }
+    let n: u32 = if g.sv.active { g.sv.main.born } else { 0 }
+    g.trace.text.push("M ${g.cx.framecount} ${g.sv.name} $n ${hex(before.to_u64(), 8)} ${hex(g.cx.rng.seed.to_u64(), 8)}\n")
+}
+
+/// After the world has moved and before the messages are written.
+fn Game.trace_state(mut g: Game) {
+    if !g.trace.on { return }
+    find_kinds(mut g.trace, g.sv.vm, g.ticks)
+    let globals: u64 = FNV_START
+    for i in progs.RESERVED_OFS..g.sv.vm.num_globals { globals = hash_cell(globals, g.sv.vm, g.trace.global_kind[i], g.sv.vm.globals[i]) }
+    let cells: u64 = FNV_START
+    for e in 0..g.sv.vm.num_edicts {
+        if g.sv.vm.free[e] { continue }
+        cells = fnv_u(cells, e)
+        for f in 0..g.sv.vm.stride { cells = hash_cell(cells, g.sv.vm, g.trace.field_kind[f], g.sv.vm.cells[e * g.sv.vm.stride + f]) }
+    }
+    g.trace.line = "S ${g.cx.framecount} ${bits64(g.sv.time)} ${g.sv.vm.num_edicts} ${hex(globals, 16)} ${hex(cells, 16)}"
+    if g.trace.detailed { g.trace.detail.push(parity.detail_server(g.cx.framecount, g.sv.vm, parity.Kinds.of(g.sv.vm), g.sv.time)) }
+}
+
+/// A packet from the server to the first client.
+fn Game.trace_packet(mut g: Game, p: q.Packet) {
+    if !g.trace.on || !g.trace.sending { return }
+    if p.reliable {
+        g.trace.reliable.h = fnv(g.trace.reliable.h, p.data)
+        g.trace.reliable.n += p.data.len()
+    } else {
+        g.trace.datagram.h = fnv(g.trace.datagram.h, p.data)
+        g.trace.datagram.n += p.data.len()
+    }
+    if g.trace.detailed {
+        g.trace.detail.push(if p.reliable { "reliable " } else { "datagram " })
+        for b in p.data { g.trace.detail.push(hex(b.to_u64(), 2)) }
+        g.trace.detail.push("\n")
+    }
+}
+fn Game.trace_sent(mut g: Game) {
+    if !g.trace.on { return }
+    g.trace.server_ran = true
+    let d: Sum = g.trace.datagram
+    let r: Sum = g.trace.reliable
+    g.trace.text.push("${g.trace.line} ${d.n}:${hex(d.h, 16)} ${r.n}:${hex(r.h, 16)} ${hex(g.trace.seed_in.to_u64(), 8)} ${hex(g.cx.rng.seed.to_u64(), 8)}\n")
+    g.trace.datagram = Sum {}
+    g.trace.reliable = Sum {}
+}
+/// A packet from the client. What it sends after the server has run is read in the next frame.
+fn Game.trace_client(mut g: Game, p: q.Packet) {
+    if !g.trace.on { return }
+    let frame: u64 = if g.trace.server_ran { g.cx.framecount + 1 } else { g.cx.framecount }
+    g.trace.clc.push(if p.reliable { "R " } else { "U " })
+    g.trace.clc.push("$frame ")
+    for b in p.data { g.trace.clc.push(hex(b.to_u64(), 2)) }
+    g.trace.clc.push("\n")
+}
+
+/// Starts as the C reference does (docs/parity.md): no config files, no demo loop, the settings of QuakeSpasm where Qooked's differ.
+/// Call it before the first frame.
+pub fn Game.like_reference(mut g: Game, protocol: str, skill: str) {
+    g.exact = true
+    g.cx.cmd.text = ""
+    g.ui.dest = .Game
+    g.cl.cls.demonum = -1
+    g.sv.main.rmq_flags = q.PRFL_INT32COORD | q.PRFL_SHORTANGLE
+    g.cx.rng.seed = 1
+    g.cx.cmd.add("sv_protocol $protocol\nskill $skill\ncl_alwaysrun 0\nv_gunkick 1\nm_forward 1\nhostname UNNAMED\nhost_maxfps 72\ncrosshair 0\n")
+}
+
+// The client.
+
+priv fn model_name(c: cl.Client, m: Option<u32>) -> str { if m is .Some(i) { c.models.list[i].name.clone() } else { "" } }
+
+priv fn hash_ent(h: u64, c: cl.Client, e: cl.Ent) -> u64 {
+    let n: u64 = fnv_s(h, model_name(c, e.model))
+    n = fnv_u(n, e.frame.to_u32())
+    n = fnv_u(n, e.skinnum.to_u32())
+    n = fnv_u(n, e.alpha.to_u32())
+    fnv_v(fnv_v(n, e.origin), e.angles)
+}
+priv fn print_ent(mut t: Trace, c: cl.Client, what: str, n: u64, e: cl.Ent) {
+    let name: str = if e.model.is_some() { model_name(c, e.model) } else { "-" }
+    t.detail.push("$what$n = $name frame ${e.frame} skin ${e.skinnum} alpha ${e.alpha} origin ${bits3(e.origin)} angles ${bits3(e.angles)}\n")
+}
+
+priv fn trace_sound(mut t: Trace, frame: u64, s: q.SndCmd) {
+    match s {
+        .Start { ent, channel, name, org, volume, atten } =>
+            t.text.push("N $frame start $name $ent $channel ${bits(volume)} ${bits(atten)} ${bits3(org)}\n")
+        .Static { name, org, volume, atten } => t.text.push("N $frame static $name 0 0 ${bits(volume)} ${bits(atten)} ${bits3(org)}\n")
+        .Stop { ent, channel } => t.text.push("N $frame stop - $ent $channel ${bits(0.0)} ${bits(0.0)} ${bits3(q.Vec3 {})}\n")
+        .Local { name } => t.text.push("N $frame local $name 0 0 ${bits(1.0)} ${bits(0.0)} ${bits3(q.Vec3 {})}\n")
+        // Without looping it is only the end of the last piece.
+        .Music { track, looping } => { if looping { t.text.push("N $frame music $track 0 0 ${bits(0.0)} ${bits(0.0)} ${bits3(q.Vec3 {})}\n") } }
+        _ => {}
+    }
+}
+
+/// The number of a kind of particle in C (ptype_t).
+priv fn part_type(p: cl.Part) -> u32 {
+    match p.how { .Static => 0, .Grav => 1, .Fire => 3, .Explode => 4, .Explode2 => 5, .Blob => 6, .Blob2 => 7 }
+}
+priv fn hash_part(p: cl.Part) -> u64 {
+    let h: u64 = fnv_v(FNV_START, p.org)
+    h = fnv_v(fnv_f(h, p.color.to_f32()), p.vel)
+    let how: u32 = part_type(p)
+    if how >= 3 && how <= 5 { h = fnv_f(h, p.ramp) }
+    fnv_u(fnv_f(h, p.die), how)
+}
+
+/// The brightness of a light style as C counts it (R_AnimateLight).
+priv fn style_value(text: str, time: f64) -> i32 {
+    if text.is_empty() { return 256 }
+    let at: u64 = (time * 10.0).to_i32().to_u64() % text.len()
+    (text.byte(at).to_i32() - 97) * 22
+}
+
+/// At the end of a frame, when the view is set and the particles have moved. The visible entities were noted before.
+fn Game.trace_view(mut g: Game) {
+    if !g.trace.on { return }
+    let frame: u64 = g.cx.framecount
+    let sounds: Vec<q.SndCmd> = g.cl.sounds.clone()
+    for s in sounds { trace_sound(mut g.trace, frame, s) }
+    g.trace.server_ran = false
+    if g.cl.cls.state != .Connected { return }
+    let seen: u64 = 0
+    let vis: u64 = FNV_START
+    if g.trace.detailed { g.trace.detail.push("== client $frame time ${bits64(g.cl.st.time)}\n") }
+    for i in 1..g.cl.ents.len() {
+        let e: cl.Ent = g.cl.ents[i]
+        if e.model.is_none() || (i.to_i32() == g.cl.st.viewentity && !g.cx.cv.on(.ChaseActive)) { continue }
+        vis = hash_ent(vis, g.cl, e)
+        if g.trace.detailed { print_ent(mut g.trace, g.cl, "v", seen, e) }
+        seen += 1
+    }
+    for e in g.cl.p.temps {
+        vis = hash_ent(vis, g.cl, e)
+        if g.trace.detailed { print_ent(mut g.trace, g.cl, "v", seen, e) }
+        seen += 1
+    }
+    let lights: u64 = 0
+    let lh: u64 = FNV_START
+    for l in g.cl.lights {
+        if l.die.to_f64() < g.cl.st.time || l.radius == 0.0 { continue }
+        lights += 1
+        lh = fnv_v(fnv_u(lh, l.key.to_u32()), l.origin)
+        lh = fnv_f(fnv_f(fnv_f(fnv_f(lh, l.radius), l.die), l.decay), l.minlight)
+        lh = fnv_v(lh, l.color)
+    }
+    // C works them out when it draws the view, and sets them back when a map arrives.
+    if g.cl.cls.signon >= 4 {
+        for i in 0..64u64 {
+            g.trace.styles[i] = if i < g.cl.st.lightstyles.len() { style_value(g.cl.st.lightstyles[i], g.cl.st.time) } else { 256 }
+        }
+    } else if g.cl.cls.signon > 0 { g.trace.styles = [264; 64] }
+    let sh: u64 = FNV_START
+    for i in 0..64u64 { sh = fnv_u(sh, g.trace.styles[i].to_u32()) }
+    let ph: u64 = 0
+    for p in g.cl.v.parts.list { ph = std.u64.wrapping_add(ph, hash_part(p)) }
+    let bh: u64 = FNV_START
+    if g.cl.cls.signon >= 4 { g.trace.blend = cl.whole_blend(g.cx, g.cl) }
+    for v in g.trace.blend { bh = fnv_f(bh, v) }
+    let th: u64 = FNV_START
+    for s in g.cl.st.stats { th = fnv_u(th, s.to_u32()) }
+    th = fnv_u(fnv_u(th, g.cl.st.items.to_u32()), g.cl.st.intermission.to_u32())
+    th = fnv_u(fnv_u(th, if g.cl.st.onground { 1 } else { 0 }), if g.cl.st.inwater { 1 } else { 0 })
+    let gun: str = if g.cl.viewent.model.is_some() { model_name(g.cl, g.cl.viewent.model) } else { "-" }
+    g.trace.text.push("C $frame ${bits64(g.cl.st.time)} ${g.cl.cls.signon} ${bits3(g.cl.v.org)} ${bits3(g.cl.v.angles)} $seen:${hex(vis, 16)} ")
+    g.trace.text.push("${g.cl.v.parts.list.len()}:${hex(ph, 16)} $lights:${hex(lh, 16)} ${hex(sh, 16)} ${hex(bh, 16)} ${hex(th, 16)} ")
+    g.trace.text.push("$gun:${g.cl.viewent.frame}:0 ${hex(g.cx.rng.seed.to_u64(), 8)}\n")
+    if !g.trace.detailed { return }
+    g.trace.detail.push("== view $frame time ${bits64(g.cl.st.time)}\nvieworg = ${bits3(g.cl.v.org)}\nviewangles = ${bits3(g.cl.v.angles)}\n")
+    print_ent(mut g.trace, g.cl, "gun", 0, g.cl.viewent)
+    for p in g.cl.v.parts.list { g.trace.detail.push("particle = ${bits3(p.org)} colour ${bits(p.color.to_f32())} vel ${bits3(p.vel)} ramp ${bits(p.ramp)} die ${bits(p.die)} type ${part_type(p)}\n") }
+    for i in 0..32u64 { if g.cl.st.stats[i] != 0 { g.trace.detail.push("stat$i = ${g.cl.st.stats[i]}\n") } }
+}

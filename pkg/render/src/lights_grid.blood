@@ -1,0 +1,242 @@
+// Which lamps can reach which part of a map: a grid of boxes, each with a list of lamps, the strongest first.
+namespace render
+
+/// What stops light in a map, as plain tables: the drawing nodes.
+pub fn sight(nodes: [model.Node], planes: [model.Plane], leafs: [model.Leaf], from: i32, start: q.Vec3, end: q.Vec3) -> i32 {
+    let at: i32 = from
+    let a: q.Vec3 = start
+    while at >= 0 {
+        let n: u64 = at.to_u64()
+        let k: u64 = nodes[n].plane.to_u64()
+        let d1: f32 = a.dot(planes[k].normal) - planes[k].dist
+        let d2: f32 = end.dot(planes[k].normal) - planes[k].dist
+        if d1 >= 0.0 && d2 >= 0.0 {
+            at = nodes[n].children[0]
+            continue
+        }
+        if d1 < 0.0 && d2 < 0.0 {
+            at = nodes[n].children[1]
+            continue
+        }
+        let near: u64 = if d1 < 0.0 { 1 } else { 0 }
+        let mid: q.Vec3 = a.lerp(end, d1 / (d1 - d2))
+        let hit: i32 = sight(nodes, planes, leafs, nodes[n].children[near], a, mid)
+        if hit != q.CONTENTS_EMPTY { return hit }
+        at = nodes[n].children[1 - near]
+        a = mid
+    }
+    let c: i32 = leafs[(-1 - at).to_u64()].contents
+    if c != q.CONTENTS_SOLID && c != q.CONTENTS_SKY { return q.CONTENTS_EMPTY }
+    // Where planes meet, rounding puts the ends of a piece on the wrong side and leaves a sliver of nothing in the wall.
+    let piece: q.Vec3 = end.sub(a)
+    if piece.dot(piece) < 0.04 { q.CONTENTS_EMPTY } else { c }
+}
+
+/// Whether nothing of the map stands between two places. A broken map may have no nodes at all.
+pub fn clear_sight(b: model.Bsp, a: q.Vec3, c: q.Vec3) -> bool { b.nodes.is_empty() || sight(b.nodes, b.planes, b.leafs, 0, a, c) == q.CONTENTS_EMPTY }
+
+/// How much of a lamp's `color` arrives at a surface that faces it. The same as light_arrives() in lights.glsl.
+pub fn Lamp.reach(l: Lamp, p: q.Vec3) -> f32 {
+    if l.sun { return 1.0 }
+    let to: q.Vec3 = l.org.sub(p)
+    let d2: f32 = to.dot(to)
+    if d2 >= l.range * l.range { return 0.0 }
+    let x: f32 = d2 / (l.range * l.range)
+    let fade: f32 = 1.0 - x * x
+    let c2: f32 = l.core * l.core
+    let near: f32 = c2 / (d2 + c2)
+    let out: f32 = (if l.steep { near * near } else { near }) * fade * fade
+    if l.cone > -1.0 {
+        let along: f32 = 0.0 - to.dot(l.dir) / std.f32.max(std.f32.sqrt(d2), 0.001)
+        let s: f32 = std.f32.clamp((along - l.cone) / std.f32.max(l.soft - l.cone, 0.001), 0.0, 1.0)
+        out *= s * s * (3.0 - 2.0 * s)
+    }
+    out
+}
+
+pub struct LightGrid {
+    pub min: q.Vec3 = q.Vec3 {}
+    pub cell: f32 = 64.0
+    pub dim: [u32; 3] = [0; 3]
+    /// First item of each cell; number of items (8 bits) and the light that no lamp explains (three times 8 bits, pack_rest()).
+    pub cells: Vec<u32> = []
+    pub items: Vec<u32> = []
+    /// Longest list, before and after it was cut.
+    pub most: u32 = 0
+}
+/// The number of the cell a place lies in.
+pub fn LightGrid.cell_at(g: LightGrid, p: q.Vec3) -> Option<u64> {
+    let c: q.Vec3 = p.sub(g.min).scale(1.0 / g.cell)
+    if c.x < 0.0 || c.y < 0.0 || c.z < 0.0 || c.x >= g.dim[0].to_f32() || c.y >= g.dim[1].to_f32() || c.z >= g.dim[2].to_f32() { return .None }
+    .Some(c.x.to_u64() + g.dim[0].to_u64() * (c.y.to_u64() + g.dim[1].to_u64() * c.z.to_u64()))
+}
+
+/// Puts light that no lamp explains (the mapper's bounces, minimum light, lamps that stand in walls) into the cells. The picture is to be
+/// as bright as the light map. Cells without places of their own take the mean of twice as large ones around them, and so on.
+pub fn LightGrid.add_rest(mut g: LightGrid, rest: [Rest]) {
+    let levels: Vec<(u64, u64, u64)> = []
+    let sums: Vec<Vec<q.Vec3>> = []
+    let counts: Vec<Vec<f32>> = []
+    for l in 0u32..5 {
+        let d: (u64, u64, u64) = ((g.dim[0].to_u64() >> l) + 1, (g.dim[1].to_u64() >> l) + 1, (g.dim[2].to_u64() >> l) + 1)
+        let sum: Vec<q.Vec3> = Vec.filled(d.0 * d.1 * d.2, q.Vec3 {})
+        let count: Vec<f32> = Vec.filled(d.0 * d.1 * d.2, 0.0)
+        let size: f32 = g.cell * (1u32 << l).to_f32()
+        for r in rest {
+            let c: q.Vec3 = r.pos.sub(g.min).scale(1.0 / size).max(q.Vec3 {})
+            let i: u64 = std.num.min(c.x.to_u64(), d.0 - 1) + d.0 * (std.num.min(c.y.to_u64(), d.1 - 1) + d.1 * std.num.min(c.z.to_u64(), d.2 - 1))
+            // A wall in the glare of a pool of slime says little about the walkway in the same cell. What is too bright counts less than what is too
+            // dark, for it shows more.
+            let w: f32 = 0.8 / (0.8 + std.f32.max(sky_lum(r.light), 0.0))
+            sum[i] = sum[i].ma(w, r.light)
+            count[i] = count[i] + w
+        }
+        levels.push(d)
+        sums.push(sum)
+        counts.push(count)
+    }
+    let zero: q.Vec3 = q.Vec3 {}
+    for z in 0..g.dim[2].to_u64() {
+        for y in 0..g.dim[1].to_u64() {
+            for x in 0..g.dim[0].to_u64() {
+                let v: q.Vec3 = zero
+                for k in 0u64..5 {
+                    let l: u64 = 4 - k
+                    let i: u64 = (x >> l) + levels[l].0 * ((y >> l) + levels[l].1 * (z >> l))
+                    let n: f32 = counts[l][i]
+                    // A few places know less than the many around them.
+                    if n > 0.0 { v = v.scale(3.0).add(sums[l][i]).scale(1.0 / (n + 3.0)) }
+                }
+                let i: u64 = (x + g.dim[0].to_u64() * (y + g.dim[1].to_u64() * z)) * 2 + 1
+                g.cells[i] = g.cells[i] & 255 | pack_rest(v.max(zero))
+            }
+        }
+    }
+}
+/// The same light everywhere, for a map without light data.
+pub fn LightGrid.fill_rest(mut g: LightGrid, light: q.Vec3) {
+    for i in 0..g.cells.len() / 2 { g.cells[i * 2 + 1] = g.cells[i * 2 + 1] & 255 | pack_rest(light) }
+}
+/// Bits 8 to 31: red, green and blue as (n / 255) ^ 2 * 4.
+priv fn pack_rest(c: q.Vec3) -> u32 { rest_bits(c.x) << 8 | rest_bits(c.y) << 16 | rest_bits(c.z) << 24 }
+priv fn rest_bits(x: f32) -> u32 { std.f32.clamp(std.f32.sqrt(x * 0.25) * 255.0 + 0.5, 0.0, 255.0).to_u32() }
+
+pub const MAX_CELLS: u64 = 300_000
+/// Lamps of one cell. What is weaker than the first so many is dropped.
+pub const MAX_IN_CELL: u64 = 64
+
+@inline
+priv fn cell_range(lo: f32, hi: f32, min: f32, cell: f32, dim: u32) -> (u64, u64) {
+    let a: f32 = std.f32.floor((lo - min) / cell)
+    let z: f32 = std.f32.floor((hi - min) / cell) + 1.0
+    let top: f32 = dim.to_f32()
+    (std.f32.clamp(a, 0.0, top).to_u64(), std.f32.clamp(z, 0.0, top).to_u64())
+}
+
+/// Sorts the lamps into the grid: a lamp belongs to every cell that a leaf in its sight touches, within its range.
+pub fn build_grid(b: model.Bsp, lamps: [Lamp]) -> LightGrid {
+    let g: LightGrid = LightGrid {}
+    // Nobody has checked the box that the file gives, and it may be larger than any number of cells.
+    let far: q.Vec3 = q.v3(1.0e6, 1.0e6, 1.0e6)
+    let lo: q.Vec3 = b.submodels[0].mins.max(far.neg()).min(far)
+    let size: q.Vec3 = b.submodels[0].maxs.max(lo).min(far).sub(lo)
+    g.min = lo.sub(q.v3(8.0, 8.0, 8.0))
+    loop {
+        g.dim = [((size.x + 16.0) / g.cell).to_u32() + 1, ((size.y + 16.0) / g.cell).to_u32() + 1, ((size.z + 16.0) / g.cell).to_u32() + 1]
+        if g.dim[0].to_u64() * g.dim[1].to_u64() * g.dim[2].to_u64() <= MAX_CELLS { break }
+        g.cell += 16.0
+    }
+    let n: u64 = g.dim[0].to_u64() * g.dim[1].to_u64() * g.dim[2].to_u64()
+    let stamp: Vec<u32> = Vec.filled(n, 0)
+    let count: Vec<u32> = Vec.filled(n, 0)
+    let in_cell: Vec<u32> = []
+    let of_lamp: Vec<u32> = []
+    let power: Vec<f32> = []
+    let pvs: Vec<u8> = []
+    for i in 0..lamps.len() {
+        if lamps[i].hidden || lamps[i].sun { continue }
+        b.fat_pvs(lamps[i].org, mut pvs)
+        mark_lamp(b.leafs, g, lamps[i], i.to_u32(), pvs, mut stamp, mut count, mut in_cell, mut of_lamp, mut power)
+    }
+    // Lists one after the other, each sorted by strength.
+    let start: Vec<u32> = Vec.with_capacity(n)
+    let sum: u32 = 0
+    for c in count {
+        start.push(sum)
+        sum += c
+    }
+    let order: Vec<u32> = Vec.filled(in_cell.len(), 0)
+    let fill: Vec<u32> = Vec.filled(n, 0)
+    for i in 0..in_cell.len() {
+        let c: u64 = in_cell[i].to_u64()
+        order[(start[c] + fill[c]).to_u64()] = i.to_u32()
+        fill[c] = fill[c] + 1
+    }
+    g.cells = Vec.with_capacity(n * 2)
+    for c in 0..n {
+        let from: u64 = start[c].to_u64()
+        let len: u64 = count[c].to_u64()
+        g.most = std.num.max(g.most, count[c])
+        g.cells.push(g.items.len().to_u32())
+        g.cells.push(std.num.min(len, MAX_IN_CELL).to_u32())
+        if len == 0 { continue }
+        let list: [u32] = order.items.slice_mut(from, from + len)
+        list.sort_by { x, y => if power[y] < power[x] { .Less } else if power[y] > power[x] { .Greater } else { .Equal } }
+        for k in 0..std.num.min(len, MAX_IN_CELL) { g.items.push(of_lamp[order[from + k].to_u64()]) }
+    }
+    g
+}
+
+priv fn mark_lamp(leafs: [model.Leaf], g: LightGrid, l: Lamp, number: u32, pvs: [u8], mut stamp: [u32], mut count: [u32], mut in_cell: Vec<u32>, mut of_lamp: Vec<u32>, mut power: Vec<f32>) {
+    let r: q.Vec3 = q.v3(l.range, l.range, l.range)
+    let lo: q.Vec3 = l.org.sub(r)
+    let hi: q.Vec3 = l.org.add(r)
+    let bright: f32 = std.f32.max(l.color.x, std.f32.max(l.color.y, l.color.z))
+    let half: f32 = g.cell * 0.5
+    let dx: u64 = g.dim[0].to_u64()
+    let dy: u64 = g.dim[1].to_u64()
+    for i in 1..leafs.len() {
+        if pvs[(i - 1) / 8] == 0 { continue }
+        if !model.sees(pvs, i.to_u32()) || leafs[i].contents == q.CONTENTS_SOLID { continue }
+        // A little more than the leaf, because places on its walls are looked up just in front of them.
+        let a: q.Vec3 = leafs[i].mins.max(lo)
+        let z: q.Vec3 = leafs[i].maxs.min(hi)
+        if a.x > z.x || a.y > z.y || a.z > z.z { continue }
+        let rx: (u64, u64) = cell_range(a.x - 1.0, z.x + 1.0, g.min.x, g.cell, g.dim[0])
+        let ry: (u64, u64) = cell_range(a.y - 1.0, z.y + 1.0, g.min.y, g.cell, g.dim[1])
+        let rz: (u64, u64) = cell_range(a.z - 1.0, z.z + 1.0, g.min.z, g.cell, g.dim[2])
+        for kz in rz.0..rz.1 {
+            for ky in ry.0..ry.1 {
+                for kx in rx.0..rx.1 {
+                    let c: u64 = kx + dx * (ky + dy * kz)
+                    if stamp[c] == number + 1 { continue }
+                    stamp[c] = number + 1
+                    let mid: q.Vec3 = q.v3(g.min.x + kx.to_f32() * g.cell + half, g.min.y + ky.to_f32() * g.cell + half, g.min.z + kz.to_f32() * g.cell + half)
+                    let near: q.Vec3 = l.org.max(mid.sub(q.v3(half, half, half))).min(mid.add(q.v3(half, half, half)))
+                    let d: q.Vec3 = near.sub(l.org)
+                    let d2: f32 = d.dot(d)
+                    if d2 >= l.range * l.range { continue }
+                    if l.cone > -1.0 && outside_cone(l, mid, half) { continue }
+                    let x: f32 = d2 / (l.range * l.range)
+                    let c2: f32 = l.core * l.core
+                    in_cell.push(c.to_u32())
+                    of_lamp.push(number)
+                    let share: f32 = c2 / (d2 + c2)
+                    power.push(bright * (if l.steep { share * share } else { share }) * (1.0 - x * x) * (1.0 - x * x))
+                    count[c] = count[c] + 1
+                }
+            }
+        }
+    }
+}
+
+/// A ball around the cell that lies all outside of the cone.
+priv fn outside_cone(l: Lamp, mid: q.Vec3, half: f32) -> bool {
+    let v: q.Vec3 = mid.sub(l.org)
+    let r: f32 = half * 1.7321
+    let len2: f32 = v.dot(v)
+    if len2 <= r * r { return false }
+    let along: f32 = v.dot(l.dir)
+    let sine: f32 = std.f32.sqrt(std.f32.max(0.0, 1.0 - l.cone * l.cone))
+    l.cone * std.f32.sqrt(std.f32.max(0.0, len2 - along * along)) - along * sine > r
+}

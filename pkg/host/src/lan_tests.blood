@@ -1,0 +1,138 @@
+// Several games in one program, joined by a wire that is only a list of datagrams: a dedicated server and players, without sockets
+// and without real time. Games between separate programs are the work of tools/mpcheck.sh.
+namespace host
+
+/// Game 0 is the server. Number i has the address 10.0.0.i, and its connection number is its port.
+struct Lan {
+    games: Vec<Game> = []
+    now: f64 = 0.0
+    /// Every how many datagrams one is lost, 0 for none.
+    lose: u64 = 0
+    /// This game gets nothing, 0 for nobody.
+    deaf: u64 = 0
+    /// Every how many datagrams one arrives with wrong bytes behind its header, 0 for none.
+    harm: u64 = 0
+    rng: q.Rand = q.Rand { seed: 1996 }
+    count: u64 = 0
+    /// Console text of each since the start.
+    said: Vec<str> = []
+}
+
+fn Lan.new(map: str, players: u64, server: Vec<str>) -> Lan needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lan: Lan = Lan {}
+    let files: q.Files = game_files(map)?
+    lan.games.push(Game.new(files.clone(), server))
+    lan.said.push("")
+    for i in 0..players { lan.join(files) }
+    lan
+}
+fn Lan.join(mut lan: Lan, files: q.Files) {
+    let i: u64 = lan.games.len()
+    let g: Game = Game.new(files.clone(), [])
+    g.cl.cls.demonum = -1
+    g.cx.cmd.text = "name bot$i\ncolor $i ${i + 1}\nconnect 10.0.0.0\n"
+    lan.games.push(move g)
+    lan.said.push("")
+}
+
+fn Lan.damage(mut lan: Lan, mut data: Vec<u8>) {
+    if data.len() < 9 { return }
+    if lan.rng.next() % 3 == 0 {
+        // Pure invention: a command that exists, with nonsense behind it.
+        data[8] = (lan.rng.next() % 60).to_u8()
+        for i in 9..data.len() { data[i] = (if lan.rng.next() % 4 == 0 { 255 } else { lan.rng.next() & 255 }).to_u8() }
+        return
+    }
+    for _ in 0..1 + lan.rng.next() % 3 {
+        let at: u64 = 8 + lan.rng.next().to_u64() % (data.len() - 8)
+        data[at] = (lan.rng.next() & 255).to_u8()
+    }
+}
+fn Lan.carry(mut lan: Lan, from: u64) {
+    for d in lan.games[from].net.outgoing() {
+        lan.count += 1
+        if lan.lose != 0 && lan.count % lan.lose == 0 { continue }
+        let to: u64 = if d.to.ip == net.BROADCAST { 0 } else { (d.to.ip & 255).to_u64() }
+        if to == lan.deaf && to != 0 { continue }
+        if to >= lan.games.len() || (d.to.ip != net.BROADCAST && d.to.ip >> 8 != 0x0a0000) { continue }
+        let me: net.Addr = net.Addr { ip: 0x0a00_0000 + from.to_u32(), port: if from == 0 { 26000 } else { (1000 + d.via).to_u16() } }
+        let via: u32 = if to == 0 { net.VIA_SERVER } else { d.to.port.to_u32() - 1000 }
+        let data: Vec<u8> = d.data.clone()
+        if lan.harm != 0 && lan.rng.next().to_u64() % lan.harm == 0 { lan.damage(mut data) }
+        lan.games[to].net.incoming(lan.now, via, me, data)
+    }
+}
+
+/// Everybody runs `frames` frames of a 72nd of a second.
+fn Lan.run(mut lan: Lan, frames: u64) {
+    for _ in 0..frames {
+        lan.now += 1.0 / 72.0
+        for i in 0..lan.games.len() {
+            if lan.games[i].quit { continue }
+            lan.games[i].exact = true
+            let _ = lan.games[i].frame(1.0 / 72.0)
+            lan.said[i].push(lan.games[i].log)
+            lan.carry(i)
+        }
+    }
+}
+fn Lan.say(mut lan: Lan, i: u64, line: str) { lan.games[i].cx.cmd.add("$line\n") }
+/// How many are in the game.
+fn Lan.playing(lan: Lan) -> u64 {
+    let n: u64 = 0
+    for g in lan.games { if g.cl.cls.signon == 4 { n += 1 } }
+    n
+}
+
+test "a dedicated server: starts by itself, obeys its console, takes players along to another map" {
+    provide { std.sys.Host } {
+        let lan: Lan = Lan.new("start", 0, ["-dedicated", "4"])?
+        lan.run(2)
+        assert lan.games[0].sv.active && lan.games[0].sv.name == "start" && lan.games[0].sv.maxclients == 4
+        assert lan.games[0].cl.cls.state == .Disconnected && lan.games[0].net.is_listening() && lan.games[0].cx.cv.on(.Deathmatch)
+        assert lan.games[0].quads.len() == 0
+        let files: q.Files = game_files("start")?
+        lan.join(files)
+        lan.join(files)
+        lan.run(60)
+        assert lan.playing() == 2
+        assert lan.said[0].contains("bot1 entered the game") && lan.said[0].contains("10.0.0.2")
+        assert lan.games[1].cl.st.scores[1].name == "bot2" && lan.games[2].cl.st.scores[0].colors == 18
+        lan.say(0, "say hello all")
+        lan.say(0, "status")
+        lan.say(1, "say hello server")
+        lan.say(0, "changelevel nosuchmap")
+        lan.run(20)
+        assert lan.said[1].contains("<Qooked> hello all") && lan.said[2].contains("bot1: hello server")
+        assert lan.said[0].contains("players: 2 active (4 max)") && lan.said[0].contains("bot1: hello server")
+        assert !lan.games[0].quit && lan.said[0].contains("cannot find map maps/nosuchmap.bsp")
+
+        lan.say(0, "restart")
+        lan.run(100)
+        assert lan.playing() == 2 && lan.games[2].cl.cls.signon == 4 && lan.games[0].sv.time < 5.0
+        lan.say(0, "kick bot1 for a reason")
+        lan.run(30)
+        assert lan.playing() == 1 && lan.said[1].contains("Kicked by Console: for a reason") && lan.games[2].cl.st.scores[0].name == ""
+        lan.say(0, "quit")
+        lan.run(10)
+        assert lan.games[0].quit && lan.playing() == 0 && lan.games[2].cl.cls.state == .Disconnected
+        for w in lan.games[0].wants { assert !(w is .Write { .. }) }
+    }
+}
+
+test "a server whose next map does not exist plays the same map again, and an admin's slip changes nothing" {
+    provide { std.sys.Host } {
+        let lan: Lan = Lan.new("start", 2, ["-dedicated", "4"])?
+        lan.run(200)
+        assert lan.playing() == 2 && lan.games[0].sv.time > 3.0
+        lan.say(0, "changelevel nosuchmap")
+        lan.run(10)
+        assert lan.playing() == 2 && lan.games[0].sv.time > 3.0
+        // As the program asks for it when the scores have been up for a while: only once, and it believes that it happens.
+        lan.games[0].sv.changelevel_issued = true
+        lan.say(0, "changelevel nosuchmap")
+        lan.run(80)
+        assert lan.said[0].contains("cannot find map maps/nosuchmap.bsp") && !lan.games[0].quit
+        assert !lan.games[0].sv.changelevel_issued && lan.games[0].sv.time < 3.0 && lan.playing() == 2
+    }
+}

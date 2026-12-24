@@ -1,0 +1,317 @@
+// Runs the real SDL without a display: offscreen video, silent sound, input made by software.
+namespace plat
+
+const TEST_CFG: HostConfig = HostConfig { win_w: 640, win_h: 400, headless: true }
+
+fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.001 }
+
+/// One frame with the settings as they come.
+fn Input.frame(mut i: Input, in_game: bool) needs { Host } { i.pump(in_game, q.Cvars.new()) }
+
+/// A window's first events (shown, resized) are not what a test is about.
+fn settle(mut i: Input) needs { Host } {
+    i.frame(true)
+    i.frame(true)
+}
+
+test "Blood and C agree on every field" {
+    provide { TestKit } {
+        let e = HostEvent {}
+        let i = HostInfo {}
+        let p = PadState {}
+        TestKit.fill(mut e, mut i, mut p)
+        assert e.t_ns == 1 && e.kind == .DisplayChanged && e.code == 3 && e.which == 4 && e.mods == 5
+        assert e.x == 6.0 && e.y == 7.0 && e.dx == 8.0 && e.dy == 9.0 && e.key == -10 && e.sym == 11
+        assert i.win_w == 1 && i.win_h == 2 && i.px_w == 3 && i.px_h == 4 && i.audio_hz == 5 && i.vsync == -6
+        assert i.density == 7.0 && i.display_scale == 8.0 && i.refresh_hz == 9.0 && i.sdr_white == 10.0 && i.hdr_headroom == 11.0
+        assert i.fullscreen && !i.focused && i.grabbed && !i.hidden && i.audio && !i.vulkan && i.hdr && !i.main_thread
+        assert p.id == 1 && p.buttons == 2 && p.lx == 3.0 && p.ly == 4.0 && p.rx == 5.0 && p.ry == 6.0 && p.lt == 7.0 && p.rt == 8.0
+        assert TestKit.config(HostConfig {
+            win_w: 1, win_h: 2, audio_hz: 3, audio_frames: 4, vsync: -5
+            fullscreen: true, headless: false, vulkan: true, audio: false, mute_unfocused: true
+        })
+    }
+}
+
+test "a window opens without a display and says what it is" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let i: HostInfo = Host.info()
+            assert i.win_w == 640 && i.win_h == 400 && i.px_w == 640
+            assert i.main_thread && i.focused && i.audio && i.audio_hz == 48000
+            assert Host.drivers() == "offscreen/dummy"
+            Host.set_title("another")?
+            Host.set_vsync(0)
+            assert Host.info().vsync == 0
+            Host.set_size(800, 500)?
+            assert Host.info().win_w == 800
+            assert Host.program_dir()?.ends_with("/")
+        }
+        // Closed: nothing is left that Vulkan could draw into, and it opens again.
+        assert Sdl.vk_hooks() == 0
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } { assert Host.info().win_w == 640 }
+    }
+}
+
+test "events become keys, characters and motion" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let i = Input {}
+            settle(mut i)
+            Host.grab_mouse(true)?
+            assert TestKit.key(26, true)
+            assert TestKit.button(3, true)
+            assert TestKit.wheel(-1.0, -1)
+            assert TestKit.motion(5.0, -7.0, 0)
+            assert TestKit.motion(1.5, 0.0, 0)
+            assert TestKit.key(26, false)
+            i.frame(true)
+            assert i.dx == 6.5 && i.dy == -7.0
+            assert "${i.acts}" == "[Action.Key { key: 119, down: true, sym: 119 }, Action.Key { key: 201, down: true, sym: 0 }, Action.Key { key: 240, down: true, sym: 0 }, Action.Key { key: 240, down: false, sym: 0 }, Action.Key { key: 119, down: false, sym: 119 }]"
+            assert i.is_down(q.K_MOUSE2) && !i.is_down('w')
+            assert TestKit.text()
+            i.frame(true)
+            assert "${i.acts}" == "[Action.Char { 0: 97 }, Action.Char { 0: 233 }, Action.Char { 0: 8364 }, Action.Char { 0: 128512 }, Action.Char { 0: 122 }]"
+        }
+    }
+}
+
+test "a wheel with fine steps is one key for each whole step" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let i = Input {}
+            settle(mut i)
+            // Two notches of a mouse that reports each one in eight parts.
+            let keys: u64 = 0
+            for n in 1..=16 {
+                assert TestKit.wheel(0.125, if n % 8 == 0 { 1 } else { 0 })
+                i.frame(true)
+                keys += i.acts.len()
+                assert i.acts.is_empty() == (n % 8 != 0)
+            }
+            assert keys == 4
+            // A quick turn is one event with several steps, and one key as in C.
+            assert TestKit.wheel(-3.0, -3)
+            i.frame(true)
+            assert "${i.acts}" == "[Action.Key { key: 240, down: true, sym: 0 }, Action.Key { key: 240, down: false, sym: 0 }]"
+        }
+    }
+}
+
+test "without focus the mouse is free, keys are up and the sound is off" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let i = Input {}
+            settle(mut i)
+            Host.grab_mouse(true)?
+            assert Host.info().grabbed && Sdl.audio_gain() == 1.0
+            assert TestKit.button(1, true)
+            i.frame(true)
+            assert TestKit.focus(false)
+            i.frame(true)
+            assert !i.focused && !i.is_down(q.K_MOUSE1) && i.acts.len() == 1
+            assert !Host.info().grabbed && Sdl.audio_gain() == 0.0
+            // Asking for the mouse now must not take it from another program.
+            Host.grab_mouse(true)?
+            assert !Host.info().grabbed
+            Host.mute_unfocused(false)
+            assert Sdl.audio_gain() == 1.0
+            assert TestKit.focus(true)
+            i.frame(true)
+            assert i.focused && Host.info().grabbed
+        }
+    }
+}
+
+test "time stamps never go back, although X11 gives wrong ones" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let ev: [HostEvent; 2] = [HostEvent {}; 2]
+            while Host.poll(mut ev) == 2 {}
+            let from: u64 = Host.now_ns()
+            assert TestKit.key(4, true)
+            assert TestKit.motion(1.0, 0.0, 12345)
+            assert TestKit.key(4, false)
+            assert TestKit.motion(1.0, 0.0, 9_000_000_000_000_000)
+            assert TestKit.key(5, true)
+            let last: u64 = from
+            let count: u64 = 0
+            let n: u64 = 2
+            while n == 2 {
+                n = Host.poll(mut ev)
+                for k in 0..n {
+                    assert ev[k].t_ns >= last && ev[k].t_ns <= Host.now_ns()
+                    last = ev[k].t_ns
+                    count += 1
+                }
+            }
+            assert count == 5
+        }
+    }
+}
+
+test "the clock of work counts work and no sleep" {
+    provide { Sdl } {
+        let a: u64 = Sdl.worked_ns()
+        Sdl.sleep_ns(60_000_000)
+        let b: u64 = Sdl.worked_ns()
+        assert b - a < 40_000_000
+        let sum: u64 = 0
+        let end: u64 = Sdl.now_ns() + 5_000_000_000
+        while Sdl.worked_ns() < b + 40_000_000 && Sdl.now_ns() < end { for i in 0..10_000 { sum ^= i * i } }
+        assert Sdl.worked_ns() >= b + 40_000_000 && sum != 1
+    }
+}
+
+test "a tap that X11 reports twice is one click" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let i = Input {}
+            settle(mut i)
+            for _ in 0..2 {
+                assert TestKit.button(1, true)
+                assert TestKit.button(1, false)
+            }
+            i.frame(true)
+            assert i.acts.len() == 2 && !i.is_down(q.K_MOUSE1)
+            Host.sleep_ns(12_000_000)
+            assert TestKit.button(1, true)
+            i.frame(true)
+            assert i.is_down(q.K_MOUSE1)
+        }
+    }
+}
+
+test "a gamepad comes, works and goes" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let i = Input {}
+            settle(mut i)
+            assert Host.pad().id == 0 && i.acts.is_empty()
+            let id: u32 = TestKit.pad_attach(true)
+            i.frame(true)
+            assert id != 0 && i.pad.id == id
+            assert TestKit.pad_button(0, true)
+            assert TestKit.pad_axis(0, -32768)
+            assert TestKit.pad_axis(5, 32767)
+            i.frame(true)
+            assert i.is_down(q.K_ABUTTON) && i.is_down(q.K_RTRIGGER) && !i.is_down(q.K_LEFTARROW)
+            assert i.pad.lx == -1.0 && near(i.pad.rt, 1.0)
+            i.frame(false)
+            assert i.is_down(q.K_LEFTARROW)
+            assert Host.rumble(id, 0.5, 1.0, 100)
+            assert TestKit.pad_rumbled() == 0x7fff_ffff
+            assert !Host.rumble(999, 0.5, 1.0, 100)
+            TestKit.pad_detach()
+            i.frame(false)
+            assert i.pad.id == 0 && !i.is_down(q.K_LEFTARROW) && !i.is_down(q.K_ABUTTON) && !i.is_down(q.K_RTRIGGER)
+        }
+    }
+}
+
+test "a gamepad that SDL does not know works once a gamecontrollerdb.txt has it" {
+    provide { Sdl, TestKit, std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-pads")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let file: str = "${t.path()}/gamecontrollerdb.txt"
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let i = Input {}
+            settle(mut i)
+            assert TestKit.pad_attach(false) != 0
+            i.frame(true)
+            assert i.pad.id == 0 && Host.pad_mappings(file) == 0
+            // The lower of the four buttons is number 3 here. Lines for other systems do not count.
+            let line: str = "${TestKit.pad_guid().to_str() ?? "?"},Old pad,a:b3,leftx:a2,platform:"
+            std.sys.Fs.write(file, std.bytes.of_str("# comment\n${line}Linux,\n${line}Windows,\nnonsense\n"))?
+            assert Host.pad_mappings(file) == 1
+            assert TestKit.pad_button(3, true) && TestKit.pad_axis(2, 32767)
+            i.frame(true)
+            assert i.pad.id != 0 && i.is_down(q.K_ABUTTON) && i.pad.lx == 1.0
+            TestKit.pad_detach()
+        }
+    }
+}
+
+test "sound is queued and played" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let pcm: Vec<f32> = Vec.filled(9600, 0.25)
+            Host.play(pcm)?
+            let had: u64 = Host.queued()
+            assert had > 2000 && had <= 4800
+            // SDL's sound thread needs a quarter of a second to start here.
+            let end: u64 = Host.now_ns() + 3_000_000_000
+            while Host.queued() == had && Host.now_ns() < end { Host.sleep_ns(10_000_000) }
+            assert Host.queued() < had
+            Host.clear_sound()?
+            assert Host.queued() == 0
+        }
+        let quiet: HostConfig = HostConfig { headless: true, audio: false }
+        provide { Host.Sdl("test", "org.qooked.test", quiet) } {
+            assert !Host.info().audio && Host.info().audio_hz == 0
+            Host.play([0.0, 0.0])?
+            assert Host.queued() == 0
+        }
+    }
+}
+
+test "the clipboard keeps text of any length" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            Host.set_clipboard("map e1m1 é")?
+            assert Host.clipboard() == "map e1m1 é"
+            Host.set_clipboard("")?
+            assert Host.clipboard() == ""
+        }
+    }
+}
+
+test "an icon that is not square is refused with a reason" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            Host.set_icon(icon(32), 32)?
+            let why: str = try { Host.set_icon([1, 2, 3], 2)?; "" } catch { HostError { why } => why }
+            assert why == "icon: the icon is not square"
+        }
+    }
+}
+
+test "the game runs without a window and without C" {
+    provide { Host.Null } {
+        let i = Input {}
+        i.frame(true)
+        assert i.acts.is_empty() && !i.quit
+        assert Host.vk_hooks() == 0 && Host.info().px_w == 0
+    }
+}
+
+test "a held button repeats like in DarkPlaces" {
+    let i = Input {}
+    let pad = PadState { id: 1, buttons: 1 << 12 }
+    i.take_pad(pad, 1000, false, 0.2)
+    assert i.acts.len() == 1
+    i.take_pad(pad, 499_000_000, false, 0.2)
+    assert i.acts.len() == 1
+    i.take_pad(pad, 500_001_000, false, 0.2)
+    i.take_pad(pad, 550_000_000, false, 0.2)
+    assert i.acts.len() == 2
+    i.take_pad(pad, 600_001_000, false, 0.2)
+    assert i.acts.len() == 3
+    i.take_pad(PadState { id: 1 }, 600_002_000, false, 0.2)
+    assert i.acts.len() == 4 && !i.is_down(q.K_DOWNARROW)
+}
+
+test "keys of the C table" {
+    assert scancode_key(4) == 'a' && scancode_key(30) == '1' && scancode_key(39) == '0'
+    assert scancode_key(41) == q.K_ESCAPE && scancode_key(53) == '`' && scancode_key(225) == q.K_SHIFT
+    assert scancode_key(89) == q.K_KP_END && scancode_key(231) == q.K_COMMAND && scancode_key(500) == 0
+    assert mouse_key(1) == q.K_MOUSE1 && mouse_key(2) == q.K_MOUSE3 && mouse_key(9) == 0
+}
+
+test "the icon is round and has a hole" {
+    let px: Vec<u32> = icon(32)
+    assert px.len() == 1024
+    assert px[0] >> 24 == 0
+    assert px[13 * 32 + 13] >> 24 == 0
+    assert px[16 * 32 + 5] >> 24 == 255
+}

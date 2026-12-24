@@ -1,0 +1,260 @@
+// The game folders on the disk: paks and loose files go into memory (COM_InitFilesystem, COM_AddGameDirectory of common.c), saved
+// games and settings go back (what pkg/host asks for in `wants`).
+namespace qooked.gamedir
+
+/// Which folders a game is made of.
+pub struct Setup {
+    /// Holds id1, or is id1.
+    pub base: str = ""
+    /// Our own files over id1, empty without them.
+    pub own: str = ""
+    /// Games over that, in order.
+    pub games: Vec<str> = []
+    /// Where this game writes to; empty: into its own folder, as the C program does.
+    pub save: str = ""
+    /// The player's folder: it has one for each game and holds `save`; empty if there is only `save`. As with the C program's `userdir`,
+    /// what lies there in the folder of a game belongs to that game: maps and settings of the player in id1 are there in every mod, and
+    /// mods can lie there too.
+    pub share: str = ""
+    /// Reads music too.
+    pub music: bool = false
+}
+
+/// All files of a game.
+pub fn load(s: Setup) -> q.Files needs { std.sys.Fs } fails { std.sys.IoError, q.BadPack } {
+    let f: q.Files = q.Files.new()
+    add_texts(mut f, s.base)
+    let id1: str = qooked.folders.game(s.base, "id1") ?? "${s.base}/id1"
+    // Folders that are in already: the player's folder can be that of the game data.
+    let seen: Vec<str> = [id1.clone()]
+    add(mut f, id1, "id1", s.music)?
+    if s.own.len() > 0 {
+        f.layer += 1
+        add_loose(mut f, s.own, "", s.music, true)?
+    }
+    add_player(mut f, s, "id1", mut seen)?
+    for name in s.games {
+        if q.same_nocase(name, "id1") { continue }
+        f.layer += 1
+        let dir: Option<str> = qooked.folders.game(s.base, name)
+        if dir is .Some(d) { seen.push(d.clone()); add(mut f, d, name, s.music)? }
+        let more: bool = add_player(mut f, s, name, mut seen)?
+        if dir.is_none() && !more { add(mut f, "${s.base}/$name", name, s.music)? }
+    }
+    if s.save.len() > 0 {
+        // What earlier runs wrote there counts as part of the game: settings and demos.
+        if !seen.contains(s.save) && exists(s.save) { add_loose(mut f, s.save, "", false, false)? }
+        f.save_dir = s.save.clone()
+    }
+    f
+}
+
+priv const TEXTS: str = "localization/loc_english.txt"
+/// LOC_LoadFile: the edition of 2021 has its texts beside id1, in an archive. The files of a game win over them.
+priv fn add_texts(mut f: q.Files, base: str) needs { std.sys.Fs } {
+    let text: Vec<u8> = std.sys.Fs.read("$base/$TEXTS") ?? []
+    if text.is_empty() {
+        let zip: Vec<u8> = std.sys.Fs.read("$base/QuakeEX.kpf") ?? []
+        text = qooked.kpf.extract(zip, TEXTS) ?? []
+    }
+    if text.len() > 0 { f.add_file(TEXTS, move text) }
+}
+
+/// Where a game keeps what the player saves, below the player's folder.
+priv fn saved(share: str, name: str) -> str { "$share/${std.text.ascii_lower_str(name)}" }
+
+/// The player's folder for a game, if there is one that has not been read yet.
+priv fn add_player(mut f: q.Files, s: Setup, name: str, mut seen: Vec<str>) -> bool needs { std.sys.Fs } fails { std.sys.IoError, q.BadPack } {
+    if s.share.is_empty() { return false }
+    let any: bool = false
+    // A mod keeps the capitals of its folder; the one with the saved games has none.
+    for dir in [qooked.folders.game(s.share, name) ?? "", saved(s.share, name)] {
+        if dir.is_empty() || seen.contains(dir) || !exists(dir) { continue }
+        seen.push(dir.clone())
+        add(mut f, dir, name, s.music)?
+        any = true
+    }
+    any
+}
+
+/// COM_AddGameDirectory: loose files first, then pak0.pak, pak1.pak and so on, because paks win over loose files.
+priv fn add(mut f: q.Files, dir: str, name: str, music: bool) needs { std.sys.Fs } fails { std.sys.IoError, q.BadPack } {
+    add_loose(mut f, dir, "", music, false)?
+    let paks: Map<str, str> = Map.new()
+    for e in std.sys.Fs.list(dir)? { paks.insert(std.text.ascii_lower_str(e.name), e.name.clone()) }
+    let n: u64 = 0
+    while paks.lookup("pak$n.pak") is .Some(file) {
+        f.add_pack("$dir/$file", std.sys.Fs.read("$dir/$file")?)?
+        n += 1
+    }
+    f.enter(name)
+    f.save_dir = dir.clone()
+}
+
+/// Files that the game can read. A folder of Quake often holds other things too, videos for example.
+priv const USEFUL: [str; 20] = [
+    ".bsp", ".lit", ".ent", ".vis", ".mdl", ".spr", ".wav", ".lmp", ".wad", ".dat", ".cfg", ".rc", ".dem", ".loc", ".txt", ".raw", ".hdr", ".tga", ".fgd", ".way"
+]
+priv fn useful(name: str) -> bool {
+    for end in USEFUL { if name.ends_with(end) { return true } }
+    false
+}
+
+/// `all`: a folder of our own, where everything has a purpose. Only from there come compiled shaders (.spv): those of strangers must not
+/// reach the driver of the graphics card, which trusts them.
+priv fn add_loose(mut f: q.Files, dir: str, under: str, music: bool, all: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from: str = if under.is_empty() { dir.clone() } else { "$dir/$under" }
+    for e in std.sys.Fs.list(from)? {
+        let name: str = if under.is_empty() { e.name.clone() } else { "$under/${e.name}" }
+        let small: str = std.text.ascii_lower_str(name)
+        let is_dir: bool = e.kind == .Dir
+        if e.kind == .Symlink { is_dir = (try std.sys.Fs.list("$dir/$name")).is_ok() }
+        if is_dir {
+            if e.name.starts_with(".") || small == "docs" || (small == "music" && !music) { continue }
+            add_loose(mut f, dir, name, music, all)?
+        } else if all || useful(small) || small.ends_with(".ogg") {
+            // One file that cannot be read is no reason not to play.
+            let data: Vec<u8> = std.sys.Fs.read("$dir/$name") ?? continue
+            f.add_file(name, move data)
+        }
+    }
+}
+
+/// Only the compiled shaders of a game folder, for running somebody else's game program with our renderer.
+pub fn add_shaders(mut f: q.Files, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } { add_loose(mut f, dir, "shaders", false, true)? }
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// Reads a file of the player: from the save folder, or one that another Quake left in the folder of the game.
+priv fn read_saved(g: host.Game, s: Setup, path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let own: Vec<u8> = std.sys.Fs.read("${g.cx.files.save_dir}/$path") ?? []
+    if own.len() > 0 { return .Some(own) }
+    if s.save.is_empty() { return .None }
+    let .Some(dir) = qooked.folders.game(s.base, g.cx.files.game) else { return .None }
+    let other: Vec<u8> = std.sys.Fs.read("$dir/$path") ?? []
+    if other.len() > 0 { .Some(other) } else { .None }
+}
+
+/// The saved games that `read_saved` would find, by their names without ".sav".
+pub fn saved_games(g: host.Game, s: Setup) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for dir in [g.cx.files.save_dir.clone(), qooked.folders.game(s.base, g.cx.files.game) ?? ""] {
+        if dir.is_empty() { continue }
+        for e in std.sys.Fs.list(dir) ?? [] {
+            if !e.name.ends_with(".sav") { continue }
+            let name: str = e.name[..e.name.len() - 4].clone()
+            if !out.contains(name) { out.push(name) }
+        }
+    }
+    out
+}
+
+/// What the program around has to do itself.
+pub struct Left {
+    /// Pictures of the window to keep: file names, or empty for the next free number.
+    pub shots: Vec<str> = []
+    /// Another game was loaded: nothing of the old one may be used again.
+    pub changed: bool = false
+    /// `vid_restart`: the window takes the size and mode of the settings.
+    pub video: bool = false
+}
+
+/// Carries out what the game asked for.
+pub fn serve(mut g: host.Game, mut s: Setup) -> Left needs { std.sys.Fs } {
+    let left: Left = Left {}
+    let wants: Vec<host.Want> = std.mem.take(mut g.wants)
+    for w in wants {
+        match w {
+            .Write { path, data } => {
+                let ok: bool = write(mut g, path, data)
+                g.written(path, ok)
+            }
+            .Append { path, data, first } => append(mut g, path, data, first)
+            .Load { path } => {
+                let data: Option<Vec<u8>> = read_saved(g, s, path)
+                g.loaded(path, data)
+            }
+            .Saves => {
+                let texts: Vec<Option<str>> = []
+                for i in 0..20 {
+                    match read_saved(g, s, "s$i.sav") {
+                        .Some(d) => texts.push(.Some(q.from_bytes(d)))
+                        .None => texts.push(.None)
+                    }
+                }
+                g.saves(texts)
+            }
+            .Video => left.video = true
+            .Shot { path } => left.shots.push(path.clone())
+            .Game { name, pack } => { if change(mut g, mut s, name, pack) { left.changed = true } }
+        }
+    }
+    left
+}
+
+/// Writes a file into the folder of the game. False if that failed; the console says so.
+pub fn write(mut g: host.Game, path: str, data: Vec<u8>) -> bool needs { std.sys.Fs } {
+    inside(mut g, path) && write_to(mut g, "${g.cx.files.save_dir}/$path", data)
+}
+/// The second look at a name, after the one in pkg/host. A stranger who gets past the first must not get a file anywhere else.
+priv fn inside(mut g: host.Game, path: str) -> bool {
+    let ok: bool = q.good_path(path)
+    if !ok { g.cx.print("ERROR: $path would lie outside of the game folder\n") }
+    ok
+}
+/// Writes a file anywhere, for the program itself.
+pub fn write_to(mut g: host.Game, to: str, data: Vec<u8>) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".") ?? ()
+    // First beside it: a full disk, a crash or a power cut must not cost an old saved game. The name there belongs to this process alone,
+    // because a second Qooked may save into the same slot. `write_durable` also waits until the file is on the disk, or some file systems
+    // keep the new name after a power cut and lose what is in the file. Where the system cannot wait, it goes without.
+    let ok: bool = (try std.sys.Fs.write_durable(to, data, .Stable)).is_ok() || (try std.sys.Fs.write_atomic(to, data)).is_ok()
+    if !ok { g.cx.print("ERROR: couldn't write $to\n") }
+    ok
+}
+
+/// A file that grows while the game runs.
+priv fn append(mut g: host.Game, path: str, data: Vec<u8>, first: bool) needs { std.sys.Fs } {
+    if !inside(mut g, path) { g.pieces_failed(); return }
+    let to: str = "${g.cx.files.save_dir}/$path"
+    let ok: bool = try {
+        if first {
+            std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
+            std.sys.Fs.write(to, data)?
+            true
+        } else {
+            let fd: std.os.Fd = std.sys.Fs.open(to, .Append)?
+            let done: bool = (try std.sys.Fs.write_all(fd, data)).is_ok()
+            std.sys.Fs.close(move fd)?
+            done
+        }
+    } catch { std.sys.IoError { .. } => false }
+    if ok { return }
+    g.cx.print("ERROR: couldn't write $to. The demo stays in memory until its recording ends.\n")
+    g.pieces_failed()
+}
+
+priv fn change(mut g: host.Game, mut s: Setup, name: str, pack: str) -> bool needs { std.sys.Fs } {
+    let old_games: Vec<str> = s.games.clone()
+    let old_save: str = s.save.clone()
+    s.games = if pack.is_empty() { [name.clone()] } else { [pack.clone(), name.clone()] }
+    if s.share.len() > 0 { s.save = saved(s.share, name) }
+    let files: Option<q.Files> = try { .Some(load(s)?) } catch {
+        std.sys.IoError { .. } => .None
+        q.BadPack { .. } => .None
+    }
+    match files {
+        .Some(f) => {
+            g.change_game(f)
+            g.saved = saved_games(g, s)
+            true
+        }
+        .None => {
+            s.games = old_games
+            s.save = old_save
+            g.cx.print("Couldn't read the files of $name\n")
+            g.game_failed()
+            false
+        }
+    }
+}

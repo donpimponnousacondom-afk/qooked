@@ -1,0 +1,168 @@
+// The colours of flames, neon tubes and glowing panels for lamps that have none of their own: Quake's torches burn orange but light their
+// room white. Every tint has the luminance 1, so nothing gets brighter or darker. The renderer's copy of the light map is tinted by
+// the same shares, so that bounces, mirrors and the picture without rays agree with the lamps. r_lampcolor 0 turns all of it off.
+namespace render
+
+@inline
+priv fn even(c: q.Vec3) -> q.Vec3 { c.scale(1.0 / std.f32.max(lum(c), 0.001)) }
+
+/// What a lamp of this class burns with.
+pub fn tint_of_class(name: str) -> q.Vec3 {
+    if name.starts_with("light_flame") || name.starts_with("light_torch") || name.starts_with("light_candle") {
+        return even(if name.contains("white") { q.v3(1.0, 0.8, 0.58) } else { q.v3(1.0, 0.62, 0.3) })
+    }
+    if name.starts_with("light_fluoro") { return even(q.v3(0.86, 0.96, 1.0)) }
+    if name.starts_with("light_globe") { return even(q.v3(1.0, 0.86, 0.68)) }
+    even(q.v3(1.0, 0.95, 0.88))
+}
+
+/// A face whose texture is a lamp, with the colour of the pixels that glow and how far a lamp beside it goes to that colour.
+@derive(Copy)
+priv struct GlowFace { face: u64, n: q.Vec3, lo: q.Vec3, hi: q.Vec3, tint: q.Vec3, share: f32 }
+
+/// How much of a texture's colour the lamp beside it takes, by the part of the texture that glows. What its author called a light counts,
+/// and what glows on a third of its area. Panels with a few lit buttons, switches and numbers do not: they would paint a brown room blue.
+pub fn glow_share(name: str, part: f32) -> f32 {
+    let n: str = name.lower()
+    if n.contains("btn") || n.contains("but") || n.contains("num") || n.contains("key") { return 0.0 }
+    if part > 0.33 { return 0.4 }
+    if part > 0.01 && (n.contains("light") || n.contains("lit") || n.contains("neon")) { return 0.3 }
+    0.0
+}
+
+/// Average colour of the pixels that glow (the palette's last 32) for each texture that is a lamp, and its share.
+priv fn glow_colors(b: model.Bsp, pal: [u8]) -> Vec<Option<(q.Vec3, f32)>> {
+    let out: Vec<Option<(q.Vec3, f32)>> = []
+    for t in b.textures {
+        let n: u64 = t.w.to_u64() * t.h.to_u64()
+        let sum: q.Vec3 = q.Vec3 {}
+        let count: u64 = 0
+        if t.pixels.len() >= n && pal.len() >= 768 && t.kind is .Solid | .Fence {
+            for i in 0..n {
+                let c: u64 = t.pixels[i].to_u64()
+                if c < 224 || c == 255 { continue }
+                sum = sum.add(q.v3(shade(pal[c * 3].to_f32() / 255.0), shade(pal[c * 3 + 1].to_f32() / 255.0), shade(pal[c * 3 + 2].to_f32() / 255.0)))
+                count += 1
+            }
+        }
+        let share: f32 = if count == 0 { 0.0 } else { glow_share(t.name, count.to_f32() / n.to_f32()) }
+        out.push(if share > 0.0 && lum(sum) > 0.0 { .Some((even(sum), share)) } else { .None })
+    }
+    out
+}
+
+/// Plain lamps in front of a glowing texture stand for it: they go a part of the way to its colour.
+pub fn tint_by_textures(b: model.Bsp, pal: [u8], mut lamps: Vec<Lamp>) {
+    let glow: Vec<Option<(q.Vec3, f32)>> = glow_colors(b, pal)
+    let faces: Vec<GlowFace> = []
+    for i in 0..b.faces.len() {
+        let f: model.Face = b.faces[i]
+        let .Some(look) = glow[b.texinfo[f.texinfo].tex] else { continue }
+        let n: q.Vec3 = b.planes[f.plane].normal
+        let g: GlowFace = GlowFace { face: i, n: if f.back { n.neg() } else { n }, lo: b.face_verts[f.firstvert], hi: b.face_verts[f.firstvert], tint: look.0, share: look.1 }
+        for k in 1..f.numverts {
+            g.lo = g.lo.min(b.face_verts[f.firstvert + k])
+            g.hi = g.hi.max(b.face_verts[f.firstvert + k])
+        }
+        faces.push(g)
+    }
+    for i in 0..lamps.len() {
+        if !lamps[i].plain { continue }
+        let p: q.Vec3 = lamps[i].org
+        let best: f32 = NEAR_GLOW * NEAR_GLOW
+        for g in faces {
+            let d: q.Vec3 = p.max(g.lo).min(g.hi).sub(p)
+            let d2: f32 = d.dot(d)
+            // The lamp is on the side that glows.
+            if d2 >= best || d.dot(g.n) > 1.0 { continue }
+            best = d2
+            lamps[i].tint = even(q.v3(1.0, 1.0, 1.0).lerp(g.tint, g.share))
+        }
+    }
+}
+priv const NEAR_GLOW: f32 = 48.0
+
+/// The light map in the colours of the lamps, one number per sample as the GPU wants it: each sample takes the tints of the lamps
+/// that light it, by their shares; its luminance stays. Empty when no lamp has a tint. `lamps` are those of the grid.
+pub fn tint_light_map(b: model.Bsp, lamps: [Lamp], g: LightGrid) -> Vec<u32> {
+    let n: u64 = b.light_rgb.len() / 3
+    let any: bool = false
+    for l in lamps { if lum(l.tint) > 0.0 && (l.tint.x != l.tint.y || l.tint.y != l.tint.z) { any = true } }
+    if !any || n == 0 { return [] }
+    let rgb: [u8] = b.light_rgb
+    let out: Vec<u32> = Vec.with_capacity(n)
+    for i in 0..n { out.push(rgb[i * 3].to_u32() | rgb[i * 3 + 1].to_u32() << 8 | rgb[i * 3 + 2].to_u32() << 16) }
+    for i in 0..b.faces.len() {
+        let f: model.Face = b.faces[i]
+        if f.lightofs < 0 || f.light_w == 0 { continue }
+        tint_face(b, f, lamps, g, mut out)
+    }
+    out
+}
+
+/// Tints are worked out at every fourth sample and blended in between.
+priv const NODE: u64 = 4
+
+priv fn tint_face(b: model.Bsp, f: model.Face, lamps: [Lamp], g: LightGrid, mut out: [u32]) {
+    let w: u64 = f.light_w.to_u64()
+    let h: u64 = f.light_h.to_u64()
+    let nw: u64 = (w + NODE - 2) / NODE + 1
+    let nh: u64 = (h + NODE - 2) / NODE + 1
+    let n: q.Vec3 = if f.back { b.planes[f.plane].normal.neg() } else { b.planes[f.plane].normal }
+    let node: Vec<q.Vec3> = Vec.filled(nw * nh, q.Vec3 {})
+    for layer in 0..f.numstyles() {
+        let first: u64 = f.lightofs.to_u64() + layer * w * h
+        if first + w * h > out.len() { return }
+        let plain: bool = true
+        for y in 0..nh {
+            for x in 0..nw {
+                let at: q.Vec3 = sample_place(b, f, std.num.min(x * NODE, w - 1), std.num.min(y * NODE, h - 1)) ?? b.face_verts[f.firstvert]
+                let t: q.Vec3 = tint_at(b, lamps, g, at.ma(1.0, n), n, f.styles[layer].to_u32())
+                node[y * nw + x] = t
+                if std.f32.abs(t.x - 1.0) + std.f32.abs(t.z - 1.0) > 0.01 { plain = false }
+            }
+        }
+        if plain { continue }
+        for y in 0..h {
+            let y0: u64 = y / NODE
+            let y1: u64 = std.num.min(y0 + 1, nh - 1)
+            let ky: f32 = (y % NODE).to_f32() / NODE.to_f32()
+            for x in 0..w {
+                let x0: u64 = x / NODE
+                let x1: u64 = std.num.min(x0 + 1, nw - 1)
+                let kx: f32 = (x % NODE).to_f32() / NODE.to_f32()
+                let t: q.Vec3 = node[y0 * nw + x0].lerp(node[y0 * nw + x1], kx).lerp(node[y1 * nw + x0].lerp(node[y1 * nw + x1], kx), ky)
+                let c: u32 = out[first + y * w + x]
+                out[first + y * w + x] = tinted(c & 255, t.x) | tinted(c >> 8 & 255, t.y) << 8 | tinted(c >> 16 & 255, t.z) << 16
+            }
+        }
+    }
+}
+
+/// The light map holds numbers for the screen, the tint is one for light.
+@inline
+priv fn tinted(c: u32, t: f32) -> u32 { std.f32.clamp(c.to_f32() * std.f32.pow(std.f32.max(t, 0.0), 0.45454547) + 0.5, 0.0, 255.0).to_u32() }
+
+/// The mean tint of the light that a style's lamps give a place, by what they give. The strongest dozen of the place's cell count.
+pub fn tint_at(b: model.Bsp, lamps: [Lamp], g: LightGrid, p: q.Vec3, n: q.Vec3, style: u32) -> q.Vec3 {
+    let white: q.Vec3 = q.v3(1.0, 1.0, 1.0)
+    let c: u64 = g.cell_at(p.ma(4.0, n)) ?? 0xffff_ffff
+    if c == 0xffff_ffff { return white }
+    let first: u64 = g.cells[c * 2].to_u64()
+    let sum: q.Vec3 = white.scale(0.002)
+    let all: f32 = 0.002
+    let seen: u64 = 0
+    for k in 0..g.cells[c * 2 + 1].to_u64() & 255 {
+        let l: Lamp = lamps[g.items[first + k].to_u64()]
+        if l.style != style { continue }
+        let to: q.Vec3 = l.org.sub(p)
+        let len: f32 = std.f32.max(std.f32.sqrt(to.dot(to)), 0.001)
+        let part: f32 = l.reach(p) * l.shape(to.dot(n) / len) * lum(l.color)
+        if part < 0.001 || !clear_sight(b, p, l.org) { continue }
+        sum = sum.ma(part, l.tint)
+        all += part
+        seen += 1
+        if seen == 12 { break }
+    }
+    sum.scale(1.0 / all)
+}

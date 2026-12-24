@@ -1,0 +1,218 @@
+// Menus and bar held against menu.c and sbar.c: what a second reading of the C code found, and the bars of the mission packs.
+namespace ui
+
+priv fn heard(mut u: Ui) -> str {
+    let out: str = ""
+    for s in take_sounds(mut u) { if s is .Local(name) { out.push(name[9..name.len() - 4]) } }
+    out
+}
+/// Puts grey boxes in the place of pictures that LibreQuake lacks.
+priv fn fake_pics(mut u: Ui, names: [str]) { for n in names { let _ = add_pic(mut u, n, 24, 16, Vec.filled(384, 7u8)) } }
+
+test "quit in front of a question comes back to it, and the question still ends" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        assert menu_open(mut cx, mut u, c, "menu_singleplayer")
+        press(mut cx, mut u, c, q.K_ENTER)
+        assert u.menu.page == .Confirm
+        // F10 while the question is there.
+        assert menu_open(mut cx, mut u, c, "menu_quit") && u.menu.page == .Quit
+        press(mut cx, mut u, c, q.K_ESCAPE)
+        assert u.menu.page == .Single && u.dest == .Menu
+        press(mut cx, mut u, c, q.K_ESCAPE)
+        assert u.menu.page == .Main
+    }
+}
+
+test "settings with absurd numbers do not end the program" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        for wild in ["2000000000", "-2000000000", "1e30", "nonsense", ""] {
+            for v in cx.cv.list.clone() { if v.save { cx.cv.set_name(v.name, wild) } }
+            for name in ["menu_video", "menu_graphics", "menu_sound", "menu_game", "menu_mouse", "menu_newgame", "menu_setup"] {
+                assert menu_open(mut cx, mut u, c, name)
+                for _ in 0u32..26 {
+                    let _ = page_text(mut cx, mut u, c)
+                    // Not the row that opens another page or starts a game.
+                    press(mut cx, mut u, c, q.K_RIGHTARROW)
+                    press(mut cx, mut u, c, q.K_LEFTARROW)
+                    press(mut cx, mut u, c, q.K_LEFTARROW)
+                    press(mut cx, mut u, c, q.K_DOWNARROW)
+                }
+            }
+            assert cx.cv.i(.RQuality) >= 0 && cx.cv.i(.RQuality) <= 4
+            let _ = commands(mut cx)
+        }
+    }
+}
+
+test "join as M_Menu_LanConfig_f has it: the cursor waits at the address, the port is the usual one" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = offline()
+        assert menu_open(mut cx, mut u, c, "menu_join") && at(u) == 2
+        type_text(mut cx, mut u, c, "10.0.0.7")
+        put_at(mut u, 0)
+        for _ in 0u32..5 { press(mut cx, mut u, c, q.K_BACKSPACE) }
+        type_text(mut cx, mut u, c, "99999")
+        // The mouse jumps to the address without a key that would check the port.
+        put_at(mut u, 2)
+        press(mut cx, mut u, c, q.K_ENTER)
+        assert commands(mut cx) == "connect \"10.0.0.7\"\n"
+        u.menu.port = "27500"
+        assert menu_open(mut cx, mut u, c, "menu_join")
+        assert u.menu.port == "26000" && u.menu.address == "10.0.0.7"
+    }
+}
+
+test "a connection that fails leads back to the page it came from, one that worked does not" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = offline()
+        u.servers = [["one", "start", "1/4", "10.0.0.1:26000"], ["two", "start", "1/4", "10.0.0.2:26000"]]
+        show(mut u, .Servers)
+        press(mut cx, mut u, c, q.K_DOWNARROW)
+        press(mut cx, mut u, c, q.K_ENTER)
+        assert commands(mut cx) == "connect \"10.0.0.2:26000\"\n"
+        assert menu_error(mut u, "Server is full.") && u.menu.page == .Servers && at(u) == 1 && u.dest == .Menu
+        assert page_text(mut cx, mut u, c).contains("Server is full.")
+        // This time it works; a later failure of "connect" from the console has nothing to do with the menu.
+        press(mut cx, mut u, c, q.K_ENTER)
+        let game = playing_client()
+        let _ = page_text(mut cx, mut u, game)
+        assert !menu_error(mut u, "No Response") && u.dest == .Game
+    }
+}
+
+test "sounds as in menu.c" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = offline()
+        // Save without a game: the page stays, the key is heard.
+        assert menu_open(mut cx, mut u, c, "menu_singleplayer")
+        put_at(mut u, 2)
+        let _ = page_text(mut cx, mut u, c)
+        let _ = heard(mut u)
+        press(mut cx, mut u, c, q.K_ENTER)
+        let _ = page_text(mut cx, mut u, c)
+        assert u.menu.page == .Single && heard(mut u) == "2"
+        // Setup: left and right sound on "Accept Changes" too, but not in the text fields.
+        assert menu_open(mut cx, mut u, c, "menu_setup")
+        let _ = page_text(mut cx, mut u, c)
+        let _ = heard(mut u)
+        press(mut cx, mut u, c, q.K_RIGHTARROW)
+        assert heard(mut u) == "3"
+        put_at(mut u, 1)
+        press(mut cx, mut u, c, q.K_LEFTARROW)
+        press(mut cx, mut u, c, q.K_ENTER)
+        assert heard(mut u) == "" && u.menu.page == .Setup
+        // New game: Enter is 2, the arrows are 3.
+        assert menu_open(mut cx, mut u, c, "menu_newgame")
+        put_at(mut u, 4)
+        cx.cv.set(.Skill, "2")
+        let _ = page_text(mut cx, mut u, c)
+        let _ = heard(mut u)
+        press(mut cx, mut u, c, q.K_ENTER)
+        press(mut cx, mut u, c, q.K_LEFTARROW)
+        assert heard(mut u) == "23"
+        assert page_text(mut cx, mut u, c).contains("Hard difficulty")
+    }
+}
+
+test "frags have three places" {
+    assert three(7) == "  7" && three(-12) == "-12" && three(1000) == "100" && three(-100) == "-10"
+}
+
+test "the bar of Scourge of Armagon" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        for state in STATES { for w in HIP_WEAPONS { fake_pics(mut u, ["$state$w"]) } }
+        fake_pics(mut u, ["sb_wsuit", "sb_eshld"])
+        sbar_init(mut cx, mut u)
+        assert u.sbar.hipnotic && !u.sbar.rogue
+        let c = rich_client()
+        c.st.items = q.IT_SHOTGUN | q.IT_KEY1 | q.IT_KEY2 | (1 << q.HIT_LASER_CANNON_BIT) | (1 << q.HIT_MJOLNIR_BIT) | (1 << 24) | (1 << 25)
+        let b = bar(mut cx, mut u, c)
+        assert placed(cx, u, c, b, "inv_laser") == .Some((176.0, -16.0))
+        assert placed(cx, u, c, b, "inv_mjolnir") == .Some((200.0, -16.0))
+        assert placed(cx, u, c, b, "sb_wsuit") == .Some((288.0, -16.0))
+        assert placed(cx, u, c, b, "sb_eshld") == .Some((304.0, -16.0))
+        // Keys on the lower bar.
+        assert placed(cx, u, c, b, "sb_key1") == .Some((209.0, 3.0))
+        assert placed(cx, u, c, b, "sb_key2") == .Some((209.0, 12.0))
+        assert placed(cx, u, c, b, "gfx/inv_saw.lmp") is .None
+        // The numbers in the corners have room for them too.
+        cx.cv.set(.ScrHudstyle, "1")
+        let corners = bar(mut cx, mut u, c)
+        for name in ["inv_laser", "inv_mjolnir", "sb_wsuit", "sb_eshld", "sb_key1"] { assert placed(cx, u, c, corners, name) is .Some(_) }
+        cx.cv.set(.ScrHudstyle, "0")
+        // The proximity gun alone, with the grenade launcher, and each of them in hand.
+        c.st.items = q.HIT_PROXIMITY_GUN
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "inv_prox") == .Some((96.0, -16.0))
+        c.st.items |= q.IT_GRENADE_LAUNCHER
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "inv_prox_gren") == .Some((96.0, -16.0))
+        c.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] = q.HIT_PROXIMITY_GUN
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "inv2_prox_gren") == .Some((96.0, -16.0))
+        c.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] = q.IT_GRENADE_LAUNCHER
+        let g = bar(mut cx, mut u, c)
+        assert placed(cx, u, c, g, "inv2_gren_prox") == .Some((96.0, -16.0)) && placed(cx, u, c, g, "inv_prox_gren") is .None
+    }
+}
+
+test "the bar of Dissolution of Eternity" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        fake_pics(mut u, ["r_invbar1", "r_invbar2", "r_lava", "r_superlava", "r_gren", "r_multirock", "r_plasma", "r_shield1", "r_agrav1"
+            "r_ammolava", "r_ammomulti", "r_ammoplasma", "r_teambord", "gfx/inv_saw.lmp", "gfx/inv2_saw.lmp"])
+        sbar_init(mut cx, mut u)
+        assert u.sbar.rogue && !u.sbar.hipnotic
+        let c = rich_client()
+        // Shells have the bit of the chainsaw here.
+        c.st.items = q.RIT_SHELLS | q.RIT_ARMOR3 | (1 << 29) | (1 << 30)
+        c.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] = q.IT_SHOTGUN
+        let b = bar(mut cx, mut u, c)
+        assert placed(cx, u, c, b, "gfx/inv_saw.lmp") is .None
+        assert placed(cx, u, c, b, "sb_shells") == .Some((224.0, 0.0))
+        assert placed(cx, u, c, b, "sb_armor3") == .Some((0.0, 0.0))
+        assert placed(cx, u, c, b, "r_invbar2") == .Some((0.0, -24.0))
+        assert placed(cx, u, c, b, "r_shield1") == .Some((288.0, -16.0))
+        assert placed(cx, u, c, b, "r_agrav1") == .Some((304.0, -16.0))
+        cx.cv.set(.ScrHudstyle, "1")
+        c.st.items |= q.IT_SUPER_NAILGUN
+        c.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] = q.RIT_LAVA_SUPER_NAILGUN
+        let corners = bar(mut cx, mut u, c)
+        assert placed(cx, u, c, corners, "gfx/inv_saw.lmp") is .None && placed(cx, u, c, corners, "inv_snailgun") is .None
+        for name in ["r_shield1", "r_agrav1", "r_superlava"] { assert placed(cx, u, c, corners, name) is .Some(_) }
+        cx.cv.set(.ScrHudstyle, "0")
+        let guns: [str; 5] = ["r_lava", "r_superlava", "r_gren", "r_multirock", "r_plasma"]
+        for i in 0..5u64 {
+            c.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] = q.RIT_LAVA_NAILGUN << i.to_i32()
+            let g = bar(mut cx, mut u, c)
+            assert placed(cx, u, c, g, guns[i]) == .Some((48.0 + 24.0 * i.to_f32(), -16.0))
+            assert placed(cx, u, c, g, "r_invbar1") == .Some((0.0, -24.0))
+        }
+        // Capture the flag: two colours in the place of the face.
+        with_players(mut c)
+        cx.cv.set(.Teamplay, "4")
+        let t = bar(mut cx, mut u, c)
+        assert placed(cx, u, c, t, "r_teambord") == .Some((112.0, 0.0))
+        let k: Canvas = sbar_canvas(cx, u, c)
+        let top: bool = false
+        let bottom: bool = false
+        for d in t {
+            if d.pic != q.NO_PIC || d.w != 22.0 * k.s || d.h != 9.0 * k.s || d.x != k.px(113.0) { continue }
+            if d.y == k.py(27.0) { top = d.color == pal(u, 13 * 16 + 8) }
+            if d.y == k.py(36.0) { bottom = d.color == pal(u, 16 + 8) }
+        }
+        assert top && bottom
+    }
+}

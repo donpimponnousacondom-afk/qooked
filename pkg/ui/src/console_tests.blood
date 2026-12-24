@@ -1,0 +1,649 @@
+namespace ui
+
+/// A console without pictures, which most tests do not need.
+priv fn plain(mut cx: q.Ctx) -> Ui {
+    let u = Ui.new(mut cx)
+    let _ = cx.take_out()
+    cx.realtime = 10.0
+    cx.frametime = 0.02
+    u
+}
+priv fn row(u: Ui, back: u64) -> str {
+    let at: u64 = ((u.con.current - back) % u.con.total) * u.con.width
+    std.text.trim_end(q.from_bytes(u.con.cells.view_of()[at..at + u.con.width]))
+}
+priv fn input(u: Ui) -> str { q.from_bytes(u.con.line) }
+priv fn run(mut cx: q.Ctx, mut u: Ui, c: cl.Client, line: str) -> bool { command(mut cx, mut u, c, q.tokenize(line)) }
+
+test "words wrap at the width and wrap again when it changes" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    resize(mut cx, mut u, 320.0, 200.0)
+    assert u.con.width == 38
+    print(mut cx, mut u, "The quick brown fox jumps over the lazy dog\nand sleeps\n")
+    assert row(u, 2) == "The quick brown fox jumps over the"
+    assert row(u, 1) == "lazy dog"
+    assert row(u, 0) == "and sleeps"
+    resize(mut cx, mut u, 1280.0, 720.0)
+    assert u.con.width == 78
+    assert row(u, 1) == "The quick brown fox jumps over the lazy dog"
+    assert row(u, 0) == "and sleeps"
+    // A word longer than a line is cut.
+    resize(mut cx, mut u, 320.0, 200.0)
+    print(mut cx, mut u, std.text.repeat("x", 50))
+    assert row(u, 1).len() == 38 && row(u, 0).len() == 12
+}
+
+test "bronze lines, carriage return and a talking line" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    print(mut cx, mut u, "\x02gold\nplain\n\x01ann: hi\n")
+    assert row(u, 2) == bronze("gold")
+    assert row(u, 1) == "plain"
+    // The space is a bronze space.
+    assert row(u, 0) == bronze("ann: hi")
+    assert take_sounds(mut u).len() == 1
+    print(mut cx, mut u, "10%\r")
+    print(mut cx, mut u, "20%\r")
+    assert row(u, 0) == "20%"
+    print(mut cx, mut u, "")
+    print(mut cx, mut u, "\x00\x01\x02")
+}
+
+test "a flood of text keeps the newest lines and the buffer small" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    for i in 0..20000 { print(mut cx, mut u, "line number $i of a very long story\n") }
+    assert row(u, 0) == "line number 19999 of a very long story"
+    assert u.con.raw.len() <= 262144
+    resize(mut cx, mut u, 640.0, 360.0)
+    assert row(u, 0) == "line number 19999 of a very long story"
+}
+
+test "typing, editing and history" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    type_text(mut cx, mut u, c, "mop start")
+    for _ in 0..7 { press(mut cx, mut u, c, q.K_LEFTARROW) }
+    press(mut cx, mut u, c, q.K_BACKSPACE)
+    type_text(mut cx, mut u, c, "a")
+    assert input(u) == "map start"
+    press(mut cx, mut u, c, q.K_ENTER)
+    assert cx.cmd.text == "map start\n"
+    assert cx.take_out() == "]map start\n"
+    type_text(mut cx, mut u, c, "god")
+    press(mut cx, mut u, c, q.K_ENTER)
+    type_text(mut cx, mut u, c, "god")
+    press(mut cx, mut u, c, q.K_ENTER)
+    type_text(mut cx, mut u, c, "half")
+    press(mut cx, mut u, c, q.K_UPARROW)
+    assert input(u) == "god"
+    press(mut cx, mut u, c, q.K_UPARROW)
+    assert input(u) == "map start"
+    press(mut cx, mut u, c, q.K_UPARROW)
+    assert input(u) == "map start"
+    press(mut cx, mut u, c, q.K_DOWNARROW)
+    press(mut cx, mut u, c, q.K_DOWNARROW)
+    assert input(u) == "half"
+    press(mut cx, mut u, c, q.K_HOME)
+    press(mut cx, mut u, c, q.K_DEL)
+    press(mut cx, mut u, c, q.K_INS)
+    type_text(mut cx, mut u, c, "xyzuv")
+    assert input(u) == "xyzuv"
+    paste(mut u, " pasted\nnot this")
+    assert input(u) == "xyzuv pasted"
+    assert history_text(u) == "map start\ngod\n"
+    let v = Ui {}
+    load_history(mut v, history_text(u))
+    assert v.con.history.len() == 2
+    for _ in 0..400 { type_text(mut cx, mut u, c, "w") }
+    assert u.con.line.len() == 254
+}
+
+test "Tab completes commands, settings, aliases, maps, demos and saves" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    for f in ["maps/start.bsp", "maps/lq_e1m1.bsp", "maps/lq_e1m2.bsp", "maps/b_nail0.bsp", "demo1.dem"] {
+        cx.files.add_file(f, [0u8])
+    }
+    cx.cmd.set_alias("zoom90", "fov 90")
+    type_text(mut cx, mut u, c, "togglec")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "toggleconsole "
+    press(mut cx, mut u, c, q.K_ENTER)
+    // Two maps: as far as they agree, then one after the other, backwards with Shift.
+    type_text(mut cx, mut u, c, "map l")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map lq_e1m"
+    assert cx.take_out().ends_with("\n   lq_e1m1\n   lq_e1m2\n\n")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map lq_e1m1"
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map lq_e1m2"
+    key_event(mut cx, mut u, c, q.K_SHIFT, true)
+    press(mut cx, mut u, c, q.K_TAB)
+    key_event(mut cx, mut u, c, q.K_SHIFT, false)
+    assert input(u) == "map lq_e1m1"
+    press(mut cx, mut u, c, q.K_ENTER)
+    u.saved = ["quick", "Boss"]
+    for t in [("map s", "map start "), ("playdemo d", "playdemo demo1 "), ("load q", "load quick "), ("save b", "save Boss "), ("zoom9", "zoom90 "),
+              ("sv_grav", "sv_gravity "), ("bind mwheelu", "bind MWHEELUP "), ("wait; sv_grav", "wait; sv_gravity "),
+              ("nothing_like_it", "nothing_like_it"), ("map x", "map x")] {
+        type_text(mut cx, mut u, c, t.0)
+        press(mut cx, mut u, c, q.K_TAB)
+        assert input(u) == t.1
+        press(mut cx, mut u, c, q.K_ENTER)
+    }
+    u.mods = ["hipnotic", "Mymod"]
+    type_text(mut cx, mut u, c, "game my")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "game Mymod "
+    press(mut cx, mut u, c, q.K_ENTER)
+    // An empty word after a command lists all there is.
+    let _ = cx.take_out()
+    type_text(mut cx, mut u, c, "map ")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert cx.take_out() == "\n   lq_e1m1\n   lq_e1m2\n   start\n\n"
+    // An ammo box is no map to play.
+    type_text(mut cx, mut u, c, "b_")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map b_"
+}
+
+test "Tab with the cursor elsewhere, and between names with letters of two bytes" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    for f in ["maps/lq_e1m1.bsp", "maps/lq_e1m2.bsp", "maps/gr\u{fc}n.bsp", "maps/gr\u{f6}\u{df}e.bsp"] { cx.files.add_file(f, [0u8]) }
+    type_text(mut cx, mut u, c, "map l")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map lq_e1m"
+    // Back into the command: now it is the command that Tab completes.
+    for _ in 0..8 { press(mut cx, mut u, c, q.K_LEFTARROW) }
+    press(mut cx, mut u, c, q.K_TAB)
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u).ends_with("p lq_e1m") && u.con.pos <= u.con.line.len()
+    press(mut cx, mut u, c, q.K_ENTER)
+    type_text(mut cx, mut u, c, "map g")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map gr"
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map gr\u{f6}\u{df}e"
+}
+
+test "another game keeps the text of the console and what was typed" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    resize(mut cx, mut u, 640.0, 360.0)
+    type_text(mut cx, mut u, c, "echo hello")
+    press(mut cx, mut u, c, q.K_ENTER)
+    print(mut cx, mut u, "a line of the old game\n")
+    let v = Ui.new(mut cx)
+    keep_console(mut v, u)
+    resize(mut cx, mut v, u.w, u.h)
+    assert row(v, 0) == "a line of the old game" && history_text(v) == "echo hello\n"
+    press(mut cx, mut v, c, q.K_UPARROW)
+    assert input(v) == "echo hello"
+}
+
+test "bindings: default.cfg, plus commands, config.cfg" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        let u = plain(mut cx)
+        let c = playing_client()
+        for l in std.sys.Fs.read_text("data/default.cfg")?.lines() {
+            let a = q.tokenize(l)
+            if a.at(0) == "bind" || a.at(0) == "unbindall" { assert command(mut cx, mut u, c, a) }
+        }
+        assert cx.take_out() == "" && binding(u, q.K_PRINTSCREEN) == "screenshot"
+        assert binding(u, 'w') == "+forward" && binding(u, q.K_MOUSE1) == "+attack" && binding(u, q.K_F1) == "help"
+        u.dest = .Game
+        key_event(mut cx, mut u, c, 'w', true)
+        key_event(mut cx, mut u, c, 'w', true)
+        press(mut cx, mut u, c, '1')
+        assert cx.cmd.text == "+forward 119\nimpulse 1\n"
+        // The button is let go although the console is open by now.
+        cx.cmd.text = ""
+        u.dest = .Console
+        key_event(mut cx, mut u, c, 'w', false)
+        assert cx.cmd.text == "-forward 119\n"
+        press(mut cx, mut u, c, 'w')
+        press(mut cx, mut u, c, q.K_F12)
+        assert cx.cmd.text == "-forward 119\n-forward 119\nscreenshot\n"
+        press(mut cx, mut u, c, '`')
+        assert cx.cmd.text.ends_with("toggleconsole\n")
+
+        let saved: str = bindings_config(u)
+        let v = plain(mut cx)
+        for l in saved.lines() { assert run(mut cx, mut v, c, l) }
+        assert bindings_config(v) == saved
+        assert saved.contains("bind \"/\" \"impulse 10\"\n") && saved.contains("bind \"BACKQUOTE\"") == false
+        set_binding(mut u, 'x', "say a\"b\nquit; // c")
+        assert run(mut cx, mut v, c, bindings_config(u).lines().filter { l => l.starts_with("bind \"x\"") }[0])
+        assert binding(v, 'x') == "say a'b quit; // c"
+        set_binding(mut u, 'x', "")
+
+        assert run(mut cx, mut u, c, "bind 1 impulse 1")
+        assert binding(u, '1') == "impulse 1"
+        assert run(mut cx, mut u, c, "unbind 1")
+        assert run(mut cx, mut u, c, "bind 1")
+        assert cx.take_out() == "\"1\" is not bound\n"
+        for wrong in ["bind", "bind nokey x", "unbind", "unbind nokey", "bindlist", "unbindall"] { assert run(mut cx, mut u, c, wrong) }
+        assert !run(mut cx, mut u, c, "god") && !run(mut cx, mut u, c, "") 
+        for key in [-5i32, 0, 256, 100000] { key_event(mut cx, mut u, c, key, true) }
+        for ch in [-1i32, 0, 31, 127, 256, 100000] { char_event(mut cx, mut u, ch) }
+    }
+}
+
+test "chat goes out as say, and questions wait for y or n" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    u.dest = .Game
+    assert run(mut cx, mut u, c, "messagemode")
+    assert u.dest == .Message && wants_text(u) && !wants_mouse(u)
+    type_text(mut cx, mut u, c, "hi \"you\"; quitx")
+    press(mut cx, mut u, c, q.K_BACKSPACE)
+    press(mut cx, mut u, c, q.K_ENTER)
+    assert cx.cmd.text == "say \"hi 'you'; quit\"\n"
+    assert u.dest == .Game
+    cx.cmd.text = ""
+    ask(mut u, "Really?", "quit")
+    assert !wants_mouse(u)
+    type_text(mut cx, mut u, c, "x")
+    assert asking(u)
+    type_text(mut cx, mut u, c, "n")
+    assert !asking(u) && cx.cmd.text.is_empty()
+    ask(mut u, "Really?", "quit")
+    type_text(mut cx, mut u, c, "Y")
+    assert !asking(u) && cx.cmd.text == "quit\n"
+}
+
+test "who gets the keys: forced console, toggling, menus" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    let out: Vec<q.Quad> = []
+    frames(mut cx, mut u, c, mut out, 1)
+    assert u.dest == .Console && u.con.height == 720.0
+    // A game begins: the console that came by itself goes by itself, at scr_conspeed.
+    let c2 = playing_client()
+    frames(mut cx, mut u, c2, mut out, 1)
+    assert u.dest == .Game
+    assert u.con.height == 708.0
+    frames(mut cx, mut u, c2, mut out, 60)
+    assert u.con.height == 0.0 && wants_mouse(u)
+    assert run(mut cx, mut u, c2, "toggleconsole")
+    frames(mut cx, mut u, c2, mut out, 1)
+    assert u.con.height == 12.0
+    frames(mut cx, mut u, c2, mut out, 60)
+    assert u.con.height == 360.0 && u.dest == .Console
+    press(mut cx, mut u, c2, q.K_ESCAPE)
+    assert u.dest == .Game
+}
+
+test "the letter on the console key stays out of the line, also while a level loads" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    set_binding(mut u, '`', "toggleconsole")
+    u.dest = .Game
+    press(mut cx, mut u, c, '`')
+    char_event(mut cx, mut u, '`')
+    u.dest = .Console
+    char_event(mut cx, mut u, '`')
+    assert input(u) == ""
+    press(mut cx, mut u, c, 'm')
+    char_event(mut cx, mut u, 'm')
+    assert input(u) == "m"
+}
+
+test "a console from before the connection makes room for the game" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let out: Vec<q.Quad> = []
+    let c = playing_client()
+    u.dest = .Game
+    frames(mut cx, mut u, c, mut out, 1)
+    assert run(mut cx, mut u, c, "toggleconsole") && u.dest == .Console
+    frames(mut cx, mut u, c, mut out, 2)
+    assert u.dest == .Console
+    // The game ends while the console is open, then another one begins.
+    let gone = cl.Client.new()
+    frames(mut cx, mut u, gone, mut out, 1)
+    assert u.dest == .Console
+    frames(mut cx, mut u, c, mut out, 1)
+    assert u.dest == .Game
+}
+
+test "the view: numbers of AdaptFovx, CalcFovy and SCR_CalcRefdef" {
+    let near: fn(f32, f32) -> bool = close_to
+    // From the C functions, printed with %.4f.
+    assert near(adapt_fovx(90.0, 1280.0, 720.0), 106.2602)
+    assert near(calc_fovy(106.2602, 1280.0, 720.0), 73.7398)
+    assert adapt_fovx(90.0, 640.0, 480.0) == 90.0
+    assert near(calc_fovy(90.0, 640.0, 480.0), 73.7398)
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    cx.cv.set(.Viewsize, "120")
+    let v = view_of(cx, u, c)
+    assert v.x == 0.0 && v.w == 1280.0 && v.y == 0.0 && v.h == 720.0
+    cx.cv.set(.Viewsize, "50")
+    let s = view_of(cx, u, c)
+    assert s.w == 640.0 && s.h == 360.0 && s.x == 320.0
+    // Settings that make no sense must not end the program.
+    for bad in ["0", "-1000", "1e30", "nan", ""] {
+        for id in [q.Cv.Viewsize, q.Cv.Fov, q.Cv.ZoomFov, q.Cv.ScrConscale, q.Cv.ScrMenuscale, q.Cv.ScrSbarscale, q.Cv.ScrCrosshairscale] {
+            cx.cv.set(id, bad)
+        }
+        let _ = cx.cv.set_name("scr_conwidth", bad)
+        let out: Vec<q.Quad> = []
+        for size in [1.0f32, 7.0, 319.0, 8000.0] {
+            resize(mut cx, mut u, size, size)
+            frames(mut cx, mut u, c, mut out, 2)
+            let w = view_of(cx, u, c)
+            assert w.w > 0.0 && w.h > 0.0 && w.fov_y > 0.0 && w.fov_y < 180.0
+        }
+    }
+}
+priv fn close_to(a: f32, b: f32) -> bool { a - b < 0.001 && b - a < 0.001 }
+
+test "text stays readable from 720p to 4K, on whole pixels" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    for t in [(1280.0f32, 720.0f32, 3.0f32, 2.0f32), (1920.0, 1080.0, 4.0, 3.0), (2560.0, 1440.0, 6.0, 4.0), (3840.0, 2160.0, 9.0, 6.0)] {
+        resize(mut cx, mut u, t.0, t.1)
+        assert u.scale == t.2 && con_scale(cx, u) == t.3
+    }
+    cx.cv.set(.ScrConscale, "2.3")
+    let out: Vec<q.Quad> = []
+    text(mut out, 3.3, 7.7, con_scale(cx, u), "ab c", WHITE)
+    assert out.len() == 3
+    for d in out { assert d.x == std.f32.floor(d.x) && d.y == std.f32.floor(d.y) && d.w == std.f32.floor(d.w) && d.h == std.f32.floor(d.h) }
+    // Neighbours touch without a gap.
+    assert out[0].x + out[0].w == out[1].x
+    assert out[0].u0 == 0.0625 && out[0].v0 == 0.375
+}
+
+test "the finale prints letter by letter, other centre text goes away" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    u.dest = .Game
+    u.con.height = 0.0
+    cx.cv.set(.Crosshair, "0")
+    // No status bar, which has letters too.
+    cx.cv.set(.Viewsize, "120")
+    c.st.center = "Two words\nand more"
+    c.st.center_start = 5.0
+    c.st.center_off = 7.0
+    let out: Vec<q.Quad> = []
+    frames(mut cx, mut u, c, mut out, 1)
+    assert read_text(out)[0] == "Two words" && read_text(out)[1] == "and more"
+    c.st.time = 7.0
+    frames(mut cx, mut u, c, mut out, 1)
+    assert read_text(out).is_empty()
+    // It is in the console once, between two bars.
+    assert row(u, 0) == std.text.trim_end(quakebar(u, 40))
+    assert row(u, 2).trim() == "Two words"
+    c.st.intermission = 2
+    c.st.time = 5.5
+    frames(mut cx, mut u, c, mut out, 1)
+    // scr_printspeed 8: half a second is 4 letters and the first one.
+    assert read_text(out).len() == 1 && read_text(out)[0] == "Two w"
+    // Anything may stand in a config file, also a speed beyond all numbers.
+    for wild in ["1e30", "-1e30"] {
+        cx.cv.set(.ScrPrintspeed, wild)
+        frames(mut cx, mut u, c, mut out, 1)
+        assert read_text(out)[0] == (if wild == "1e30" { "Two words" } else { "T" }) && read_text(out).len() == (if wild == "1e30" { 2 } else { 1 })
+    }
+    assert run(mut cx, mut u, c, "condump")
+    let files = take_files(mut u)
+    assert files.len() == 1 && files[0].name == "condump.txt"
+    assert q.from_bytes(files[0].data).contains("Two words\n")
+    assert run(mut cx, mut u, c, "clear")
+    assert con_dump(u.con).is_empty()
+}
+
+test "notify lines fade and go" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    let out: Vec<q.Quad> = []
+    cx.cv.set(.Crosshair, "0")
+    // No status bar, which has letters too.
+    cx.cv.set(.Viewsize, "120")
+    frames(mut cx, mut u, c, mut out, 100)
+    clear_notify(mut u.con)
+    print(mut cx, mut u, "one\ntwo\nthree\nfour\nfive\n")
+    frames(mut cx, mut u, c, mut out, 1)
+    assert read_text(out).len() == 4 && read_text(out)[0] == "two"
+    assert out[0].color == WHITE
+    cx.realtime += 2.8
+    frames(mut cx, mut u, c, mut out, 1)
+    assert (out[0].color >> 24) < 250 && (out[0].color >> 24) > 50
+    cx.realtime += 1.0
+    frames(mut cx, mut u, c, mut out, 1)
+    assert out.is_empty()
+}
+
+test "without game data there is no text, but nothing breaks" {
+    let cx = q.Ctx.new()
+    let u = Ui.new(mut cx)
+    assert cx.take_out().contains("conchars")
+    let c = cl.Client.new()
+    let out: Vec<q.Quad> = []
+    frames(mut cx, mut u, c, mut out, 3)
+    let n: u64 = u.pics.len()
+    reload_pics(mut cx, mut u)
+    assert u.pics.len() <= n && u.pics[0].name == "conchars"
+    // A broken picture is as good as none, and is looked up only once.
+    cx.files.add_file("gfx/pause.lmp", [255u8, 255, 255, 255, 1, 0, 0, 0])
+    assert pic(mut cx, mut u, "gfx/pause.lmp").is_none()
+    let _ = cx.take_out()
+    assert pic(mut cx, mut u, "gfx/pause.lmp").is_none() && cx.take_out().is_empty()
+    draw_pic(u, mut out, 9999, 0.0, 0.0, 1.0, WHITE)
+}
+
+test "Escape opens the menu, and the page for keys takes a bound key" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    u.dest = .Game
+    set_binding(mut u, q.K_F5, "menu_save")
+    press(mut cx, mut u, c, q.K_ESCAPE)
+    assert u.dest == .Menu && !wants_mouse(u) && !wants_text(u)
+    press(mut cx, mut u, c, q.K_F5)
+    assert cx.cmd.text == "menu_save\n"
+    cx.cmd.text = ""
+    assert run(mut cx, mut u, c, "menu_keys")
+    press(mut cx, mut u, c, q.K_ENTER)
+    assert menu_grabs(u)
+    press(mut cx, mut u, c, q.K_F5)
+    assert cx.cmd.text.starts_with("bind \"F5\" ")
+    assert run(mut cx, mut u, c, "toggleconsole")
+    assert u.dest == .Console
+    assert run(mut cx, mut u, c, "togglemenu")
+    assert u.dest == .Game
+    // Any key in a demo opens the menu, but Tab shows the scores.
+    c.cls.playing = true
+    press(mut cx, mut u, c, q.K_TAB)
+    assert u.dest == .Game
+    press(mut cx, mut u, c, 'w')
+    assert u.dest == .Menu
+}
+
+test "the greeting of a server and warnings are bronze as in C" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    print(mut cx, mut u, "\x02\nFITZQUAKE 0.85 SERVER (123 CRC)\nplain\n")
+    assert row(u, 1) == bronze("FITZQUAKE 0.85 SERVER (123 CRC)")
+    assert row(u, 0) == "plain"
+    cx.warn("no such file\n")
+    let said: str = cx.take_out()
+    print(mut cx, mut u, said)
+    assert row(u, 0) == "${bronze("Warning: ")}no such file"
+    print(mut cx, mut u, "Warning")
+    assert row(u, 0) == "Warning"
+    assert take_sounds(mut u).is_empty()
+}
+
+test "what a script prints in the frame of a centre text stays in view" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    let out: Vec<q.Quad> = []
+    cx.cv.set(.Crosshair, "0")
+    cx.cv.set(.Viewsize, "120")
+    frames(mut cx, mut u, c, mut out, 100)
+    clear_notify(mut u.con)
+    print(mut cx, mut u, "You got the gold key\nYou hear a door\n")
+    c.st.center = "one\ntwo\nthree\nfour\nfive"
+    c.st.center_start = 5.0
+    c.st.center_off = 7.0
+    u.dest = .Message
+    frames(mut cx, mut u, c, mut out, 1)
+    let seen: Vec<str> = read_text(out)
+    assert seen[0] == "You got the gold key" && seen[1] == "You hear a door" && seen[2].starts_with("say:") && seen.len() == 3
+    // A line that is written again and again keeps one place.
+    clear_notify(mut u.con)
+    print(mut cx, mut u, "x\n")
+    for i in 0..9 { print(mut cx, mut u, "$i%\r") }
+    frames(mut cx, mut u, c, mut out, 1)
+    assert read_text(out)[0] == "x" && read_text(out)[1] == "8%" && read_text(out).len() == 3
+    // con_logcenterprint 0 logs nothing; in deathmatch only 2 logs.
+    for t in [("0", 0i32, false), ("1", 1, false), ("2", 1, true), ("1", 0, true)] {
+        let _ = cx.cv.set_name("con_logcenterprint", t.0)
+        c.st.gametype = t.1
+        let _ = run(mut cx, mut u, c, "clear")
+        // Another map may say the same again.
+        c.cls.signon = 0
+        frames(mut cx, mut u, c, mut out, 1)
+        c.cls.signon = 4
+        c.st.center_start += 1.0
+        frames(mut cx, mut u, c, mut out, 1)
+        assert q.from_bytes(con_dump(u.con)).contains("three") == t.2
+    }
+}
+
+test "pasted text never replaces, capitals do not cost letters, commands know no capitals" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    u.dest = .Console
+    type_text(mut cx, mut u, c, "map end")
+    for _ in 0..3 { press(mut cx, mut u, c, q.K_LEFTARROW) }
+    press(mut cx, mut u, c, q.K_INS)
+    paste(mut u, "the")
+    assert input(u) == "map theend"
+    type_text(mut cx, mut u, c, "x")
+    assert input(u) == "map thexnd"
+    press(mut cx, mut u, c, q.K_ENTER)
+    cx.files.add_file("maps/E1M1.bsp", [0u8])
+    cx.files.add_file("maps/e1m2.bsp", [0u8])
+    type_text(mut cx, mut u, c, "map e1")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert std.text.ascii_lower_str(input(u)) == "map e1m"
+    press(mut cx, mut u, c, q.K_ENTER)
+    assert run(mut cx, mut u, c, "BIND x Impulse 3") && binding(u, 'x') == "Impulse 3"
+    assert run(mut cx, mut u, c, "ToggleConsole") && u.dest == .Game
+    // The client zooms: fov, mouse and weapon together.
+    assert !run(mut cx, mut u, c, "+zoom")
+    let _ = cx.cv.set_name("cfg_unbindall", "0")
+    let out: Vec<q.Quad> = []
+    frames(mut cx, mut u, c, mut out, 1)
+    assert bindings_config(u) == "bind \"x\" \"Impulse 3\"\n"
+    assert run(mut cx, mut u, c, "screenshot bmp") && !u.wants_shot
+    assert run(mut cx, mut u, c, "screenshot") && u.wants_shot
+}
+
+// Numbers from QuakeSpasm's own functions, cut out of console.c and gl_screen.c and compiled with gcc on x86-64, fed with the same
+// random numbers. The hash is FNV-1a over 32 bits.
+@overflow(wrap)
+priv fn hash(h: u32, v: u32) -> u32 { (h ^ v) * 16777619 }
+
+test "2000 random messages lie in the buffer as Con_Print puts them there" {
+    for t in [(38u64, 2880047238u32, 5559u64), (78, 2718631285, 4021)] {
+        let k = Console {}
+        con_resize(mut k, t.0)
+        let r = q.Rand { seed: t.0.to_u32() }
+        for _ in 0..2000 {
+            let b: Vec<u8> = []
+            let kind: i32 = r.next() % 8
+            if kind == 0 { b.push(1) }
+            if kind == 1 { b.push(2) }
+            let len: i32 = 1 + r.next() % 150
+            for i in 0i32..len {
+                let n: i32 = r.next() % 64
+                let ch: u8 = if n < 9 { ' ' } else if n == 9 { '\n' } else if n == 10 && i > 0 { '\r' } else { ('a' + n % 26).to_u8() }
+                b.push(if kind < 2 && ch < 32 { '-' } else { ch })
+            }
+            b.push(if r.next() % 10 != 0 { '\n' } else { '\r' })
+            put(mut k, b, 10.0)
+        }
+        assert k.current == t.2 && k.x == 0
+        let h: u32 = 2166136261
+        for i in k.current - 1999..k.current + 1 {
+            for j in 0..k.width { h = hash(h, k.cells[(i % k.total) * k.width + j].to_u32()) }
+        }
+        assert h == t.1
+    }
+}
+
+test "AdaptFovx and CalcFovy give the same bits as in C" {
+    let h: u32 = 2166136261
+    for f in [10.0f32, 60.0, 73.5, 90.0, 110.0, 130.0, 170.0] {
+        for s in [(320.0f32, 200.0f32), (640.0, 480.0), (1280.0, 720.0), (1920.0, 1080.0), (2560.0, 1080.0), (720.0, 1280.0)] {
+            let x: f32 = adapt_fovx(f, s.0, s.1)
+            let y: f32 = calc_fovy(x, s.0, s.1 * 0.8)
+            h = hash(h, x.to_bits())
+            h = hash(h, y.to_bits())
+        }
+    }
+    assert adapt_fovx(90.0, 1280.0, 720.0).to_bits() == 0x42d48539
+    assert h == 1919458104
+}
+
+test "Tab after the cursor went back into the line completes the word that is there now" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    for f in ["lq_e1m1", "lq_e1m2", "other"] { cx.files.add_file("maps/$f.bsp", [0u8]) }
+    for key in [q.K_LEFTARROW, q.K_HOME] {
+        for back in 0..12 {
+            line_set(mut u.con, "")
+            type_text(mut cx, mut u, c, "map lq_e1m")
+            press(mut cx, mut u, c, q.K_TAB)
+            assert input(u) == "map lq_e1m"
+            if key == q.K_HOME { press(mut cx, mut u, c, key) }
+            for _ in 0..back { press(mut cx, mut u, c, if key == q.K_HOME { q.K_RIGHTARROW } else { key }) }
+            press(mut cx, mut u, c, q.K_TAB)
+            press(mut cx, mut u, c, q.K_TAB)
+        }
+    }
+    // The cursor behind "map l": the rest of the word stays behind what Tab finds.
+    line_set(mut u.con, "")
+    type_text(mut cx, mut u, c, "map l_x")
+    press(mut cx, mut u, c, q.K_LEFTARROW)
+    press(mut cx, mut u, c, q.K_LEFTARROW)
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map lq_e1m_x" && u.con.pos == 10
+}
+
+test "Tab completes names with accents as far as whole letters agree" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    for f in ["f\u{e4}hre.dem", "f\u{fc}hre.dem"] { cx.files.add_file(f, [0u8]) }
+    type_text(mut cx, mut u, c, "playdemo f")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "playdemo f"
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "playdemo f\u{e4}hre"
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "playdemo f\u{fc}hre"
+}

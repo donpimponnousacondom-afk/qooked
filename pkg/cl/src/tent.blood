@@ -1,0 +1,148 @@
+// Explosions, sparks and lightning: things without an entity on the server (cl_tent.c).
+namespace cl
+
+/// beam_t: a bolt of lightning. It needs a new message every 0.2 seconds.
+@derive(Copy)
+pub struct Beam {
+    pub entity: i32 = 0
+    pub model: Option<u32> = .None
+    pub endtime: f32 = 0.0
+    pub start: q.Vec3 = q.Vec3 {}
+    pub end: q.Vec3 = q.Vec3 {}
+}
+
+/// Sounds that CL_InitTEnts loads.
+fn precache_tent_sounds(mut c: Client) {
+    for name in ["wizard/hit.wav", "hknight/hit.wav", "weapons/tink1.wav", "weapons/ric1.wav", "weapons/ric2.wav", "weapons/ric3.wav", "weapons/r_exp3.wav"] {
+        c.sounds.push(.Precache { name: name.clone() })
+    }
+}
+
+fn tent_sound(mut c: Client, name: str, org: q.Vec3) {
+    c.sounds.push(.Start { ent: 0 - 1, channel: 0, name: name.clone(), org, volume: 1.0, atten: 1.0 })
+}
+
+/// A nail hits a wall.
+fn spike_sound(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {
+    if cx.rng.next() % 5 != 0 {
+        tent_sound(mut c, "weapons/tink1.wav", org)
+        return
+    }
+    let n: i32 = cx.rng.next() & 3
+    if n == 1 { tent_sound(mut c, "weapons/ric1.wav", org) }
+    else if n == 2 { tent_sound(mut c, "weapons/ric2.wav", org) }
+    else { tent_sound(mut c, "weapons/ric3.wav", org) }
+}
+
+fn explosion_light(mut c: Client, org: q.Vec3) {
+    let at: u64 = alloc_light(mut c, 0)
+    c.lights[at].origin = org
+    c.lights[at].radius = 350.0
+    c.lights[at].die = (c.st.time + 0.5).to_f32()
+    c.lights[at].decay = 300.0
+}
+
+/// CL_ParseBeam
+fn parse_beam(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, name: str) {
+    let m: u32 = c.models.load(mut cx, name)
+    let ent: i32 = r.short()
+    let start: q.Vec3 = r.coord3()
+    let end: q.Vec3 = r.coord3()
+    let beam: Beam = Beam { entity: ent, model: .Some(m), endtime: (c.st.time + 0.2).to_f32(), start, end }
+    for i in 0..c.p.beams.len() {
+        if c.p.beams[i].entity == ent { c.p.beams[i] = beam; return }
+    }
+    for i in 0..c.p.beams.len() {
+        if c.p.beams[i].model.is_none() || c.p.beams[i].endtime.to_f64() < c.st.time { c.p.beams[i] = beam; return }
+    }
+    if c.p.beam_warning + 3.0 < cx.realtime {
+        cx.print("Beam list overflow!\n")
+        c.p.beam_warning = cx.realtime
+    }
+}
+
+/// CL_ParseTEnt
+fn parse_tent(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) fails { q.Stop } {
+    let kind: i32 = r.byte()
+    if kind == q.TE_LIGHTNING1 { parse_beam(mut cx, mut c, mut r, "progs/bolt.mdl"); return }
+    if kind == q.TE_LIGHTNING2 { parse_beam(mut cx, mut c, mut r, "progs/bolt2.mdl"); return }
+    if kind == q.TE_LIGHTNING3 { parse_beam(mut cx, mut c, mut r, "progs/bolt3.mdl"); return }
+    if kind == q.TE_BEAM { parse_beam(mut cx, mut c, mut r, "progs/beam.mdl"); return }
+    if kind < 0 || kind > q.TE_EXPLOSION2 { fail bad(c, "CL_ParseTEnt: bad type $kind") }
+    let org: q.Vec3 = r.coord3()
+    let none: q.Vec3 = q.Vec3 {}
+    if kind == q.TE_WIZSPIKE {
+        particle_effect(mut cx, mut c, org, none, 20, 30)
+        tent_sound(mut c, "wizard/hit.wav", org)
+    } else if kind == q.TE_KNIGHTSPIKE {
+        particle_effect(mut cx, mut c, org, none, 226, 20)
+        tent_sound(mut c, "hknight/hit.wav", org)
+    } else if kind == q.TE_SPIKE {
+        particle_effect(mut cx, mut c, org, none, 0, 10)
+        spike_sound(mut cx, mut c, org)
+    } else if kind == q.TE_SUPERSPIKE {
+        particle_effect(mut cx, mut c, org, none, 0, 20)
+        spike_sound(mut cx, mut c, org)
+    } else if kind == q.TE_GUNSHOT {
+        particle_effect(mut cx, mut c, org, none, 0, 20)
+    } else if kind == q.TE_EXPLOSION {
+        particle_explosion(mut cx, mut c, org)
+        explosion_light(mut c, org)
+        tent_sound(mut c, "weapons/r_exp3.wav", org)
+    } else if kind == q.TE_TAREXPLOSION {
+        blob_explosion(mut cx, mut c, org)
+        tent_sound(mut c, "weapons/r_exp3.wav", org)
+    } else if kind == q.TE_LAVASPLASH {
+        lava_splash(mut cx, mut c, org)
+    } else if kind == q.TE_TELEPORT {
+        teleport_splash(mut cx, mut c, org)
+    } else {
+        let first: i32 = r.byte()
+        let length: i32 = r.byte()
+        // A colour range that is cut off never reaches the particles, which count in it.
+        if r.bad { return }
+        particle_explosion2(mut cx, mut c, org, first, length)
+        explosion_light(mut c, org)
+        tent_sound(mut c, "weapons/r_exp3.wav", org)
+    }
+}
+
+fn whole_degrees(y: f64, x: f64) -> f32 {
+    let a: i32 = (std.f64.atan2(y, x) * 180.0 / std.f64.PI).to_i32()
+    if a < 0 { (a + 360).to_f32() } else { a.to_f32() }
+}
+
+/// CL_UpdateTEnts: cuts every beam into pieces of 30 units.
+fn update_beams(mut cx: q.Ctx, mut c: Client) {
+    c.p.temps.clear()
+    // C seeds rand() with the time here, so that beams stand still in a pause and behind the menu. That would also give the server the
+    // same numbers again and again, so only a time that stands gets numbers of its own.
+    let stands: bool = c.st.paused || c.st.time == c.st.oldtime
+    let still: q.Rand = q.Rand { seed: (c.st.time * 1000.0).to_i32().to_u32() }
+    for i in 0..c.p.beams.len() {
+        let b: Beam = c.p.beams[i]
+        if b.model.is_none() || b.endtime.to_f64() < c.st.time { continue }
+        // The player's own bolt starts where the player is now.
+        if b.entity == c.st.viewentity && b.entity >= 0 && b.entity.to_u64() < c.ents.len() {
+            b.start = c.ents[b.entity.to_u64()].origin
+            c.p.beams[i].start = b.start
+        }
+        let dist: q.Vec3 = b.end.sub(b.start)
+        let yaw: f32 = 0.0
+        let pitch: f32 = if dist.z > 0.0 { 90.0 } else { 270.0 }
+        if dist.x != 0.0 || dist.y != 0.0 {
+            yaw = whole_degrees(dist.y.to_f64(), dist.x.to_f64())
+            let forward: f32 = std.f64.sqrt((dist.x * dist.x + dist.y * dist.y).to_f64()).to_f32()
+            pitch = whole_degrees(dist.z.to_f64(), forward.to_f64())
+        }
+        let org: q.Vec3 = b.start
+        let d: f32 = dist.normalize()
+        while d > 0.0 {
+            if c.p.temps.len() >= q.MAX_TEMP_ENTITIES.to_u64() { return }
+            let roll: i32 = if stands { still.next() } else { cx.rng.next() }
+            c.p.temps.push(Ent { origin: org, angles: q.v3(pitch, yaw, (roll % 360).to_f32()), model: b.model })
+            org = org.ma(30.0, dist)
+            d -= 30.0
+        }
+    }
+}

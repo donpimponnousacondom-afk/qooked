@@ -1,0 +1,89 @@
+// Materials of alias models and sprites: made when something first shows them, then kept until they are too many (Materials.clear_bsps).
+namespace render
+
+/// The material of a model's skin at this time. `team`: shirt and trouser colours of a player, 0..15 each.
+pub fn Materials.skin(mut m: Materials, mut cx: q.Ctx, a: model.Alias, skin: u32, time: f64, team: Option<[u32; 2]>) -> u32 needs { gpu.Vk } {
+    if a.skins.len() == 0 { return 0 }
+    // A skin that is not there shows the first one, as in R_AliasSetupSkin.
+    let s: u64 = if skin.to_u64() < a.skins.len() { skin.to_u64() } else { 0 }
+    let pics: u64 = a.skins[s].pics.len()
+    if pics == 0 { return 0 }
+    let pic: u64 = 0
+    if pics > 1 && a.skins[s].interval > 0.0 && time > 0.0 { pic = (time / a.skins[s].interval.to_f64()).to_u64() % pics }
+    let dress: u32 = if team is .Some(t) { 256 + (t[0] & 15) * 16 + (t[1] & 15) } else { 0 }
+    let slot: u64 = m.models.lookup(a.name) ?? m.looks.len()
+    if slot == m.looks.len() {
+        m.models.insert(a.name.clone(), slot)
+        m.looks.push(MatSkins { list: [] })
+    }
+    for l in m.looks[slot].list { if l.skin.to_u64() == s && l.pic.to_u64() == pic && l.team == dress { return l.material } }
+
+    let w: u32 = a.skin_w
+    let h: u32 = a.skin_h
+    let size: u64 = w.to_u64() * h.to_u64()
+    if a.skins[s].pics[pic].len() < size || size == 0 { return 0 }
+    let px: Vec<u8> = Vec.with_capacity(size + 4)
+    px.push_bytes(a.skins[s].pics[pic].view_of()[0..size])
+    if team is .Some(t) { dress_up(mut px, t) }
+    let kind: u32 = kind_of_skin(a.name)
+    let at: u32 = m.next_picture(mut cx, a.name)
+    if at == 0 { return 0 }
+    let flags: u32 = MAT_SKIN
+    if a.flags & model.MF_HOLEY != 0 { flags |= MAT_FENCE }
+    let took: u64 = m.make(at, px, w, h, scale_for_skin(w, h, m.largest(cx)), kind, flags, kind == STUFF_ENERGY)
+    m.used_skins += took
+    if took == 0 || !m.run() {
+        m.skins_failed = true
+        cx.warn("no memory for the skin of ${a.name}: ${gpu.error_text()}\n")
+    }
+    m.looks[slot].list.push(MatSkin { skin: s.to_u32(), pic: pic.to_u32(), team: dress, material: at })
+    at
+}
+
+pub fn Materials.sprite(mut m: Materials, mut cx: q.Ctx, name: str, p: model.SpritePic) -> u32 needs { gpu.Vk } {
+    if m.sprites.lookup(name) is .Some(at) { return at }
+    if p.pixels.len() < p.w.to_u64() * p.h.to_u64() || p.w == 0 || p.h == 0 { return 0 }
+    let at: u32 = m.next_picture(mut cx, name)
+    if at == 0 { return 0 }
+    // Quake draws sprites at full brightness; explosions and flashes are light, bubbles are not.
+    let bubble: bool = name.contains("bubble")
+    let kind: u32 = if bubble { STUFF_GLASS } else { STUFF_ENERGY }
+    let took: u64 = m.make(at, p.pixels, p.w, p.h, scale_for_skin(p.w, p.h, m.largest(cx)), kind, MAT_SKIN | MAT_FENCE, !bubble)
+    m.used_skins += took
+    if took == 0 || !m.run() {
+        m.skins_failed = true
+        cx.warn("no memory for the sprite $name: ${gpu.error_text()}\n")
+    }
+    m.sprites.insert(name.clone(), at)
+    at
+}
+
+fn Materials.next_picture(mut m: Materials, mut cx: q.Ctx, name: str) -> u32 {
+    if m.next_skin >= MAX_MATERIALS {
+        cx.warn("too many skins, $name is drawn in grey\n")
+        return 0
+    }
+    m.next_skin += 1
+    m.next_skin - 1
+}
+
+fn scale_for_skin(w: u32, h: u32, quality: u32) -> u32 {
+    let most: u32 = std.num.max(w, h)
+    let s: u32 = if most <= 128 { 4 } else if most <= 320 { 2 } else { 1 }
+    if quality <= 1 { 1 } else if quality <= 3 { std.num.min(s, 2) } else { s }
+}
+
+/// R_TranslatePlayerSkin: palette rows 16..31 become the shirt's colour, 96..111 that of the trousers. Rows from 128 on run from bright
+/// to dark and are turned round.
+fn dress_up(mut px: Vec<u8>, team: [u32; 2]) {
+    let shirt: u32 = (team[0] & 15) * 16
+    let trousers: u32 = (team[1] & 15) * 16
+    for i in 0..px.len() {
+        let c: u32 = px[i].to_u32()
+        if c >= 16 && c < 32 {
+            px[i] = (if shirt < 128 { shirt + c - 16 } else { shirt + 31 - c }).to_u8()
+        } else if c >= 96 && c < 112 {
+            px[i] = (if trousers < 128 { trousers + c - 96 } else { trousers + 111 - c }).to_u8()
+        }
+    }
+}

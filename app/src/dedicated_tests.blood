@@ -1,0 +1,8 @@
+namespace qooked.dedicated
+
+test "a server that was started with nohup does not end with its terminal" {
+    assert ignores_hangup("Name:\tqooked\nSigBlk:\t0000000000000001\nSigIgn:\t0000000000000001\nSigCgt:\t0000000000000000\n")
+    assert ignores_hangup("SigIgn:\t000000000000100f\n")
+    assert !ignores_hangup("SigBlk:\t0000000000000001\nSigIgn:\t0000000000001006\nSigCgt:\t0000000000000001\n")
+    assert !ignores_hangup("")
+}

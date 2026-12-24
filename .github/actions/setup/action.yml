@@ -1,0 +1,74 @@
+name: Set up
+description: Installs the Blood compiler and, when asked, SDL3, the Vulkan tools with a software driver, and LibreQuake.
+# Every download is checked against a SHA-256 in the script that makes it, Blood and LibreQuake also when they come out of the cache.
+# Only downloads and SDL3 are cached. Nothing that Blood compiled ever is: an old object could end up in a new program.
+inputs:
+  blood:
+    description: The Blood compiler
+    default: "true"
+  data:
+    description: LibreQuake in ~/.cache/qooked, and the link data
+    default: "false"
+  sdl:
+    description: SDL3 as a static library, built here if the cache has none
+    default: "false"
+  vulkan:
+    description: Vulkan headers, shader compiler and validation layer
+    default: "false"
+  lavapipe:
+    description: Vulkan on the CPU, with ray queries
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Cache of downloads
+      if: inputs.blood == 'true' || inputs.data == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/qooked-downloads
+        key: downloads-${{ inputs.data == 'true' && 'all' || 'blood' }}-${{ hashFiles('tools/ci/blood.sh', 'tools/get-data.sh') }}
+    - name: Blood
+      if: inputs.blood == 'true'
+      shell: bash
+      run: |
+        DOWNLOADS=~/.cache/qooked-downloads tools/ci/blood.sh ~/.local/blood
+        echo ~/.local/blood >> "$GITHUB_PATH"
+    - name: LibreQuake
+      if: inputs.data == 'true'
+      shell: bash
+      run: ZIP=~/.cache/qooked-downloads/librequake.zip tools/get-data.sh --dev
+
+    - name: Cache of SDL3
+      if: inputs.sdl == 'true'
+      id: sdl
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: pkg/plat/.deps
+        key: sdl3-ubuntu-24.04-${{ hashFiles('tools/deps/sdl3.sh') }}
+    - name: Build SDL3
+      if: inputs.sdl == 'true' && steps.sdl.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        sudo apt-get -q update
+        tools/deps/sdl3.sh
+
+    - name: Cache of the Vulkan tools
+      if: inputs.vulkan == 'true'
+      id: vulkan
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: pkg/gpu/.deps
+        key: vulkan-tools-${{ hashFiles('tools/deps/vulkan.sh') }}
+    - name: Fetch the Vulkan tools
+      if: inputs.vulkan == 'true' && steps.vulkan.outputs.cache-hit != 'true'
+      shell: bash
+      run: tools/deps/vulkan.sh
+    - name: Install lavapipe
+      if: inputs.lavapipe == 'true'
+      shell: bash
+      run: |
+        sudo apt-get -q update
+        sudo apt-get -qy --no-install-recommends install libvulkan1 mesa-vulkan-drivers
+        driver=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json)
+        echo "VK_DRIVER_FILES=$driver" >> "$GITHUB_ENV"
+        dpkg-query -W libvulkan1 mesa-vulkan-drivers

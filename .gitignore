@@ -1,0 +1,16 @@
+# Compiler cache, downloaded libraries, build output
+.blood/
+.deps/
+/build/
+/dist/
+
+# Game data for tests: a link or a folder with the unpacked LibreQuake files
+/data
+
+# Compiled shaders (tools/shaders.sh) and pictures from test runs
+/assets/qooked/shaders/
+/out/
+
+# Photographs of skies (tools/get-skies.sh)
+/assets/qooked/gfx/env/
+__pycache__/

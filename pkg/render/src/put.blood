@@ -1,0 +1,32 @@
+// Copies tables of structs to the GPU as they lie in memory.
+namespace render
+
+/// Whoever provides gpu.Vk provides this too.
+pub extern service Pod {
+    fn verts(buf: u32, at: u64, data: [Vert], stride: u32) -> u32 = "qvk_buf_put_pod"
+    fn faces(buf: u32, at: u64, data: [Face], stride: u32) -> u32 = "qvk_buf_put_pod"
+    fn insts(buf: u32, at: u64, data: [Inst], stride: u32) -> u32 = "qvk_buf_put_pod"
+    fn mats(buf: u32, at: u64, data: [Material], stride: u32) -> u32 = "qvk_buf_put_pod"
+    fn lights(buf: u32, at: u64, data: [Light], stride: u32) -> u32 = "qvk_buf_put_pod"
+    fn frame(buf: u32, at: u64, data: [FrameData], stride: u32) -> u32 = "qvk_buf_put_pod"
+    fn fx(buf: u32, at: u64, data: [FxItem], stride: u32) -> u32 = "qvk_buf_put_pod"
+}
+
+/// `at` counts elements, not bytes.
+pub fn put_verts(buf: u32, at: u64, data: [Vert]) -> u32 needs { Pod } { Pod.verts(buf, at * 32, data, 32) }
+pub fn put_faces(buf: u32, at: u64, data: [Face]) -> u32 needs { Pod } { Pod.faces(buf, at * 80, data, 80) }
+pub fn put_insts(buf: u32, at: u64, data: [Inst]) -> u32 needs { Pod } { Pod.insts(buf, at * 156, data, 156) }
+pub fn put_materials(buf: u32, at: u64, data: [Material]) -> u32 needs { Pod } { Pod.mats(buf, at * 80, data, 80) }
+pub fn put_lights(buf: u32, at: u64, data: [Light]) -> u32 needs { Pod } { Pod.lights(buf, at * 64, data, 64) }
+pub fn put_frame(buf: u32, at: u64, d: FrameData) -> u32 needs { Pod } { Pod.frame(buf, at, [d], std.mem.size_of<FrameData>().to_u32()) }
+pub fn put_fx(buf: u32, at: u64, data: [FxItem]) -> u32 needs { Pod } { Pod.fx(buf, at * 64, data, 64) }
+
+test "the structs have the sizes that the shaders expect" {
+    assert std.mem.size_of<Vert>() == 32
+    assert std.mem.size_of<Face>() == 80
+    assert std.mem.size_of<Inst>() == 156
+    assert std.mem.size_of<Material>() == 80
+    assert std.mem.size_of<Light>() == 64
+    assert std.mem.size_of<Images>() == 100
+    assert std.mem.size_of<FxItem>() == 64
+}

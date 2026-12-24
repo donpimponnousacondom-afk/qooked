@@ -1,0 +1,163 @@
+// The reader of .hdr panoramas: both kinds of rows, and files that are cut off or lie.
+namespace render
+
+fn hdr_head(size: str) -> Vec<u8> {
+    let d: Vec<u8> = []
+    d.push_bytes(std.bytes.of_str("#?RADIANCE\n# made by a test\nFORMAT=32-bit_rle_rgbe\n\n$size\n"))
+    d
+}
+
+/// Why a file is refused, or "" if it is read.
+fn hdr_refused(d: [u8]) -> str {
+    let r: Result<HdrPicture, RenderError> = try read_hdr(d)
+    match r {
+        .Ok(p) => ""
+        .Err(e) => e.why.clone()
+    }
+}
+
+/// An 8 x 2 picture with packed rows: red runs, green counts up, blue is 0, the exponent makes 128 to 0.5.
+fn hdr_packed() -> Vec<u8> {
+    let d: Vec<u8> = hdr_head("-Y 2 +X 8")
+    for _ in 0..2 {
+        d.push_bytes([2, 2, 0, 8, 136, 128, 8, 0, 32, 64, 96, 128, 160, 192, 224, 136, 0, 136, 128])
+    }
+    d
+}
+
+test "packed rows of a panorama are read" {
+    let p: HdrPicture = read_hdr(hdr_packed())?
+    assert p.w == 8 && p.h == 2 && p.px.len() == 64
+    for y in 0u64..2 {
+        for x in 0u64..8 {
+            let i: u64 = (y * 8 + x) * 4
+            assert p.px[i] == 0.5 && p.px[i + 1] == x.to_f32() * 0.125 && p.px[i + 2] == 0.0 && p.px[i + 3] == 1.0
+        }
+    }
+}
+
+test "half a panorama has the same light" {
+    let p: HdrPicture = half_pano(read_hdr(hdr_packed())?)
+    assert p.w == 4 && p.h == 1 && p.px.len() == 16
+    for x in 0u64..4 { assert p.px[x * 4] == 0.5 && p.px[x * 4 + 1] == x.to_f32() * 0.25 + 0.0625 && p.px[x * 4 + 3] == 1.0 }
+    let q1: HdrPicture = half_pano(half_pano(half_pano(p)))
+    assert q1.w == 1 && q1.h == 1 && q1.px[0] == 0.5 && q1.px[1] == 0.4375
+}
+
+test "plain rows of a panorama, with repeats and exposure, are read" {
+    let d: Vec<u8> = []
+    d.push_bytes(std.bytes.of_str("#?RGBE\nEXPOSURE=2.0\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 4\n"))
+    // One pixel of (2, 1, 0.5), the same twice more, then black.
+    d.push_bytes([128, 64, 32, 130, 1, 1, 1, 2, 0, 0, 0, 0])
+    let p: HdrPicture = read_hdr(d)?
+    for x in 0u64..3 { assert p.px[x * 4] == 1.0 && p.px[x * 4 + 1] == 0.5 && p.px[x * 4 + 2] == 0.25 }
+    assert p.px[12] == 0.0 && p.px[15] == 1.0
+}
+
+test "broken panoramas are refused, wherever they are cut off" {
+    assert hdr_refused([]) != "" && hdr_refused(std.bytes.of_str("PNG")) != ""
+    assert hdr_refused(hdr_head("-Y 70000 +X 70000")) == "bad size of the picture"
+    assert hdr_refused(hdr_head("-Y 8000 +X 16000")) == "the picture is cut off"
+    assert hdr_refused(hdr_head("+Y 2 +X 8")) != ""
+    let d: Vec<u8> = hdr_packed()
+    assert hdr_refused(d) == ""
+    for n in 0..d.len() { assert hdr_refused(d[0..n]) != "" }
+    // A run that is longer than the row.
+    let long: Vec<u8> = hdr_packed()
+    long[long.len() - 19 + 4] = 200
+    assert hdr_refused(long) == "a row of the picture is broken"
+}
+
+/// A file of `w` x `h` pixels of one colour: mantissas and exponent.
+fn hdr_even(w: u64, h: u64, c: [u8; 4]) -> Vec<u8> {
+    let d: Vec<u8> = hdr_head("-Y $h +X $w")
+    for _ in 0..w * h { d.push_bytes(c) }
+    d
+}
+
+test "r_skyhdr changes the sky of a running game, and its light is as strong as that of the drawn sky" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let cx: q.Ctx = test_cx("sky_")?
+        let sh: Shaders = Shaders {}
+        test_start(mut sh)
+        // (0.5, 0.25, 0.125) everywhere; the same with a lamp of 128 on 4 of its pixels, about 56 degrees high.
+        cx.files.add_file("gfx/env/even.hdr", hdr_even(64, 32, [128, 64, 32, 128]))
+        let lamp: Vec<u8> = hdr_even(64, 32, [128, 64, 32, 128])
+        let first: u64 = lamp.len() - 64 * 32 * 4
+        for y in 5u64..7 { for x in 20u64..22 { for k in 0u64..4 { lamp[first + (y * 64 + x) * 4 + k] = if k == 3 { 136 } else { 128 } } } }
+        cx.files.add_file("gfx/env/lamp.hdr", lamp)
+        cx.files.add_file("gfx/env/wide.hdr", hdr_even(32768, 32, [128, 64, 32, 128]))
+        cx.files.add_file("gfx/env/tiny.hdr", hdr_even(4, 2, [128, 64, 32, 128]))
+        cx.files.add_file("gfx/env/broken.hdr", std.bytes.of_str("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 32 +X 64\nend"))
+        let s: Sky = Sky.new(mut cx, mut sh)?
+        let m: model.Models = model.Models {}
+        let fr: Frame = Frame {}
+        let world: u32 = test_map(mut cx, mut m, "lq_e3m2")?
+        let lit: MapLamps = parse_lamps(m.bsps[m.bsp_of(world) ?? 0])
+        s.lit_by(lit.dome, lit.suns)
+        s.load_map(mut cx, mut fr, m, world, 1.0)?
+        assert s.choose(mut cx, mut fr, "")? && !s.choose(mut cx, mut fr, "")?
+        let drawn: q.Vec3 = fr.d.sky_average
+        let whole: q.Vec3 = cube_average(fr.d.img.env, 0, ENV_SIZE)
+        let map_sun: f32 = if s.keys.sun { sky_lum(s.keys.sun_color) * std.f32.max(s.keys.sun_dir.z, 0.0) } else { 0.0 }
+        let floor: f32 = sky_lum(drawn) + map_sun
+        assert s.pano == 0 && s.sun.is_none() && floor > 0.001
+
+        cx.cv.set(.RSkyhdr, "even")
+        assert s.choose(mut cx, mut fr, "")? && s.pano != 0 && s.sun.is_none()
+        let a: q.Vec3 = fr.d.sky_average
+        assert std.f32.abs(sky_lum(a) / floor - 1.0) < 0.01 && std.f32.abs(a.x / a.y - 2.0) < 0.01 && std.f32.abs(a.y / a.z - 2.0) < 0.01
+        // The cube holds what the numbers say, in the sharp mip and in the roughest.
+        for mip in [0u32, 5] {
+            let up: q.Vec3 = s.average()?
+            assert std.f32.abs(sky_lum(up) / sky_lum(a) - 1.0) < 0.01
+            assert std.f32.abs(sky_lum(cube_average(fr.d.img.env, mip, ENV_SIZE)) / sky_lum(cube_average(fr.d.img.env, 0, ENV_SIZE)) - 1.0) < 0.03
+        }
+
+        cx.cv.set(.RSkyhdr, "lamp")
+        assert s.choose(mut cx, mut fr, "")?
+        let .Some(sun) = s.sun else { fail RenderError { why: "no sun" } }
+        assert sun.sun && sun.org.dot(pano_dir(20, 5, 64, 32)) > 0.98
+        assert std.f32.abs((sky_lum(fr.d.sky_average) + sky_lum(sun.color) * sun.org.z) / floor - 1.0) < 0.02
+
+        // Wider than cards can hold: made smaller.
+        cx.cv.set(.RSkyhdr, "wide")
+        assert s.choose(mut cx, mut fr, "")? && s.pano != 0
+
+        // What cannot be used leaves the drawn sky, and that is the same as before.
+        for bad in ["tiny", "broken", "nowhere", "0", ""] {
+            cx.cv.set(.RSkyhdr, bad)
+            assert s.choose(mut cx, mut fr, "")? && s.pano == 0 && s.sun.is_none()
+            assert fr.d.sky_average.same(drawn)
+            assert cube_average(fr.d.img.env, 0, ENV_SIZE).same(whole)
+        }
+        test_end()
+    }
+}
+
+test "a panorama with the name of the map's own sky takes its place, unless r_skyhdr says another" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let cx: q.Ctx = test_cx("sky_")?
+        let sh: Shaders = Shaders {}
+        test_start(mut sh)
+        cx.files.add_file("gfx/env/sky5_dismal.hdr", hdr_even(64, 32, [128, 64, 32, 128]))
+        cx.files.add_file("gfx/env/blue.hdr", hdr_even(64, 32, [32, 64, 128, 128]))
+        let s: Sky = Sky.new(mut cx, mut sh)?
+        let m: model.Models = model.Models {}
+        let fr: Frame = Frame {}
+        let world: u32 = test_map(mut cx, mut m, "lq_e3m2")?
+        s.load_map(mut cx, mut fr, m, world, 1.0)?
+        assert s.choose(mut cx, mut fr, "")? && s.pano != 0 && fr.d.sky_average.x > fr.d.sky_average.z
+        cx.cv.set(.RSkyhdr, "blue")
+        assert s.choose(mut cx, mut fr, "")? && s.pano != 0 && fr.d.sky_average.x < fr.d.sky_average.z
+        // "sky blue" or svc_skybox while the map runs, then a sky that is not there, then none.
+        cx.cv.set(.RSkyhdr, "0")
+        assert s.choose(mut cx, mut fr, "blue")? && !s.choose(mut cx, mut fr, "blue")? && fr.d.sky_average.x < fr.d.sky_average.z
+        cx.files.add_file("gfx/env/night_rt.tga", [])
+        let _ = cx.take_out()
+        assert s.choose(mut cx, mut fr, "night_")? && fr.d.sky_average.x > fr.d.sky_average.z
+        assert cx.take_out().contains("no sky gfx/env/night_.hdr; sky boxes of six pictures cannot be shown")
+        assert s.choose(mut cx, mut fr, "")? && s.pano != 0 && cx.take_out() == ""
+        test_end()
+    }
+}

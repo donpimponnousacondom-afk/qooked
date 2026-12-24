@@ -1,0 +1,364 @@
+// Connections: the interface of net_main.c, and net_loop.c. What goes over a wire is in dgram.blood
+// (messages) and control.blood (finding servers, connecting). Everything here is pure: datagrams
+// go in through `incoming` and wait in `outgoing`; socket.blood moves them.
+namespace net
+
+@derive(Copy, Eq)
+pub enum Status { Closed, Connecting, Open }
+
+pub struct Packet { pub reliable: bool, pub data: Vec<u8> }
+
+/// The sockets a datagram can go through. A client connection has a socket of its own, whose number
+/// is the number of the connection, so that a server sees a new port after every reconnect.
+pub const VIA_SERVER: u32 = 0
+pub const VIA_CONTROL: u32 = 1
+
+pub const BROADCAST: u32 = 0xffff_ffff
+
+/// A datagram that waits to be sent. `to.ip` can be BROADCAST.
+pub struct Datagram { pub via: u32, pub to: Addr, pub data: Vec<u8> }
+
+/// One line of the server list.
+pub struct ServerInfo {
+    pub name: str
+    pub map: str
+    pub users: u32
+    pub max_users: u32
+    /// What `connect` wants to hear.
+    pub address: str
+}
+
+/// What a server tells about its players (the `test` command).
+pub struct PlayerInfo { pub name: str, pub colors: i32 = 0, pub frags: i32 = 0, pub seconds: i32 = 0, pub address: str = "" }
+/// And about its cvars with the serverinfo flag (the `test2` command).
+pub struct Rule { pub name: str, pub value: str }
+
+/// The counters of `net_stats`.
+@derive(Copy)
+pub struct Stats {
+    pub unreliable_sent: u64 = 0
+    pub unreliable_received: u64 = 0
+    pub reliable_sent: u64 = 0
+    pub reliable_received: u64 = 0
+    pub packets_sent: u64 = 0
+    pub packets_resent: u64 = 0
+    pub packets_received: u64 = 0
+    pub duplicates: u64 = 0
+    pub short: u64 = 0
+    pub dropped: u64 = 0
+}
+
+/// qsocket_t.
+struct Conn {
+    id: u32
+    /// Loopback. `peer` is the other end, 0 when that is closed.
+    local: bool = false
+    peer: u32 = 0
+    /// Someone connected to us.
+    server: bool = false
+    status: Status = .Open
+    why: str = ""
+    address: str = ""
+    via: u32 = 0
+    addr: Addr = Addr { ip: 0, port: 0 }
+    /// A name that socket.blood has to look up first.
+    host: str = ""
+    /// What to look for among the servers nearby as soon as the search is over. "" takes the only one there is.
+    seek: Option<str> = .None
+    tries: u32 = 0
+    connect_time: f64 = 0.0
+    last_message: f64 = 0.0
+    last_send: f64 = 0.0
+    leave_by: f64 = 0.0
+    /// The peer has sent something since it connected.
+    heard: bool = false
+    /// Somebody with the same IP address connected later.
+    rival: bool = false
+    can_send: bool = true
+    ack_seq: u32 = 0
+    send_seq: u32 = 0
+    unreliable_send_seq: u32 = 0
+    receive_seq: u32 = 0
+    unreliable_receive_seq: u32 = 0
+    /// The reliable message on its way, and how much of it has arrived.
+    sending: Vec<u8> = []
+    sent: u64 = 0
+    /// Reliable messages given to `send` while another was on its way.
+    waiting: Vec<Vec<u8>> = []
+    /// Fragments received so far.
+    partial: Vec<u8> = []
+    inbox: Vec<Packet> = []
+    inbox_bytes: u64 = 0
+}
+
+pub struct Net {
+    /// net_messagetimeout: seconds of silence that end a connection.
+    pub timeout: f64 = 300.0
+    pub stats: Stats = Stats {}
+    /// Addresses of this machine, filled in by `pump`.
+    pub own: Vec<u32> = []
+    /// Whether `search` asks the local network. If not, only this machine.
+    pub sweep: bool = true
+    priv port: u16 = 26000
+    /// The port of the open server socket, which stays as long as players use it. Set by `pump`.
+    priv bound: u16 = 0
+    priv listening: bool = false
+    priv max_players: u32 = 1
+    priv name: str = "UNNAMED"
+    priv map: str = ""
+    priv users: u32 = 0
+    priv players: Vec<PlayerInfo> = []
+    priv rules: Vec<Rule> = []
+    priv ban_ip: u32 = 0
+    priv ban_mask: u32 = 0xffff_ffff
+    priv next_id: u32 = 2
+    priv conns: Vec<Conn> = []
+    /// Closed, but something reliable has not been acknowledged yet. Nobody outside sees them any more.
+    priv leaving: Vec<Conn> = []
+    priv fresh: Vec<u32> = []
+    priv out: Vec<Datagram> = []
+    priv text: str = ""
+    priv found: Vec<ServerInfo> = []
+    priv search_start: f64 = -1000.0
+    priv search_sends: u32 = 0
+    priv search_port: u16 = 0
+    priv query: Addr = Addr { ip: 0, port: 0 }
+    priv query_until: f64 = -1000.0
+}
+
+pub fn Net.new() -> Net { Net {} }
+
+/// Answers control requests from the network. Connections stay open when it is switched off.
+pub fn Net.listen(mut n: Net, on: bool, max_players: u32, name: str) {
+    n.listening = on
+    n.max_players = max_players
+    n.name = name.clone()
+}
+/// For server lists. An empty map means that no server runs here.
+pub fn Net.set_info(mut n: Net, map: str, players: u32) { n.map = map.clone(); n.users = players }
+/// The cvar hostname, which can change while the server runs.
+pub fn Net.set_name(mut n: Net, name: str) { n.name = name.clone() }
+/// What `test` and `test2` of other machines are told.
+pub fn Net.set_players(mut n: Net, move players: Vec<PlayerInfo>) { n.players = move players }
+pub fn Net.set_rules(mut n: Net, move rules: Vec<Rule>) { n.rules = move rules }
+/// The `port` command: where to listen, and which port an address without one means.
+pub fn Net.set_port(mut n: Net, port: u16) { if port != 0 { n.port = port } }
+pub fn Net.port(n: Net) -> u16 { n.port }
+pub fn Net.is_listening(n: Net) -> bool { n.listening }
+/// NET_Ban_f: refuse addresses that equal `ip` where `mask` has ones. An `ip` of 0 allows all.
+pub fn Net.ban(mut n: Net, ip: u32, mask: u32) { n.ban_ip = ip; n.ban_mask = mask }
+/// The `ban` command: what it prints. `ban`, `ban off`, `ban ADDRESS`, `ban ADDRESS MASK`.
+pub fn Net.ban_command(mut n: Net, a: q.Args) -> str {
+    if a.len() == 1 {
+        return if n.ban_ip == 0 { "Banning not active\n" } else { "Banning ${ip_text(n.ban_ip)} [${ip_text(n.ban_mask)}]\n" }
+    }
+    if a.len() > 3 { return "BAN ip_address [mask]\n" }
+    if a.len() == 2 && q.same_nocase(a.at(1), "off") { n.ban(0, 0xffff_ffff); return "" }
+    let .Some(ip) = parse_ip(a.at(1)) else { return "BAN ip_address [mask]\n" }
+    let mask: u32 = 0xffff_ffff
+    if a.len() == 3 {
+        let .Some(m) = parse_ip(a.at(2)) else { return "BAN ip_address [mask]\n" }
+        mask = m
+    }
+    // C compares the masked address with the whole one, so "10.1.2.3 255.0.0.0" never matches.
+    n.ban(ip & mask, mask)
+    ""
+}
+/// Text for the console. The host moves it there.
+pub fn Net.take_text(mut n: Net) -> str { std.mem.take(mut n.text) }
+/// NET_Stats_f: what `net_stats` prints.
+pub fn Net.stats_text(n: Net) -> str {
+    let t: Stats = n.stats
+    let out: str = "unreliable messages sent   = ${t.unreliable_sent}\nunreliable messages recv   = ${t.unreliable_received}\n"
+    out.push("reliable messages sent     = ${t.reliable_sent}\nreliable messages received = ${t.reliable_received}\n")
+    out.push("packetsSent                = ${t.packets_sent}\npacketsReSent              = ${t.packets_resent}\n")
+    out.push("packetsReceived            = ${t.packets_received}\nreceivedDuplicateCount     = ${t.duplicates}\n")
+    out.push("shortPacketCount           = ${t.short}\ndroppedDatagrams           = ${t.dropped}\n")
+    out
+}
+/// The datagrams to send, in order. Each is handed out once.
+pub fn Net.outgoing(mut n: Net) -> Vec<Datagram> { std.mem.take(mut n.out) }
+
+fn Net.slot(n: Net, c: u32) -> Option<u64> {
+    for i in 0..n.conns.len() { if n.conns[i].id == c { return .Some(i) } }
+    .None
+}
+fn Net.new_id(mut n: Net) -> u32 {
+    let id: u32 = n.next_id
+    n.next_id = if id == std.u32.MAX { 2 } else { id + 1 }
+    id
+}
+
+/// NET_Connect. "local" is open at once; anything else starts as Connecting. `.None`: not an address.
+pub fn Net.connect(mut n: Net, now: f64, host: str) -> Option<u32> {
+    let want: str = host.trim().clone()
+    // The word comes before the list: a server on another machine can have this name, too.
+    if !want.is_empty() && !q.same_nocase(want, "local") { want = n.listed(want) ?? want }
+    if q.same_nocase(want, "local") { return .Some(n.connect_local(now)) }
+    let id: u32 = n.new_id()
+    let conn: Conn = Conn { id, via: id, status: .Connecting, connect_time: now, last_message: now, address: want.clone() }
+    if want.contains(".") || want.contains(":") || n.host_address(want) is .Some {
+        let .Some(to) = n.destination(want) else {
+            n.text.push("Could not resolve $want\n")
+            return .None
+        }
+        n.text.push("trying...\n")
+        conn.go(mut n.out, to)
+    } else {
+        // It may be the name of a server nearby that nobody has searched for yet. `sought` goes on.
+        conn.seek = .Some(want)
+        n.search(now)
+    }
+    n.conns.push(move conn)
+    .Some(id)
+}
+
+/// Where a name leads: an address, or a port and a name for socket.blood to look up.
+fn Net.destination(n: Net, want: str) -> Option<(Addr, str)> {
+    if n.host_address(want) is .Some(a) { return .Some((a, "")) }
+    let (name, port): (str, u16) = split_port(want, n.port)
+    if is_host_name(name) { .Some((Addr { ip: 0, port }, name)) } else { .None }
+}
+fn Conn.go(mut k: Conn, mut out: Vec<Datagram>, to: (Addr, str)) {
+    k.addr = to.0
+    k.host = to.1.clone()
+    if k.host.is_empty() { k.address = k.addr.text(); k.ask(mut out) }
+}
+
+fn Net.host_address(n: Net, host: str) -> Option<Addr> {
+    parse_addr(host, if n.own.len() > 0 { n.own[0] } else { 0x7f00_0001 }, n.port)
+}
+priv fn split_port(host: str, port: u16) -> (str, u16) {
+    let at: u64 = host.find(":") ?? return (host.clone(), port)
+    (host[..at].clone(), parse_port(host[at + 1..]) ?? port)
+}
+/// Letters, digits, dots and hyphens, and at least one letter.
+priv fn is_host_name(s: str) -> bool {
+    let letter: bool = false
+    for c in std.bytes.of_str(s) {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { letter = true }
+        else if !((c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') { return false }
+    }
+    letter && s.len() < 254
+}
+
+/// Loop_Connect. There is one pair at most: a new one ends the old one.
+priv fn Net.connect_local(mut n: Net, now: f64) -> u32 {
+    for k in mut n.conns {
+        if k.local && k.status == .Open { k.status = .Closed; k.why = "Replaced by a new connection" }
+    }
+    let a: u32 = n.new_id()
+    let b: u32 = n.new_id()
+    n.conns.push(Conn { id: a, local: true, peer: b, connect_time: now, address: "localhost" })
+    n.conns.push(Conn { id: b, local: true, peer: a, server: true, connect_time: now, address: "LOCAL" })
+    n.fresh.push(b)
+    a
+}
+
+/// NET_CheckNewConnections: a connection somebody made to us, each one once.
+pub fn Net.accept(mut n: Net) -> Option<u32> {
+    while n.fresh.len() > 0 {
+        let .Some(id) = n.fresh.try_remove(0) else { return .None }
+        if n.status(id) == .Open { return .Some(id) }
+        // It ended before anybody took it, and nobody else knows its number.
+        if n.slot(id) is .Some(i) { let _ = n.conns.try_remove(i) }
+    }
+    .None
+}
+
+/// Closed also for a number that `close` has been called for. A connection whose peer has gone
+/// stays Open until everything that arrived has been received.
+pub fn Net.status(n: Net, c: u32) -> Status {
+    let .Some(i) = n.slot(c) else { return .Closed }
+    if n.conns[i].local && n.conns[i].peer == 0 && n.conns[i].inbox.len() == 0 { return .Closed }
+    n.conns[i].status
+}
+/// Why a connection failed or ended, "" if there is nothing to tell.
+pub fn Net.why(n: Net, c: u32) -> str { if n.slot(c) is .Some(i) { n.conns[i].why.clone() } else { "" } }
+pub fn Net.address(n: Net, c: u32) -> str { if n.slot(c) is .Some(i) { n.conns[i].address.clone() } else { "" } }
+pub fn Net.is_local(n: Net, c: u32) -> bool { if n.slot(c) is .Some(i) { n.conns[i].local } else { false } }
+/// NET_QSocketGetTime: when it was made, in the time that the calls are given.
+pub fn Net.connect_time(n: Net, c: u32) -> f64 { if n.slot(c) is .Some(i) { n.conns[i].connect_time } else { 0.0 } }
+
+/// NET_GetMessage: the next message, in the order they arrived.
+pub fn Net.recv(mut n: Net, c: u32) -> Option<Packet> {
+    let .Some(i) = n.slot(c) else { return .None }
+    let .Some(p) = n.conns[i].inbox.try_remove(0) else { return .None }
+    n.conns[i].inbox_bytes -= p.data.len() + 4
+    if n.conns[i].local && p.reliable {
+        // Reading a reliable message is what acknowledges it.
+        if n.slot(n.conns[i].peer) is .Some(j) { n.conns[j].can_send = true }
+    }
+    .Some(p)
+}
+
+/// NET_SendMessage: arrives once and in order. May be called while `can_send` is false; the message
+/// then waits for its turn.
+pub fn Net.send(mut n: Net, now: f64, c: u32, data: [u8]) {
+    let .Some(i) = n.slot(c) else { return }
+    if n.conns[i].status != .Open || data.len() == 0 { return }
+    if data.len() > MAX_MESSAGE || n.conns[i].waiting.len() >= 256 {
+        n.conns[i].status = .Closed
+        n.conns[i].why = "Reliable message overflow"
+        return
+    }
+    let copy: Vec<u8> = []
+    copy.push_bytes(data)
+    if n.conns[i].local {
+        let .Some(j) = n.slot(n.conns[i].peer) else { return }
+        n.conns[i].can_send = false
+        n.conns[j].inbox_bytes += copy.len() + 4
+        n.conns[j].inbox.push(Packet { reliable: true, data: move copy })
+        return
+    }
+    n.stats.reliable_sent += 1
+    if n.conns[i].can_send { n.conns[i].start(mut n.out, mut n.stats, now, move copy) }
+    else { n.conns[i].waiting.push(move copy) }
+}
+
+/// NET_SendUnreliableMessage: may get lost, never arrives late.
+pub fn Net.send_unreliable(mut n: Net, now: f64, c: u32, data: [u8]) {
+    let .Some(i) = n.slot(c) else { return }
+    if n.conns[i].status != .Open || data.len() == 0 || data.len() > MAX_MESSAGE { return }
+    if n.conns[i].local {
+        let .Some(j) = n.slot(n.conns[i].peer) else { return }
+        // Loop_SendUnreliableMessage: nobody reads, so drop it.
+        if n.conns[j].inbox_bytes + data.len() + 3 > MAX_MESSAGE { return }
+        let copy: Vec<u8> = []
+        copy.push_bytes(data)
+        n.conns[j].inbox_bytes += copy.len() + 4
+        n.conns[j].inbox.push(Packet { reliable: false, data: move copy })
+        return
+    }
+    n.stats.unreliable_sent += 1
+    n.stats.packets_sent += 1
+    let seq: u32 = n.conns[i].unreliable_send_seq
+    n.conns[i].unreliable_send_seq = seq.wrapping_add(1)
+    n.out.push(Datagram { via: n.conns[i].via, to: n.conns[i].addr, data: packet(FLAG_UNRELIABLE, seq, data) })
+}
+
+/// NET_CanSendMessage: the last reliable message has arrived.
+pub fn Net.can_send(n: Net, c: u32) -> bool {
+    let .Some(i) = n.slot(c) else { return false }
+    if n.conns[i].local && n.conns[i].peer == 0 { return false }
+    n.conns[i].status == .Open && n.conns[i].can_send
+}
+
+/// NET_Close, for both ends and for every status. The number means nothing afterwards. Reliable messages
+/// that were sent before are still carried for up to three seconds, so that a farewell arrives: go on with `pump`.
+pub fn Net.close(mut n: Net, now: f64, c: u32) {
+    let .Some(i) = n.slot(c) else { return }
+    let peer: u32 = n.conns[i].peer
+    if n.conns[i].local && peer != 0 {
+        if n.slot(peer) is .Some(j) { n.conns[j].peer = 0; n.conns[j].why = "Disconnected" }
+    }
+    let .Some(k) = n.conns.try_remove(i) else { return }
+    if k.local || k.status != .Open || k.can_send { return }
+    k.leave_by = now + LINGER
+    n.leaving.push(move k)
+}
+/// Whether players of our server still have to hear something. A program that ends waits for it, see `farewell`.
+pub fn Net.is_leaving(n: Net) -> bool {
+    for k in n.leaving { if k.server { return true } }
+    false
+}

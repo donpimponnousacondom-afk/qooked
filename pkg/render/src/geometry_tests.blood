@@ -1,0 +1,204 @@
+// The scene of real maps, drawn and traced on the GPU: rays have to meet what the rasterizer draws, and maps that go leave nothing.
+namespace render
+
+struct GeoStage { cx: q.Ctx, r: Renderer, models: model.Models, serial: u64 }
+
+const GEO_W: u32 = 160
+const GEO_H: u32 = 96
+
+fn geo_open(maps: [str], things: [str]) -> GeoStage needs { gpu.Vk, Pod, std.sys.Fs } fails { RenderError, std.sys.IoError } {
+    let cx: q.Ctx = q.Ctx.new()
+    for f in std.sys.Fs.list("assets/qooked/shaders")? {
+        if f.name.ends_with(".spv") { cx.files.add_file("shaders/${f.name}", std.sys.Fs.read("assets/qooked/shaders/${f.name}")?) }
+    }
+    for n in ["gfx/palette.lmp", "gfx/colormap.lmp"] { cx.files.add_file(n, std.sys.Fs.read("data/$n")?) }
+    for m in maps { cx.files.add_file("maps/$m.bsp", std.sys.Fs.read("data/maps/$m.bsp")?) }
+    for t in things { cx.files.add_file("progs/$t.mdl", std.sys.Fs.read("data/progs/$t.mdl")?) }
+    let _ = cx.cv.set_name("r_quality", "1")
+    let _ = cx.cv.set_name("r_renderscale", "1")
+    let _ = cx.cv.set_name("r_taa", "0")
+    let r: Renderer = Renderer.new(mut cx, Config { width: GEO_W, height: GEO_H, validate: 1 })?
+    if r.info.validation == 0 { fail RenderError { why: "the validation layer is missing" } }
+    GeoStage { cx, r, models: model.Models {}, serial: 0 }
+}
+
+/// Loads a map with models around the eye and draws a frame. The brightest number of each pixel.
+fn geo_draw(mut s: GeoStage, map: str, org: q.Vec3, angles: q.Vec3, things: [str], debug: str) -> Vec<u8> needs { gpu.Vk, Pod } fails { RenderError } {
+    let .Some(world) = s.models.load_world(mut s.cx, "maps/$map.bsp") else { fail RenderError { why: "no map $map" } }
+    s.serial += 1
+    let sc: q.Scene = q.Scene { world: .Some(world), map_serial: s.serial, time: 1.0, dt: 0.02, cut: true }
+    sc.view = q.View { org, angles, w: GEO_W.to_f32(), h: GEO_H.to_f32(), fov_x: 90.0, fov_y: 61.93 }
+    let a: q.Axes = q.angle_vectors(angles)
+    for i in 0..things.len() {
+        let side: f32 = (i.to_f32() - 1.0) * 60.0
+        sc.ents.push(q.DrawEnt { id: (i + 1).to_u32(), model: s.models.load(mut s.cx, "progs/${things[i]}.mdl"), org: org.ma(120.0, a.forward).ma(side, a.right), angles: q.v3(0.0, 40.0, 0.0), pose_b: 1, lerp: 0.3 })
+    }
+    let _ = s.cx.cv.set_name("r_debug", debug)
+    let st: u32 = s.r.frame(mut s.cx, s.models, sc, [], [], GEO_W, GEO_H)?
+    if st != gpu.FRAME_OK { fail RenderError { why: "state $st" } }
+    let (w, h, px) = s.r.picture()?
+    let out: Vec<u8> = []
+    for i in 0..(w * h).to_u64() { out.push(std.num.max(px[i * 4], std.num.max(px[i * 4 + 1], px[i * 4 + 2]))) }
+    out
+}
+fn over_limit(v: Vec<u8>, limit: u8) -> u64 {
+    let n: u64 = 0
+    for x in v { if x > limit { n += 1 } }
+    n
+}
+
+const GEO_THINGS: [str; 3] = ["soldier", "g_shot", "armor"]
+fn geo_fight(mut s: GeoStage, debug: str) -> Vec<u8> needs { gpu.Vk, Pod } fails { RenderError } {
+    geo_draw(mut s, "lq_e1m1", q.v3(177.0, -471.0, 217.0), q.v3(26.0, 269.0, 0.0), GEO_THINGS, debug)?
+}
+
+test "scene: rays meet what is drawn" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1"], GEO_THINGS)?
+        // Base colour first: there is a picture at all.
+        assert over_limit(geo_fight(mut s, "1")?, 20) > 10000
+        // 23: how far the depth of a ray through the pixel is from the drawn one. An edge may fall to either side.
+        assert over_limit(geo_fight(mut s, "23")?, 25) < 8
+        let st: gpu.Stats = gpu.Stats {}
+        gpu.Vk.stats(mut st)
+        assert st.validation == 0
+        assert st.errors == 0
+        s.r.close()
+    }
+}
+
+test "scene: a map without doors and triggers is a map too" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1"], GEO_THINGS)?
+        let whole: u64 = over_limit(geo_fight(mut s, "1")?, 20)
+        // The same map with the world as its only submodel.
+        let d: Vec<u8> = std.sys.Fs.read("data/maps/lq_e1m1.bsp")?
+        d.put_u32_le(8 + 14 * 8, 64)
+        s.cx.files.add_file("maps/bare.bsp", move d)
+        let bare: u64 = over_limit(geo_draw(mut s, "bare", q.v3(177.0, -471.0, 217.0), q.v3(26.0, 269.0, 0.0), GEO_THINGS, "1")?, 20)
+        assert whole > 10000 && bare > 10000
+        s.r.close()
+    }
+}
+
+test "scene: maps leave nothing behind" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1", "lq_e0m4"], GEO_THINGS)?
+        // Off: no light, only the scene. Loading is what this is about.
+        let _ = s.cx.cv.set_name("r_quality", "0")
+        let _ = geo_fight(mut s, "1")?
+        let _ = geo_draw(mut s, "lq_e0m4", q.v3(0.0, 0.0, 0.0), q.v3(0.0, 0.0, 0.0), GEO_THINGS, "1")?
+        assert gpu.Vk.wait_idle() == 0
+        // The buffers for uploads grow until they hold what a map needs, sooner or later depending on the driver. A leak grows with
+        // every map.
+        let grows: bool = true
+        for _ in 0..4 {
+            let before: gpu.Stats = gpu.Stats {}
+            gpu.Vk.stats(mut before)
+            let _ = geo_fight(mut s, "1")?
+            let _ = geo_draw(mut s, "lq_e0m4", q.v3(0.0, 0.0, 0.0), q.v3(0.0, 0.0, 0.0), GEO_THINGS, "1")?
+            assert gpu.Vk.wait_idle() == 0
+            let after: gpu.Stats = gpu.Stats {}
+            gpu.Vk.stats(mut after)
+            assert after.blases == before.blases
+            assert after.buffers == before.buffers
+            assert after.images == before.images
+            assert after.validation == 0
+            assert after.errors == 0
+            grows = after.memory > before.memory
+            if !grows { break }
+            std.sys.Stdio.eprintln("memory grew from ${before.memory} to ${after.memory} bytes, garbage ${before.garbage} and ${after.garbage}")
+        }
+        assert !grows
+        s.r.close()
+    }
+}
+
+test "scene: a map without light data is bright, with rays and without" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["start"], [])?
+        let d: Vec<u8> = std.sys.Fs.read("data/maps/start.bsp")?
+        d.put_u32_le(8 + 8 * 8, 0)
+        s.cx.files.add_file("maps/unlit.bsp", move d)
+        for level in ["0", "1"] {
+            let _ = s.cx.cv.set_name("r_quality", level)
+            let px: Vec<u8> = geo_draw(mut s, "unlit", q.v3(-1152.0, -672.0, 54.0), q.v3(0.0, 0.0, 0.0), [], "0")?
+            let sum: u64 = 0
+            for x in px { sum += x.to_u64() }
+            std.sys.Stdio.eprintln("r_quality $level: ${sum / px.len()} on average, ${over_limit(px, 40)} of ${px.len()} pixels are no black")
+            assert over_limit(px, 40) > px.len() * 9 / 10
+        }
+        let st: gpu.Stats = gpu.Stats {}
+        gpu.Vk.stats(mut st)
+        assert st.validation == 0 && st.errors == 0
+        s.r.close()
+    }
+}
+
+test "scene: a small brush model has the size of its entity, and is no map even with several submodels" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1"], [])?
+        let d: Vec<u8> = std.sys.Fs.read("data/maps/b_batt0.bsp")?
+        // Its only submodel twice, at the end of the file.
+        let at: u64 = std.bytes.load_u32_le(d, 4 + 14 * 8).to_u64()
+        let sub: Vec<u8> = d.slice(at, at + 64)
+        d.put_u32_le(4 + 14 * 8, d.len().to_u32())
+        d.put_u32_le(8 + 14 * 8, 128)
+        d.push_bytes(sub)
+        d.push_bytes(sub)
+        s.cx.files.add_file("maps/twice.bsp", move d)
+        let world: u32 = s.models.load_world(mut s.cx, "maps/lq_e1m1.bsp") ?? 0
+        let thing: u32 = s.models.load(mut s.cx, "maps/twice.bsp")
+        let org: q.Vec3 = q.v3(177.0, -471.0, 217.0)
+        let a: q.Axes = q.angle_vectors(q.v3(26.0, 269.0, 0.0))
+        let sc: q.Scene = q.Scene { world: .Some(world), map_serial: 1, time: 1.0, dt: 0.02, cut: true }
+        sc.view = q.View { org, angles: q.v3(26.0, 269.0, 0.0), w: GEO_W.to_f32(), h: GEO_H.to_f32(), fov_x: 90.0, fov_y: 61.93 }
+        sc.ents.push(q.DrawEnt { id: 7, model: thing, org: org.ma(120.0, a.forward), scale: 2.0 })
+        assert s.r.frame(mut s.cx, s.models, sc, [], [], GEO_W, GEO_H)? == gpu.FRAME_OK
+        assert s.r.geo.insts.len() == 2 && s.r.geo.insts[1].xform[0] == 2.0 && s.r.geo.insts[1].xform[8] == 2.0
+        let drawn: u64 = 0
+        for c in s.r.geo.solid { if c.inst == 1 { drawn += 1 } }
+        assert drawn > 0
+        assert s.r.geo.bsps[s.models.bsp_of(world) ?? 0].clusters.len() > 0 && s.r.geo.bsps[s.models.bsp_of(thing) ?? 0].clusters.len() == 0
+        s.r.close()
+    }
+}
+
+test "what is seen near the surface of a liquid does not depend on where the eye came from" {
+    provide { std.sys.Host } {
+        let log: Vec<str> = []
+        let b: model.Bsp = model.parse_bsp("maps/lq_e4m3.bsp", std.sys.Fs.read("data/maps/lq_e4m3.bsp")?, [], mut log)?
+        let g: Geometry = Geometry {}
+        let mesh: BspMesh = BspMesh {}
+        let index: Vec<u32> = []
+        let _ = add_world(b, b.submodels[0], 0, mut index, mut mesh.clusters, mut mesh.cluster_of)
+        g.bsps.push(move mesh)
+        let tried: u64 = 0
+        let changed: u64 = 0
+        for l in 1..b.leafs.len() {
+            let f: model.Leaf = b.leafs[l]
+            let wet: bool = false
+            for k in f.firstmark..f.firstmark + f.nummarks { if b.faces[b.marks[k]].kind is .Water | .Slime | .Lava { wet = true } }
+            let low: q.Vec3 = f.mins.add(f.maxs).scale(0.5)
+            let high: q.Vec3 = low
+            low.z = f.mins.z + 0.5
+            high.z = f.maxs.z - 0.5
+            if !wet || high.z - low.z < 40.0 || b.leaf_at(low) != l.to_u32() || b.leaf_at(high) != l.to_u32() { continue }
+            tried += 1
+            g.seen_from = 0xffff_fffe
+            g.cam.eye = high
+            g.mark_seen(b, 0, false)
+            let want: Vec<bool> = []
+            for c in g.bsps[0].clusters { want.push(c.open) }
+            g.seen_from = 0xffff_fffe
+            g.cam.eye = low
+            g.mark_seen(b, 0, false)
+            for i in 0..want.len() { if want[i] != g.bsps[0].clusters[i].open { changed += 1; break } }
+            g.cam.eye = high
+            g.mark_seen(b, 0, false)
+            for i in 0..want.len() { assert want[i] == g.bsps[0].clusters[i].open }
+        }
+        std.sys.Stdio.eprintln("$tried leafs at a liquid, in $changed of them it matters where the eye is")
+        assert changed > 0
+    }
+}

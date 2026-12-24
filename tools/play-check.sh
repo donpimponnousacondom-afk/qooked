@@ -1,0 +1,412 @@
+#!/bin/bash
+# Plays Qooked the way a person does, with real keys on a private X display, and says what went wrong.
+#
+#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|restart|window|fresh]...
+#
+# Side by side, by default the first three:
+#   play   the menu, a new game, walking, shooting, the chainsaw, saving, loading, the console, another map, window sizes,
+#          fullscreen, a picture, quitting; with sound and with the validation layer of Vulkan
+#          then a second start: the settings are still there, and SIGTERM
+#   net    a dedicated server on the terminal and a player who joins it
+#   bare   without display, sound, Vulkan and game data, and the words for wrong options
+#   menus  key bindings, video settings, slots, the next level, a demo, quitting by menu
+#   restart  a new renderer in the middle of a game
+#   window a window that is dragged, hidden and brought back, rays off and on, and quitting in the middle of loading
+#   fresh  a player who never saw it, from the title on foot to the first shot in the first level
+# Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe. Pictures and logs stay in OUT_DIR: look at them.
+# It goes on after a failed step and counts what went wrong, so a value may well come from a command that failed.
+# shellcheck disable=SC2155,SC2164,SC2206
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=$(mkdir -p "$1" && cd "$1" && pwd)
+shift
+parts=("$@")
+[ $# -gt 0 ] || parts=(play net bare)
+for part in "${parts[@]}"; do
+  case $part in play | net | bare | menus | restart | window | fresh) ;; *) echo "play-check: there is no part $part" >&2; exit 64 ;; esac
+done
+bin=$root/build/qooked
+export QOOKED_DATA=${QOOKED_DATA:-$(readlink -f "$root/data/../full" 2>/dev/null)}
+[ -d "$QOOKED_DATA/id1" ] || { echo "play-check: set QOOKED_DATA to the folder that holds id1" >&2; exit 2; }
+[ -x "$bin" ] || { echo "play-check: build build/qooked first" >&2; exit 2; }
+export VK_DRIVER_FILES=${VK_DRIVER_FILES:-/usr/share/vulkan/icd.d/lvp_icd.json}
+unset WAYLAND_DISPLAY
+cd "$root"
+map=${MAP:-lq_e1m1}   # e1m1 with the data of the original
+
+pids=() bad=0
+stop() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; }
+trap stop EXIT
+wrong() { echo "WRONG ($part): $*"; bad=1; }
+ok() { echo "ok ($part): $*"; }
+xd() { timeout 5 xdotool "$@"; sleep 0.12; }
+
+desk() { # NUMBER: a private screen with a window manager
+  export DISPLAY=:$1 SDL_VIDEO_DRIVER=x11
+  Xvfb ":$1" -screen 0 1024x640x24 -nolisten tcp -noreset > "$here/xvfb.log" 2>&1 < /dev/null & pids+=($!)
+  for _ in $(seq 80); do timeout 2 xdotool getdisplaygeometry > /dev/null 2>&1 && break; sleep 0.1; done
+  openbox > "$here/openbox.log" 2>&1 < /dev/null & pids+=($!)
+  # A window that is there before the window manager never gets the keyboard, and openbox may take its time.
+  for _ in $(seq 300); do timeout 2 xdotool get_desktop > /dev/null 2>&1 && return; sleep 0.1; done
+  wrong "openbox does not start"
+}
+snap() { timeout 10 ffmpeg -loglevel error -y -f x11grab -video_size 1024x640 -i "$DISPLAY" -frames:v 1 "$here/$1.png" < /dev/null; }
+seen=0
+start() { # ARGS...: the game, its terminal goes to $log
+  log=$here/$1.txt seen=0
+  shift
+  [ -d "$(game)" ] && echo 'bind F8 "echo tick"' > "$(game)/autoexec.cfg"
+  timeout 500 "$bin" "$@" > "$log" 2>&1 < /dev/null & run=$!
+  pids+=($run)
+}
+await() { # TEXT SECONDS: until a new line of the log has it, which is then in $said
+  local end=$((SECONDS + ${2:-20})) line
+  while [ $SECONDS -lt $end ]; do
+    line=$(tail -n +$((seen + 1)) "$log" | grep -nE -m1 -- "$1" | cut -d: -f1)
+    if [ -n "$line" ]; then seen=$((seen + line)); said=$(sed -n "${seen}p" "$log"); return 0; fi
+    kill -0 "$run" 2>/dev/null || { wrong "the game ended while waiting for: $1"; return 1; }
+    sleep 0.1
+  done
+  wrong "never said: $1"
+  return 1
+}
+drawn() { # until there is more than a black window: lavapipe compiles every shader when it is first used, for up to a minute
+  local end=$((SECONDS + ${2:-240}))
+  while [ $SECONDS -lt $end ]; do
+    snap "$1"
+    [ "$(stat -c %s "$here/$1.png" 2>/dev/null || echo 0)" -gt 25000 ] && return 0
+    kill -0 "$run" 2>/dev/null || { wrong "the game ended before its first picture"; return 1; }
+    sleep 1
+  done
+  wrong "the window stays black"
+  return 1
+}
+window() {
+  local n
+  for ((n = 0; n < 200; n++)); do
+    win=$(timeout 2 xdotool search --onlyvisible --name '^Qooked' 2>/dev/null | head -1)
+    [ -n "$win" ] && { xd windowactivate "$win"; return 0; }
+    sleep 0.1
+  done
+  wrong "no window"
+  return 1
+}
+wait_end() { # SECONDS: for the end of the game; sets code
+  local n
+  for ((n = 0; n < $1 * 10; n++)); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
+  kill -0 "$run" 2>/dev/null && { wrong "it does not end"; kill "$run"; }
+  wait "$run"; code=$?
+}
+finish() { # CODE [SECONDS]
+  local code
+  wait_end "${2:-20}"
+  [ $code = "$1" ] && ok "exit code $code" || wrong "exit code $code instead of $1"
+}
+tick() { # the game has worked off all keys up to here, however slow it is: F8 makes it say so, see start
+  local n end=$((SECONDS + 60)) had
+  had=$(grep -c '^tick *$' "$log")
+  xd key F8
+  while [ $SECONDS -lt $end ]; do
+    [ "$(grep -c '^tick *$' "$log")" -gt "$had" ] && return 0
+    kill -0 "$run" 2>/dev/null || { wrong "the game ended"; return 1; }
+    sleep 0.05
+  done
+  wrong "the game does not listen to the keyboard"
+  return 1
+}
+open_console() { xd key grave; tick; tick; }          # twice: only after its frame does the window take text
+enter() { open_console; timeout 20 xdotool type --delay 25 -- "$1"; xd key Return; }  # a line that closes the console itself
+line() { enter "$1"; tick; xd key grave; tick; }
+game() { echo "$XDG_DATA_HOME/qooked/id1"; }
+newest() { ls -t "$(game)"/*.sav 2>/dev/null | head -1; }
+saved() { # KEY of the player in the newest saved game
+  python3 -I - "$(newest)" "$1" <<'P'
+import re, sys
+text = open(sys.argv[1], encoding='latin-1').read()
+for block in re.findall(r'\{(.*?)\n\}', text, re.S):
+    d = dict(re.findall(r'"([^"]*)" "([^"]*)"', block))
+    if d.get('classname') == 'player': print(d.get(sys.argv[2], '')); break
+P
+}
+save() { # F6 until it is done: a game that has just begun cannot be saved yet
+  local end=$((SECONDS + ${1:-20}))
+  while [ $SECONDS -lt $end ]; do
+    # One at a time: each waits for a picture, and on a slow machine the keys of the next step would come after them all.
+    xd key F6
+    await 'Saving game to .*quick|^Can.t save' $((end - SECONDS)) || return 1
+    # The word comes when the file is there.
+    case $said in Saving*) await '^done' && tick; return ;; esac
+    sleep 0.3
+  done
+  wrong "F6 saved nothing"
+  return 1
+}
+quiet() { # the validation layer and the game itself had nothing to complain about
+  local text
+  text=$(grep -niE 'vulkan:|validation|VUID|warning|error|failed' "$log" | grep -viE 'validation on|SDL disk i/o|writing to file' | head -5)
+  [ -z "$text" ] && ok "no complaints in the log" || wrong "complaints: $text"
+}
+
+play() {
+  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=$here/sound.raw
+  rm -rf "$here/data"; mkdir -p "$(game)"
+  printf 'r_quality "0"\nvid_vsync "0"\n' > "$(game)/config.cfg"
+  desk 481
+  start play -width 480 -height 270 -condebug --validate
+  window || return
+  await 'ray tracing' 30 || return
+  drawn 01_demo || return
+  xd key Escape; sleep 1; snap 02_menu
+  xd key Return; sleep 0.5; xd key Return           # single player, new game
+  await 'Using protocol' 40 || return
+  save 60 || return; snap 03_new_game; local from=$(saved origin) shells=$(saved ammo_shells)
+  xd keydown w; sleep 1.5; xd keyup w; tick
+  xd mousemove_relative -- 60 0
+  xd mousedown 1; sleep 1.2; snap 04_shot; xd mouseup 1; sleep 0.5
+  save
+  [ "$from" != "$(saved origin)" ] && ok "walked from $from to $(saved origin)" || wrong "did not walk"
+  less "$(saved ammo_shells)" "$shells" && ok "shells $shells, now $(saved ammo_shells)" || wrong "did not shoot"
+  xd key 1; sleep 1; xd mousedown 1; sleep 1; snap 05_chainsaw; xd mouseup 1; sleep 0.3
+  save
+  [ "$(saved weapon | cut -d. -f1)" = 128 ] && ok "the chainsaw is in the hands" || wrong "weapon $(saved weapon) instead of the chainsaw"
+  local at=$(saved origin)
+  xd keydown s; sleep 1; xd keyup s
+  xd key F9; await 'Loading game' 20; await 'Using protocol' 20; tick; tick; snap 06_loaded
+  save; [ "$at" = "$(saved origin)" ] && ok "loading brought the player back" || wrong "loaded at $(saved origin), saved at $at"
+  open_console; timeout 10 xdotool type --delay 25 "map $map"; tick; tick; snap 07_console
+  xd key Return; await 'Using protocol' 40; save 40; snap 08_next_map
+  xd windowsize "$win" 800 500; sized 800x500; snap 09_larger
+  xd key alt+Return; sized 1024x640; snap 10_fullscreen
+  xd key alt+Return; sized 800x500; snap 11_window
+  line 'vid_width 480; vid_height 300; vid_restart'; sized 480x300; snap 12_restart
+  xd key F12; await 'Wrote .*qooked0000.png' 20 && ok "a picture was written"
+  enter quit
+  finish 0
+  quiet
+  grep -q 'vid_width "480"' "$(game)/config.cfg" && ok "the size is in config.cfg" || wrong "config.cfg lost the size: $(grep vid_ "$(game)/config.cfg" | tr '\n' ' ')"
+  [ -s "$(game)/qconsole.log" ] || wrong "-condebug wrote nothing"
+  heard
+  again
+}
+heard() {
+  python3 -I - "$here/sound.raw" <<'P' && ok "sound" || wrong "sound"
+import array, sys
+a = array.array('f'); a.frombytes(open(sys.argv[1], 'rb').read()[: 48000 * 8 * 200 // 8 * 8])
+peak = max((abs(v) for v in a), default=0)
+loud = sum(1 for i in range(0, len(a), 4800) if any(abs(v) > 0.003 for v in a[i:i + 4800:16]))
+print(f'sound: {len(a) / 96000:.1f} s, peak {peak:.2f}, heard in {loud / max(1, len(a) / 4800) * 100:.0f} % of the time')
+sys.exit(0 if 0.02 < peak <= 1.0 and loud > 20 else 1)
+P
+}
+again() { # after play: the settings are still there
+  part=again
+  start again
+  window || return
+  await 'Window 480 x 300' 20 && ok "opens with the size of the last time"
+  drawn 13_again
+  kill -TERM "$run"
+  finish 0
+  grep -q 'vid_width "480"' "$(game)/config.cfg" && ok "SIGTERM keeps the settings" || wrong "SIGTERM lost the settings"
+}
+
+net() {
+  desk 482
+  export XDG_DATA_HOME=$here/server
+  mkfifo "$here/keys" 2>/dev/null
+  timeout 500 "$bin" -dedicated 4 -port 27555 +map $map < "$here/keys" > "$here/server.txt" 2>&1 & local server=$!
+  pids+=($server)
+  exec 8> "$here/keys"
+  export XDG_DATA_HOME=$here/player SDL_AUDIO_DRIVER=dummy
+  mkdir -p "$(game)"; printf 'r_quality "0"\nname "Tester"\n' > "$(game)/config.cfg"
+  start player -width 480 -height 300 --validate +connect 127.0.0.1:27555
+  window
+  await 'Using protocol' 60 && { drawn 01_joined; line "say I am here"; await "I am here" 150; snap 01_joined; }
+  echo status >&8; sleep 1
+  grep -q 'Tester' "$here/server.txt" && ok "the server lists the player" || wrong "the server does not know the player"
+  echo 'say hello from the terminal' >&8
+  await 'hello from the terminal' 10 && ok "the player reads what the terminal says"
+  kill -INT "$(pgrep -P "$server" 2>/dev/null || echo "$server")"
+  for _ in $(seq 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.1; done
+  wait "$server"; local code=$?
+  [ $code = 0 ] && ok "SIGINT ends the server" || wrong "the server ended with $code"
+  await 'Server disconnected' 10 && ok "the player reads that the server ended"
+  sleep 1; snap 02_server_gone
+  timeout 10 xdotool type --delay 25 'quit'; xd key Return   # the console is open already
+  finish 0
+  quiet
+}
+
+keys() { local k; for k in "$@"; do xd key "$k"; done; tick; tick; }
+size() { timeout 5 xdotool getwindowgeometry "$win" | awk '/Geometry/ { print $2 }'; }
+sized() { # WIDTHxHEIGHT: until the window has that size
+  local end=$((SECONDS + 15))
+  while [ $SECONDS -lt $end ]; do [ "$(size)" = "$1" ] && { tick; tick; sleep 0.5; ok "the window is $1"; return 0; }; sleep 0.2; done
+  wrong "the window is $(size) instead of $1"
+  return 1
+}
+menus() { # what the first part leaves out, on a map from the command line
+  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  rm -rf "$here/data"; mkdir -p "$(game)"
+  printf 'r_quality "0"\nvid_vsync "0"\nvid_width "480"\nvid_height "270"\n' > "$(game)/config.cfg"
+  desk 484
+  start menus -condebug --validate +map "$map"
+  window || return
+  await 'Using protocol' 60 || return
+  save 240 || return; snap 01_level                  # a game that can be saved is one that is drawn
+  keys Escape Down Down Return; sleep 1; snap 02_options
+  keys Down Down Down Down Down Return; sleep 1; snap 03_controls
+  xd key Return; sleep 1; keys k; snap 04_key_bound          # the first command gets the key K
+  keys Escape Home Return; sleep 1; snap 05_video    # back to the options, video
+  keys Right Down Down Return; sized 640x480; sleep 1; snap 06_640x480
+  keys Up Right Down Return; sized 1024x640; sleep 1; snap 07_fullscreen
+  keys Up Right Down Return; sized 640x480
+  keys Down Right; sleep 0.5; snap 08_vsync
+  keys Escape Down Return Right; sleep 3; snap 09_quality_medium
+  keys Left; keys Escape Escape Escape; sleep 1; snap 10_back_in_game
+  keys F2; keys Down Down Return; await 'Saving game to .*s2' 20 && sleep 1; local at=$(saved origin)
+  xd keydown w; sleep 2; xd keyup w; tick
+  keys F2; keys Down Return; await 'Saving game to .*s3|Saving game to .*s1' 20; sleep 1
+  [ "$at" != "$(saved origin)" ] && ok "two slots, at $at and $(saved origin)" || wrong "both slots are at $at"
+  keys F3; sleep 1; snap 11_load_page
+  xd key Home; keys Down Down Return; await 'Loading game from .*s2' 20; await 'Using protocol' 20; sleep 1
+  save 30; [ "$at" = "$(saved origin)" ] && ok "slot 2 brings the player back" || wrong "slot 2 leads to $(saved origin) instead of $at"
+  enter 'changelevel lq_e1m2'; await 'Using protocol' 40; save 40; tick; tick; snap 12_next_level
+  enter 'playdemo demo1'; await 'Playing demo from demo1' 20; await 'Using protocol' 40; tick; sleep 2; tick; snap 13_demo
+  enter 'stopdemo'; tick                             # there is nothing behind the console now
+  keys Escape; sleep 1; snap 14_menu
+  xd key Home; xd key Up; xd key Return; sleep 1.5; snap 15_quit; xd key Left; xd key Return
+  finish 0
+  quiet
+  grep -q 'vid_width "640"' "$(game)/config.cfg" && ok "the menu's size is in config.cfg" || wrong "config.cfg: $(grep vid_ "$(game)/config.cfg" | tr '\n' ' ')"
+  grep -qi '^bind "k"' "$(game)/config.cfg" && ok "$(grep -i '^bind "k"' "$(game)/config.cfg")" || wrong "the key K is not bound"
+}
+
+less() { python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1] or 1e9) < float(sys.argv[2] or 0) else 1)' "$1" "$2"; }
+restart() { # the renderer closes and starts again in the middle of a game, as after a lost graphics card
+  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  mkdir -p "$(game)"
+  printf 'r_quality "0"\nvid_width "320"\nvid_height "200"\n' > "$(game)/config.cfg"
+  desk 486
+  start restart --validate +map "$map"
+  window || return
+  await 'Using protocol' 60 || return
+  save 240 || return; snap 01_before
+  line 'vid_hdr 2'                                   # another format of the picture needs a new renderer
+  await 'ray tracing' 60 || return
+  save 240; snap 02_after
+  enter quit
+  finish 0
+  quiet
+}
+window_() { # what a window manager does to a swapchain, and ends at bad moments
+  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  rm -rf "$here/data"; mkdir -p "$(game)"
+  printf 'r_quality "0"\nvid_vsync "0"\nvid_width "320"\nvid_height "200"\n' > "$(game)/config.cfg"
+  desk 487
+  start window --validate +map "$map"
+  window || return
+  await 'Using protocol' 60 || return
+  save 240 || return; snap 01_before
+  local n code
+  for n in $(seq 25); do timeout 5 xdotool windowsize "$win" $((300 + n * 13 % 170)) $((180 + n * 29 % 150)); sleep 0.04; done   # as if dragged
+  save 60; snap 02_dragged
+  for n in 1 2 3; do xd windowminimize "$win"; sleep 1.5; xd windowmap "$win"; xd windowactivate "$win"; sleep 0.5; done
+  save 60; snap 03_back
+  line 'r_rt 0'; save 120; snap 04_no_rays
+  line 'r_rt 1; r_renderscale 0.6'; save 120; snap 05_rays
+  enter 'map lq_e1m3'; sleep 0.3; kill -TERM "$run"   # in the middle of loading
+  finish 0 90
+  quiet
+  for n in 0.8 1.5 3; do                             # and of the start
+    start "early_$n" --validate +map "$map"
+    sleep "$n"; kill -TERM "$run"
+    # In its very first moment nobody has asked for the signal yet, and the system ends the program (143).
+    wait_end 90; [ $code = 0 ] || [ $code = 143 ] && ok "ended after $n s: exit code $code" || wrong "ended after $n s: exit code $code"
+    quiet
+  done
+  start at_once --validate +map "$map" +quit
+  finish 0 90
+  quiet
+}
+go() { # MORE LESS AXIS LOW HIGH: with the two keys, until the player stands between LOW and HIGH on that axis (1, 2 or 3)
+  local at last='' way seconds
+  for _ in $(seq 60); do
+    save 30 || return 1
+    at=$(saved origin | cut -d' ' -f"$3")
+    # Short steps near the end. After each of them the player slides on, so only a place that stays the same counts.
+    read -r way seconds < <(python3 -I -c '
+import sys
+at, low, high = map(float, sys.argv[1:])
+away = max(low - at, at - high, 0)
+print("there" if away == 0 else "more" if at < low else "less", 0.6 if away > 150 else 0.1 if away > 60 else 0.03)' "$at" "$4" "$5")
+    case $way in
+      there) [ "$at" = "$last" ] && return 0 ;;
+      more) xd keydown "$1" sleep "$seconds" keyup "$1" ;;
+      less) xd keydown "$2" sleep "$seconds" keyup "$2" ;;
+    esac
+    last=$at
+  done
+  wrong "did not get there: $(saved origin)"
+  return 1
+}
+fresh() { # somebody who has never seen it: from the title to the first shot in the first level, on foot
+  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  rm -rf "$here/data"; mkdir -p "$(game)"
+  # Only a small window: the quality finds itself.
+  printf 'vid_width "480"\nvid_height "270"\n' > "$(game)/config.cfg"
+  desk 485
+  start fresh
+  window || return
+  drawn 01_title || return
+  keys Escape; sleep 1; keys Return Return; await 'Using protocol 999' 40 || return
+  save 60 || return; snap 02_start
+  go w s 1 -500 500 || return; snap 03_episodes      # through the gate of normal skill, which leads to the other hall
+  go a d 1 288 320 || return; snap 04_gate           # sideways to the gate of the first episode, 78 units wide
+  xd keydown w; await 'Using protocol' 90; xd keyup w
+  save 60 || return; snap 05_first_level
+  local shells=$(saved ammo_shells)
+  xd mousedown 1; sleep 1.5; snap 06_shot; xd mouseup 1; save 20
+  less "$(saved ammo_shells)" "$shells" && ok "the first shot in $(grep -m1 -oE '^(lq_)?e[0-9]m[0-9]' "$(newest)")" || wrong "no shot"
+  seen=0; await 'Picture quality: low' 60 && ok "$(grep 'Picture quality' "$log")"   # perhaps on the way here already
+  keys Escape; xd key Up; xd key Return; sleep 1.5; xd key Left; xd key Return
+  finish 0
+}
+
+tell() { # NAME CODE COMMAND...: what it says and how it ends, without a window to look at
+  local name=$1 want=$2 code
+  shift 2
+  timeout 30 "$@" > "$here/$name.txt" 2>&1 < /dev/null; code=$?
+  [ $code = "$want" ] && ok "$name: exit code $code" || wrong "$name: exit code $code instead of $want"
+  sed 's/^/    /' "$here/$name.txt" | head -14
+}
+bare() {
+  export XDG_DATA_HOME=$here/data
+  tell help 0 "$bin" --help
+  tell version 0 "$bin" --version
+  tell wrong_option 2 "$bin" --hepl
+  tell no_data 3 env -u QOOKED_DATA QT_QPA_PLATFORM= DISPLAY= HOME="$here/nobody" "$bin" -basedir "$here/empty"
+  tell no_mod 3 env DISPLAY= "$bin" -game nosuchmod
+  tell no_display 1 env -u DISPLAY -u SDL_VIDEO_DRIVER "$bin"
+  desk 483
+  # Without a terminal the message comes in a window of its own.
+  VK_DRIVER_FILES=/nonexistent start no_vulkan -width 320 -height 200
+  await 'draws with Vulkan' 20 && sleep 1; snap no_vulkan
+  # The words are in the log before the window is there to take the key.
+  for _ in $(seq 30); do xd key Return; sleep 0.3; kill -0 "$run" 2>/dev/null || break; done
+  finish 1
+  SDL_AUDIO_DRIVER=nonsense start silent -width 320 -height 200 +r_quality 0
+  window && await 'no sound card' 20 && await 'ray tracing' 30 && drawn silent && ok "plays without a sound card"
+  kill -TERM "$run"
+  finish 0
+}
+
+runs=() all=0
+for part in "${parts[@]}"; do
+  ( here=$out/$part; mkdir -p "$here"; rm -f "$here"/*.png "$here"/*.txt "$here"/sound.raw; pids=(); trap stop EXIT; [ "$part" = window ] && part=window_; "$part"; exit $bad ) > "$out/$part.log" 2>&1 & runs+=($!)
+  pids+=($!)
+done
+for r in "${runs[@]}"; do wait "$r" || all=1; done
+pids=()
+for part in "${parts[@]}"; do cat "$out/$part.log" || all=1; done
+if [ $all = 0 ]; then echo "play check passed"; else echo "play check: something is wrong, see above"; fi
+exit $all

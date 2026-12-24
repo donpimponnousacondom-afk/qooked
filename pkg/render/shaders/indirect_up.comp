@@ -1,0 +1,77 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Bounced light from the small size to the full one: from the small pixels that lie on the same surface, then turned to the relief of
+// this pixel. Also what rough surfaces mirror.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint geo; int step_; uvec2 size; uint a; uint b; float env; uint ao; uint c;)   // ao: r_ao, + 2 without rays
+#include "view.glsl"
+#include "brdf.glsl"
+#include "material.glsl"
+#include "lights.glsl"
+#include "rays.glsl"
+#include "indirect.glsl"
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(F.size)))) return;
+  Pixel p = read_pixel(px);
+  vec4 A = vec4(0), B = vec4(0), C = vec4(0);
+  vec3 shine = vec3(0);
+  if (!p.sky) {
+    float slack = plane_slack(p.viewz), sum = 0.0;
+    vec2 at = (vec2(px) + 0.5) / float(pc.step_) - 0.5;
+    ivec2 base = ivec2(floor(at + 1e-3));
+    vec2 k = clamp(at - vec2(base), 0.0, 1.0);
+    for (int i = 0; i < 4; i++) {
+      ivec2 t = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), ivec2(pc.size) - 1);
+      Geo o = geo_at(pc.geo, t, pc.step_);
+      if (o.sky || ((o.flags ^ p.flags) & GB_GUN) != 0u) continue;
+      float w = ((i & 1) == 1 ? k.x : 1.0 - k.x) * ((i >> 1) == 1 ? k.y : 1.0 - k.y);
+      w *= plane_weight(p.ng, geo_pos(o) - p.pos, slack) * normal_weight(o.ng, p.ng, 0.6, 0.95);
+      if (w <= 0.0) continue;
+      A += w * FETCH(pc.a, t);
+      B += w * FETCH(pc.b, t);
+      C += w * FETCH(pc.c, t);
+      sum += w;
+    }
+    if (sum < 0.02) {
+      // None of the four is on this surface: the best of a wider ring, whatever it is.
+      A = B = C = vec4(0);
+      sum = 0.0;
+      for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        ivec2 t = clamp(px / pc.step_ + ivec2(x, y), ivec2(0), ivec2(pc.size) - 1);
+        Geo o = geo_at(pc.geo, t, pc.step_);
+        if (o.sky) continue;
+        float w = 1e-4 / (1.0 + length(geo_pos(o) - p.pos)) + plane_weight(p.ng, geo_pos(o) - p.pos, slack * 2.0) * max(0.0, dot(o.ng, p.ng));
+        A += w * FETCH(pc.a, t);
+        B += w * FETCH(pc.b, t);
+        C += w * FETCH(pc.c, t);
+        sum += w;
+      }
+    }
+    A /= max(sum, 1e-6);
+    B /= max(sum, 1e-6);
+    C /= max(sum, 1e-6);
+    // What a rough surface mirrors is known for the bare face. The relief turns the mirror: as much brighter or darker as the light that came
+    // in says for the two directions. A rough lobe leans towards the normal, except for the part of its shine that comes from flat angles.
+    float f0 = specular_color(p).g;
+    vec2 e = env_parts(p.rough, max(dot(p.n, p.v), 0.02)) * vec2(f0, max(min(50.0 * f0, 1.0), f0));
+    float lean = p.rough * p.rough * 0.6 * e.x / max(e.x + e.y, 1e-5);
+    vec3 r = normalize(mix(reflect(-p.v, p.n), p.n, lean)), bare = normalize(mix(reflect(-p.v, p.ng), p.ng, lean));
+    float here = luminance(bounce_shine(A.rgb, B.xyz, r, p.ng, p.rough)), face = luminance(bounce_shine(A.rgb, B.xyz, bare, p.ng, p.rough));
+    shine = C.rgb * clamp((here + 1e-6) / (face + 1e-6), 0.33, 3.0);
+    A.rgb = bounce_on(A.rgb, B.xyz, p.n, p.ng);
+    if (pc.ao >= 2u) {
+      // No rays: a room as bright as this wall, painted in a dim grey, with a little sky. Narrow places are dark in mirror images too, the
+      // rougher the more (Lagarde and de Rousiers 2014).
+      // The light map is in gb_glow, direct_diff only corrects it.
+      vec3 room = F.img.direct_diff != 0 ? FETCH(F.img.direct_diff, px).rgb : vec3(0);
+      if (F.img.gb_glow != 0 && (p.flags & GB_GLOWS) == 0) room += min(FETCH(F.img.gb_glow, px).rgb / max(p.albedo, vec3(0.004)), vec3(8.0));
+      room = max(room, vec3(0));
+      float nov = max(dot(p.n, p.v), 0.02), open = (pc.ao & 1u) != 0u ? clamp(A.a, 0.0, 1.0) : 1.0;
+      shine = (room * 0.12 + sky_light(r, p.rough) * pc.env * 0.05) * clamp(pow(nov + open, exp2(-16.0 * p.rough - 1.0)) - 1.0 + open, 0.0, 1.0);
+    }
+  }
+  imageStore(img2d[F.img.indirect_diff], px, vec4(A.rgb, (pc.ao & 1u) != 0u || p.sky ? A.a : 1.0));
+  imageStore(img2d[F.img.indirect_spec], px, vec4(shine, 1e4));
+}

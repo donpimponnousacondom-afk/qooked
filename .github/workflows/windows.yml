@@ -1,0 +1,164 @@
+# Builds Qooked for Windows 11 and starts it there on a software driver for Vulkan.
+#
+# Every push to project/windows builds and tries it. It is published as a pre-release only when the message of the last commit
+# holds [publish], or when somebody starts this workflow by hand with "publish". For the next version change VERSION below.
+name: Windows
+on:
+  push:
+    branches: [project/windows]
+  workflow_dispatch:
+    inputs:
+      publish: { type: boolean, default: false, description: "Publish it as a pre-release" }
+permissions:
+  contents: read
+env:
+  VERSION: 0.1.0-alpha.4
+
+jobs:
+  files:
+    name: Shaders, data and licences
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Get Blood for its licences, LibreQuake, and compile the shaders
+        run: |
+          mkdir -p out
+          tools/ci/blood.sh /tmp/blood & a=$!
+          tools/get-data.sh "$PWD/out" & b=$!
+          tools/shaders.sh & c=$!
+          # The game runs without the photographed skies, so a server that does not answer stops nothing.
+          tools/get-skies.sh || echo "::warning::not all skies are there"
+          wait $a; wait $b; wait $c
+          mkdir -p out/blood
+          cp /tmp/blood/LICENSE /tmp/blood/THIRD-PARTY-NOTICES.md /tmp/blood/UNICODE-LICENSE.txt out/blood/
+          cp -R assets/qooked/shaders out/shaders
+          mkdir -p out/env
+          cp assets/qooked/gfx/env/*.hdr out/env/ || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: files, path: out, compression-level: 1, if-no-files-found: error, retention-days: 7 }
+
+  program:
+    name: Build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults: { run: { shell: pwsh } }
+    env:
+      # Nothing that was compiled before is used (anomalyco/blood#2519).
+      BLOOD_QUERY_V2_COLD: 1
+    steps:
+      - name: Keep the line ends of the repository
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Install Blood
+        run: |
+          Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/v0.0.22/tools/install/install.ps1 -OutFile $env:RUNNER_TEMP/install.ps1
+          & $env:RUNNER_TEMP/install.ps1 -Version 0.0.22
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File $env:GITHUB_PATH -Append
+      - name: SDL3
+        run: |
+          Invoke-WebRequest https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-devel-3.4.22-VC.zip -OutFile $env:RUNNER_TEMP/sdl.zip
+          if ((Get-FileHash $env:RUNNER_TEMP/sdl.zip).Hash -ne "8e2abf2c6a0d91593b1cc9af6da5368f916da7fc8defae1bb1921247ba30954b") { throw "SDL3 has another checksum" }
+          Expand-Archive $env:RUNNER_TEMP/sdl.zip $env:RUNNER_TEMP/sdl
+          $sdl = "$env:RUNNER_TEMP/sdl/SDL3-3.4.22"
+          New-Item -ItemType Directory pkg/plat/.deps/sdl3/windows-x64, dist -Force | Out-Null
+          Copy-Item "$sdl/include" pkg/plat/.deps/sdl3/include -Recurse
+          Copy-Item "$sdl/lib/x64/SDL3.lib" pkg/plat/.deps/sdl3/windows-x64/
+          Copy-Item "$sdl/lib/x64/SDL3.dll" dist/
+      - name: Vulkan headers
+        shell: bash
+        run: tools/deps/vulkan.sh headers
+      - name: Build
+        run: |
+          (Get-Content -Raw pkg/ui/src/screen.blood) -replace 'pub const VERSION: str = "[^"]*"', "pub const VERSION: str = `"$env:VERSION`"" | Set-Content -NoNewline pkg/ui/src/screen.blood
+          git diff --stat
+          blood build qooked.main --release -o dist/qooked.exe
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem dist | Format-Table Name, Length
+      - name: What the program asks of Windows
+        run: |
+          $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find '**\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          $all = & $dumpbin /headers /dependents dist/qooked.exe
+          $all | Select-String 'subsystem \(|stack|\.dll'
+          if (!($all -match '2 subsystem')) { throw "it would open a black window beside the game" }
+          if (!($all -match '1000000 size of stack reserve')) { throw "the stack is not 16 MB" }
+          "runtime=$([bool]($all -match 'VCRUNTIME140'))" | Tee-Object dist/runtime.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: program, path: dist, if-no-files-found: error, retention-days: 7 }
+
+  pack:
+    name: Pack
+    needs: [files, program]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: files, path: files }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: program, path: dist }
+      - name: Pack
+        run: |
+          cp -R files/shaders assets/qooked/shaders
+          mkdir -p assets/qooked/gfx/env
+          cp files/env/*.hdr assets/qooked/gfx/env/ || true
+          # Microsoft's DLLs may not lie in a zip under the GPL, so the text says where to get them.
+          if grep -qi 'runtime=true' dist/runtime.txt; then
+            sed -i 's|^@RUNTIME@$|\n  If Windows says that VCRUNTIME140.dll is missing, install https://aka.ms/vs/17/release/vc_redist.x64.exe\n|' tools/release/windows/README-WINDOWS.txt
+          else
+            sed -i 's|^@RUNTIME@$||' tools/release/windows/README-WINDOWS.txt
+          fi
+          BLOOD=files/blood tools/release/windows/pack.sh "$VERSION" dist/qooked.exe dist/SDL3.dll files/id1 out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: zip, path: out, compression-level: 0, if-no-files-found: error, retention-days: 14 }
+
+  try:
+    name: Try (${{ matrix.part }})
+    needs: pack
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { part: [play, title, errors, measure] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: zip, path: zip }
+      - shell: pwsh
+        run: tools/release/windows/try.ps1 -Part ${{ matrix.part }} -Zip (Get-ChildItem zip/*.zip).FullName -Out pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "try-${{ matrix.part }}", path: pictures, if-no-files-found: ignore, retention-days: 7 }
+
+  publish:
+    name: Publish
+    needs: [pack, try]
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[publish]') || inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: zip, path: zip }
+      - name: Publish the pre-release, or replace its files
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: |
+          tag=v$VERSION
+          cat zip/*.sha256
+          (cd zip && sha256sum -c ./*.sha256)
+          { cat tools/release/windows/NOTES.md; printf '\nBuilt from commit %s by [this run](%s).\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            printf '\nSHA-256 of the zip: `%s`\n' "$(cut -d' ' -f1 zip/*.sha256)"; } > notes.md
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" zip/*.zip zip/*.sha256 --clobber
+            gh release edit "$tag" --notes-file notes.md
+          else
+            gh release create "$tag" zip/*.zip zip/*.sha256 --prerelease --target "$GITHUB_SHA" \
+              --title "Qooked 0.1.0 alpha ${VERSION##*.} for Windows 11" --notes-file notes.md
+          fi

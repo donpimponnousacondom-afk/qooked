@@ -1,0 +1,181 @@
+// The renderer as the game sees it: make one, give it a scene and a list of 2D pieces per frame, get a picture on the screen.
+// The order of the passes is here; each pass lives in its own file. docs/rendering.md describes them.
+namespace render
+
+/// How to start.
+@derive(Copy)
+pub struct Config {
+    /// `plat`'s hooks for the window, or gpu.HOOKS_NONE for pictures without one.
+    pub hooks: u64 = 0
+    pub width: u32 = 1280
+    pub height: u32 = 720
+    pub vsync: u32 = 1
+    pub hdr: u32 = 0
+    pub validate: u32 = 0
+    pub device: i32 = -1
+    /// 1: compile the shaders and run nothing (gpu.Config.dry).
+    pub dry: u32 = 0
+}
+
+pub struct Renderer {
+    pub info: gpu.Info = gpu.Info {}
+    pub cfg: Config = Config {}
+    pub sh: Shaders = Shaders {}
+    pub fr: Frame = Frame {}
+    pub geo: Geometry = Geometry {}
+    pub mats: Materials = Materials {}
+    pub lights: Lights = Lights {}
+    pub direct: Direct = Direct {}
+    pub indirect: Indirect = Indirect {}
+    pub sky: Sky = Sky {}
+    pub fog: Fog = Fog {}
+    pub compose: Compose = Compose {}
+    pub fx: Effects = Effects {}
+    pub post: Post = Post {}
+    pub overlay: Overlay = Overlay {}
+    /// The map that is loaded: `Scene.map_serial` and `Scene.world` of it.
+    pub map_serial: u64 = 0
+    pub has_map: bool = false
+    /// A picture to show images of the frame in, as long as no other pass makes `result`.
+    pub spare: u32 = 0
+    /// Why the last frame could not be drawn, for the console.
+    pub note: str = ""
+}
+
+/// Starts the graphics card and makes every pass. Settings are the r_ cvars (quality.blood).
+pub fn Renderer.new(mut cx: q.Ctx, cfg: Config) -> Renderer needs { gpu.Vk, Pod } fails { RenderError } {
+    let r: Renderer = Renderer { cfg }
+    let gc: gpu.Config = gpu.Config { hooks: cfg.hooks, width: cfg.width, height: cfg.height, vsync: cfg.vsync, hdr: cfg.hdr, validate: cfg.validate, device: cfg.device, dry: cfg.dry }
+    if gpu.Vk.init(gc, mut r.info) != 0 { fail RenderError { why: gpu.error_text() } }
+    r.sh.rays = r.info.ray_query != 0
+    r.mats = Materials.new(mut cx, mut r.sh)?
+    r.geo = Geometry.new(mut cx, mut r.sh)?
+    r.lights = Lights.new(mut cx, mut r.sh)?
+    r.direct = Direct.new(mut cx, mut r.sh)?
+    r.indirect = Indirect.new(mut cx, mut r.sh)?
+    r.sky = Sky.new(mut cx, mut r.sh)?
+    r.fog = Fog.new(mut cx, mut r.sh)?
+    r.compose = Compose.new(mut cx, mut r.sh)?
+    r.fx = Effects.new(mut cx, mut r.sh)?
+    r.post = Post.new(mut cx, mut r.sh)?
+    r.overlay = Overlay.new(mut cx, mut r.sh)?
+    r
+}
+
+/// Draws one frame of w x h pixels: the scene, then the 2D pieces over it. Returns gpu.FRAME_*: HIDDEN means that there is no
+/// window to see, LOST that the renderer must be made anew.
+pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: q.Scene, quads: [q.Quad], pics: Vec<q.Pic>, w: u32, h: u32) -> u32 needs { gpu.Vk, Pod } fails { RenderError } {
+    let st: u32 = gpu.Vk.frame_begin()
+    if st == gpu.FRAME_RESIZE {
+        if gpu.Vk.resize(w, h, r.cfg.vsync, r.cfg.hdr, mut r.info) != 0 { fail RenderError { why: gpu.error_text() } }
+        st = gpu.Vk.frame_begin()
+    }
+    if st != gpu.FRAME_OK { return st }
+
+    r.fr.screen = r.info.swap_hdr
+    r.geo.begin(mut cx, mut r.fr, sc, w, h)?
+    if r.fr.cut_size {
+        r.geo.resize(mut cx, mut r.fr)?
+        r.direct.resize(mut cx, mut r.fr)?
+        r.indirect.resize(mut cx, mut r.fr)?
+        r.fog.resize(mut cx, mut r.fr)?
+        r.compose.resize(mut cx, mut r.fr)?
+        if r.spare != 0 {
+            gpu.Vk.img_free(r.spare)
+            r.fr.d.img.result = 0
+            r.spare = 0
+        }
+        r.post.resize(mut cx, mut r.fr)?
+        if r.fr.d.img.result == 0 {
+            r.spare = new_image(w, h, gpu.FMT_RGBA8, RW)?
+            r.fr.d.img.result = r.spare
+        }
+        gpu.Vk.mark(1)
+    } else if !r.post.fits(r.fr) {
+        // The window went from SDR to HDR or back: `result` has to follow, with or without a map.
+        r.post.resize(mut cx, mut r.fr)?
+    }
+    if sc.world is .Some(world) {
+        if !r.has_map || r.map_serial != sc.map_serial {
+            r.mats.clear_bsps()
+            // The pictures of the old map are gone before those of the new one come.
+            let _ = gpu.Vk.wait_idle()
+            r.geo.load_map(mut cx, mut r.fr, models, world, mut r.mats)?
+            r.lights.load_map(mut cx, mut r.fr, models, world)?
+            r.lights.send_light_map(r.geo.lightmaps.buf)
+            r.sky.lit_by(r.lights.map.dome, r.lights.lamps)
+            r.sky.load_map(mut cx, mut r.fr, models, world, sc.time)?
+            r.compose.load_map(models, world)
+            r.map_serial = sc.map_serial
+            r.has_map = true
+            r.fr.cut = true
+        }
+        if r.sky.choose(mut cx, mut r.fr, sc.sky)? {
+            r.lights.sky_sun(r.sky.pano != 0, r.sky.sun)
+            r.fr.cut = true
+        }
+        r.mats.animate(sc.time)
+        r.geo.update(mut cx, mut r.fr, models, sc, mut r.mats)?
+        r.lights.update(mut cx, mut r.fr, sc)?
+        r.fx.update(mut cx, mut r.fr, models, sc, mut r.mats)?
+        r.mats.flush()
+        r.fr.d.materials = if r.mats.buf == 0 { 0 } else { gpu.Vk.buf_addr(r.mats.buf) }
+        r.fr.d.tex_now = if r.mats.now == 0 { 0 } else { gpu.Vk.buf_addr(r.mats.now) }
+        r.fog.look(cx, mut r.fr)
+        r.fr.d.spare[0] = r.compose.liquids_packed(cx)
+        r.geo.send(mut r.fr)
+        gpu.Vk.mark(2)
+        r.sky.update(mut cx, mut r.fr, sc)?
+        gpu.Vk.mark(3)
+        r.geo.draw(r.fr)
+        r.fx.draw_marks(r.fr)?
+        gpu.Vk.mark(4)
+        r.direct.run(mut cx, r.fr)?
+        gpu.Vk.mark(5)
+        r.indirect.run(mut cx, r.fr)?
+        gpu.Vk.mark(6)
+        r.fog.run(mut cx, r.fr)?
+        gpu.Vk.mark(7)
+        r.compose.run(mut cx, r.fr)?
+        gpu.Vk.mark(8)
+        r.fx.draw(mut cx, r.fr)?
+        gpu.Vk.mark(9)
+        r.post.run(mut cx, mut r.fr, sc)?
+        gpu.Vk.mark(10)
+        let debug: u32 = cx.cv.f(.RDebug).to_u32()
+        if debug == 0 && (r.spare != 0 || r.fr.d.img.hdr == 0) { debug = 20 }
+        if debug != 0 { r.geo.debug_view(r.fr, debug) }
+    } else {
+        r.has_map = false
+        r.fr.cut = true
+        gpu.Vk.img_clear(r.fr.d.img.result, [0.0, 0.0, 0.0, 1.0])
+    }
+    r.overlay.draw(mut cx, r.fr, quads, pics)?
+    gpu.Vk.mark(11)
+    let done: u32 = gpu.Vk.frame_end(r.fr.d.img.result)
+    r.geo.end(mut r.fr)
+    if done == gpu.FRAME_RESIZE {
+        if gpu.Vk.resize(w, h, r.cfg.vsync, r.cfg.hdr, mut r.info) != 0 { fail RenderError { why: gpu.error_text() } }
+        return gpu.FRAME_OK
+    }
+    done
+}
+
+/// The names of the marks above, for `r_speeds`.
+pub const PASS_NAMES: [str; 12] = ["", "images", "scene", "sky", "surfaces", "direct light", "bounces and mirrors", "fog", "compose", "effects", "post", "2D"]
+
+/// The finished picture as it went to the screen: width, height, four bytes per pixel (red, green, blue, 255), top row first.
+pub fn Renderer.picture(mut r: Renderer) -> (u32, u32, Vec<u8>) needs { gpu.Vk } fails { RenderError } {
+    let (w, h, px) = r.post.picture(r.fr)?
+    if w != 0 { return (w, h, px) }
+    let size: [u32; 2] = r.fr.d.out_size
+    let out: Vec<u8> = []
+    out.resize_u8(size[0].to_u64() * size[1].to_u64() * 4, 0)
+    if gpu.Vk.img_get_u8(r.fr.d.img.result, 0, 0, mut out) != 0 { fail RenderError { why: gpu.error_text() } }
+    (size[0], size[1], out)
+}
+
+pub fn Renderer.close(mut r: Renderer) needs { gpu.Vk } {
+    let _ = gpu.Vk.wait_idle()
+    gpu.Vk.quit()
+}

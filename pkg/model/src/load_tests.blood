@@ -1,0 +1,326 @@
+// Every map, model, sprite and picture of LibreQuake, compared with what another program counts in them.
+namespace model
+
+priv fn read_all(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("data/$name")? }
+
+/// The rows of a table in testdata, without comments, split at spaces.
+priv fn table(name: str) -> Vec<Vec<str>> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text: str = std.sys.Fs.read_text("pkg/model/testdata/$name")?
+    let out: Vec<Vec<str>> = []
+    for line in text.lines() { if line.len() > 0 && !line.starts_with("#") { out.push(line.split(" ")) } }
+    out
+}
+
+priv fn num(row: Vec<str>, i: u64) -> u64 fails { std.Malformed, std.Overflow } { std.num.parse_u64(row[i])? }
+
+priv fn same(what: str, row: Vec<str>, i: u64, got: u64) -> bool needs { std.sys.Stdio } fails { std.Malformed, std.Overflow } {
+    let want: u64 = num(row, i)?
+    if want != got { std.sys.Stdio.eprintln("${row[0]}: $what is $got, should be $want") }
+    want == got
+}
+
+priv fn push_vec(mut out: Vec<u8>, v: q.Vec3) {
+    out.push_u32_le(v.x.to_bits())
+    out.push_u32_le(v.y.to_bits())
+    out.push_u32_le(v.z.to_bits())
+}
+
+priv fn kids_crc(tree: [ClipNode]) -> u64 {
+    let raw: Vec<u8> = []
+    for n in tree {
+        raw.push_u32_le(n.children[0].to_u32())
+        raw.push_u32_le(n.children[1].to_u32())
+    }
+    std.hash.crc32(raw).to_u64()
+}
+
+/// Reads one map with its .lit file, if it has one.
+priv fn open_map(name: str, mut log: Vec<str>) -> Bsp needs { std.sys.Fs } fails { BadModel, std.sys.IoError } {
+    let d: Vec<u8> = read_all("maps/$name.bsp")?
+    let lit: Vec<u8> = if std.sys.Fs.exists("data/maps/$name.lit")? { read_all("maps/$name.lit")? } else { [] }
+    parse_bsp("maps/$name.bsp", d, lit, mut log)?
+}
+
+/// The geometry that can be checked without knowing the file: true if all of it holds.
+priv fn sound(b: Bsp) -> bool needs { std.sys.Stdio } {
+    let bad: u64 = 0
+    for f in b.faces {
+        let pl: Plane = b.planes[f.plane]
+        let n: q.Vec3 = if f.back { pl.normal.neg() } else { pl.normal }
+        let area: q.Vec3 = q.Vec3 {}
+        let around: f32 = 0.0
+        let first: q.Vec3 = b.face_verts[f.firstvert]
+        for k in 0..f.numverts {
+            let p: q.Vec3 = b.face_verts[f.firstvert + k]
+            if std.f32.abs(p.dot(pl.normal) - pl.dist) > 0.125 { bad += 1 }
+            let next: q.Vec3 = b.face_verts[f.firstvert + (k + 1) % f.numverts]
+            around += next.sub(p).length()
+            area = area.add(p.sub(first).cross(next.sub(first)))
+        }
+        // Clockwise seen from the front: the sum of the cross products looks away from who sees it.
+        // The maps have a few hundred slivers with hardly any area, where the sign means nothing.
+        if area.dot(n) > 4.0 && area.dot(n) > 0.01 * around * around { bad += 1 }
+        if b.textures[b.texinfo[f.texinfo].tex].w == 0 { bad += 1 }
+    }
+    if bad > 0 { std.sys.Stdio.eprintln("${b.name}: $bad bad corners or faces") }
+    bad == 0
+}
+
+test "maps have what another reader finds in them" {
+    provide { std.sys.Host } {
+        let rows: Vec<Vec<str>> = table("maps.txt")?
+        assert(rows.len() == 54)
+        let ok: bool = true
+        for row in rows {
+            let log: Vec<str> = []
+            let b: Bsp = open_map(row[0], mut log)?
+            for line in log { std.sys.Stdio.eprintln("${row[0]}: $line") }
+            if log.len() > 0 { ok = false }
+            let tris: u64 = 0
+            let lit: u64 = 0
+            let ext: Vec<u8> = []
+            for f in b.faces {
+                tris += f.numverts.to_u64() - 2
+                if f.lightofs >= 0 { lit += 1 }
+                ext.push_u32_le(f.light_s.to_u32())
+                ext.push_u32_le(f.light_t.to_u32())
+                ext.push_u32_le(f.light_w)
+                ext.push_u32_le(f.light_h)
+            }
+            let corners: Vec<u8> = []
+            for v in b.face_verts { push_vec(mut corners, v) }
+            let pvs: Vec<u8> = []
+            let vis: u32 = 0
+            let world: u64 = (b.submodels[0].visleafs.to_u64() + 7) / 8
+            for i in 1..b.leafs.len() {
+                if i % 5 != 1 || b.leafs[i].visofs < 0 { continue }
+                b.leaf_pvs(i.to_u32(), mut pvs)
+                assert(pvs.len() == b.pvs_bytes() && world <= pvs.len())
+                vis = std.hash.crc32_from(vis, pvs.view_of()[0..world])
+            }
+            let got: [u64; 18] = [
+                b.version.to_u32().to_u64(), b.planes.len(), b.nodes.len(), b.leafs.len(), b.faces.len(), b.face_verts.len(), tris
+                b.clipnodes.len(), b.marks.len(), b.submodels.len(), b.textures.len() - 2, b.light.len(), lit
+                std.hash.crc32(ext).to_u64(), std.hash.crc32(corners).to_u64(), kids_crc(b.hull0), kids_crc(b.clipnodes), vis.to_u64()
+            ]
+            for i in 0u64..18 { if !same("column $i", row, i + 1, got[i])? { ok = false } }
+            if b.light_rgb.len() != b.light.len() * 3 || !sound(b) { ok = false }
+        }
+        assert(ok)
+    }
+}
+
+test "players start in empty space and stand in light" {
+    provide { std.sys.Host } {
+        let starts: u64 = 0
+        for row in table("maps.txt")? {
+            if row[0].starts_with("b_") { continue }
+            let log: Vec<str> = []
+            let b: Bsp = open_map(row[0], mut log)?
+            let words: q.Parser = q.Parser.new(b.entities)
+            let class: str = ""
+            let org: q.Vec3 = q.Vec3 {}
+            while true {
+                let .Some(key) = words.next() else { break }
+                if key == "{" {
+                    class = ""
+                    continue
+                }
+                if key == "}" {
+                    if !class.starts_with("info_player") || class == "info_player_coop" { continue }
+                    starts += 1
+                    let leaf: u32 = b.leaf_at(org)
+                    if b.leafs[leaf].contents == q.CONTENTS_SOLID { std.sys.Stdio.eprintln("${row[0]}: $class at $org is in a wall") }
+                    assert(b.leafs[leaf].contents != q.CONTENTS_SOLID)
+                    // The leaf sees itself, and the fat set has all of it.
+                    let one: Vec<u8> = []
+                    let fat: Vec<u8> = []
+                    b.leaf_pvs(leaf, mut one)
+                    b.fat_pvs(org, mut fat)
+                    assert(sees(one, leaf) && fat.len() == one.len())
+                    for i in 0..one.len() { assert(one[i] & fat[i] == one[i]) }
+                    let c: q.Vec3 = b.light_at(org, [])
+                    assert(c.x >= 0.0 && c.x <= 1020.0)
+                    continue
+                }
+                let .Some(value) = words.next() else { break }
+                if key == "classname" { class = value.clone() }
+                if key == "origin" {
+                    let parts: Vec<str> = value.split(" ")
+                    org = q.v3(q.atof(parts[0]).to_f32(), q.atof(parts[1]).to_f32(), q.atof(parts[2]).to_f32())
+                }
+            }
+        }
+        assert(starts >= 41)
+    }
+}
+
+test "points have the leaf, the view and the light that C finds" {
+    provide { std.sys.Host } {
+        let rows: Vec<Vec<str>> = table("points.txt")?
+        assert(rows.len() == 41)
+        let dim: Vec<f32> = []
+        for i in 0u32..256 { dim.push(((i * 37 + 100) % 300).to_f32() / 256.0) }
+        let ok: bool = true
+        for row in rows {
+            let log: Vec<str> = []
+            let b: Bsp = open_map(row[0], mut log)?
+            let leafs: Vec<u8> = []
+            let colors: Vec<u8> = []
+            let dimmed: Vec<u8> = []
+            let views: u32 = 0
+            let lit: u64 = 0
+            let fat: Vec<u8> = []
+            let world: u64 = (b.submodels[0].visleafs.to_u64() + 7) / 8
+            let i: u64 = 1
+            while i < b.leafs.len() {
+                let p: q.Vec3 = b.leafs[i].mins.add(b.leafs[i].maxs).scale(0.5)
+                leafs.push_u32_le(b.leaf_at(p))
+                b.fat_pvs(p, mut fat)
+                views = std.hash.crc32_from(views, fat.view_of()[0..world])
+                let c: q.Vec3 = b.light_at(p, [])
+                if c.x + c.y + c.z != 0.0 { lit += 1 }
+                colors.push_u32_le(c.x.to_u32())
+                colors.push_u32_le(c.y.to_u32())
+                colors.push_u32_le(c.z.to_u32())
+                let e: q.Vec3 = b.light_at(p, dim)
+                dimmed.push_u32_le(e.x.to_u32())
+                dimmed.push_u32_le(e.y.to_u32())
+                dimmed.push_u32_le(e.z.to_u32())
+                i += 7
+            }
+            if !same("leafs", row, 1, std.hash.crc32(leafs).to_u64())? { ok = false }
+            if !same("fat_pvs", row, 2, views.to_u64())? { ok = false }
+            if !same("points in light", row, 4, lit)? { ok = false }
+            if !same("colours", row, 3, std.hash.crc32(colors).to_u64())? { ok = false }
+            if !same("dim colours", row, 5, std.hash.crc32(dimmed).to_u64())? { ok = false }
+        }
+        assert(ok)
+    }
+}
+
+test "models have what another reader finds in them" {
+    provide { std.sys.Host } {
+        let rows: Vec<Vec<str>> = table("alias.txt")?
+        assert(rows.len() == 81)
+        let ok: bool = true
+        for row in rows {
+            let a: Alias = parse_alias("progs/${row[0]}.mdl", read_all("progs/${row[0]}.mdl")?)?
+            let pics: u64 = 0
+            let skins: u32 = 0
+            for s in a.skins { for p in s.pics { pics += 1; skins = std.hash.crc32_from(skins, p) } }
+            let poses: Vec<u8> = []
+            for p in a.poses { poses.push(p.x); poses.push(p.y); poses.push(p.z); poses.push(p.normal) }
+            let tris: Vec<u8> = []
+            for t in a.tris { for c in t { tris.push_u32_le(c) } }
+            let box: Vec<u8> = []
+            push_vec(mut box, a.mins)
+            push_vec(mut box, a.maxs)
+            box.push_u32_le(a.ymaxs.x.to_bits())
+            box.push_u32_le(a.rmaxs.x.to_bits())
+            let rest: Vec<u8> = []
+            push_vec(mut rest, a.scale)
+            push_vec(mut rest, a.scale_origin)
+            rest.push_u32_le(a.radius.to_bits())
+            push_vec(mut rest, a.eyepos)
+            rest.push_u32_le(a.size.to_bits())
+            for i in 0..a.st.len() {
+                rest.push_u32_le(if a.onseam[i] { 1 } else { 0 })
+                rest.push_u32_le(a.st[i][0].to_u32())
+                rest.push_u32_le(a.st[i][1].to_u32())
+            }
+            for front in a.tri_front { rest.push(if front { 1 } else { 0 }) }
+            for f in a.frames {
+                rest.push_u32_le(f.firstpose)
+                rest.push_u32_le(f.numposes)
+                rest.push_u32_le(f.interval.to_bits())
+                rest.push_bytes(q.to_bytes(f.name))
+            }
+            let got: [u64; 15] = [
+                a.skins.len(), pics, a.skin_w.to_u64(), a.skin_h.to_u64(), a.numverts.to_u64(), a.tris.len(), a.frames.len(), a.numposes.to_u64()
+                a.synctype.to_u64(), (a.flags & 0x40ff).to_u64(), std.hash.crc32(poses).to_u64(), std.hash.crc32(tris).to_u64()
+                std.hash.crc32(box).to_u64(), skins.to_u64(), std.hash.crc32(rest).to_u64()
+            ]
+            for i in 0u64..15 { if !same("column $i", row, i + 1, got[i])? { ok = false } }
+            let pose: u32 = 0
+            for f in a.frames {
+                assert(f.firstpose == pose && f.numposes > 0 && f.interval > 0.0)
+                pose += f.numposes
+            }
+            assert(a.st.len() == a.numverts.to_u64() && a.onseam.len() == a.st.len() && a.tri_front.len() == a.tris.len())
+        }
+        assert(ok)
+    }
+}
+
+test "sprites" {
+    provide { std.sys.Host } {
+        let s: Sprite = parse_sprite("progs/s_explod.spr", read_all("progs/s_explod.spr")?)?
+        assert(s.kind == 2 && s.frames.len() == 6 && s.maxwidth == 64)
+        let p: SpritePic = s.frames[0].pics[0]
+        assert(p.left == -32.0 && p.right == 32.0 && p.up == 32.0 && p.down == -32.0)
+        assert(std.hash.crc32(p.pixels) == 0xb7fb_3936)
+        assert(std.hash.crc32(s.frames[5].pics[0].pixels) == 0x0103_8988)
+        let bubble: Sprite = parse_sprite("progs/s_bubble.spr", read_all("progs/s_bubble.spr")?)?
+        assert(bubble.frames.len() == 2 && std.hash.crc32(bubble.frames[1].pics[0].pixels) == 0x7a54_e50c)
+    }
+}
+
+test "sprite and model groups" {
+    let d: Vec<u8> = []
+    d.push_str("IDSP")
+    for v in [1u32, 2, 0, 2, 2, 1, 0, 1, 1, 2] { d.push_u32_le(v) }
+    d.push_u32_le(0.25f32.to_bits())
+    d.push_u32_le(0.5f32.to_bits())
+    for k in 0u32..2 {
+        d.push_u32_le(0xffff_ffff)
+        for v in [1u32, 2, 1] { d.push_u32_le(v) }
+        d.push(7)
+        d.push(k.to_u8())
+    }
+    let s: Sprite = parse_sprite("x.spr", d)?
+    assert(s.synctype == 1 && s.frames.len() == 1 && s.frames[0].pics.len() == 2)
+    assert(s.frames[0].ends[0] == 0.25 && s.frames[0].ends[1] == 0.5 && s.frames[0].pics[1].pixels[1] == 1)
+    assert(s.frames[0].pics[0].left == -1.0 && s.frames[0].pics[0].right == 1.0 && s.frames[0].pics[0].down == 0.0)
+    provide { std.sys.Host } {
+        let flame: Alias = parse_alias("progs/flame.mdl", read_all("progs/flame.mdl")?)?
+        assert(flame.frames[0].numposes > 1 && flame.flags & MOD_NOLERP != 0)
+    }
+}
+
+priv fn no_pic() -> q.Pic { q.Pic { name: "", w: 0, h: 0, pixels: [] } }
+
+test "pictures" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        cx.files.add_file("gfx.wad", read_all("gfx.wad")?)
+        cx.files.add_file("gfx/bigbox.lmp", read_all("gfx/bigbox.lmp")?)
+        cx.files.add_file("gfx/conback.lmp", read_all("gfx/conback.lmp")?)
+        let font: q.Pic = load_pic(mut cx, "conchars") ?? no_pic()
+        assert(font.w == 128 && font.h == 128)
+        let clear: u64 = 0
+        for c in font.pixels {
+            assert(c != 0)
+            if c == 255 { clear += 1 }
+        }
+        assert(clear == 9550)
+        let num0: q.Pic = load_pic(mut cx, "ANUM_0") ?? no_pic()
+        assert(num0.w == 24 && std.hash.crc32(num0.pixels) == 0x670c_89dd)
+        let big: q.Pic = load_pic(mut cx, "gfx/bigbox.lmp") ?? no_pic()
+        assert(big.w == 72 && big.h == 72 && std.hash.crc32(big.pixels) == 0x5bff_acdc)
+        let back: q.Pic = load_pic(mut cx, "gfx/conback.lmp") ?? no_pic()
+        assert(back.w == 320 && back.h == 200)
+        assert(cx.out.len() == 0)
+        assert(load_pic(mut cx, "nothing").is_none() && load_pic(mut cx, "gfx/nothing.lmp").is_none())
+        assert(cx.out.len() > 0)
+        let wad: Vec<u8> = read_all("gfx.wad")?
+        let count: u64 = std.bytes.load_u32_le(wad, 4).to_u64()
+        let table: u64 = std.bytes.load_u32_le(wad, 8).to_u64()
+        for i in 0..count {
+            let name: str = q.fixed_name(wad, table + i * 32 + 16, 16)
+            let there: bool = load_pic(mut cx, name).is_some()
+            if !there { std.sys.Stdio.eprintln("no picture $name") }
+            assert(there)
+        }
+    }
+}

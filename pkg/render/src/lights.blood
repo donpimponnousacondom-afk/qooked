@@ -1,0 +1,189 @@
+// The lights of a map from its entity text, their grid, and the moving lights of a frame. Owner: the direct job.
+// lights_parse.blood reads the lamps, lights_fit.blood finds their brightness, lights_grid.blood says which can reach a place.
+namespace render
+
+pub struct Lights {
+    /// What the map says, brightness fitted: also the light of the sky (`dome`) and how the fit went.
+    pub map: MapLamps = MapLamps {}
+    pub fit: Fit = Fit {}
+    /// The lamps that shine, then the sun. The last field of the table before the moving lights.
+    lamps: Vec<Lamp> = []
+    grid: LightGrid = LightGrid {}
+    /// The light map in the colours of the lamps, until it is sent.
+    tinted: Vec<u32> = []
+    /// What goes to the GPU: lamps with the brightness of this frame, then moving lights.
+    list: Vec<Light> = []
+    /// Three parts, one for each frame that may be on its way.
+    buf: u32 = 0
+    cells: u32 = 0
+    items: u32 = 0
+    /// Moving lights of the last frame: number and strength.
+    was: Vec<(u32, f32)> = []
+    styles: [f32; 64] = [1.0; 64]
+    /// The sun of the map, and how many lights fit into a part of `buf`.
+    own_sun: Option<Lamp> = .None
+    room: u64 = 0
+}
+/// Moving lights in one frame. Quake has room for 32, QuakeSpasm for 64.
+pub const MAX_MOVING: u64 = 64
+
+pub fn Lights.new(mut cx: q.Ctx, mut sh: Shaders) -> Lights needs { gpu.Vk, Pod } fails { RenderError } { Lights {} }
+
+/// The radius of a lamp's ball that fits between the walls around it: a ball half in a wall would always be half dark.
+priv fn free_radius(b: model.Bsp, l: Lamp) -> f32 {
+    let r: f32 = l.radius
+    for i in 0u64..14 {
+        let d: q.Vec3 = if i < 6 {
+            let v: q.Vec3 = q.Vec3 {}
+            v.set(i / 2, if i % 2 == 0 { 1.0 } else { -1.0 })
+            v
+        } else {
+            let k: u64 = i - 6
+            q.v3(if k % 2 == 0 { 0.577 } else { -0.577 }, if k / 2 % 2 == 0 { 0.577 } else { -0.577 }, if k / 4 == 0 { 0.577 } else { -0.577 })
+        }
+        while r > 1.5 && !clear_sight(b, l.org, l.org.ma(r, d)) { r *= 0.75 }
+    }
+    r
+}
+
+/// Every lamp of a map as the renderer uses them: fitted, without those that stand for lava or give nothing.
+pub fn lamps_of(b: model.Bsp, pal: [u8], colors: bool, mut m: MapLamps, mut fit: Fit) -> Vec<Lamp> {
+    m = parse_lamps(b)
+    fit = fit_lamps(b, mut m)
+    if colors { tint_by_textures(b, pal, mut m.list) } else { for x in mut m.list { x.tint = q.v3(1.0, 1.0, 1.0) } }
+    let out: Vec<Lamp> = []
+    for l in m.list {
+        if l.hidden || std.f32.max(l.color.x, std.f32.max(l.color.y, l.color.z)) < 0.002 { continue }
+        let x: Lamp = l
+        x.radius = free_radius(b, l)
+        out.push(x)
+    }
+    // One sun: the brightest. The others are in the light maps still, so bounces know them.
+    let best: Option<Lamp> = .None
+    let top: f32 = 0.001
+    for s in m.suns {
+        if lum(s.color) > top {
+            top = lum(s.color)
+            best = .Some(s)
+        }
+    }
+    if best is .Some(s) { out.push(s) }
+    out
+}
+
+/// Reads the lights, the sun and the sky light of a map and sorts them into the light grid.
+pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32) needs { gpu.Vk, Pod } fails { RenderError } {
+    let .Some(bsp) = models.bsp_of(world) else { return }
+    let pal: Vec<u8> = cx.files.load("gfx/palette.lmp") ?? []
+    l.lamps = lamps_of(models.bsps[bsp], pal, cx.cv.on(.RLampcolor), mut l.map, mut l.fit)
+    // A map that no light tool has seen is bright everywhere, and its lamps have no say in that.
+    let bare: bool = models.bsps[bsp].light_rgb.len() < 3
+    if bare { l.lamps.clear() }
+    l.grid = build_grid(models.bsps[bsp], l.lamps)
+    l.tinted = tint_light_map(models.bsps[bsp], l.lamps, l.grid)
+    // What is left takes the colour of the lamps around it.
+    for i in 0..l.fit.rest.len() {
+        let c: u64 = l.grid.cell_at(l.fit.rest[i].pos) ?? 0
+        l.fit.rest[i].light = l.fit.rest[i].light.mul(l.cell_tint(c))
+    }
+    if bare { l.grid.fill_rest(light_of(q.v3(255.0, 255.0, 255.0))) } else { l.grid.add_rest(l.fit.rest) }
+    l.fit.rest.clear()
+    for x in mut l.lamps { x.color = x.color.mul(x.tint) }
+    for b in [l.buf, l.cells, l.items] { if b != 0 { gpu.Vk.buf_free(b) } }
+    l.own_sun = if l.lamps.len() > 0 && l.lamps[l.lamps.len() - 1].sun { .Some(l.lamps[l.lamps.len() - 1]) } else { .None }
+    // One more: a photographed sky may bring a sun to a map without one.
+    l.room = l.lamps.len() + 1 + MAX_MOVING
+    l.buf = gpu.Vk.buf_new(l.room * 64 * 3, gpu.UPLOAD)
+    l.cells = gpu.Vk.buf_new(l.grid.cells.len() * 4, gpu.GPU)
+    l.items = gpu.Vk.buf_new(std.num.max(l.grid.items.len(), 1) * 4, gpu.GPU)
+    if l.buf == 0 || l.cells == 0 || l.items == 0 { fail RenderError { why: "no memory for lights: ${gpu.error_text()}" } }
+    let _ = gpu.Vk.buf_put_u32(l.cells, 0, l.grid.cells)
+    if l.grid.items.len() > 0 { let _ = gpu.Vk.buf_put_u32(l.items, 0, l.grid.items) }
+    l.was.clear()
+    cx.dprint("${l.lamps.len()} lamps, ${l.grid.items.len()} in the light grid, fitted to ${l.fit.after} stops\n")
+}
+
+/// Another sky, another sun: `other` with the one of a photographed sky, which may have none, else the map's own.
+pub fn Lights.sky_sun(mut l: Lights, other: bool, sun: Option<Lamp>) {
+    if l.lamps.len() > 0 && l.lamps[l.lamps.len() - 1].sun { let _ = l.lamps.pop() ?? l.lamps[0] }
+    if (if other { sun } else { l.own_sun }) is .Some(s) { l.lamps.push(s) }
+}
+
+/// The mean tint of the lamps of a cell, by their light at the lamp and their place in the list.
+priv fn Lights.cell_tint(l: Lights, cell: u64) -> q.Vec3 {
+    let sum: q.Vec3 = q.v3(0.001, 0.001, 0.001)
+    let first: u64 = l.grid.cells[cell * 2].to_u64()
+    for k in 0..std.num.min(l.grid.cells[cell * 2 + 1] & 255, 8).to_u64() {
+        let x: Lamp = l.lamps[l.grid.items[first + k].to_u64()]
+        sum = sum.ma(lum(x.color) / (k + 1).to_f32(), x.tint)
+    }
+    even(sum)
+}
+
+/// Puts the light map in the colours of the lamps over the one that Geometry.load_map() sent: the map's samples come first there.
+pub fn Lights.send_light_map(mut l: Lights, buf: u32) needs { gpu.Vk } {
+    if l.tinted.len() > 0 && buf != 0 { let _ = gpu.Vk.buf_put_u32(buf, 0, l.tinted) }
+    l.tinted.clear()
+}
+
+/// Light of a style value: Quake multiplies the numbers of its light maps, and the screen makes the 2.2 power of them.
+@inline
+priv fn style_light(v: f32) -> f32 { std.f32.max(std.f32.pow(std.f32.clamp(v, 0.0, 3.0), 2.2), 0.00001) }
+
+/// The table entry of a lamp whose style has the brightness `now`.
+pub fn Lamp.entry(l: Lamp, now: f32, was: f32) -> Light {
+    if l.sun { return Light { org: l.org, radius: l.radius, color: l.color.scale(now), kind: LIGHT_SUN, style: l.style, falloff: pack_falloff(1.0, l.angle, false, 1.0), pad: was / now } }
+    // `color` is pi * radiance of a ball of this radius that gives this light.
+    let core: f32 = std.f32.floor(std.f32.clamp(l.core + 0.5, 1.0, 4095.0))
+    let k: f32 = 3.1415927 * core * core / (l.radius * l.radius)
+    Light { org: l.org, radius: l.radius, color: l.color.scale(now * k), range: l.range, dir: l.dir, cone: l.cone, kind: LIGHT_POINT, style: l.style, falloff: pack_falloff(core, l.angle, l.steep, l.soft), pad: was / now }
+}
+
+/// Bits 0 to 11 the core in units, 12 to 14 the angle scale in quarters, 15 steep, 16 to 31 the cosine where a spot is full.
+priv fn pack_falloff(core: f32, angle: f32, steep: bool, soft: f32) -> u32 {
+    std.f32.clamp(core + 0.5, 1.0, 4095.0).to_u32() | (angle * 4.0 + 0.5).to_u32() << 12 | (if steep { 0x8000u32 } else { 0u32 }) | std.f32.clamp((soft + 1.0) * 32767.5, 0.0, 65535.0).to_u32() << 16
+}
+
+/// Muzzle flash, rocket, explosion: gone at 1.5 times its reach. A ball of fire is as wide as a man, so its light is round near it and cares little
+/// for angles. The strength is Quake's own: an explosion of 350 gives a floor 100 units away the light that `R_AddDynamicLights` gives it.
+priv fn moving_entry(d: q.DynLight, was: f32) -> Light {
+    let x: f32 = d.radius / 300.0
+    let color: q.Vec3 = d.color.scale(3.2 * 630.0 * x * x * x)
+    let now: f32 = std.f32.max(d.radius, 1.0)
+    Light { org: d.org, radius: 8.0, color, range: d.radius * 1.5, kind: LIGHT_MOVING, falloff: pack_falloff(d.radius * 0.25, 0.25, false, 1.0), pad: std.f32.pow(was / now, 3.0) }
+}
+
+/// Brightness of this frame (light styles) and the moving lights. Sets the light fields of `fr.d`.
+pub fn Lights.update(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
+    let old: [f32; 64] = l.styles
+    for i in 0u64..64 { l.styles[i] = if i < sc.styles.len() { sc.styles[i] } else { 1.0 } }
+    if fr.cut || sc.cut { old = l.styles }
+    fr.d.styles = l.styles
+    fr.d.prev_styles = old
+    let k: f32 = cx.cv.f(.RLightScale)
+    l.list.clear()
+    for x in l.lamps { l.list.push(x.entry(style_light(l.styles[x.style]) * k, style_light(old[x.style]) * k)) }
+    let now: Vec<(u32, f32)> = []
+    if cx.cv.on(.RDynamic) {
+        for d in sc.lights {
+            if d.radius <= 0.0 || now.len() >= MAX_MOVING { continue }
+            let was: f32 = 0.0
+            for w in l.was { if w.0 == d.id { was = w.1 } }
+            l.list.push(moving_entry(d, was))
+            now.push((d.id, d.radius))
+        }
+    }
+    l.was = now
+    let part: u64 = gpu.Vk.frame_index().to_u64() * l.room
+    if l.buf != 0 && l.list.len() > 0 { let _ = put_lights(l.buf, part, l.list) }
+    fr.d.lights = gpu.Vk.buf_addr(l.buf) + part * 64
+    fr.d.light_cells = gpu.Vk.buf_addr(l.cells)
+    fr.d.light_items = gpu.Vk.buf_addr(l.items)
+    fr.d.light_min = l.grid.min
+    fr.d.light_cell = l.grid.cell
+    fr.d.light_dim = l.grid.dim
+    fr.d.map_lights = l.lamps.len().to_u32()
+    fr.d.num_lights = l.list.len().to_u32()
+    let last: u64 = l.lamps.len()
+    fr.d.sun = if last > 0 && l.lamps[last - 1].sun { last.to_u32() - 1 } else { NONE }
+}

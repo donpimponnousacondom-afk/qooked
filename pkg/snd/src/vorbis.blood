@@ -1,0 +1,279 @@
+// A Vorbis I decoder: the headers of a stream (section 4.2 of the specification). vorbis_audio.blood
+// decodes the packets. Written from the specification, xiph.org/vorbis/doc/Vorbis_I_spec.html.
+namespace snd
+
+/// Floor type 1: the outline of a spectrum as a line through up to 65 points.
+priv struct Floor {
+    /// The class of each partition.
+    pub parts: Vec<u8> = []
+    pub dims: [u8; 16] = [0; 16]
+    pub subs: [u8; 16] = [0; 16]
+    pub master: [u8; 16] = [0; 16]
+    /// Eight books for each class, -1 for none.
+    pub books: [i16; 128] = [-1; 128]
+    pub mult: i32 = 1
+    pub xs: Vec<i32> = []
+    /// The points from left to right.
+    pub order: Vec<u8> = []
+    /// The nearest points before a point in the list, to its left and right.
+    pub low: Vec<u8> = []
+    pub high: Vec<u8> = []
+}
+
+priv struct Residue {
+    pub kind: u32
+    pub begin: u64
+    pub end: u64
+    pub part: u64
+    pub classes: u64
+    pub classbook: u64
+    /// Eight books for each class, one for every pass, -1 for none.
+    pub books: Vec<i16>
+}
+
+priv struct Mapping {
+    pub steps: Vec<Coupling> = []
+    /// The submap of each channel.
+    pub mux: Vec<u8> = []
+    pub floors: Vec<u8> = []
+    pub residues: Vec<u8> = []
+}
+@derive(Copy)
+priv struct Coupling { pub mag: u64, pub ang: u64 }
+
+@derive(Copy)
+priv struct Mode { pub long: bool, pub map: u64 }
+
+pub struct Vorbis {
+    pub channels: u64
+    pub rate: u32
+    /// The two block sizes.
+    pub small: u64
+    pub large: u64
+    priv books: Vec<Codebook> = []
+    priv floors: Vec<Floor> = []
+    priv residues: Vec<Residue> = []
+    priv maps: Vec<Mapping> = []
+    priv modes: Vec<Mode> = []
+    priv mode_bits: u32 = 0
+    /// What a packet decodes to: stereo samples. `packet` says how many.
+    pub pcm: Vec<f32> = []
+    // Work space, so that a packet needs no new memory.
+    priv mdct: Vec<Mdct> = []
+    /// The rising half of the window for each block size.
+    priv slopes: Vec<Vec<f32>> = []
+    /// inverse_db_table of the specification.
+    priv db: Vec<f32> = []
+    priv ys: Vec<i32> = []
+    priv used: Vec<bool> = []
+    /// For each channel: whether its floor is there, its floor, its spectrum.
+    priv sound: [bool; 2] = [false, false]
+    priv curve: Vec<Vec<f32>> = []
+    priv spec: Vec<Vec<f32>> = []
+    priv weave: Vec<f32> = []
+    priv class_of: Vec<u8> = []
+    priv mid: Vec<f32> = []
+    priv left: Vec<f32> = []
+    /// The second half of the last block of each channel, and the size of that block, 0 for none.
+    priv prev: Vec<Vec<f32>> = []
+    priv prev_n: u64 = 0
+}
+
+/// Checks the kind of a header packet and steps over it.
+priv fn header(p: [u8], kind: u8) -> Bits fails { BadOgg } {
+    if p.len() < 15 || p[0] != kind || !p[1..7].eq(b"vorbis") { fail BadOgg { why: "a Vorbis header is missing" } }
+    Bits { pos: 56, end: (p.len() - 8) * 8 }
+}
+
+/// The packets have 8 bytes to spare at the end, as `Ogg.next_packet` gives them.
+pub fn Vorbis.new(ident: [u8]) -> Vorbis fails { BadOgg } {
+    let b: Bits = header(ident, 1)?
+    let version: u32 = b.read(ident, 32)
+    let channels: u64 = b.read(ident, 8).to_u64()
+    let rate: u32 = b.read(ident, 32)
+    b.pos += 96
+    let small: u64 = 1u64 << b.read(ident, 4).to_u64()
+    let large: u64 = 1u64 << b.read(ident, 4).to_u64()
+    if b.read(ident, 1) != 1 || version != 0 { fail BadOgg { why: "a bad Vorbis header" } }
+    if small < 64 || large < small || large > 8192 { fail BadOgg { why: "bad Vorbis block sizes" } }
+    if channels != 1 && channels != 2 { fail BadOgg { why: "Vorbis with $channels channels" } }
+    if rate < 1000 || rate > 384000 { fail BadOgg { why: "a sample rate of $rate" } }
+    Vorbis { channels, rate, small, large }
+}
+
+/// Reads the setup header, the third packet, and gets ready to decode.
+pub fn Vorbis.setup(mut d: Vorbis, p: [u8]) fails { BadOgg } {
+    let b: Bits = header(p, 5)?
+    let books: u32 = b.read(p, 8) + 1
+    let room: u64 = BOOK_ROOM
+    for _ in 0..books { d.books.push(Codebook.read(p, mut b, mut room)?) }
+    let times: u32 = b.read(p, 6) + 1
+    for _ in 0..times { if b.read(p, 16) != 0 { fail BadOgg { why: "a bad time domain transform" } } }
+    let floors: u32 = b.read(p, 6) + 1
+    for _ in 0..floors {
+        if b.read(p, 16) != 1 { fail BadOgg { why: "floor type 0, which is not supported" } }
+        d.floors.push(read_floor(p, mut b, d.books.len())?)
+    }
+    let residues: u32 = b.read(p, 6) + 1
+    for _ in 0..residues { d.residues.push(read_residue(p, mut b, d.books)?) }
+    let maps: u32 = b.read(p, 6) + 1
+    for _ in 0..maps {
+        let map: Mapping = read_mapping(p, mut b, d.channels, d.floors.len(), d.residues.len())?
+        d.maps.push(map)
+    }
+    let modes: u32 = b.read(p, 6) + 1
+    for _ in 0..modes {
+        let long: bool = b.read(p, 1) == 1
+        let window: u32 = b.read(p, 16)
+        let transform: u32 = b.read(p, 16)
+        let map: u64 = b.read(p, 8).to_u64()
+        if window != 0 || transform != 0 || map >= d.maps.len() { fail BadOgg { why: "a bad mode" } }
+        d.modes.push(Mode { long, map })
+    }
+    if b.read(p, 1) != 1 || b.is_over() { fail BadOgg { why: "a cut off setup header" } }
+    d.mode_bits = ilog(modes - 1)
+    d.make_room()
+}
+
+priv fn Vorbis.make_room(mut d: Vorbis) {
+    let half: u64 = d.large / 2
+    for n in [d.small, d.large] {
+        d.mdct.push(Mdct.new(n))
+        let slope: Vec<f32> = Vec.with_capacity(n / 2)
+        for i in 0..n / 2 {
+            let s: f64 = std.f64.sin((i.to_f64() + 0.5) / (n / 2).to_f64() * std.f64.PI * 0.5)
+            slope.push(std.f64.sin(std.f64.PI * 0.5 * s * s).to_f32())
+        }
+        d.slopes.push(slope)
+    }
+    // The table runs over 139.45 dB in 255 even steps and ends at 1.
+    for i in 0..256 { d.db.push(std.f64.pow(10.0, (i.to_f64() - 255.0) * 0.02734375).to_f32()) }
+    for _ in 0..d.channels {
+        d.curve.push(Vec.filled(half, 0.0))
+        d.spec.push(Vec.filled(half, 0.0))
+        d.prev.push(Vec.filled(half, 0.0))
+    }
+    let most: u64 = 1
+    for f in d.floors { most = std.num.max(most, f.xs.len()) }
+    d.ys = Vec.filled(most, 0)
+    d.used = Vec.filled(most, false)
+    let rows: u64 = 1
+    for r in d.residues { rows = std.num.max(rows, half * d.channels / r.part + d.books[r.classbook].dims + 1) }
+    d.class_of = Vec.filled(rows * d.channels, 0)
+    d.weave = Vec.filled(half * d.channels, 0.0)
+    d.mid = Vec.filled(half, 0.0)
+    d.left = Vec.filled(half, 0.0)
+    d.pcm = Vec.filled(d.large * 2, 0.0)
+}
+
+priv fn read_floor(p: [u8], mut b: Bits, books: u64) -> Floor fails { BadOgg } {
+    let f: Floor = Floor {}
+    let parts: u32 = b.read(p, 5)
+    let top: u64 = 0
+    for _ in 0..parts {
+        let c: u8 = b.read(p, 4).to_u8()
+        f.parts.push(c)
+        top = std.num.max(top, c.to_u64() + 1)
+    }
+    for c in 0..top {
+        f.dims[c] = (b.read(p, 3) + 1).to_u8()
+        f.subs[c] = b.read(p, 2).to_u8()
+        if f.subs[c] > 0 {
+            f.master[c] = b.read(p, 8).to_u8()
+            if f.master[c].to_u64() >= books { fail BadOgg { why: "a floor names a missing codebook" } }
+        }
+        for s in 0..1u64 << f.subs[c].to_u64() {
+            let book: i32 = b.read(p, 8).to_i32() - 1
+            if book >= books.to_i32() { fail BadOgg { why: "a floor names a missing codebook" } }
+            f.books[c * 8 + s] = book.to_i16()
+        }
+    }
+    f.mult = b.read(p, 2).to_i32() + 1
+    let bits: u32 = b.read(p, 4)
+    f.xs.push(0)
+    f.xs.push((1u32 << bits).to_i32())
+    for i in 0..f.parts.len() {
+        for _ in 0..f.dims[f.parts[i].to_u64()] { f.xs.push(b.read(p, bits).to_i32()) }
+    }
+    if f.xs.len() > 65 || b.is_over() { fail BadOgg { why: "a floor has too many points" } }
+    // Sorted by hand: at most 65.
+    for i in 0..f.xs.len() {
+        let at: u64 = f.order.len()
+        while at > 0 && f.xs[f.order[at - 1].to_u64()] > f.xs[i] { at -= 1 }
+        if at > 0 && f.xs[f.order[at - 1].to_u64()] == f.xs[i] { fail BadOgg { why: "a floor has a point twice" } }
+        f.order.push(0)
+        let j: u64 = f.order.len() - 1
+        while j > at { f.order[j] = f.order[j - 1]; j -= 1 }
+        f.order[at] = i.to_u8()
+        let lo: u64 = 0
+        let hi: u64 = 1
+        for k in 0..i {
+            if f.xs[k] < f.xs[i] && f.xs[k] > f.xs[lo] { lo = k }
+            if f.xs[k] > f.xs[i] && f.xs[k] < f.xs[hi] { hi = k }
+        }
+        f.low.push(lo.to_u8())
+        f.high.push(hi.to_u8())
+    }
+    f
+}
+
+priv fn read_residue(p: [u8], mut b: Bits, books: Vec<Codebook>) -> Residue fails { BadOgg } {
+    let kind: u32 = b.read(p, 16)
+    if kind > 2 { fail BadOgg { why: "residue type $kind" } }
+    let begin: u64 = b.read(p, 24).to_u64()
+    let end: u64 = b.read(p, 24).to_u64()
+    let part: u64 = b.read(p, 24).to_u64() + 1
+    let classes: u64 = b.read(p, 6).to_u64() + 1
+    let classbook: u64 = b.read(p, 8).to_u64()
+    if classbook >= books.len() || end < begin { fail BadOgg { why: "a bad residue" } }
+    let r: Residue = Residue { kind, begin, end, part, classes, classbook, books: Vec.filled(classes * 8, 0 - 1) }
+    let passes: Vec<u32> = []
+    for _ in 0..classes {
+        let low: u32 = b.read(p, 3)
+        let high: u32 = if b.read(p, 1) == 1 { b.read(p, 5) } else { 0 }
+        passes.push(high * 8 + low)
+    }
+    for c in 0..classes {
+        for k in 0..8 {
+            if (passes[c] >> k.to_u32()) & 1 == 0 { continue }
+            let book: u64 = b.read(p, 8).to_u64()
+            if book >= books.len() || books[book].values.is_empty() || books[book].dims > part {
+                fail BadOgg { why: "a residue names a bad codebook" }
+            }
+            r.books[c * 8 + k] = book.to_i16()
+        }
+    }
+    if b.is_over() { fail BadOgg { why: "a residue is cut off" } }
+    r
+}
+
+priv fn read_mapping(p: [u8], mut b: Bits, channels: u64, floors: u64, residues: u64) -> Mapping fails { BadOgg } {
+    let m: Mapping = Mapping {}
+    if b.read(p, 16) != 0 { fail BadOgg { why: "a bad mapping" } }
+    let submaps: u32 = if b.read(p, 1) == 1 { b.read(p, 4) + 1 } else { 1 }
+    if b.read(p, 1) == 1 {
+        let steps: u32 = b.read(p, 8) + 1
+        let bits: u32 = ilog((channels - 1).to_u32())
+        for _ in 0..steps {
+            let mag: u64 = b.read(p, bits).to_u64()
+            let ang: u64 = b.read(p, bits).to_u64()
+            if mag == ang || mag >= channels || ang >= channels { fail BadOgg { why: "a bad channel coupling" } }
+            m.steps.push(Coupling { mag, ang })
+        }
+    }
+    if b.read(p, 2) != 0 { fail BadOgg { why: "a bad mapping" } }
+    for _ in 0..channels {
+        let sub: u32 = if submaps > 1 { b.read(p, 4) } else { 0 }
+        if sub >= submaps { fail BadOgg { why: "a bad mapping" } }
+        m.mux.push(sub.to_u8())
+    }
+    for _ in 0..submaps {
+        let _ = b.read(p, 8)
+        let floor: u32 = b.read(p, 8)
+        let residue: u32 = b.read(p, 8)
+        if floor.to_u64() >= floors || residue.to_u64() >= residues { fail BadOgg { why: "a bad mapping" } }
+        m.floors.push(floor.to_u8())
+        m.residues.push(residue.to_u8())
+    }
+    m
+}

@@ -1,0 +1,160 @@
+// Tests with real UDP sockets on 127.0.0.1. No datagram leaves the machine.
+namespace net
+
+/// A server on a port that is free, and its socket.
+priv fn open_server(mut a: Net, mut s: Socket) needs { std.sys.Net, std.sys.Dns } {
+    a.sweep = false
+    a.listen(true, 4, "Socket test")
+    a.set_info("e1m1", 0)
+    for port in 36000u16..36100 {
+        a.set_port(port)
+        pump(mut a, mut s, 0.0)
+        if s.port(VIA_SERVER) == port { return }
+    }
+    assert false
+}
+
+/// Both ends work once. On a busy machine a packet needs a moment even to itself, and the clock of these tests runs much faster.
+priv fn both(mut a: Net, mut sa: Socket, mut b: Net, mut sb: Socket, now: f64) needs { std.sys.Net, std.sys.Dns, std.sys.Clock } {
+    pump(mut b, mut sb, now)
+    pump(mut a, mut sa, now)
+    std.sys.Clock.sleep(std.time.millis(1))
+}
+
+test "two sockets on this machine" {
+    provide { std.sys.Host } {
+        let a: Net = Net.new()
+        let sa: Socket = Socket.new()
+        open_server(mut a, mut sa)
+        let b: Net = Net.new()
+        let sb: Socket = Socket.new()
+        b.sweep = false
+        b.set_port(a.port())
+        b.search(0.0)
+        let c: u32 = b.connect(0.0, "127.0.0.1") ?? 0
+        let s: u32 = 0
+        let now: f64 = 0.0
+        while now < 5.0 && (s == 0 || b.status(c) != .Open || b.found().len() == 0) {
+            both(mut a, mut sa, mut b, mut sb, now)
+            if a.accept() is .Some(x) { s = x }
+            now += 0.01
+        }
+        assert s != 0 && b.status(c) == .Open
+        assert a.address(s) == "127.0.0.1:${sb.port(c)}"
+        assert b.found().len() == 1 && b.found()[0].map == "e1m1"
+
+        let big: Vec<u8> = []
+        while big.len() < 20000 { big.push(big.len().to_u8()) }
+        a.send(now, s, big)
+        a.send(now, s, [1, 2, 3])
+        b.send(now, c, big)
+        b.send_unreliable(now, c, [9])
+        let at_b: u64 = 0
+        let at_a: u64 = 0
+        let end: f64 = now + 20.0
+        while now < end && (at_b < 2 || at_a < 2 || !a.can_send(s)) {
+            both(mut a, mut sa, mut b, mut sb, now)
+            while b.recv(c) is .Some(p) {
+                assert p.data.len() == (if at_b == 0 { 20000u64 } else { 3 })
+                at_b += 1
+            }
+            while a.recv(s) is .Some(p) { assert p.data.len() == 20000 || p.data.len() == 1; at_a += 1 }
+            now += 0.01
+        }
+        assert at_a == 2 && at_b == 2
+
+        // A new port has to wait until the players have gone.
+        let old: u16 = a.port()
+        a.set_port(old + 200)
+        pump(mut a, mut sa, now)
+        assert sa.port(VIA_SERVER) == old
+        let c2: u32 = b.connect(now, "127.0.0.1") ?? 0
+        for i in 0..50 { both(mut a, mut sa, mut b, mut sb, now) }
+        let s2: u32 = a.accept() ?? 0
+        assert b.status(c2) == .Open && s2 != 0
+        for i in 0..50 { both(mut a, mut sa, mut b, mut sb, now) }
+        a.send(now, s, [41])
+        for i in 0..50 { both(mut a, mut sa, mut b, mut sb, now) }
+        assert b.recv(c) is .Some && a.can_send(s)
+
+        // Closing: the socket stays until the last message has arrived.
+        a.send(now, s, [42])
+        a.send(now, s, [43])
+        a.close(now, s)
+        a.close(now, s2)
+        a.listen(false, 4, "")
+        pump(mut a, mut sa, now)
+        assert sa.port(VIA_SERVER) != 0 && a.status(s) == .Closed
+        let last: Vec<u8> = []
+        for i in 0..50 {
+            both(mut a, mut sa, mut b, mut sb, now)
+            if b.recv(c) is .Some(p) { last.push(p.data[0]) }
+        }
+        assert last == [42, 43]
+        pump(mut a, mut sa, now)
+        assert sa.port(VIA_SERVER) == 0
+        b.close(now, c)
+        pump(mut b, mut sb, now + 5.0)
+        assert sb.port(c) == 0
+        sa.close()
+        sb.close()
+    }
+}
+
+test "a port that is taken" {
+    provide { std.sys.Host } {
+        let a: Net = Net.new()
+        let sa: Socket = Socket.new()
+        open_server(mut a, mut sa)
+        let b: Net = Net.new()
+        let sb: Socket = Socket.new()
+        b.set_port(a.port())
+        b.listen(true, 4, "Second")
+        for i in 0..30 { pump(mut b, mut sb, i.to_f64() * 0.5) }
+        assert sb.port(VIA_SERVER) == 0
+        assert b.take_text() == "Unable to open accept socket: port ${a.port()} is in use\n"
+        // The other program ends, and nobody has to type anything.
+        sa.close()
+        for i in 30..40 { pump(mut b, mut sb, i.to_f64() * 0.5) }
+        assert sb.port(VIA_SERVER) == a.port() && b.take_text() == "Port ${a.port()} is free now: others can join\n"
+        for port in 36100u16..36200 {
+            b.set_port(port)
+            pump(mut b, mut sb, 0.0)
+            if sb.port(VIA_SERVER) == port { break }
+        }
+        assert sb.port(VIA_SERVER) == b.port()
+        sb.close()
+    }
+}
+
+test "names are looked up, and nobody answers" {
+    provide { std.sys.Host } {
+        let b: Net = Net.new()
+        let sb: Socket = Socket.new()
+        let c: u32 = b.connect(0.0, "localhost:36250") ?? 0
+        pump(mut b, mut sb, 0.0)
+        assert b.unresolved() is .None && b.status(c) == .Connecting
+        for i in 0..90 { pump(mut b, mut sb, i.to_f64() * 0.1) }
+        assert b.status(c) == .Closed && b.why(c) == "No Response"
+        sb.close()
+    }
+}
+
+test "the addresses of this machine are known before the first name is typed" {
+    provide { std.sys.Host } {
+        let b: Net = Net.new()
+        let sb: Socket = Socket.new()
+        let all: Vec<std.sys.Ipv4Addr> = std.sys.Net.local_addrs()?
+        let near: u32 = 0
+        for a in all { if near == 0 && a.bits() >> 24 != 127 { near = a.bits() } }
+        pump(mut b, mut sb, 0.0)
+        if near != 0 { assert b.own[0] == near }
+        // Another network since then: a search looks again.
+        b.own = [0x0102_0304]
+        b.sweep = false
+        b.search(1.0)
+        pump(mut b, mut sb, 1.0)
+        if near != 0 { assert b.own[0] == near }
+        sb.close()
+    }
+}

@@ -1,0 +1,141 @@
+// Changes sample rates with a windowed sinc filter, for sounds (once, when they load) and for music
+// (while it plays). New: snd_mem.c repeats or drops samples instead.
+namespace snd
+
+/// Filter positions between two input samples. Between two of them the weights are blended.
+pub const PHASES: u64 = 256
+
+/// One filter: `PHASES + 1` rows of `taps` weights. Every row adds up to 1.
+pub struct Kernel {
+    /// Input samples per output sample if that is above 1, else 1. Below that no filter is needed
+    /// for the output, only against images of the input.
+    pub squeeze: f64
+    /// A multiple of 8.
+    pub taps: u64
+    pub rows: Vec<f32>
+}
+
+/// Modified Bessel function of order 0, for the Kaiser window.
+priv fn bessel0(x: f64) -> f64 {
+    let sum: f64 = 1.0
+    let term: f64 = 1.0
+    for k in 1..40 {
+        let half: f64 = x / (2.0 * k.to_f64())
+        term *= half * half
+        sum += term
+    }
+    sum
+}
+
+/// Passes everything up to 0.42 of the lower rate and stops 80 dB from 0.5 on.
+pub fn Kernel.new(squeeze: f64) -> Kernel {
+    let s: f64 = std.f64.clamp(squeeze, 1.0, 16.0)
+    let taps: u64 = (std.f64.ceil(8.0 * s) * 8.0).to_u64()
+    let reach: f64 = taps.to_f64() / 2.0
+    let cut: f64 = 0.92 / s
+    let beta: f64 = 7.86
+    let norm: f64 = 1.0 / bessel0(beta)
+    let rows: Vec<f32> = Vec.with_capacity((PHASES + 1) * taps)
+    let row: Vec<f64> = Vec.with_capacity(taps)
+    for p in 0..PHASES + 1 {
+        let frac: f64 = p.to_f64() / PHASES.to_f64()
+        row.clear()
+        let sum: f64 = 0.0
+        for t in 0..taps {
+            let x: f64 = t.to_f64() - (reach - 1.0) - frac
+            let u: f64 = x / reach
+            let w: f64 = if u * u >= 1.0 { 0.0 } else { bessel0(beta * std.f64.sqrt(1.0 - u * u)) * norm }
+            let a: f64 = std.f64.PI * x * cut
+            let h: f64 = if std.f64.abs(a) < 1.0e-9 { 1.0 } else { std.f64.sin(a) / a }
+            row.push(h * w)
+            sum += h * w
+        }
+        for t in 0..taps { rows.push((row[t] / sum).to_f32()) }
+    }
+    Kernel { squeeze: s, taps, rows }
+}
+
+/// The value at `at + frac` of a signal, where `at` counts from the first of `taps` samples.
+@inline
+pub fn filter_at(rows: [f32], taps: u64, src: [f32], at: u64, frac: f32) -> f32 {
+    let p: f32 = frac * 256.0
+    // A place just below the next sample can round up to 1. There is a row for that.
+    let row: u64 = std.num.min(p.to_u64(), PHASES - 1)
+    let k: simd<f32, 8> = std.simd.f32x8.splat(p - row.to_f32())
+    let a: u64 = row * taps
+    let b: u64 = a + taps
+    let sum: simd<f32, 8> = std.simd.f32x8.splat(0.0)
+    let i: u64 = 0
+    while i < taps {
+        let ca: simd<f32, 8> = std.simd.f32x8.load_slice(rows, a + i)
+        let cb: simd<f32, 8> = std.simd.f32x8.load_slice(rows, b + i)
+        let c: simd<f32, 8> = std.simd.f32x8.fma(std.simd.f32x8.sub(cb, ca), k, ca)
+        sum = std.simd.f32x8.fma(c, std.simd.f32x8.load_slice(src, at + i), sum)
+        i += 8
+    }
+    std.simd.f32x8.reduce_add(sum)
+}
+
+/// The filters made so far. Sounds share a few rates, so there are only a few.
+pub struct Kernels { pub list: Vec<Kernel> = [] }
+
+/// The number of the filter for going from `from` to `to` samples a second.
+pub fn Kernels.get(mut ks: Kernels, from: u32, to: u32) -> u64 {
+    let want: f64 = std.f64.clamp(from.to_f64() / to.to_f64(), 1.0, 16.0)
+    for i in 0..ks.list.len() { if ks.list[i].squeeze == want { return i } }
+    ks.list.push(Kernel.new(want))
+    ks.list.len() - 1
+}
+
+/// A sound at the output rate.
+pub struct Resampled {
+    pub data: Vec<f32>
+    /// Where to go on after the last sample, or -1.
+    pub loopstart: i64
+}
+
+/// Resamples a whole sound. With `loopstart` >= 0 the end goes over into the loop start without a
+/// step: the loop gets a whole number of output samples, and its start moves back behind the reach of
+/// the filter, so that the samples before the jump and after it come from the same input.
+pub fn resample(kern: Kernel, src: [f32], loopstart: i64, from: u32, to: u32) -> Resampled {
+    let n: u64 = src.len()
+    let step: f32 = from.to_f32() / to.to_f32()
+    let count: u64 = (n.to_f32() / step).to_u64()
+    if from == to || n == 0 || count == 0 {
+        let same: Vec<f32> = Vec.with_capacity(n)
+        for s in src { same.push(s) }
+        return Resampled { data: same, loopstart }
+    }
+    let looped: bool = loopstart >= 0 && loopstart.to_u64() < n
+    let taps: u64 = kern.taps
+    let reach: u64 = taps / 2
+    let after: u64 = taps * 3 + 32
+    // The input with silence before it, and after it silence or the loop once more.
+    let wide: Vec<f32> = Vec.with_capacity(n + taps + after)
+    for _ in 0..taps { wide.push(0.0) }
+    for s in src { wide.push(s) }
+    let ls: u64 = if looped { loopstart.to_u64() } else { 0 }
+    let turn: u64 = n - ls
+    for i in 0..after {
+        if looped { wide.push(src[ls + i % turn]) } else { wide.push(0.0) }
+    }
+    let exact: f64 = from.to_f64() / to.to_f64()
+    let intro: u64 = if looped { (ls.to_f64() / exact + 0.5).to_u64() } else { 0 }
+    let body: u64 = if looped { std.num.max((turn.to_f64() / exact + 0.5).to_u64(), 1) } else { count }
+    let more: u64 = if looped { (reach.to_f64() / exact).to_u64() + 2 } else { 0 }
+    let out: Vec<f32> = Vec.with_capacity(intro + body + more)
+    let first: u64 = taps + 1 - reach
+    if intro > 0 { run_filter(kern, wide, first, 0.0, ls.to_f64() / intro.to_f64(), intro, mut out) }
+    let pace: f64 = if looped { turn.to_f64() / body.to_f64() } else { exact }
+    run_filter(kern, wide, first, ls.to_f64(), pace, body + more, mut out)
+    Resampled { data: out, loopstart: if looped { (intro + more).to_i64() } else { 0 - 1 } }
+}
+
+priv fn run_filter(kern: Kernel, wide: [f32], first: u64, from: f64, step: f64, count: u64, mut out: Vec<f32>) {
+    let rows: [f32] = kern.rows.view_of()
+    for i in 0..count {
+        let pos: f64 = from + i.to_f64() * step
+        let whole: u64 = pos.to_u64()
+        out.push(filter_at(rows, kern.taps, wide, first + whole, (pos - whole.to_f64()).to_f32()))
+    }
+}

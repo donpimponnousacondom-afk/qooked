@@ -1,0 +1,108 @@
+// mathlib.c: vectors, angles, planes.
+namespace q
+
+@repr(C) @derive(Copy, Eq, Show, Default)
+pub struct Vec3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+
+/// The three directions of a set of angles.
+@derive(Copy)
+pub struct Axes { pub forward: Vec3, pub right: Vec3, pub up: Vec3 }
+
+pub const PITCH: u64 = 0
+pub const YAW: u64 = 1
+pub const ROLL: u64 = 2
+
+@inline
+pub fn v3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+
+/// `v[i]` in the C source.
+@inline
+pub fn Vec3.at(v: Vec3, i: u64) -> f32 { if i == 0 { v.x } else if i == 1 { v.y } else { v.z } }
+
+/// `v[i] = f` in the C source.
+@inline
+pub fn Vec3.set(mut v: Vec3, i: u64, f: f32) { if i == 0 { v.x = f } else if i == 1 { v.y = f } else { v.z = f } }
+
+@inline
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+@inline
+pub fn Vec3.mul(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z } }
+@inline
+pub fn Vec3.scale(a: Vec3, s: f32) -> Vec3 { Vec3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+@inline
+pub fn Vec3.neg(a: Vec3) -> Vec3 { Vec3 { x: 0.0 - a.x, y: 0.0 - a.y, z: 0.0 - a.z } }
+/// VectorMA: `a + dir * s`.
+@inline
+pub fn Vec3.ma(a: Vec3, s: f32, dir: Vec3) -> Vec3 { Vec3 { x: a.x + s * dir.x, y: a.y + s * dir.y, z: a.z + s * dir.z } }
+@inline
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+@inline
+pub fn Vec3.lerp(a: Vec3, b: Vec3, t: f32) -> Vec3 { Vec3 { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t } }
+@inline
+pub fn Vec3.min(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: std.f32.min(a.x, b.x), y: std.f32.min(a.y, b.y), z: std.f32.min(a.z, b.z) } }
+@inline
+pub fn Vec3.max(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: std.f32.max(a.x, b.x), y: std.f32.max(a.y, b.y), z: std.f32.max(a.z, b.z) } }
+@inline
+pub fn Vec3.is_zero(a: Vec3) -> bool { a.x == 0.0 && a.y == 0.0 && a.z == 0.0 }
+/// VectorCompare.
+@inline
+pub fn Vec3.same(a: Vec3, b: Vec3) -> bool { a.x == b.x && a.y == b.y && a.z == b.z }
+
+/// Length: the C code sums in float and takes a double square root.
+pub fn Vec3.length(a: Vec3) -> f32 { std.f64.sqrt(a.dot(a).to_f64()).to_f32() }
+
+/// VectorNormalize: scales `v` to length 1 and returns its old length. A zero vector stays zero.
+pub fn Vec3.normalize(mut v: Vec3) -> f32 {
+    let length: f32 = v.length()
+    if length != 0.0 {
+        let i: f32 = 1.0 / length
+        v.x *= i
+        v.y *= i
+        v.z *= i
+    }
+    length
+}
+
+pub fn Vec3.unit(v: Vec3) -> Vec3 {
+    let out: Vec3 = v
+    let _ = out.normalize()
+    out
+}
+
+/// AngleVectors.
+pub fn angle_vectors(a: Vec3) -> Axes {
+    let k: f64 = std.f64.PI * 2.0 / 360.0
+    let yaw: f32 = (a.y.to_f64() * k).to_f32()
+    let sy: f32 = std.f64.sin(yaw.to_f64()).to_f32()
+    let cy: f32 = std.f64.cos(yaw.to_f64()).to_f32()
+    let pitch: f32 = (a.x.to_f64() * k).to_f32()
+    let sp: f32 = std.f64.sin(pitch.to_f64()).to_f32()
+    let cp: f32 = std.f64.cos(pitch.to_f64()).to_f32()
+    let roll: f32 = (a.z.to_f64() * k).to_f32()
+    let sr: f32 = std.f64.sin(roll.to_f64()).to_f32()
+    let cr: f32 = std.f64.cos(roll.to_f64()).to_f32()
+    // `-x`, not `0.0 - x`: the sign of a zero goes into the globals and fields of programs, and from there into saved games.
+    Axes {
+        forward: v3(cp * cy, cp * sy, -sp)
+        right: v3(-1.0 * sr * sp * cy + -1.0 * cr * (-sy), -1.0 * sr * sp * sy + -1.0 * cr * cy, -1.0 * sr * cp)
+        up: v3(cr * sp * cy + (-sr) * (-sy), cr * sp * sy + (-sr) * cy, cr * cp)
+    }
+}
+
+/// anglemod: an angle in 0..360, in steps of 1/65536 turn.
+pub fn anglemod(a: f32) -> f32 {
+    let turned: f64 = a.to_f64() * (65536.0 / 360.0)
+    // What does not fit an int is the smallest one on x86, and its low bits are 0.
+    let steps: i32 = if turned > -2147483649.0 && turned < 2147483648.0 { turned.to_i32() & 65535 } else { 0 }
+    ((360.0 / 65536.0) * steps.to_f64()).to_f32()
+}
+
+/// Angle difference wrapped to -180..180.
+pub fn angle_delta(a: f32) -> f32 {
+    let d: f32 = anglemod(a)
+    if d > 180.0 { d - 360.0 } else { d }
+}

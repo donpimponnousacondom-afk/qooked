@@ -1,0 +1,395 @@
+// What the console, keys, menus and config files say: the command buffer runs here (cmd.c, host_cmd.c, parts of net_main.c).
+namespace host
+
+/// Commands that the engine sends on to the server (Cmd_ForwardToServer).
+priv const FORWARDED: [str; 11] = ["god", "notarget", "fly", "noclip", "setpos", "give", "kill", "say", "say_team", "tell", "ping"]
+
+/// Aliases and files that one frame may run. A loop like `alias a a` hangs the C program for ever.
+const MOST_CALLS: u64 = 10000
+/// Starting a map or a demo takes as long as this many calls.
+const START_COST: u64 = 1000
+
+/// What a command adds to the count of its frame.
+priv fn cost(name: str) -> u64 {
+    match name {
+        "map" | "changelevel" | "restart" | "playdemo" | "timedemo" | "randmap" | "load" => START_COST
+        "exec" => 10
+        _ => 0
+    }
+}
+
+/// Cbuf_Execute: until the buffer is empty, a `wait` was read, or a saved game has to be fetched. Then what strangers have sent.
+fn Game.run_commands(mut g: Game) fails { q.Stop } {
+    if g.answer.is_some() { g.load_answer()? }
+    let apart: bool = g.apart()
+    // With many pictures for each server frame, `wait` lasts until the next one of those.
+    if apart && g.cx.cmd.wait && (g.sv.active || g.cl.cls.state == .Connected) { return }
+    g.cx.cmd.wait = false
+    g.calls = 0
+    while !g.asked && !g.quit {
+        let .Some(line) = g.cx.cmd.next_line() else { break }
+        g.execute(line)?
+        if g.cx.cmd.overflow {
+            g.cx.cmd.overflow = false
+            g.cx.print("Cbuf_AddText: overflow\n")
+        }
+        if g.calls > MOST_CALLS {
+            g.cx.print("Commands that call each other without end: stopped at \"$line\"\n")
+            g.cx.cmd.text = ""
+        }
+        if g.cx.cmd.wait {
+            if !apart { g.cx.cmd.wait = false }
+            return
+        }
+    }
+    if !g.asked && !g.quit { g.run_foreign()? }
+}
+
+/// Cmd_ExecuteString for text of this machine: commands of the host, the interface and the client, then aliases, then cvars.
+pub fn Game.execute(mut g: Game, line: str) fails { q.Stop } {
+    let a: q.Args = q.tokenize(line)
+    if a.len() == 0 { return }
+    let name: str = std.text.ascii_lower_str(a.argv[0])
+    g.calls += cost(name)
+    let mine: bool = g.host_command(name, a)?
+    if mine { return }
+    let seen: bool = ui.command(mut g.cx, mut g.ui, g.cl, a)
+    if seen { return }
+    let moved: bool = cl.input_command(mut g.cx, mut g.cl, a)
+    if moved { return }
+    let demo: bool = g.demo_command(name, a)?
+    if demo { return }
+    if g.sound_command(name, a) { return }
+    if g.cx.cmd.alias(name) is .Some(text) { g.calls += 1; g.cx.cmd.insert(text); return }
+    if g.cvar_line(a) { return }
+    // The first frame runs config files, and those of LibreQuake are full of settings of other engines.
+    if g.cx.framecount == 0 { g.cx.dprint("Unknown command \"${a.argv[0]}\"\n") } else { g.cx.print("Unknown command \"${a.argv[0]}\"\n") }
+}
+
+/// Host_InitCommands, Cmd_Init, Cvar_Init, NET_Init: true if there is such a command.
+priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.Stop } {
+    match name {
+        "wait" => g.cx.cmd.wait = true
+        "exec" => g.exec(a)
+        "echo" => g.echo(a)
+        // Private: follows the text of config.cfg.
+        "settings_read" => g.settled = true
+        "stuffcmds" => g.cx.cmd.insert(command_line(g.args))
+        "alias" => g.alias(a)
+        "unalias" => g.unalias(a)
+        "unaliasall" => g.cx.cmd.aliases.clear()
+        "cmdlist" => g.cmdlist(a)
+        "find" => g.find(a)
+        "apropos" => g.find(a)
+        "cvarlist" => g.cvarlist(a)
+        "toggle" => g.toggle(a)
+        "cycle" => g.cycle(a, true)
+        "cycleback" => g.cycle(a, false)
+        "inc" => g.inc(a)
+        "reset" => g.reset(a)
+        "resetall" => g.reset_all(false)
+        "resetcfg" => g.reset_all(true)
+        "set" => g.set(a, false)
+        "seta" => g.set(a, true)
+        "version" => g.cx.print("Qooked, a port of Quake 1.09 to Blood\n")
+        "quit" => g.ask_quit(a.len() > 1 && a.at(1) == "now")?
+        "writeconfig" => {
+            if a.len() < 2 && g.dedicated { g.cx.print("writeconfig <filename> : a server has no settings of a player\n"); return true }
+            g.write(if a.len() > 1 { with_ending(a.at(1), ".cfg") } else { "config.cfg" }, g.config())
+        }
+        "vid_restart" => g.wants.push(Want.Video)
+        "path" => for p in g.cx.files.packs { if p.count > 1 { g.cx.print("${p.name} (${p.count} files)\n") } }
+
+        "map" => {
+            if a.len() > 1 { g.start_map(a.at(1))? }
+            else if g.cl.cls.state == .Connected { g.cx.print("Current map: ${g.cl.st.levelname} ( ${g.cl.st.mapname} )\n") }
+            else { g.cx.print("map <levelname>: start a new server\n") }
+        }
+        "changelevel" => {
+            if a.len() == 2 { g.changelevel(a.at(1))? } else { g.cx.print("changelevel <levelname> : continue game on a new level\n") }
+        }
+        "restart" => g.restart()?
+        "reconnect" => g.join_again()?
+        // Private: what the server sends before a new map.
+        "reconnect_now" => g.reconnect()
+        "connect" => if g.dedicated { g.cx.print("A dedicated server cannot join a game\n") } else { g.connect(a.at(1))? }
+        "disconnect" => {
+            g.disconnect()
+            g.shutdown_server(false)
+            if g.ui.dest == .Game { g.ui.dest = .Console }
+        }
+        "load" => g.ask_load(a)
+        "save" => g.save(a)
+        "maps" => g.list_maps(a.at(1))
+        "mapname" => g.mapname()
+        "randmap" => {
+            let maps: Vec<str> = g.maps()
+            if maps.len() == 0 { g.cx.print("no maps\n") } else {
+                let pick: u64 = g.cx.rng.next().to_u64() % maps.len()
+                g.cx.print("Starting map ${maps[pick]}...\n")
+                g.cx.cmd.add("map \"${maps[pick]}\"\n")
+            }
+        }
+        "mods" => g.list_mods()
+        "games" => g.list_mods()
+        "game" => g.game(a)
+
+        "playdemo" | "timedemo" | "demos" | "startdemos" if g.dedicated => {}
+        "startdemos" => g.startdemos(a)
+        "demos" => {
+            if g.cl.cls.demonum == -1 { g.cl.cls.demonum = 1 }
+            g.disconnect()
+            g.shutdown_server(false)
+            cl.next_demo(mut g.cx, mut g.cl)
+        }
+        "stopdemo" => if g.cl.cls.playing { g.disconnect() }
+
+        "name" => g.name(a)?
+        "color" => g.color(a)?
+        "pause" => {
+            if g.cl.cls.playing {
+                g.cl.cls.demopaused = !g.cl.cls.demopaused
+                g.cl.st.paused = g.cl.cls.demopaused
+            } else { g.forward(a)? }
+        }
+        "cmd" => g.forward(a)?
+        "status" => g.at_server(a)?
+        "kick" => g.at_server(a)?
+        "sv_protocol" => { let _ = sv.console_command(mut g.cx, mut g.sv, line_of(a))? }
+        "prespawn" => g.cx.print("prespawn is not valid from the console\n")
+        "spawn" => g.cx.print("spawn is not valid from the console\n")
+        "begin" => g.cx.print("begin is not valid from the console\n")
+        "edict" => if g.sv.active { g.edict(q.atoi(a.at(1))) }
+        "edicts" => if g.sv.active {
+            g.cx.print("${g.sv.vm.num_edicts} entities\n")
+            for e in 0..g.sv.vm.num_edicts { g.edict(e.to_i32()) }
+        }
+        "edictcount" => g.edictcount()
+        "profile" => if g.sv.active { g.cx.print(g.sv.vm.profile()) }
+
+        // For scripts: looks somewhere at once.
+        "viewangles" => {
+            if a.len() == 4 {
+                g.cl.st.viewangles = q.v3(q.atof(a.at(1)).to_f32(), q.atof(a.at(2)).to_f32(), q.atof(a.at(3)).to_f32())
+                cl.stop_pitch_drift(mut g.cl)
+            } else { g.cx.print("viewangles pitch yaw roll\n") }
+        }
+        "maxplayers" => g.maxplayers(a)
+        "listen" => {
+            if a.len() == 2 { g.net.listen(q.atoi(a.at(1)) != 0, g.sv.maxclients, g.cx.cv.text(.Hostname)) }
+            else if g.net.is_listening() { g.cx.print("\"listen\" is \"1\"\n") }
+            else { g.cx.print("\"listen\" is \"0\"\n") }
+        }
+        "port" => {
+            let n: i32 = q.atoi(a.at(1))
+            if a.len() != 2 { g.cx.print("\"port\" is \"${g.net.port()}\"\n") }
+            else if n < 1 || n > 65534 { g.cx.print("Bad value, must be between 1 and 65534\n") }
+            else { g.net.set_port(n.to_u16()) }
+        }
+        "net_stats" => {
+            let text: str = g.net.stats_text()
+            g.cx.print(text)
+        }
+        "ban" => g.ban(a)?
+        "test" => { let _ = g.net.query_players(g.cx.realtime, a.at(1)) }
+        "test2" => { let _ = g.net.query_rules(g.cx.realtime, a.at(1)) }
+        "slist" => { g.net.search(g.cx.realtime); g.searching = true; g.listing = true; g.cx.print("Looking for Quake servers...\n") }
+        _ => {
+            for f in FORWARDED { if name == f { g.forward(a)?; return true } }
+            return false
+        }
+    }
+    true
+}
+
+/// The client's demo commands, and what C does around them in the host.
+priv fn Game.demo_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.Stop } {
+    if (name == "playdemo" || name == "timedemo") && a.len() == 2 {
+        // A demo replaces the game, but the loop of demos goes on.
+        let next: i32 = g.cl.cls.demonum
+        g.disconnect()
+        g.shutdown_server(false)
+        g.cl.cls.demonum = next
+    }
+    let done: bool = cl.demo_command(mut g.cx, mut g.cl, a)?
+    g.write_recordings()
+    if done && g.cl.cls.playing && (name == "playdemo" || name == "timedemo") {
+        if g.ui.dest == .Console { g.ui.dest = .Game }
+    }
+    done
+}
+
+/// play, music, soundlist and the like. Without a sound card they do nothing.
+priv fn Game.sound_command(mut g: Game, name: str, a: q.Args) -> bool {
+    if !g.audible { return snd.command_names().contains(name) }
+    let own: q.Args = a.clone()
+    own.argv[0] = name.clone()
+    g.mixer.command(mut g.cx, own)
+}
+
+/// Cmd_ForwardToServer
+fn Game.forward(mut g: Game, a: q.Args) fails { q.Stop } {
+    if g.dedicated {
+        let done: bool = sv.console_command(mut g.cx, mut g.sv, line_of(a))?
+        if !done { g.cx.print("Can't \"${a.at(0)}\", not connected\n") }
+        return
+    }
+    if g.cl.cls.state != .Connected {
+        g.cx.print("Can't \"${a.at(0)}\", not connected\n")
+        return
+    }
+    if g.cl.cls.playing { return }
+    cl.forward(mut g.cx, mut g.cl, if q.same_nocase(a.at(0), "cmd") { a.args.clone() } else { line_of(a) })
+}
+
+/// A command as it was typed.
+priv fn line_of(a: q.Args) -> str { if a.args.is_empty() { a.at(0) } else { "${a.at(0)} ${a.args}" } }
+
+/// status and kick work at the console of the machine that runs the server.
+priv fn Game.at_server(mut g: Game, a: q.Args) fails { q.Stop } {
+    if !g.sv.active { g.forward(a)?; return }
+    let _ = sv.console_command(mut g.cx, mut g.sv, line_of(a))?
+}
+
+/// NET_Ban_f, for the console of the server only: in C every player of a cooperative game can ban, here nobody can.
+priv fn Game.ban(mut g: Game, a: q.Args) fails { q.Stop } {
+    if !g.sv.active { g.forward(a)?; return }
+    let text: str = g.net.ban_command(a)
+    g.cx.print(text)
+}
+
+/// Host_Quit_f: asks first, unless the console is open. `quit now` never asks.
+priv fn Game.ask_quit(mut g: Game, now: bool) fails { q.Stop } {
+    if !now && g.ui.dest != .Console && !g.dedicated {
+        let asked: bool = ui.menu_open(mut g.cx, mut g.ui, g.cl, "menu_quit")
+        if asked { return }
+    }
+    fail .Quit
+}
+
+/// Host_Startdemos_f
+priv fn Game.startdemos(mut g: Game, a: q.Args) {
+    let list: Vec<str> = []
+    for i in 1..std.num.max(a.len(), 1) { if list.len() < 8 { list.push(a.at(i)) } }
+    g.cx.print("${list.len()} demo(s) in loop\n")
+    g.cl.cls.demos = list
+    if g.sv.active || g.cl.cls.demonum == -1 || g.cl.cls.playing {
+        g.cl.cls.demonum = -1
+        return
+    }
+    g.cl.cls.demonum = 0
+    if !g.cx.cv.on(.ClStartdemos) {
+        g.cl.cls.demonum = -1
+        g.cx.cmd.insert("menu_main\n")
+        return
+    }
+    cl.next_demo(mut g.cx, mut g.cl)
+}
+
+/// Host_Name_f, the client's half
+priv fn Game.name(mut g: Game, a: q.Args) fails { q.Stop } {
+    if a.len() < 2 { g.cx.print("\"name\" is \"${g.cx.cv.text(.ClName)}\"\n"); return }
+    let want: str = if a.len() == 2 { a.at(1) } else { a.args.clone() }
+    let b: Vec<u8> = q.to_bytes(want)
+    if b.len() > 15 { want = q.from_bytes(b[0..15]) }
+    if want == g.cx.cv.text(.ClName) { return }
+    g.cx.cv.set(.ClName, want)
+    if g.cl.cls.state == .Connected { g.forward(a)? }
+}
+
+/// Host_Color_f, the client's half
+priv fn Game.color(mut g: Game, a: q.Args) fails { q.Stop } {
+    if a.len() == 1 {
+        let now: i32 = g.cx.cv.i(.ClColor)
+        g.cx.print("\"color\" is \"${now >> 4} ${now & 15}\"\ncolor <0-13> [0-13]\n")
+        return
+    }
+    let top: i32 = q.atoi(a.at(1)) & 15
+    let bottom: i32 = if a.len() == 2 { top } else { q.atoi(a.at(2)) & 15 }
+    if top > 13 { top = 13 }
+    if bottom > 13 { bottom = 13 }
+    g.cx.cv.set(.ClColor, "${top * 16 + bottom}")
+    if g.cl.cls.state == .Connected { g.forward(a)? }
+}
+
+/// MaxPlayers_f
+priv fn Game.maxplayers(mut g: Game, a: q.Args) {
+    if a.len() != 2 { g.cx.print("\"maxplayers\" is \"${g.sv.maxclients}\"\n"); return }
+    if g.sv.active { g.cx.print("maxplayers can not be changed while a server is running.\n"); return }
+    g.set_maxclients(q.atoi(a.at(1)))
+}
+
+/// COM_Game_f
+priv fn Game.game(mut g: Game, a: q.Args) {
+    if a.len() < 2 { g.cx.print("\"game\" is \"${g.cx.files.game}\"\n"); return }
+    let name: str = a.at(1)
+    if !q.good_path(name) || name.contains("/") { g.cx.print("gamedir should be a single directory name, not a path\n"); return }
+    let pack: str = a.at(2)
+    if pack.len() > 0 {
+        if pack != "-hipnotic" && pack != "-rogue" && pack != "-quoth" { g.cx.print("invalid mission pack argument to \"game\"\n"); return }
+        if q.same_nocase(name, "id1") { g.cx.print("no mission pack arguments to id1 game\n"); return }
+        pack = pack[1..].clone()
+        if q.same_nocase(name, pack) { pack = "" }
+    }
+    // The same game with a mission pack under it is another one.
+    let same_pack: bool = if pack == "rogue" { g.cx.files.rogue } else if pack.len() > 0 { g.cx.files.hipnotic } else { !g.over_a_pack() }
+    if q.same_nocase(name, g.cx.files.game) && same_pack { g.cx.print("\"game\" is already \"$name\"\n"); return }
+    if !g.has_folder(mut name) || (pack.len() > 0 && !g.has_folder(mut pack)) { return }
+    // What belongs to this game goes into its folder, before the folder changes.
+    cl.end_recording(mut g.cx, mut g.cl)
+    g.write_recordings()
+    g.save_settings()
+    g.asked = true
+    g.wants.push(Want.Game { name, pack })
+}
+
+/// Whether the game lies over a mission pack and is none itself.
+priv fn Game.over_a_pack(g: Game) -> bool {
+    for p in ["hipnotic", "quoth", "rogue"] { if q.same_nocase(g.cx.files.game, p) { return false } }
+    g.cx.files.hipnotic || g.cx.files.rogue
+}
+
+/// Whether there is a folder of a game with this name, which then gets the capitals of the folder.
+priv fn Game.has_folder(mut g: Game, mut name: str) -> bool {
+    if q.same_nocase(name, "id1") { return true }
+    for m in g.mods { if q.same_nocase(m, name) { name = m.clone(); return true } }
+    g.cx.print("No such game directory \"$name\"\n")
+    false
+}
+
+priv fn Game.list_mods(mut g: Game) {
+    for m in g.mods { g.cx.print("   $m\n") }
+    if g.mods.len() > 0 { g.cx.print("${g.mods.len()} mod(s)\n") } else { g.cx.print("no mods found\n") }
+}
+
+/// ExtraMaps_Init: names of all maps. Files under 32 KB are ammunition boxes.
+pub fn Game.maps(g: Game) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in g.cx.files.list("maps/", ".bsp") {
+        let size: u64 = if g.cx.files.find(f) is .Some(at) { at.len } else { 0 }
+        if size > 32768 { out.push(f[5..f.len() - 4].clone()) }
+    }
+    out
+}
+priv fn Game.list_maps(mut g: Game, part: str) {
+    let n: u64 = 0
+    for m in g.maps() { if m.contains(part) { g.cx.print("   $m\n"); n += 1 } }
+    if n > 0 { g.cx.print("$n map(s)\n") } else { g.cx.print("no maps found\n") }
+}
+priv fn Game.mapname(mut g: Game) {
+    if g.sv.active { g.cx.print("\"mapname\" is \"${g.sv.name}\"\n") }
+    else if g.cl.cls.state == .Connected { g.cx.print("\"mapname\" is \"${g.cl.st.mapname}\"\n") }
+    else { g.cx.print("no map loaded\n") }
+}
+
+/// ED_PrintEdict_f, ED_Count
+priv fn Game.edict(mut g: Game, e: i32) {
+    if e < 0 || e.to_u32() >= g.sv.vm.num_edicts { g.cx.print("Bad edict number\n"); return }
+    g.cx.print(g.sv.vm.print_edict(e.to_u32()))
+}
+priv fn Game.edictcount(mut g: Game) {
+    if !g.sv.active { return }
+    let active: u32 = 0
+    for e in 0..g.sv.vm.num_edicts { if !g.sv.vm.free[e] { active += 1 } }
+    g.cx.print("num_edicts:${g.sv.vm.num_edicts}\nactive    :$active\n")
+}

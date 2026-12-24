@@ -1,0 +1,207 @@
+// What a server on another machine and a demo can do through the console of the player, and what the player's own server can do.
+namespace host
+
+/// A dedicated server and one player on it.
+priv fn guest() -> Lan needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lan: Lan = Lan.new("start", 1, ["-dedicated", "2"])?
+    lan.run(60)
+    assert lan.playing() == 1
+    lan.games[1].wants.clear()
+    lan
+}
+/// The server sends `text` for the console of the player, who gets it and runs it.
+priv fn Lan.stuff(mut lan: Lan, text: str) {
+    sv.client_stuff(mut lan.games[0].sv, 0, text)
+    lan.run(5)
+}
+
+test "a strange server changes no setting, key, alias, file or game" {
+    provide { std.sys.Host } {
+        let lan: Lan = guest()?
+        lan.say(1, "alias mine echo mine; bind x mine; save_me 1")
+        lan.run(1)
+        let before: str = lan.games[1].config()
+        for line in ["record_now ../../../../tmp/x 0", "record_now x 0", "record ../x", "record x", "unbindall; resetall; writeconfig; writeconfig s0.sav; save s0; quit now"
+            "bind x quit", "unbind x", "alias bf quit", "alias v_idlescale quit", "unaliasall", "exec config.cfg", "stuffcmds", "set new 1", "seta v_idlescale 5", "sensitivity 90", "SENSITIVITY 90"
+            "toggle freelook", "inc volume -1", "cycle fov 10 20", "reset fov", "resetcfg", "+mlook", "-mlook", "name you", "_cl_name you", "connect 10.0.0.9", "map start", "disconnect", "load s0"
+            "playdemo x", "game other", "maxplayers 4", "listen 1", "port 27000", "vid_restart", "condump", "screenshot", "clear", "messagemode", "menu_quit", "togglemenu", "toggleconsole", "mine"
+            "say hello", "kill", "skill 3", "host_timescale 9", "host_framerate 1", "net_messagetimeout 0", "r_reference 1", "developer 1", "max_edicts 1", "hostname x", "nosuch"] {
+            let _ = lan.games[1].cx.take_out()
+            lan.said[1] = ""
+            lan.stuff("$line\n")
+            let g: Game = lan.games[1].clone()
+            assert !g.quit && g.cl.cls.state == .Connected && g.cl.cls.signon == 4 && !g.cl.cls.recording && g.errors == 0
+            assert g.wants.is_empty() && g.config() == before && g.cx.cmd.aliases.len() == 1 && g.ui.dest == .Game
+            assert g.cx.cv.f(.VIdlescale) == 0.0 && g.cx.cv.f(.HostTimescale) == 0.0 && !g.cx.cv.on(.RReference) && g.net.port() == 26000
+            // Quiet, unless a developer looks.
+            assert lan.said[1] == ""
+        }
+        lan.say(1, "developer 1")
+        lan.stuff("quit now; bf; \"exec\" x\n")
+        assert lan.said[1].contains("Not run, because a server or a demo sent it: quit now") && lan.said[1].contains("\"exec\" x") && !lan.said[1].contains("sent it: bf")
+        assert lan.playing() == 1
+    }
+}
+
+test "what is for the moment runs, also between things that do not" {
+    provide { std.sys.Host } {
+        let lan: Lan = guest()?
+        // An alias of the player with the name of a setting would run as his own command.
+        lan.say(1, "alias v_idlescale \"echo alias; quit now\"")
+        lan.stuff("quit; V_IDLESCALE 2;impulse 7; echo \"one; two\"\nunbindall;+attack; color 3 4\nchase_active 1")
+        let g: Game = lan.games[1].clone()
+        assert g.cx.cv.f(.VIdlescale) == 2.0 && g.cx.cv.f(.ChaseActive) == 1.0 && lan.said[1].contains("one; two") && !lan.said[1].contains("alias")
+        assert g.cx.cv.i(.ClColor) == 52 && lan.games[0].sv.clients[0].colors == 52
+        // A setting that the player keeps is his.
+        lan.say(1, "seta v_idlescale 1")
+        lan.stuff("v_idlescale 3\n")
+        assert lan.games[1].cx.cv.f(.VIdlescale) == 1.0
+        // A new map: the word gets through, whatever stands around it.
+        lan.stuff("bf\nreconnect\n")
+        assert lan.games[1].cl.cls.signon == 0 && lan.games[1].cl.cls.state == .Connected
+    }
+}
+
+test "what a server asks with cmd goes back to it, also before the map, and does nothing here" {
+    provide { std.sys.Host } {
+        let lan: Lan = guest()?
+        let before: str = lan.games[1].config()
+        lan.say(0, "developer 1")
+        lan.stuff("cmd say hello there; cmd pext; cmd quit now; cmd; cmd cmd unbindall\n")
+        assert lan.said[0].contains("hello there") && lan.said[0].contains("tried to pext") && lan.said[0].contains("tried to quit now")
+        assert lan.playing() == 1 && lan.games[1].config() == before
+        // FTE, QSS and vkQuake ask this first and send no map until they have the answer.
+        lan.said[0] = ""
+        lan.games[1].cl.cls.signon = 0
+        lan.stuff("cmd pext\n")
+        assert lan.said[0].contains("tried to pext")
+        // More than the line takes is lost, and the game goes on.
+        for _ in 0..3 { lan.games[1].cx.cmd.add_foreign("cmd nothing at all\n".repeat(10000)) }
+        lan.run(20)
+        assert lan.games[1].errors == 0 && lan.games[1].cl.cls.state == .Connected
+    }
+}
+
+test "the text of a stranger waits for that of the player and goes with the connection" {
+    provide { std.sys.Host } {
+        let lan: Lan = guest()?
+        lan.say(1, "echo a; wait; wait; wait; wait; echo b")
+        sv.client_stuff(mut lan.games[0].sv, 0, "echo c; wait; echo d\n")
+        lan.run(12)
+        let at: u64 = 0
+        for part in ["a", "b", "c", "d"] { at = lan.said[1].find_from("$part \n", at)? + 1 }
+        lan.games[1].cx.cmd.add_foreign("wait; wait; echo late\n")
+        lan.say(1, "disconnect")
+        lan.run(10)
+        assert lan.games[1].cx.cmd.foreign.is_empty() && !lan.said[1].contains("late")
+    }
+}
+
+test "every name on the lists for strangers exists, no setting there is kept, and wild numbers do no harm" {
+    provide { std.sys.Host } {
+        let lan: Lan = guest()?
+        for name in MAY_SET {
+            let .Some(i) = lan.games[1].cx.cv.find(name) else { assert name == ""; return }
+            assert !lan.games[1].cx.cv.list[i].save
+        }
+        let kept: str = lan.games[1].config()
+        for value in ["1e99", "-1e99", "nan", "", "x"] {
+            let line: str = ""
+            for name in MAY_SET { line.push("$name $value\n") }
+            for name in MAY_PRESS { line.push("+$name $value\n") }
+            for name in MAY_RUN { if name != "color" && name != "wait" { line.push("$name $value $value $value $value\n") } }
+            // The way of a packet has less room.
+            lan.games[1].cx.cmd.add_foreign(line)
+            lan.games[1].mouse(3.0, 3.0)
+            lan.run(20)
+            for name in MAY_PRESS { lan.games[1].cx.cmd.add_foreign("-$name\n") }
+            lan.run(5)
+            assert !lan.said[1].contains("Unknown command") && lan.playing() == 1 && lan.games[1].errors == 0 && lan.games[1].config() == kept
+        }
+    }
+}
+
+test "a flood of commands from a stranger does not stop the picture" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        let text: str = ";"
+        while text.len() < 200000 { text.push(text.clone()) }
+        let begun: u64 = std.sys.Clock.now()
+        for _ in 0..5 { g.cx.cmd.add_foreign(text); let _ = g.frame(1.0 / 72.0) }
+        let ms: u64 = (std.sys.Clock.now() - begun) / 1_000_000
+        std.sys.Stdio.eprintln("$ms ms for five frames")
+        assert g.cx.cmd.foreign.is_empty() && ms < 8000
+        // With sound on. A tune is read from its file each time.
+        g.audible = true
+        g.cx.files.add_file("music/long.ogg", Vec.filled(4_000_000, 7))
+        for word in ["music long;", "play weapons/r_exp3 misc/menu1;", "playvol misc/menu1 1;", "stopsound;", "echo x;", "sky x;", "bf;", "fog;", "color 1 2;", "cmd x;", "quit;"] {
+            g.cx.cmd.add_foreign(word.repeat(200000 / word.len()))
+            let most: u64 = 0
+            for _ in 0..12 {
+                let from: u64 = std.sys.Clock.now()
+                let _ = g.frame(1.0 / 72.0)
+                most = std.num.max(most, (std.sys.Clock.now() - from) / 1_000_000)
+            }
+            std.sys.Stdio.eprintln("$word at most $most ms for a frame")
+            assert most < 5000 && !g.quit && (word == "music long;" || g.cx.cmd.foreign.is_empty())
+            g.cx.cmd.forget_foreign()
+        }
+    }
+}
+
+test "a server that thought of ever new names of models and sounds leaves nothing behind, and the next game works" {
+    provide { std.sys.Host } {
+        let lan: Lan = guest()?
+        for i in 0..cl.MOST_MODELS + 1 { lan.games[1].cl.models.list.push(model.Model { name: "new$i", loaded: true }) }
+        for i in 0..20000 { let _ = lan.games[1].mixer.precache(mut lan.games[1].cx, "new$i.wav") }
+        lan.say(1, "disconnect")
+        lan.run(3)
+        assert lan.games[1].cl.models.list.is_empty() && lan.games[1].scene.world.is_none() && lan.games[1].errors == 0
+        assert lan.games[1].mixer.sfx.is_empty()
+        lan.say(1, "connect 10.0.0.0")
+        lan.run(60)
+        assert lan.playing() == 1 && lan.games[1].cl.cls.signon == 4 && lan.games[1].cl.models.list.len() > 10
+    }
+}
+
+test "the server of the player's own program types into his console, as in C" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 60)
+        assert g.cl.cls.signon == 4 && g.cl.cls.own_server
+        g.wants.clear()
+        sv.client_stuff(mut g.sv, 0, "alias mod echo from the mod; bind x mod; save mod; mod\n")
+        settle(mut g, 5)
+        assert ui.binding(g.ui, 'x') == "mod" && g.wants[0] is .Write { path, .. } && path == "mod.sav"
+        // But no file outside of the folder, not even for a mod.
+        g.wants.clear()
+        sv.client_stuff(mut g.sv, 0, "record_now ../../x 0; record ../x; save ../x; writeconfig ../x; writeconfig /x\n")
+        settle(mut g, 80)
+        assert g.wants.is_empty() && !g.cl.cls.recording
+    }
+}
+
+test "a demo is a stranger too" {
+    provide { std.sys.Host } {
+        let g: Game = game_with(["lq_e1m1"], [])?
+        g.cx.cmd.text = ""
+        g.cl.cls.demonum = -1
+        let _ = frames(mut g, 2, false)
+        let kept: str = g.config()
+        let m: q.Msg = q.Msg.new(1000)
+        m.byte(q.SVC_STUFFTEXT)
+        m.string("unbindall; resetall; writeconfig; record_now ../x 0; quit now; v_idlescale 2\n")
+        let demo: Vec<u8> = std.bytes.of_str("0\n")
+        demo.push_u32_le(m.len().to_u32())
+        for _ in 0..3 { demo.push_u32_le(0) }
+        demo.push_bytes(m.data)
+        // A message that says nothing keeps the demo going for a frame.
+        g.cx.files.add_file("evil.dem", demo)
+        g.wants.clear()
+        g.cx.cmd.add("playdemo evil\n")
+        g.cl.cls.demopaused = false
+        let _ = g.frame(1.0 / 72.0)
+        let _ = g.frame(1.0 / 72.0)
+        assert !g.quit && g.wants.is_empty() && g.config() == kept && !g.cl.cls.recording
+    }
+}

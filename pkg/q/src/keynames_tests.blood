@@ -1,0 +1,27 @@
+namespace q
+
+test "every key name leads to its number and back" {
+    let names = KEY_NAMES
+    assert names.len() == 105
+    for n in names {
+        assert string_to_keynum(n.name) == n.key
+        // A few names stand for printable characters, which print as themselves.
+        if n.key < 33 || n.key > 126 { assert keynum_to_string(n.key) == n.name }
+    }
+}
+
+test "key names as config files write them" {
+    assert string_to_keynum("w") == 'w'
+    assert string_to_keynum("W") == 'W'
+    assert string_to_keynum("mouse1") == K_MOUSE1
+    assert string_to_keynum("MWheelUp") == K_MWHEELUP
+    assert string_to_keynum("semicolon") == ';'
+    assert string_to_keynum("") == -1
+    assert string_to_keynum("nokey") == -1
+    // One bronze letter is one character, although it takes two bytes of UTF-8.
+    assert string_to_keynum(from_bytes([200])) == 200
+    assert keynum_to_string('w') == "w"
+    assert keynum_to_string(K_SPACE) == "SPACE"
+    assert keynum_to_string(-1) == "<KEY NOT FOUND>"
+    assert keynum_to_string(0) == "<UNKNOWN KEYNUM>"
+}

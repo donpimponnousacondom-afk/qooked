@@ -1,0 +1,179 @@
+// The C boundary: what src/shim.c offers. src/plat.h is the same in C, and a test keeps the two equal.
+namespace plat
+
+/// What one `HostEvent` reports.
+@repr(u32) @derive(Copy, Eq, Show)
+pub enum EventKind {
+    None
+    /// The window's close button, or the system asks the program to end.
+    Quit
+    KeyDown
+    /// The system repeats a key that is held.
+    KeyRepeat
+    KeyUp
+    /// One typed character, `code` is its Unicode number. Only while text input is on.
+    Text
+    MouseMove
+    MouseDown
+    MouseUp
+    Wheel
+    PadAdded
+    PadRemoved
+    PadDown
+    PadUp
+    PadAxis
+    FocusGained
+    FocusLost
+    /// The drawable has a new size: `x, y` in pixels.
+    Resized
+    /// Minimised or fully covered: drawing is wasted.
+    Hidden
+    Shown
+    /// Another screen, another scale, or HDR was switched: read `info` again.
+    DisplayChanged
+}
+
+/// One input event.
+@repr(C) @derive(Copy)
+pub struct HostEvent {
+    /// On the clock of `now_ns`. Never goes back from one event to the next.
+    pub t_ns: u64 = 0
+    pub kind: EventKind = .None
+    /// The SDL scancode, mouse button, gamepad button, gamepad axis or character.
+    pub code: u32 = 0
+    /// The number of the keyboard, mouse or gamepad.
+    pub which: u32 = 0
+    /// SDL_Keymod bits.
+    pub mods: u32 = 0
+    /// Pixels from the top left for the mouse, -1..1 in `x` for a gamepad axis.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// Raw mouse counts, or whole steps of the wheel. Down and right are positive for the mouse, up for the wheel.
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    /// Quake's key number (`q.K_...`), 0 if it has none. For a wheel K_MWHEELUP or K_MWHEELDOWN.
+    pub key: i32 = 0
+    /// The character on the key in the player's keyboard layout, for questions like (Y/N).
+    pub sym: u32 = 0
+}
+
+/// What to open. `win_w, win_h` are for a desktop at 100%: on a 200% desktop the window is twice as
+/// big, and it is never larger than the screen.
+@repr(C) @derive(Copy)
+pub struct HostConfig {
+    pub win_w: u32 = 1280
+    pub win_h: u32 = 720
+    pub audio_hz: u32 = 48000
+    /// Samples the sound card takes at a time; 0 leaves it to the system.
+    pub audio_frames: u32 = 512
+    /// Kept for the renderer, which owns the swapchain: 1 waits for the display, 0 does not, -1 tears when late.
+    pub vsync: i32 = 1
+    pub fullscreen: bool = false
+    /// No display and no sound card needed: offscreen video and silent sound.
+    pub headless: bool = false
+    /// The window is one that Vulkan can draw into. Without a driver `plat.Host.Sdl` fails.
+    pub vulkan: bool = true
+    pub audio: bool = true
+    pub mute_unfocused: bool = true
+}
+
+/// What the window is now.
+@repr(C) @derive(Copy)
+pub struct HostInfo {
+    pub win_w: u32 = 0
+    pub win_h: u32 = 0
+    pub px_w: u32 = 0
+    pub px_h: u32 = 0
+    /// 0 without a sound card.
+    pub audio_hz: u32 = 0
+    pub vsync: i32 = 0
+    /// Pixels per window unit: 1.0 on Windows and X11, 2.0 on a scaled Wayland screen.
+    pub density: f32 = 1.0
+    /// How large the desktop wants text to be, 1.0 is normal.
+    pub display_scale: f32 = 1.0
+    /// 0.0 when unknown, as on every virtual display.
+    pub refresh_hz: f32 = 0.0
+    /// SDR white in linear sRGB units; on Windows 1.0 is 80 nits.
+    pub sdr_white: f32 = 1.0
+    /// The brightest the screen can show, divided by SDR white. 1.0 without HDR.
+    pub hdr_headroom: f32 = 1.0
+    pub fullscreen: bool = false
+    pub focused: bool = false
+    pub grabbed: bool = false
+    pub hidden: bool = false
+    pub audio: bool = false
+    pub vulkan: bool = false
+    pub hdr: bool = false
+    pub main_thread: bool = false
+}
+
+/// The gamepad that was used last. Sticks are -1..1, right and down positive, triggers 0..1.
+@repr(C) @derive(Copy)
+pub struct PadState {
+    /// 0: there is no gamepad.
+    pub id: u32 = 0
+    /// Bit n is SDL gamepad button n.
+    pub buttons: u32 = 0
+    pub lx: f32 = 0.0
+    pub ly: f32 = 0.0
+    pub rx: f32 = 0.0
+    pub ry: f32 = 0.0
+    pub lt: f32 = 0.0
+    pub rt: f32 = 0.0
+}
+
+/// src/shim.c. Games use `Host` instead.
+pub extern service Sdl {
+    fn open(title: [u8], app_id: [u8], config: HostConfig) -> bool = "plat_open"
+    fn close() = "plat_close"
+    fn error() -> std.ffi.CStr = "plat_error"
+    fn info(mut out: HostInfo) = "plat_info"
+    fn driver(which: u32) -> Option<std.ffi.CStr> = "plat_driver"
+    fn vk_hooks() -> u64 = "plat_vk_hooks"
+    fn set_title(title: [u8]) -> bool = "plat_set_title"
+    fn set_icon(argb: [u32], side: u32) -> bool = "plat_set_icon"
+    fn set_fullscreen(on: bool) -> bool = "plat_set_fullscreen"
+    fn set_size(w: u32, h: u32) -> bool = "plat_set_size"
+    fn set_vsync(vsync: i32) = "plat_set_vsync"
+    fn grab_mouse(on: bool) -> bool = "plat_grab_mouse"
+    fn show_cursor(on: bool) -> bool = "plat_show_cursor"
+    fn set_text_input(on: bool) -> bool = "plat_set_text_input"
+    fn clipboard() -> Option<std.ffi.CStr> = "plat_clipboard"
+    fn set_clipboard(text: [u8]) -> bool = "plat_set_clipboard"
+    fn alert(title: [u8], text: [u8]) -> bool = "plat_alert"
+    fn poll(mut out: [HostEvent]) -> u64 = "plat_poll"
+    fn pad(mut out: PadState) -> bool = "plat_pad"
+    fn pad_mappings(file: [u8]) -> u32 = "plat_pad_mappings"
+    fn rumble(pad: u32, low: f32, high: f32, ms: u32) -> bool = "plat_rumble"
+    fn now_ns() -> u64 = "plat_now_ns"
+    fn worked_ns() -> u64 = "plat_worked_ns"
+    fn sleep_ns(ns: u64) = "plat_sleep_ns"
+    fn audio_push(pcm: [f32]) -> bool = "plat_audio_push"
+    fn audio_queued() -> u64 = "plat_audio_queued"
+    fn audio_clear() -> bool = "plat_audio_clear"
+    fn audio_gain() -> f32 = "plat_audio_gain"
+    fn mute_unfocused(on: bool) = "plat_mute_unfocused"
+    fn save_dir(org: [u8], app: [u8]) -> Option<std.ffi.CStr> = "plat_save_dir"
+    fn program_dir() -> Option<std.ffi.CStr> = "plat_program_dir"
+}
+
+/// src/testkit.c: input made by software, for tests and for platdemo.
+pub extern service TestKit {
+    fn fill(mut e: HostEvent, mut i: HostInfo, mut p: PadState) = "plat_test_fill"
+    fn config(c: HostConfig) -> bool = "plat_test_config"
+    fn key(scancode: u32, down: bool) -> bool = "plat_test_key"
+    fn motion(dx: f32, dy: f32, t: u64) -> bool = "plat_test_motion"
+    fn button(button: u32, down: bool) -> bool = "plat_test_button"
+    fn wheel(dy: f32, ticks: i32) -> bool = "plat_test_wheel"
+    fn focus(on: bool) -> bool = "plat_test_focus"
+    fn text() -> bool = "plat_test_text"
+    /// `known`: SDL knows what its buttons mean.
+    fn pad_attach(known: bool) -> u32 = "plat_test_pad_attach"
+    fn pad_guid() -> std.ffi.CStr = "plat_test_pad_guid"
+    fn pad_button(b: u32, down: bool) -> bool = "plat_test_pad_button"
+    fn pad_axis(a: u32, v: i32) -> bool = "plat_test_pad_axis"
+    fn pad_rumbled() -> u32 = "plat_test_pad_rumbled"
+    fn pad_detach() = "plat_test_pad_detach"
+    /// Instance, surface and devices through `vk_hooks`, in words.
+    fn vulkan() -> std.ffi.CStr = "plat_test_vulkan"
+}

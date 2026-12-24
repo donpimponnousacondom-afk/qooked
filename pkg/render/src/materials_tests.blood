@@ -1,0 +1,316 @@
+// Materials of real maps and models, made on the GPU and read back. The Vulkan validation layer has to stay silent.
+namespace render
+
+/// Mip 0 of an image.
+fn read_back(img: u32, w: u64, h: u64) -> Vec<u8> needs { gpu.Vk } {
+    let px: Vec<u8> = Vec.with_capacity(w * h * 4)
+    px.resize_u8(w * h * 4, 0)
+    let _ = gpu.Vk.img_get_u8(img, 0, 0, mut px)
+    px
+}
+
+fn silent() -> bool needs { gpu.Vk, std.sys.Stdio } {
+    let s: gpu.Stats = gpu.Stats {}
+    gpu.Vk.stats(mut s)
+    if s.validation > 0 || s.errors > 0 { std.sys.Stdio.eprintln("validation: ${gpu.Vk.validation().to_str() ?? ""} error: ${gpu.error_text()}") }
+    s.validation == 0 && s.errors == 0
+}
+
+/// Compares a channel of a mask with what the palette indices say, in the middle of each texel. Returns how many differ.
+fn wrong_texels(img: [u8], channel: u64, px: [u8], w: u64, h: u64, scale: u64, lo: u8, hi: u8, inside: bool) -> u64 {
+    let bad: u64 = 0
+    for y in 0..h {
+        for x in 0..w {
+            let i: u8 = px[y * w + x]
+            let should: bool = (i >= lo && i <= hi) == inside
+            let at: u64 = ((y * scale + scale / 2) * w * scale + x * scale + scale / 2) * 4 + channel
+            if (img[at] > 127) != should { bad += 1 }
+        }
+    }
+    bad
+}
+
+/// Everything that can be said with numbers about the materials of one map.
+fn check_map(name: str, quality: u32) -> bool needs { gpu.Vk, Pod, std.sys.Fs, std.sys.Stdio } fails { RenderError, model.BadModel, std.sys.IoError } {
+    let cx: q.Ctx = q.Ctx.new()
+    let sh: Shaders = Shaders {}
+    let m: Materials = mat_open(mut cx, mut sh)?
+    m.quality = quality
+    let b: model.Bsp = mat_map(name)?
+    let first: u32 = m.add_bsp(mut cx, b)
+    m.flush()
+    let ok: bool = first > 0 && m.used <= m.budget && cx.out.len() == 0
+    let holes: u64 = 0
+    let glows: u64 = 0
+    let bad_holes: u64 = 0
+    let bad_glows: u64 = 0
+    for i in 0..b.textures.len() {
+        if b.textures[i].pixels.len() == 0 { continue }
+        let r: Material = m.list[first.to_u64() + i]
+        let w: u64 = b.textures[i].w.to_u64()
+        let h: u64 = b.textures[i].h.to_u64()
+        if r.albedo == 0 || r.normal == 0 || r.surface == 0 || r.albedo == m.list[0].albedo || r.size[0] != w.to_f32() || r.size[1] != h.to_f32() || r.kind >= STUFFS {
+            std.sys.Stdio.eprintln("$name: ${b.textures[i].name} has no material")
+            ok = false
+            continue
+        }
+        let s: u64 = scale_for(b.textures[i].w, b.textures[i].h, r.kind, quality).to_u64()
+        let fence: bool = b.textures[i].kind == .Fence
+        let texels: [u8] = b.textures[i].pixels.view_of()[0..w * h]
+        if fence {
+            let a: Vec<u8> = read_back(r.albedo, w * s, h * s)
+            holes += w * h
+            bad_holes += wrong_texels(a, 3, texels, w, h, s, 255, 255, false)
+        }
+        if r.kind != STUFF_TELEPORT {
+            let u: Vec<u8> = read_back(r.surface, w * s, h * s)
+            let any: bool = false
+            for p in texels { if p >= 224 && !(fence && p == 255) { any = true } }
+            if any {
+                glows += w * h
+                let bad: u64 = wrong_texels(u, 2, texels, w, h, s, 224, if fence { 254 } else { 255 }, true)
+                bad_glows += bad
+            } else {
+                for k in 0..w * h * s * s { if u[k * 4 + 2] != 0 { ok = false } }
+            }
+            if any != (r.flags & MAT_GLOWS != 0) || any != (r.average_glow > 0.0) {
+                std.sys.Stdio.eprintln("$name: ${b.textures[i].name}: glow $any, flags ${r.flags}")
+                ok = false
+            }
+        }
+        // Normals: outwards, and flat on the whole.
+        let n: Vec<u8> = read_back(r.normal, w * s, h * s)
+        let sx: i64 = 0
+        let sy: i64 = 0
+        let steep: u64 = 0
+        for k in 0..w * h * s * s {
+            let x: i64 = n[k * 4].to_i64() - 128
+            let y: i64 = n[k * 4 + 1].to_i64() - 128
+            sx += x
+            sy += y
+            if x * x + y * y > 127 * 127 { steep += 1 }
+        }
+        let area: f64 = (w * h * s * s).to_f64() * 127.0
+        if steep > 0 || std.f64.abs(sx.to_f64() / area) > 0.02 || std.f64.abs(sy.to_f64() / area) > 0.02 {
+            std.sys.Stdio.eprintln("$name: normals of ${b.textures[i].name} lean by ${sx.to_f64() / area} ${sy.to_f64() / area}, $steep too steep")
+            ok = false
+        }
+    }
+    std.sys.Stdio.eprintln("$name: $bad_holes of $holes hole texels and $bad_glows of $glows glow texels differ")
+    ok = ok && bad_holes == 0 && bad_glows == 0
+    let quiet: bool = silent()
+    gpu.Vk.quit()
+    ok && quiet
+}
+
+test "every texture of lq_e1m1 becomes a material" { provide { std.sys.Host, gpu.Vk, Pod } { assert check_map("lq_e1m1", 2)? } }
+test "every texture of lq_e2m5 becomes a material" { provide { std.sys.Host, gpu.Vk, Pod } { assert check_map("lq_e2m5", 2)? } }
+
+/// R_TextureAnimation, said with names: "+3lava" is the fourth picture, "+blava" the second of the other set, five pictures a second.
+fn picture_at(b: model.Bsp, name: str, frame: u32, time: f64) -> Option<str> {
+    let first: u8 = name.byte(1)
+    let base: str = name[2..name.len()].clone()
+    let other: bool = first >= 'a'
+    let counts: [u64; 2] = [0, 0]
+    for t in b.textures {
+        if t.name.len() > 2 && t.name.byte(0) == '+' && t.name[2..t.name.len()] == base { if t.name.byte(1) >= 'a' { counts[1] += 1 } else { counts[0] += 1 } }
+    }
+    let set: bool = other
+    let across: u64 = if other { 0 } else { 1 }
+    if frame != 0 && counts[across] > 0 { set = !other }
+    let mine: u64 = if set { 1 } else { 0 }
+    let k: u64 = ((time * 10.0).to_u64() / 2) % counts[mine]
+    let digit: str = if set { "abcdefghij"[k..k + 1].clone() } else { "0123456789"[k..k + 1].clone() }
+    .Some("+$digit$base")
+}
+
+test "animation shows the pictures the C code shows" {
+    provide { std.sys.Host, gpu.Vk, Pod } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sh: Shaders = Shaders {}
+        let m: Materials = mat_open(mut cx, mut sh)?
+        m.quality = 1
+        // Two models, so that the numbers do not start at 1.
+        let small: model.Bsp = mat_map("lq_e1m1")?
+        let _ = m.add_bsp(mut cx, small)
+        let b: model.Bsp = mat_map("lq_e2m5")?
+        let first: u32 = m.add_bsp(mut cx, b)
+        let moving: u64 = 0
+        let both: u64 = 0
+        let seen: Set<u32> = Set.new()
+        for step in 0u64..47 {
+            let time: f64 = step.to_f64() * 0.1 + 0.05
+            m.animate(time)
+            m.flush()
+            let now: Vec<u32> = []
+            for _ in 0..2 * b.textures.len() { now.push(0) }
+            let _ = gpu.Vk.buf_get_u32(m.now, 8 * first.to_u64(), mut now)
+            for i in 0..b.textures.len() {
+                for frame in 0u32..2 {
+                    let got: u32 = now[2 * i + frame.to_u64()]
+                    assert got - first == b.animate(i.to_u32(), frame, time)
+                    if b.textures[i].anim_total == 0 { continue }
+                    moving += 1
+                    seen.insert(got)
+                    if frame == 1 && b.textures[i].anim_alt is .Some(_) { both += 1 }
+                    assert b.textures[(got - first).to_u64()].name == (picture_at(b, b.textures[i].name, frame, time) ?? "")
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("$moving pictures compared, $both of them with a second set, ${seen.len()} different ones shown")
+        assert seen.len() > 10
+        m.clear_bsps()
+        assert m.used == 0
+        assert silent()
+        gpu.Vk.quit()
+    }
+}
+
+test "a map keeps to its budget" {
+    provide { std.sys.Host, gpu.Vk, Pod } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sh: Shaders = Shaders {}
+        let m: Materials = mat_open(mut cx, mut sh)?
+        m.quality = 4
+        m.budget = 60_000_000
+        let b: model.Bsp = mat_map("lq_e1m1")?
+        let first: u32 = m.add_bsp(mut cx, b)
+        m.flush()
+        std.sys.Stdio.eprintln("${m.used} bytes")
+        assert first == 1 && m.used <= m.budget && m.used > 30_000_000
+        assert silent()
+        gpu.Vk.quit()
+    }
+}
+
+test "every skin and sprite becomes a material" {
+    provide { std.sys.Host, gpu.Vk, Pod } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sh: Shaders = Shaders {}
+        let m: Materials = mat_open(mut cx, mut sh)?
+        m.quality = 1
+        let skins: u64 = 0
+        let sprites: u64 = 0
+        for f in std.sys.Fs.list("data/progs")? {
+            if f.name.ends_with(".mdl") {
+                let a: model.Alias = mat_model(f.name[0..f.name.len() - 4])?
+                for s in 0..a.skins.len() {
+                    let at: u32 = m.skin(mut cx, a, s.to_u32(), 0.0, .None)
+                    assert at >= 4096 && m.list[at.to_u64()].albedo != 0 && m.list[at.to_u64()].flags & MAT_SKIN != 0
+                    assert m.skin(mut cx, a, s.to_u32(), 0.0, .None) == at
+                    skins += 1
+                }
+            }
+            if f.name.ends_with(".spr") {
+                let s: model.Sprite = model.parse_sprite("progs/${f.name}", std.sys.Fs.read("data/progs/${f.name}")?)?
+                for g in 0..s.frames.len() {
+                    for k in 0..s.frames[g].pics.len() {
+                        let name: str = "${f.name}/$g/$k"
+                        let at: u32 = m.sprite(mut cx, name, s.frames[g].pics[k])
+                        assert at >= 4096 && m.list[at.to_u64()].flags & MAT_FENCE != 0
+                        // The holes of a sprite are its pixels of colour 255.
+                        let w: u64 = s.frames[g].pics[k].w.to_u64()
+                        let h: u64 = s.frames[g].pics[k].h.to_u64()
+                        let a: Vec<u8> = read_back(m.list[at.to_u64()].albedo, w, h)
+                        assert wrong_texels(a, 3, s.frames[g].pics[k].pixels, w, h, 1, 255, 255, false) == 0
+                        sprites += 1
+                    }
+                }
+            }
+        }
+        // A player in other colours is another picture, and no other model is.
+        let p: model.Alias = mat_model("player")?
+        let plain: u32 = m.skin(mut cx, p, 0, 0.0, .None)
+        let red: u32 = m.skin(mut cx, p, 0, 0.0, .Some([4u32, 4]))
+        assert plain != red && m.skin(mut cx, p, 0, 0.0, .Some([4u32, 4])) == red
+        std.sys.Stdio.eprintln("$skins skins and $sprites sprite pictures, ${m.used_skins >> 20} MB")
+        assert skins >= 81 && sprites > 0 && cx.out.len() == 0
+        m.flush()
+        assert silent()
+        gpu.Vk.quit()
+    }
+}
+
+test "a wall may have any name" {
+    assert kind_of_wall("+0lava") == STUFF_LAVA && kind_of_wall("+") == STUFF_STONE && kind_of_wall("") == STUFF_STONE
+    for c in 0u32..256 {
+        let b: u8 = c.to_u8()
+        for name in [q.from_bytes(['+', b]), q.from_bytes(['+', b, 'x']), q.from_bytes(['{', b]), q.from_bytes(['*', b]), q.from_bytes([b, b])] { let _ = kind_of_wall(name) }
+        assert b == 0 || kind_of_wall(q.from_bytes(['+', b, 'l', 'a', 'v', 'a'])) == STUFF_LAVA
+    }
+}
+
+test "when there is hardly room for the work, materials are made in small groups, and what does not fit is grey" {
+    provide { std.sys.Host, gpu.Vk, Pod } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sh: Shaders = Shaders {}
+        let m: Materials = mat_open(mut cx, mut sh)?
+        m.quality = 1
+        let b: model.Bsp = mat_map("start")?
+        let count: u64 = 0
+        for t in b.textures { if t.pixels.len() > 0 { count += 1 } }
+        assert gpu.Vk.wait_idle() == 0
+        // Takes all handles of images but those of the materials and 60 to work with.
+        let dots: Vec<u32> = []
+        loop {
+            let i: u32 = gpu.Vk.img_new(gpu.ImageDesc { w: 1, h: 1, mips: 1, format: gpu.FMT_RGBA8, usage: gpu.USE_SAMPLED })
+            if i == 0 { break }
+            dots.push(i)
+        }
+        for _ in 0..count * 3 + 60 { gpu.Vk.img_free(dots.pop()?) }
+        gpu.Vk.buf_fill(m.now, 0, 4, 0)
+        assert gpu.Vk.wait_idle() == 0
+        let first: u64 = m.add_bsp(mut cx, b).to_u64()
+        assert m.maker.failed.is_empty() && cx.out.len() == 0
+        let grey: u32 = m.list[0].albedo
+        for i in 0..b.textures.len() {
+            if b.textures[i].pixels.len() == 0 { continue }
+            let r: Material = m.list[first + i]
+            assert r.albedo != grey
+            let sum: u64 = 0
+            for v in read_back(r.normal, b.textures[i].w.to_u64(), b.textures[i].h.to_u64()) { sum += v.to_u64() }
+            // An image that nobody has drawn is black.
+            assert sum > 0
+        }
+        // Now without any room to work.
+        m.clear_bsps()
+        gpu.Vk.buf_fill(m.now, 0, 4, 0)
+        assert gpu.Vk.wait_idle() == 0
+        for _ in 0..60 { dots.push(gpu.Vk.img_new(gpu.ImageDesc { w: 1, h: 1, mips: 1, format: gpu.FMT_RGBA8, usage: gpu.USE_SAMPLED })) }
+        first = m.add_bsp(mut cx, b).to_u64()
+        assert cx.out.len() > 0
+        let greys: u64 = 0
+        for i in 0..b.textures.len() { if b.textures[i].pixels.len() > 0 && m.list[first + i].albedo == grey { greys += 1 } }
+        // The first ones that fail make room for nobody, for they are freed at the end.
+        assert greys == count
+        m.flush()
+        let s: gpu.Stats = gpu.Stats {}
+        gpu.Vk.stats(mut s)
+        assert s.validation == 0
+        gpu.Vk.quit()
+    }
+}
+
+test "skins do not pile up from map to map" {
+    provide { std.sys.Host, gpu.Vk, Pod } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sh: Shaders = Shaders {}
+        let m: Materials = mat_open(mut cx, mut sh)?
+        m.quality = 1
+        let p: model.Alias = mat_model("player")?
+        let at: u32 = m.skin(mut cx, p, 0, 0.0, .None)
+        m.clear_bsps()
+        assert m.used_skins > 0 && m.skin(mut cx, p, 0, 0.0, .None) == at
+        m.budget_skins = m.used_skins * 3
+        for map in 0u32..8 {
+            for k in 0u32..4 { let _ = m.skin(mut cx, p, 0, 0.0, .Some([map, k])) }
+            m.clear_bsps()
+            assert m.used_skins <= m.budget_skins
+        }
+        let again: u32 = m.skin(mut cx, p, 0, 0.0, .None)
+        assert m.list[again.to_u64()].albedo != m.list[0].albedo
+        m.flush()
+        assert silent()
+        gpu.Vk.quit()
+    }
+}

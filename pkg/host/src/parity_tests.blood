@@ -1,0 +1,111 @@
+// Whole games against the golden files of tools/parity, which QuakeSpasm wrote: server, camera, particles, lights and sounds of every
+// frame. The field of the weapon also counts static entities near the eye, which the port keeps elsewhere, so it is left out here.
+namespace host
+
+/// The game with the maps in `maps` and everything else that lies in data/, before its first frame.
+fn game_with(maps: Vec<str>, args: Vec<str>) -> Game needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f: q.Files = q.Files.new()
+    for e in std.sys.Fs.list("data")? { if e.kind != .Dir { f.add_file(e.name, std.sys.Fs.read("data/${e.name}")?) } }
+    for dir in ["progs", "gfx"] {
+        for e in std.sys.Fs.list("data/$dir")? { if e.kind != .Dir { f.add_file("$dir/${e.name}", std.sys.Fs.read("data/$dir/${e.name}")?) } }
+    }
+    for e in std.sys.Fs.list("data/maps")? {
+        let wanted: bool = e.name.starts_with("b_")
+        for m in maps { if e.name == "$m.bsp" || e.name == "$m.lit" || e.name == "$m.vis" || e.name == "$m.ent" { wanted = true } }
+        if wanted { f.add_file("maps/${e.name}", std.sys.Fs.read("data/maps/${e.name}")?) }
+    }
+    let g: Game = Game.new(move f, args)
+    g.exact = true
+    g
+}
+
+/// Without the field of the weapon in a C line.
+priv fn without_gun(line: str) -> str {
+    if !line.starts_with("C ") { return line.clone() }
+    let w: Vec<str> = line.split(" ")
+    let out: str = ""
+    for i in 0..w.len() { if i != 16 { out.push(w[i]); out.push(" ") } }
+    out
+}
+
+/// Answers what the game asks its program for; files stay in memory.
+fn answer(mut g: Game, mut saved: Map<str, Vec<u8>>) {
+    let wants: Vec<Want> = std.mem.take(mut g.wants)
+    for w in wants {
+        match w {
+            .Write { path, data } => { saved.insert(path.clone(), data.clone()); g.written(path, true) }
+            .Load { path } => {
+                let got: Option<Vec<u8>> = saved.lookup(path)
+                g.loaded(path, got)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Plays a script and compares: the number of equal lines, or where the first difference is.
+priv fn beside(play: str, start: str, maps: Vec<str>, frames: u64, protocol: str, skill: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, parity.BadGolden } {
+    let g: Game = game_with(maps, [])?
+    g.like_reference(protocol, skill)
+    g.trace.on = true
+    if start.len() > 0 { g.cx.cmd.add("$start\n") }
+    let script: Vec<parity.ScriptLine> = if play.starts_with("golden/") { [] } else { parity.read_script("tools/parity/scripts/$play.txt")? }
+    let path: str = if play.starts_with("golden/") { "tools/parity/$play.trace.txt.gz" } else { "tools/parity/golden/plays/$play/trace.txt.gz" }
+    let golden: Vec<str> = []
+    for l in parity.read_lines(path)? { golden.push(without_gun(l)) }
+    let saved: Map<str, Vec<u8>> = Map.new()
+    let mine: Vec<str> = []
+    let next: u64 = 0
+    let frame: u64 = 0
+    while frame < frames {
+        while next < script.len() && script[next].frame <= frame {
+            g.cx.cmd.add("${script[next].text}\n")
+            next += 1
+        }
+        let _ = g.frame(1.0 / 72.0)
+        answer(mut g, mut saved)
+        if g.halted { continue }
+        frame += 1
+        if g.errors > 0 { return "frame $frame: ${g.log}" }
+        let lines: str = std.mem.take(mut g.trace.text)
+        for l in lines.lines() { mine.push(without_gun(l)) }
+    }
+    if parity.first_difference(mine, golden, "MSCN") is .Some(why) { return why }
+    // The first line that is missing would be the next one of the golden file.
+    let whole: u64 = 0
+    for l in golden { if l.len() > 0 && "MSCN".contains(l[0..1]) { whole += 1 } }
+    if mine.len() < whole { return "only ${mine.len()} of $whole lines" }
+    "the same"
+}
+
+test "walking through the start map to the first level is that of C" {
+    provide { std.sys.Host } { assert beside("walk", "map start", ["start", "lq_e1m1", "lq_e2m1"], 2200, "666", "1")? == "the same" }
+}
+test "a fight is that of C" {
+    provide { std.sys.Host } { assert beside("fight", "map lq_e1m1", ["lq_e1m1"], 3000, "666", "2")? == "the same" }
+}
+test "swimming and a change of level are those of C" {
+    provide { std.sys.Host } { assert beside("swim", "map lq_e1m3", ["lq_e1m3", "lq_e1m4", "lq_e1m7"], 3400, "666", "1")? == "the same" }
+}
+test "dying and starting again is that of C" {
+    provide { std.sys.Host } { assert beside("die", "map lq_e1m1", ["lq_e1m1"], 2600, "666", "3")? == "the same" }
+}
+test "a big map is that of C" {
+    provide { std.sys.Host } { assert beside("bsp2", "map lq_e2m4", ["lq_e2m4"], 2200, "666", "2")? == "the same" }
+}
+test "saving and loading are those of C" {
+    provide { std.sys.Host } { assert beside("saveload", "map lq_e1m1", ["lq_e1m1"], 1500, "666", "1")? == "the same" }
+}
+test "games that are recorded, with all three protocols, are those of C" {
+    provide { std.sys.Host } {
+        assert beside("demo1", "", ["lq_e1m1"], 1300, "666", "1")? == "the same"
+        assert beside("demo2", "", ["lq_e1m3"], 1300, "15", "1")? == "the same"
+        assert beside("demo3", "", ["start", "lq_e1m1"], 1300, "999", "1")? == "the same"
+    }
+}
+test "the demos of LibreQuake play as in C" {
+    provide { std.sys.Host } {
+        assert beside("golden/demos/demo1", "playdemo demo1", ["lq_e1m4"], 2169, "666", "1")? == "the same"
+        assert beside("golden/demos/demo2", "playdemo demo2", ["lq_e2m5"], 2196, "666", "1")? == "the same"
+    }
+}

@@ -1,0 +1,279 @@
+// What stands in a map before the game runs: monsters, items, torches and doors from the entity text, for test pictures.
+// Models and boxes are those of id Software's QuakeC (GPL-2.0-or-later).
+namespace shot
+
+
+struct Thing {
+    class: str
+    model: str
+    frame: u32 = 0
+    skin: u32 = 0
+    org: q.Vec3 = q.Vec3 {}
+    angles: q.Vec3 = q.Vec3 {}
+    /// Box: lowest corner and size, for the fall to the floor.
+    mins: q.Vec3 = q.Vec3 {}
+    maxs: q.Vec3 = q.Vec3 {}
+    falls: bool = false
+    lift: f32 = 0.0
+    alpha: f32 = 1.0
+}
+
+/// The entities of a map as tables of keys.
+fn entity_list(text: str) -> Vec<Map<str, str>> {
+    let out: Vec<Map<str, str>> = []
+    let p: q.Parser = q.Parser.new(text)
+    while p.next() is .Some(open) {
+        if open != "{" { break }
+        let e: Map<str, str> = Map.new()
+        while p.next() is .Some(key) {
+            if key == "}" { break }
+            let .Some(value) = p.next() else { break }
+            if !e.contains(key) { e.insert(key, value) }
+        }
+        out.push(e)
+    }
+    out
+}
+priv fn text_at(e: Map<str, str>, key: str) -> str { e.lookup(key) ?? "" }
+priv fn num_at(e: Map<str, str>, key: str) -> f32 { q.atof(text_at(e, key)).to_f32() }
+priv fn vec_at(e: Map<str, str>, key: str) -> q.Vec3 { vec_of(text_at(e, key)) }
+priv fn angles_of(e: Map<str, str>) -> q.Vec3 { if e.contains("angle") { q.v3(0.0, num_at(e, "angle"), 0.0) } else { vec_at(e, "angles") } }
+
+fn player_start(text: str, mut at: q.Vec3, mut angles: q.Vec3) {
+    for e in entity_list(text) {
+        if text_at(e, "classname") == "info_player_start" {
+            let o: q.Vec3 = vec_at(e, "origin")
+            at = q.v3(o.x, o.y, o.z + 22.0)
+            angles = angles_of(e)
+            return
+        }
+    }
+}
+
+fn world_settings(text: str, mut sc: q.Scene) {
+    let all: Vec<Map<str, str>> = entity_list(text)
+    if all.len() == 0 { return }
+    let f: Vec<f32> = numbers(text_at(all[0], "fog"))
+    if f.len() > 0 { sc.fog[0] = f[0] }
+    if f.len() >= 4 { sc.fog = [f[0], f[1], f[2], f[3]] }
+    sc.sky = text_at(all[0], "sky")
+}
+
+/// The model of a class: name, frame, skin, kind of box (0 man, 1 big, 2 item, 3 artifact, 4 point, 5 fish or wizard), falls.
+priv fn looks_of(class: str) -> Option<(str, u32, u32, u32)> {
+    let (m, frame, skin, size): (str, u32, u32, u32) = match class {
+        "monster_army" => ("soldier", 0, 0, 0)
+        "monster_dog" => ("dog", 69, 0, 1)
+        "monster_ogre" | "monster_ogre_marksman" => ("ogre", 0, 0, 1)
+        "monster_knight" => ("knight", 0, 0, 0)
+        "monster_hell_knight" => ("hknight", 0, 0, 0)
+        "monster_zombie" => ("zombie", 0, 0, 0)
+        "monster_wizard" => ("wizard", 0, 0, 4)
+        "monster_demon1" => ("demon", 0, 0, 1)
+        "monster_shambler" => ("shambler", 0, 0, 1)
+        "monster_enforcer" => ("enforcer", 0, 0, 0)
+        "monster_shalrath" => ("shalrath", 23, 0, 1)
+        "monster_tarbaby" => ("tarbaby", 0, 0, 0)
+        "monster_fish" => ("fish", 0, 0, 4)
+        "monster_oldone" => ("oldone", 0, 0, 4)
+        "weapon_supershotgun" => ("g_shot", 0, 0, 2)
+        "weapon_nailgun" => ("g_nail", 0, 0, 2)
+        "weapon_supernailgun" => ("g_nail2", 0, 0, 2)
+        "weapon_grenadelauncher" => ("g_rock", 0, 0, 2)
+        "weapon_rocketlauncher" => ("g_rock2", 0, 0, 2)
+        "weapon_lightning" => ("g_light", 0, 0, 2)
+        "item_armor1" => ("armor", 0, 0, 2)
+        "item_armor2" => ("armor", 0, 1, 2)
+        "item_armorInv" => ("armor", 0, 2, 2)
+        "item_artifact_super_damage" => ("quaddama", 0, 0, 3)
+        "item_artifact_invulnerability" => ("invulner", 0, 0, 3)
+        "item_artifact_invisibility" => ("invisibl", 0, 0, 3)
+        "item_artifact_envirosuit" => ("suit", 0, 0, 3)
+        "light_torch_small_walltorch" => ("flame", 0, 0, 4)
+        "light_flame_large_yellow" => ("flame2", 1, 0, 4)
+        "light_flame_small_yellow" | "light_flame_small_white" => ("flame2", 0, 0, 4)
+        _ => return .None
+    }
+    .Some(("progs/$m.mdl", frame, skin, size))
+}
+priv fn box_of(size: u32) -> (q.Vec3, q.Vec3) {
+    match size {
+        0 => (q.v3(-16.0, -16.0, -24.0), q.v3(16.0, 16.0, 40.0))
+        1 => (q.v3(-32.0, -32.0, -24.0), q.v3(32.0, 32.0, 64.0))
+        2 => (q.v3(-16.0, -16.0, 0.0), q.v3(16.0, 16.0, 56.0))
+        3 => (q.v3(-16.0, -16.0, -24.0), q.v3(16.0, 16.0, 32.0))
+        _ => (q.Vec3 {}, q.Vec3 {})
+    }
+}
+
+/// The things of a map on hard skill.
+fn map_things(b: model.Bsp) -> Vec<Thing> {
+    let all: Vec<Map<str, str>> = entity_list(b.entities)
+    let out: Vec<Thing> = []
+    if all.len() == 0 { return out }
+    let world_type: i32 = num_at(all[0], "worldtype").to_i32()
+    for e in all {
+        let class: str = text_at(e, "classname")
+        let fl: i32 = num_at(e, "spawnflags").to_i32()
+        if fl & 1024 != 0 { continue }
+        let t: Thing = Thing { class: class.clone(), model: "", org: vec_at(e, "origin"), angles: angles_of(e) }
+        if e.contains("alpha") && num_at(e, "alpha") > 0.0 { t.alpha = num_at(e, "alpha") }
+        let m: str = text_at(e, "model")
+        if m.starts_with("*") {
+            // The game gives none of these a model that the player sees.
+            if class.starts_with("trigger_") || class.starts_with("info_") || class == "func_episodegate" { continue }
+            let n: u64 = q.atoi(m[1..m.len()]).to_u64()
+            if n >= b.submodels.len() { continue }
+            t.model = m
+            t.angles = q.Vec3 {}
+            let size: q.Vec3 = b.submodels[n].maxs.sub(b.submodels[n].mins)
+            if class == "func_plat" && !e.contains("targetname") {
+                let h: f32 = num_at(e, "height")
+                t.org.z -= if h != 0.0 { h } else { size.z - 8.0 }
+            }
+            if class == "func_door" && fl & 1 != 0 {
+                let a: f32 = angles_of(e).y
+                let d: q.Vec3 = if a == -1.0 { q.v3(0.0, 0.0, 1.0) } else if a == -2.0 { q.v3(0.0, 0.0, -1.0) } else { q.angle_vectors(q.v3(0.0, a, 0.0)).forward }
+                let lip: f32 = num_at(e, "lip")
+                if lip == 0.0 { lip = 8.0 }
+                t.org = t.org.ma(std.f32.abs(d.dot(size)) - lip, d)
+            }
+            if class == "func_train" {
+                for o in all {
+                    if text_at(e, "target") != "" && text_at(o, "targetname") == text_at(e, "target") {
+                        t.org = vec_at(o, "origin").sub(b.submodels[n].mins)
+                        break
+                    }
+                }
+            }
+            out.push(t)
+            continue
+        }
+        if looks_of(class) is .Some(l) {
+            t.model = l.0.clone()
+            t.frame = l.1
+            t.skin = l.2
+            let (lo, hi) = box_of(l.3)
+            t.mins = lo
+            t.maxs = hi
+            t.falls = l.3 != 4
+            t.lift = if class.starts_with("monster") { 1.0 } else { 6.0 }
+        } else if class == "item_key1" || class == "item_key2" || class == "item_sigil" {
+            let kind: str = if world_type == 0 { "w" } else if world_type == 1 { "m" } else { "b" }
+            let n: i32 = if fl & 15 == 2 { 2 } else if fl & 15 == 4 { 3 } else if fl & 15 == 8 { 4 } else { 1 }
+            t.model = if class == "item_key1" { "progs/${kind}_s_key.mdl" } else if class == "item_key2" { "progs/${kind}_g_key.mdl" } else { "progs/end$n.mdl" }
+            t.mins = q.v3(-16.0, -16.0, -24.0)
+            t.maxs = q.v3(16.0, 16.0, 32.0)
+            t.falls = true
+            t.lift = 6.0
+        } else {
+            let big: str = if fl & 1 != 0 { "1" } else { "0" }
+            let f: str = match class {
+                "item_shells" => "b_shell$big"
+                "item_spikes" => "b_nail$big"
+                "item_rockets" => "b_rock$big"
+                "item_cells" => "b_batt$big"
+                "item_health" => if fl & 1 != 0 { "b_bh10" } else if fl & 2 != 0 { "b_bh100" } else { "b_bh25" }
+                "misc_explobox" => "b_explob"
+                "misc_explobox2" => "b_exbox2"
+                _ => ""
+            }
+            if f == "" { continue }
+            t.model = "maps/$f.bsp"
+            t.angles = q.Vec3 {}
+            t.maxs = q.v3(32.0, 32.0, 56.0)
+            t.falls = true
+            t.lift = 6.0
+        }
+        out.push(t)
+    }
+    out
+}
+
+fn place_things(mut cx: q.Ctx, mut models: model.Models, bsp: u32, things: Vec<Thing>, mut sc: q.Scene) {
+    for i in 0..things.len() {
+        let t: Thing = things[i].clone()
+        let m: u32 = models.load(mut cx, t.model)
+        if t.falls { t.org = drop_to_floor(models.bsps[bsp], q.v3(t.org.x, t.org.y, t.org.z + t.lift), t.mins, t.maxs) }
+        sc.ents.push(q.DrawEnt { id: i.to_u32() + 1, model: m, org: t.org, angles: t.angles, skin: t.skin, frame: 0, pose_a: t.frame, alpha: t.alpha })
+    }
+}
+
+/// Which pose of its frame a thing shows now, and weapons that turn. `pose_a` holds the frame until here, so it is kept in `effects`.
+fn animate_thing(models: model.Models, mut e: q.DrawEnt, time: f64) {
+    let .Alias { at } = models.list[e.model].what else { return }
+    let a: view model.Alias = models.alias[at]
+    // The lower bits are the flags of the game, such as a flash in a demo of an effect.
+    if e.effects >> 16 == 0 { e.effects |= (e.pose_a + 1) << 16 }
+    let frame: u64 = (e.effects >> 16).to_u64() - 1
+    if a.flags & model.MF_ROTATE != 0 { e.angles.y = q.anglemod((time * 100.0).to_f32()) }
+    if frame >= a.frames.len() { return }
+    let first: u32 = a.frames[frame].firstpose
+    let n: u32 = a.frames[frame].numposes
+    e.pose_a = first
+    e.pose_b = first
+    e.lerp = 0.0
+    if n > 1 {
+        let x: f64 = time / a.frames[frame].interval.to_f64() + (e.id * 7).to_f64() * 0.37
+        let k: u32 = (x.to_u64() % n.to_u64()).to_u32()
+        e.pose_a = first + k
+        e.pose_b = first + (k + 1) % n
+        e.lerp = (x - std.f64.floor(x)).to_f32()
+    }
+}
+
+fn contents_at(b: model.Bsp, p: q.Vec3) -> i32 { b.leafs[b.leaf_at(p)].contents }
+
+/// droptofloor with the box tested at its corners and its middle.
+priv fn drop_to_floor(b: model.Bsp, org: q.Vec3, mins: q.Vec3, maxs: q.Vec3) -> q.Vec3 {
+    let best: f32 = -1.0e9
+    for ix in 0u64..3 {
+        for iy in 0u64..3 {
+            let x: f32 = mins.x + (maxs.x - mins.x) * 0.5 * ix.to_f32()
+            let y: f32 = mins.y + (maxs.y - mins.y) * 0.5 * iy.to_f32()
+            let a: q.Vec3 = q.v3(org.x + x, org.y + y, org.z + mins.z + 0.5)
+            if contents_at(b, a) == q.CONTENTS_SOLID { a = q.v3(org.x + x * 0.5, org.y + y * 0.5, a.z) }
+            if contents_at(b, a) == q.CONTENTS_SOLID { continue }
+            if floor_below(b, 0, a, q.v3(a.x, a.y, a.z - 256.0)) is .Some(z) { if z > best { best = z } }
+        }
+    }
+    if best < -1.0e8 { org } else { q.v3(org.x, org.y, best - mins.z) }
+}
+
+/// Height of the first solid place on the way from a down to b.
+priv fn floor_below(b: model.Bsp, node: i32, from: q.Vec3, to: q.Vec3) -> Option<f32> {
+    if node < 0 {
+        let solid: bool = b.leafs[(-1 - node).to_u64()].contents == q.CONTENTS_SOLID
+        return if solid { .Some(from.z) } else { .None }
+    }
+    let n: model.Node = b.nodes[node.to_u64()]
+    let pl: model.Plane = b.planes[n.plane]
+    let d0: f32 = from.dot(pl.normal) - pl.dist
+    let d1: f32 = to.dot(pl.normal) - pl.dist
+    if d0 >= 0.0 && d1 >= 0.0 { return floor_below(b, n.children[0], from, to) }
+    if d0 < 0.0 && d1 < 0.0 { return floor_below(b, n.children[1], from, to) }
+    let mid: q.Vec3 = from.lerp(to, d0 / (d0 - d1))
+    let near: u64 = if d0 >= 0.0 { 0 } else { 1 }
+    if floor_below(b, n.children[near], from, mid) is .Some(z) { return .Some(z) }
+    floor_below(b, n.children[1 - near], mid, to)
+}
+
+/// The light styles of QuakeC's worldspawn, ten steps a second; "m" is normal.
+priv const STYLES: [str; 12] = [
+    "m", "mmnmmommommnonmmonqnmmo", "abcdefghijklmnopqrstuvwxyzyxwvutsrqponmlkjihgfedcba", "mmmmmaaaaammmmmaaaaaabcdefgabcdefg"
+    "mamamamamama", "jklmnopqrstuvwxyzyxwvutsrqponmlkj", "nmonqnmomnmomomno", "mmmaaaabcdefgmmmmaaaammmaamm"
+    "mmmaaammmaaammmabcdefaaaammmmabcdefmmmaaaa", "aaaaaaaazzzzzzzz", "mmamammmmammamamaaamammma", "abcdefghijklmnopqrrqponmlkjihgfedcba"
+]
+fn q_styles(time: f64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let step: u64 = (time * 10.0).to_u64()
+    for i in 0u64..64 {
+        if i >= 12 {
+            out.push(1.0)
+            continue
+        }
+        let s: str = STYLES[i]
+        out.push((s.byte(step % s.len()) - 'a').to_f32() * 22.0 / 264.0)
+    }
+    out
+}

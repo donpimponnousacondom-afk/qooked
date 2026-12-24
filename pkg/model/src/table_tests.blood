@@ -1,0 +1,333 @@
+// The table of models across map changes, texture animation, and files that are broken.
+namespace model
+
+priv fn game_with(names: [str]) -> q.Ctx needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cx: q.Ctx = q.Ctx.new()
+    for n in names { cx.files.add_file(n, std.sys.Fs.read("data/$n")?) }
+    cx
+}
+
+test "numbers of models stay the same when the map changes" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = game_with(["maps/start.bsp", "maps/start.lit", "maps/lq_e1m6.bsp", "maps/b_batt0.bsp", "progs/player.mdl", "progs/s_light.spr"])?
+        let m: Models = Models {}
+        let w: u32 = m.load_world(mut cx, "maps/start.bsp") ?? 0xffff_ffff
+        assert(cx.out == "")
+        let box: u32 = m.load(mut cx, "maps/b_batt0.bsp")
+        let player: u32 = m.load(mut cx, "progs/player.mdl")
+        let light: u32 = m.load(mut cx, "progs/s_light.spr")
+        assert(m.list[light].mins.x == -16.0 && m.list[light].maxs.z == 16.0)
+        let door: u32 = m.load(mut cx, "*1")
+        assert(m.list[door].what == What.Brush { bsp: 0, sub: 1 } && m.list[box].what == What.Brush { bsp: 1, sub: 0 })
+        assert(m.bsp_of(door) == .Some(0) && m.bsp_of(player).is_none())
+        assert(m.bsps[0].submodels.len() == 44 && m.find("*43").is_some() && m.find("*44").is_none())
+        let serial: u64 = m.serial
+        assert(m.load_world(mut cx, "maps/start.bsp") == .Some(w) && m.load(mut cx, "progs/player.mdl") == player && m.serial == serial)
+        // The colours come from the .lit file.
+        let grey: bool = true
+        let rgb: Vec<u8> = m.bsps[0].light_rgb.clone()
+        for i in 0..rgb.len() / 3 { if rgb[i * 3] != rgb[i * 3 + 1] { grey = false } }
+        assert(!grey)
+
+        let w2: u32 = m.load_world(mut cx, "maps/lq_e1m6.bsp") ?? 0xffff_ffff
+        assert(w2 != w && m.bsps.len() == 1 && m.list[w].what == .Missing && m.serial > serial)
+        assert(m.list[player].what == What.Alias { at: 0 } && m.find("*1") == .Some(door) && m.find("*2").is_none())
+        assert(m.load(mut cx, "maps/b_batt0.bsp") == box && m.list[box].what == What.Brush { bsp: 1, sub: 0 })
+        assert(m.load_world(mut cx, "maps/start.bsp") == .Some(w))
+
+        assert(cx.take_out() == "")
+        assert(m.load_world(mut cx, "maps/nowhere.bsp").is_none() && m.world.is_none())
+        assert(cx.take_out().contains("maps/nowhere.bsp not found"))
+        let gone: u32 = m.load(mut cx, "progs/beam.mdl")
+        assert(m.list[gone].what == .Missing && cx.take_out().len() > 0)
+        assert(m.load(mut cx, "progs/beam.mdl") == gone && cx.take_out() == "")
+    }
+}
+
+/// A texture lump with these names, 16 by 16 pixels each.
+priv fn lump_of(names: [str]) -> Vec<u8> {
+    let d: Vec<u8> = []
+    d.push_u32_le(names.len().to_u32())
+    for i in 0..names.len() { d.push_u32_le((4 + names.len() * 4 + i * 380).to_u32()) }
+    for n in names {
+        d.push_str(n)
+        for _ in n.len()..16 { d.push(0) }
+        for v in [16u32, 16, 40, 296, 360, 376] { d.push_u32_le(v) }
+        for k in 0u32..340 { d.push((k % 251).to_u8()) }
+    }
+    d
+}
+
+test "texture animation" {
+    let log: Vec<str> = []
+    let b: Bsp = Bsp { name: "t", version: 29 }
+    load_textures(mut b, q.Files.new(), lump_of(["+0a", "wall", "+1a", "+Aa", "+ba", "+2a", "{hole", "*lava1", "SKY4", "+0x", "+2x", "!slime0"]), mut log)?
+    assert(b.textures.len() == 14 && b.textures[0].pixels.len() == 340)
+    assert(b.animate(0, 0, 0.0) == 0 && b.animate(0, 0, 0.21) == 2 && b.animate(0, 0, 0.45) == 5 && b.animate(0, 0, 0.61) == 0)
+    assert(b.animate(5, 0, 0.0) == 0 && b.animate(0, 1, 0.0) == 3 && b.animate(0, 1, 0.21) == 4 && b.animate(3, 1, 0.0) == 0)
+    assert(b.animate(1, 1, 5.0) == 1 && b.animate(0, 0, -3.0) == 0)
+    // "+1x" is missing, so the two others stand still.
+    assert(log.len() == 1 && b.textures[9].anim_total == 0)
+    assert(b.textures[6].kind == .Fence && b.textures[7].kind == .Lava && b.textures[8].kind == .Sky && b.textures[11].kind == .Slime)
+    assert(b.textures[12].kind == .NoTexture && b.textures[13].name == "notexture2")
+}
+
+/// Asks a map everything there is to ask.
+priv fn use_map(b: Bsp) -> u64 {
+    let sum: u64 = 0
+    let pvs: Vec<u8> = []
+    let step: u64 = b.leafs.len() / 20 + 1
+    let i: u64 = 0
+    while i < b.leafs.len() {
+        let l: Leaf = b.leafs[i]
+        b.leaf_pvs(i.to_u32(), mut pvs)
+        let p: q.Vec3 = l.mins.lerp(l.maxs, 0.5)
+        b.fat_pvs(p, mut pvs)
+        sum += b.leaf_at(p).to_u64() + b.light_at(p, [1.0, 0.5]).x.to_u64()
+        for k in l.firstmark..l.firstmark + l.nummarks { sum += b.faces[b.marks[k]].numverts.to_u64() }
+        i += step
+    }
+    for f in b.faces {
+        sum += b.textures[b.animate(b.texinfo[f.texinfo].tex, 1, 7.3)].w.to_u64()
+        if f.lightofs >= 0 && f.numstyles() > 0 { sum += b.light_rgb[(f.lightofs.to_u64() + f.light_w.to_u64() * f.light_h.to_u64() * f.numstyles()) * 3 - 1].to_u64() }
+        sum += b.face_verts[f.firstvert + f.numverts - 1].x.to_i32().to_u64() & 1
+    }
+    for s in b.submodels {
+        for k in 0u64..3 {
+            let at: i32 = s.hulls[k].firstclip
+            let tree: [ClipNode] = if k == 0 { b.hull0 } else { b.clipnodes }
+            while at >= 0 {
+                let n: ClipNode = tree[at.to_u64()]
+                at = if s.mins.dot(b.planes[n.plane].normal) < b.planes[n.plane].dist { n.children[1] } else { n.children[0] }
+            }
+        }
+        for f in s.firstface..s.firstface + s.numfaces { sum += b.faces[f].numverts.to_u64() }
+    }
+    sum
+}
+
+/// Reads whatever it is given. True if it was accepted.
+priv fn try_any(d: [u8]) -> bool {
+    let log: Vec<str> = []
+    if d.len() > 3 && d[0] == 'I' && d[3] == 'O' { return (try parse_alias("x", d)).is_ok() }
+    if d.len() > 3 && d[0] == 'I' { return (try parse_sprite("x", d)).is_ok() }
+    match try parse_bsp("x", d, [], mut log) {
+        .Ok(b) => use_map(b) < 0xffff_ffff_ffff
+        .Err(_) => false
+    }
+}
+
+@overflow(wrap)
+priv fn next_random(mut seed: u32) -> u32 {
+    seed ^= seed << 13
+    seed ^= seed >> 17
+    seed ^= seed << 5
+    seed
+}
+
+priv const EXTREMES: [u32; 8] = [0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 0, 0x7f80_0000, 0x7fc0_0000, 0xff7f_ffff, 0x0001_0000]
+
+test "no cut file can stop the program" {
+    provide { std.sys.Host } {
+        for name in ["maps/b_rock1.bsp", "maps/lq_e1m6.bsp", "progs/flame.mdl", "progs/zom_gib.mdl", "progs/s_explod.spr"] {
+            let d: Vec<u8> = std.sys.Fs.read("data/$name")?
+            let all: [u8] = d
+            for i in 0u64..150 { assert(!try_any(all[0..i]) || i > 150) }
+            let step: u64 = d.len() / 211 + 1
+            let n: u64 = 0
+            while n < d.len() {
+                let _ = try_any(all[0..n])
+                n += step
+            }
+            assert(try_any(all))
+        }
+        let wad: Vec<u8> = std.sys.Fs.read("data/gfx.wad")?
+        for i in 0u64..200 { assert(wad_lump(wad.view_of()[0..wad.len() * i / 200], "conchars").is_none()) }
+    }
+}
+
+test "no flipped byte can stop the program" {
+    provide { std.sys.Host } {
+        let seed: u32 = 0x1234_5678
+        for name in ["maps/b_rock1.bsp", "maps/lq_e1m6.bsp", "maps/b_rock1.bsp BSP2", "maps/b_rock1.bsp 2PSB", "progs/flame.mdl", "progs/s_explod.spr"] {
+            let words: Vec<str> = name.split(" ")
+            let d: Vec<u8> = std.sys.Fs.read("data/${words[0]}")?
+            if words.len() > 1 { d = widened(d, words[1] == "BSP2") }
+            let is_map: bool = name.starts_with("maps")
+            let taken: u64 = 0
+            for _ in 0u32..1500 {
+                // One place in one part of the map, so that the short lists are hit as often as the pixels.
+                let from: u64 = 0
+                let len: u64 = std.num.min(d.len(), 2000)
+                if is_map {
+                    let part: u64 = (next_random(mut seed) % 16).to_u64()
+                    len = 124
+                    if part < 15 {
+                        from = std.bytes.load_u32_le(d, 4 + part * 8).to_u64()
+                        len = std.bytes.load_u32_le(d, 8 + part * 8).to_u64()
+                    }
+                }
+                if len == 0 { continue }
+                let r: u32 = next_random(mut seed)
+                let at: u64 = from + r.to_u64() % len
+                let v: u32 = next_random(mut seed)
+                if v & 0x400 == 0 || at + 4 > d.len() {
+                    let old: u8 = d[at]
+                    d[at] = if v & 0x300 == 0 { 255 } else { v.to_u8() }
+                    if try_any(d) { taken += 1 }
+                    d[at] = old
+                } else {
+                    // A whole number at once: the largest, the smallest, minus one, infinity and so on.
+                    let word: u64 = at / 4 * 4
+                    let old: u32 = std.bytes.load_u32_le(d, word)
+                    d.put_u32_le(word, EXTREMES[(v % 8).to_u64()])
+                    if try_any(d) { taken += 1 }
+                    d.put_u32_le(word, old)
+                }
+            }
+            assert(taken > 0)
+        }
+    }
+}
+
+/// A version 29 map written again in one of the two formats with wide numbers. `fbox`: BSP2, else 2PSB.
+priv fn widened(d: [u8], fbox: bool) -> Vec<u8> {
+    let out: Vec<u8> = Vec.zeroed_u8(124)
+    out.put_u32_le(0, if fbox { 0x3250_5342 } else { 0x4253_5032 })
+    // Letters say how a record becomes a wider one: `s` and `n` 16 bits to 32 without and with the special rule for
+    // children, `b` 16 bits of a box, `w` 32 bits as they are.
+    let count: [u64; 15] = [0; 15]
+    for i in 0u64..15 { count[i] = std.bytes.load_u32_le(d, 8 + i * 8).to_u64() }
+    for i in 0u64..15 {
+        let at: u64 = std.bytes.load_u32_le(d, 4 + i * 8).to_u64()
+        let end: u64 = at + count[i]
+        let start: u64 = out.len()
+        let shape: str = match i {
+            5 => "wnnbbbbbbss"
+            7 => "sswsswx"
+            9 => "wnn"
+            10 => "wwbbbbbbssw"
+            11 => "s"
+            12 => "s"
+            _ => ""
+        }
+        if shape == "" { out.push_bytes(d[at..end]) }
+        let nodes: u32 = (if i == 5 { count[5] / 24 } else { count[9] / 8 }).to_u32()
+        while shape != "" && at < end {
+            for c in shape.chars() {
+                if c == 'w' || c == 'x' {
+                    out.push_u32_le(std.bytes.load_u32_le(d, at))
+                    at += 4
+                    continue
+                }
+                let v: u32 = std.bytes.load_u16_le(d, at).to_u32()
+                at += 2
+                if c == 's' { out.push_u32_le(v) }
+                if c == 'n' { out.push_u32_le(if v < nodes { v } else { v | 0xffff_0000 }) }
+                if c == 'b' { if fbox { out.push_u32_le(std.bytes.load_i16_le(d, at - 2).to_f32().to_bits()) } else { out.push_u16_le(v.to_u16()) } }
+            }
+        }
+        out.put_u32_le(4 + i * 8, start.to_u32())
+        out.put_u32_le(8 + i * 8, (out.len() - start).to_u32())
+    }
+    out
+}
+
+test "the three formats of a map give the same map" {
+    provide { std.sys.Host } {
+        let d: Vec<u8> = std.sys.Fs.read("data/maps/start.bsp")?
+        let log: Vec<str> = []
+        let a: Bsp = parse_bsp("a", d, [], mut log)?
+        for fbox in [false, true] {
+            let b: Bsp = parse_bsp("b", widened(d, fbox), [], mut log)?
+            assert(b.version == (if fbox { VERSION_BSP2 } else { VERSION_2PSB }))
+            assert(a.faces.len() == b.faces.len() && a.nodes.len() == b.nodes.len() && a.leafs.len() == b.leafs.len())
+            assert(a.clipnodes.len() == b.clipnodes.len() && a.marks == b.marks && a.entities == b.entities)
+            for i in 0..a.faces.len() {
+                let f: Face = a.faces[i]
+                let g: Face = b.faces[i]
+                assert(f.plane == g.plane && f.back == g.back && f.texinfo == g.texinfo && f.lightofs == g.lightofs && f.styles == g.styles)
+                assert(f.firstvert == g.firstvert && f.numverts == g.numverts && f.light_w == g.light_w && f.light_t == g.light_t && f.kind == g.kind)
+            }
+            for i in 0..a.nodes.len() {
+                let m: Node = a.nodes[i]
+                let n: Node = b.nodes[i]
+                assert(m.children == n.children && m.mins == n.mins && m.maxs == n.maxs && m.firstface == n.firstface && m.numfaces == n.numfaces && m.parent == n.parent)
+                assert(a.hull0[i].children == b.hull0[i].children && a.hull0[i].plane == b.hull0[i].plane)
+            }
+            for i in 0..a.clipnodes.len() { assert(a.clipnodes[i].children == b.clipnodes[i].children) }
+            for i in 0..a.leafs.len() {
+                let m: Leaf = a.leafs[i]
+                let n: Leaf = b.leafs[i]
+                assert(m.contents == n.contents && m.visofs == n.visofs && m.mins == n.mins && m.maxs == n.maxs && m.firstmark == n.firstmark && m.nummarks == n.nummarks && m.ambient == n.ambient)
+            }
+        }
+        assert(log.len() == 0)
+    }
+}
+
+test "a map without its textures or with a .lit of another map" {
+    provide { std.sys.Host } {
+        let d: Vec<u8> = std.sys.Fs.read("data/maps/start.bsp")?
+        d.put_u32_le(4 + 2 * 8 + 4, 0)
+        let log: Vec<str> = []
+        let b: Bsp = parse_bsp("a", d, "QLIT\u{1}\u{0}\u{0}\u{0}abc", mut log)?
+        assert(log.len() == 3 && log[1].starts_with("Outdated .lit") && b.textures.len() == 2)
+        for f in b.faces { assert(f.kind == .NoTexture && b.texinfo[f.texinfo].tex < 2) }
+        assert(b.light_rgb.len() == b.light.len() * 3 && b.light_rgb[0] == b.light[0] && b.light_rgb[2] == b.light[0])
+    }
+}
+
+test "a circle of nodes is refused" {
+    let ring: Vec<ClipNode> = [ClipNode { plane: 0, children: [1, -1] }, ClipNode { plane: 0, children: [-2, 0] }]
+    assert((try check_tree(ring, "x", 1000)).is_err())
+    let chain: Vec<ClipNode> = []
+    for i in 1i32..5000 { chain.push(ClipNode { plane: 0, children: [i, -1] }) }
+    chain.push(ClipNode { plane: 0, children: [-1, -1] })
+    assert((try check_tree(chain, "x", 5000)).is_err())
+    chain[2000].children[0] = -2
+    assert((try check_tree(chain, "x", 5000)).is_ok())
+}
+
+test "a tree whose nodes share their children is refused before anybody walks through it" {
+    let wide: Vec<ClipNode> = []
+    for i in 1i32..60 { wide.push(ClipNode { plane: 0, children: [i, i] }) }
+    wide.push(ClipNode { plane: 0, children: [-1, -1] })
+    assert((try check_tree(wide, "x", wide.len())).is_err() && (try check_tree(wide, "x", 1 << 20)).is_err())
+    // A little sharing is no harm where it is allowed.
+    let few: Vec<ClipNode> = [ClipNode { plane: 0, children: [1, 2] }, ClipNode { plane: 0, children: [2, -1] }, ClipNode { plane: 0, children: [-1, -2] }]
+    assert((try check_tree(few, "x", 3)).is_err() && (try check_tree(few, "x", 100)).is_ok())
+}
+
+test "many entries for one texture cannot fill the memory" {
+    let one: Vec<u8> = lump_of(["wall"])
+    let d: Vec<u8> = []
+    let count: u64 = 20000
+    d.push_u32_le(count.to_u32())
+    for _ in 0..count { d.push_u32_le((4 + count * 4).to_u32()) }
+    let wide: u64 = d.len()
+    d.push_bytes(one.view_of()[8..])
+    // 512 x 512 pixels, and all of them are there.
+    d.put_u32_le(wide + 16, 512)
+    d.put_u32_le(wide + 20, 512)
+    d.resize_u8(d.len() + 512 * 512, 7)
+    let log: Vec<str> = []
+    let b: Bsp = Bsp { name: "t", version: 29 }
+    assert((try load_textures(mut b, q.Files.new(), d, mut log)).is_err())
+}
+
+test "a map is read again when external_ents changed" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        cx.cv.add("external_ents", "1", true, false)
+        cx.files.add_file("maps/start.bsp", std.sys.Fs.read("data/maps/start.bsp")?)
+        cx.files.add_file("maps/start.ent", std.bytes.of_str("{ \"classname\" \"worldspawn\" }"))
+        let m: Models = Models {}
+        for (value, outside) in [("1", true), ("1", true), ("0", false), ("0", false), ("1", true)] {
+            cx.cv.set_name("external_ents", value)
+            let .Some(w) = m.load_world(mut cx, "maps/start.bsp") else { assert false; return }
+            let .Some(b) = m.bsp_of(w) else { assert false; return }
+            assert((m.bsps[b].entities.len() < 100) == outside)
+        }
+    }
+}

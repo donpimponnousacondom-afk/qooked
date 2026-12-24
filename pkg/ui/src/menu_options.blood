@@ -1,0 +1,385 @@
+// Pages made of settings, one per line, and the page that binds keys (M_Options, M_Video, M_Keys of menu.c).
+namespace ui
+
+@derive(Copy, Eq, Show)
+enum RowKind {
+    /// A number from `lo` to `hi` in steps. `lo` may be the larger one.
+    Slider
+    /// 0 or 1.
+    Switch
+    /// One of `texts`; the setting gets the entry of `values` beside it.
+    Choice
+    /// Leads to a page or runs something.
+    Open(Page)
+    Do(Special)
+}
+/// Rows that are more than one setting.
+@derive(Copy, Eq, Show)
+enum Special { Size, Window, Apply, AlwaysRun, Invert, Quality, Sky, Classic, Scale, Console, Reset }
+
+struct Row {
+    label: str
+    /// What it does, in one sentence. It is shown at the bottom while the cursor is on the row.
+    help: str
+    kind: RowKind
+    cv: q.Cv = .Developer
+    lo: f32 = 0.0
+    hi: f32 = 1.0
+    step: f32 = 0.1
+    decimals: u64 = 1
+    values: Vec<str> = []
+    texts: Vec<str> = []
+}
+
+const ROWS_SHOWN: i32 = 14
+const ROW_Y: f32 = 46.0
+const ROW_H: f32 = 9.0
+/// Labels end here, the arrow stands beside them, values begin at VALUE_X.
+const LABEL_END: f32 = 164.0
+const VALUE_X: f32 = 188.0
+
+priv fn open_rows(mut cx: q.Ctx, mut u: Ui, page: Page) {
+    show(mut u, page)
+    u.menu.rows = page_rows(page)
+    u.menu.mode = [cx.cv.i(.VidWidth), cx.cv.i(.VidHeight), if cx.cv.on(.VidFullscreen) { 1 } else { 0 }]
+    let last: i32 = u.menu.rows.len().to_i32() - 1
+    if at(u) > last { put_at(mut u, last) }
+}
+
+/// M_Options_Key
+priv fn rows_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    if k == q.K_ESCAPE {
+        if u.menu.page == .Options { show(mut u, .Main) } else { open_rows(mut cx, mut u, .Options) }
+        return
+    }
+    let count: i32 = u.menu.rows.len().to_i32()
+    if count == 0 || move_cursor(mut u, k, count, false) { return }
+    let r: Row = u.menu.rows[at(u).to_u64()].clone()
+    let leads: bool = false
+    match r.kind {
+        .Open(page) => {
+            leads = true
+            if is_enter(k) { if page == .Keys { show(mut u, .Keys) } else { open_rows(mut cx, mut u, page) } }
+        }
+        .Do(what) => {
+            if what == .Apply || what == .Console || what == .Reset {
+                leads = true
+                if is_enter(k) { run_special(mut cx, mut u, c, what) }
+            }
+        }
+        _ => {}
+    }
+    if leads { return }
+    if k == q.K_LEFTARROW { change(mut cx, mut u, r, -1) }
+    else if k == q.K_RIGHTARROW || is_enter(k) { change(mut cx, mut u, r, 1) }
+    else if (k == q.K_BACKSPACE || k == q.K_DEL) && !(r.kind is .Do(_)) {
+        // Back to the value the game came with.
+        let first: str = cx.cv.list[r.cv.tag()].reset.clone()
+        cx.cv.set(r.cv, first)
+    } else { return }
+    local_sound(mut u, "misc/menu3.wav")
+}
+
+priv fn run_special(mut cx: q.Ctx, mut u: Ui, c: cl.Client, what: Special) {
+    match what {
+        .Apply => {
+            let m: [i32; 3] = u.menu.mode
+            cx.cv.set(.VidWidth, "${m[0]}")
+            cx.cv.set(.VidHeight, "${m[1]}")
+            cx.cv.set(.VidFullscreen, "${m[2]}")
+            cx.cmd.add("vid_restart\n")
+            local_sound(mut u, "misc/menu2.wav")
+        }
+        .Console => {
+            toggle_console(mut cx, mut u, c)
+        }
+        .Reset => {
+            over(mut u, .Confirm)
+            u.menu.sure = .Reset
+        }
+        _ => {}
+    }
+}
+
+/// M_AdjustSliders
+priv fn change(mut cx: q.Ctx, mut u: Ui, r: Row, dir: i32) {
+    match r.kind {
+        .Slider => {
+            let step: f32 = if r.hi >= r.lo { r.step } else { -r.step }
+            set_between(mut cx, r, cx.cv.f(r.cv) + step * dir.to_f32())
+        }
+        .Switch => { cx.cv.set(r.cv, if cx.cv.on(r.cv) { "0" } else { "1" }) }
+        .Choice => {
+            let n: i32 = r.values.len().to_i32()
+            let i: i32 = nearest(cx, r) + dir
+            if i < 0 { i = n - 1 }
+            if i >= n { i = 0 }
+            cx.cv.set(r.cv, r.values[i.to_u64()])
+            if r.cv == .RScale { cx.cv.set(.RAutoquality, "0") }
+        }
+        .Do(what) => change_special(mut cx, mut u, what, dir)
+        .Open(_) => {}
+    }
+}
+
+/// Sets a slider's setting to a value inside its range, on a step.
+priv fn set_between(mut cx: q.Ctx, r: Row, want: f32) {
+    let low: f32 = std.f32.min(r.lo, r.hi)
+    let high: f32 = std.f32.max(r.lo, r.hi)
+    let v: f32 = low + std.f32.round((std.f32.clamp(want, low, high) - low) / r.step) * r.step
+    let s: str = std.text.trim(q.fmt_f(std.f32.min(v, high).to_f64(), 0, 3))
+    // 0.350 is written as 0.35, 90.000 as 90.
+    while s.ends_with("0") { s = s[0..s.len() - 1].clone() }
+    if s.ends_with(".") { s = s[0..s.len() - 1].clone() }
+    cx.cv.set(r.cv, s)
+}
+
+/// The slider goes to where the mouse is.
+priv fn slide_to_mouse(mut cx: q.Ctx, mut u: Ui, h: Hot) {
+    let i: u64 = h.item.to_u64()
+    if i >= u.menu.rows.len() { return }
+    let r: Row = u.menu.rows[i].clone()
+    let part: f32 = std.f32.clamp((u.menu.mouse[0] - h.sx) / h.sw, 0.0, 1.0)
+    set_between(mut cx, r, r.lo + (r.hi - r.lo) * part)
+}
+
+/// Which of the choices the setting has, or the closest one.
+priv fn nearest(cx: q.Ctx, r: Row) -> i32 {
+    let v: f32 = cx.cv.f(r.cv)
+    let best: i32 = 0
+    let gap: f32 = 1.0e9
+    for i in 0..r.values.len() {
+        let d: f32 = std.f32.abs(q.atof(r.values[i]).to_f32() - v)
+        if d < gap { gap = d; best = i.to_i32() }
+    }
+    best
+}
+
+/// What stands on the right of a row that has no slider.
+priv fn row_value(cx: q.Ctx, u: Ui, r: Row) -> str {
+    match r.kind {
+        .Slider => std.text.trim(q.fmt_f(cx.cv.f(r.cv).to_f64(), 0, r.decimals))
+        .Switch => if cx.cv.on(r.cv) { "on" } else { "off" }
+        .Choice => r.texts[nearest(cx, r).to_u64()].clone()
+        .Do(what) => special_value(cx, u, what)
+        .Open(_) => ""
+    }
+}
+
+/// M_Options_Draw
+priv fn rows_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
+    let page: Page = u.menu.page
+    m_head(mut cx, mut u, mut out, k, "gfx/p_option.lmp")
+    let name: str = match page {
+        .Video => "Video", .Graphics => "Graphics", .Sound => "Sound", .Game => "Game", .Mouse => "Mouse and gamepad", _ => ""
+    }
+    m_mid(mut out, k, 34.0, name, true)
+    let count: i32 = u.menu.rows.len().to_i32()
+    let n: i32 = at(u)
+    let top: i32 = scroll(mut u, n, count, ROWS_SHOWN)
+    let end: i32 = std.num.min(top + ROWS_SHOWN, count)
+    let main: bool = page == .Options
+    let step: f32 = if main { 14.0 } else { ROW_H }
+    for i in top..end {
+        let r: Row = u.menu.rows[i.to_u64()].clone()
+        let y: f32 = ROW_Y + step * (i - top).to_f32()
+        let sel: bool = i == n
+        let x: f32 = if main { 112.0 } else { LABEL_END - 8.0 * letters(r.label).to_f32() }
+        if sel { m_white(mut out, k, x, y, r.label) } else { m_print(mut out, k, x, y, r.label) }
+        let spot: Hot = Hot { x: k.px(16.0), y: k.py(y - (step - 8.0) / 2.0), w: 300.0 * k.s, h: step * k.s, item: i }
+        if r.kind == .Slider {
+            let part: f32 = (cx.cv.f(r.cv) - r.lo) / (r.hi - r.lo)
+            m_slider(mut out, k, VALUE_X, y, part)
+            m_print(mut out, k, VALUE_X + 92.0, y, row_value(cx, u, r))
+            spot.sx = k.px(VALUE_X + 4.0)
+            spot.sw = 72.0 * k.s
+        } else if !main {
+            let v: str = row_value(cx, u, r)
+            if sel { m_white(mut out, k, VALUE_X - 8.0, y, v) } else { m_print(mut out, k, VALUE_X - 8.0, y, v) }
+        }
+        // Only the slider itself is dragged; a click on its label changes nothing by surprise.
+        if spot.sw > 0.0 {
+            let whole: Hot = Hot { sx: 0.0, sw: 0.0, w: k.px(VALUE_X - 8.0) - spot.x, ..spot }
+            u.menu.hot.push(Hot { x: k.px(VALUE_X - 8.0), w: 100.0 * k.s, ..spot })
+            u.menu.hot.push(whole)
+        } else { u.menu.hot.push(spot) }
+    }
+    m_char(mut out, k, if main { 100.0 } else { LABEL_END + 3.0 }, ROW_Y + step * (n - top).to_f32(), arrow(cx))
+    more_marks(mut out, k, top, end, count, ROW_Y, ROW_Y + step * (ROWS_SHOWN - 1).to_f32())
+    shade_strip(u, mut out, k, 176.0, 24.0)
+    if n < count { help_lines(mut out, k, u.menu.rows[n.to_u64()].help) }
+}
+
+/// Moves the first line so that the cursor is on the page.
+priv fn scroll(mut u: Ui, n: i32, count: i32, shown: i32) -> i32 {
+    let top: i32 = u.menu.top
+    if n < top { top = n }
+    if n >= top + shown { top = n - shown + 1 }
+    if top > count - shown { top = count - shown }
+    if top < 0 { top = 0 }
+    u.menu.top = top
+    top
+}
+/// Signs that there is more above or below.
+priv fn more_marks(mut out: Vec<q.Quad>, k: Canvas, top: i32, end: i32, count: i32, y0: f32, y1: f32) {
+    if top > 0 { m_white(mut out, k, 312.0, y0, "^") }
+    if end < count { m_white(mut out, k, 312.0, y1, "v") }
+}
+
+/// The sentence at the bottom, on two lines if it does not fit on one.
+priv fn help_lines(mut out: Vec<q.Quad>, k: Canvas, help: str) {
+    let line: str = ""
+    let y: f32 = 180.0
+    for word in help.split(" ") {
+        if letters(line) + letters(word) + 1 > 40 {
+            m_mid(mut out, k, y, line, true)
+            line = ""
+            y += 10.0
+        }
+        if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    m_mid(mut out, k, y, line, true)
+}
+
+/// M_DrawSlider without the number.
+priv fn m_slider(mut out: Vec<q.Quad>, k: Canvas, x: f32, y: f32, part: f32) {
+    m_char(mut out, k, x - 8.0, y, 128)
+    for i in 0..10 { m_char(mut out, k, x + 8.0 * i.to_f32(), y, 129) }
+    m_char(mut out, k, x + 80.0, y, 130)
+    m_char(mut out, k, x + 72.0 * std.f32.clamp(part, 0.0, 1.0), y, 131)
+}
+
+// Keys ------------------------------------------------------------------------------------------------------------------------------
+
+/// bindnames[] and the commands Quake left for the console.
+priv fn bind_rows() -> Vec<(str, str)> {
+    [
+        ("+attack", "attack")
+        ("impulse 10", "next weapon")
+        ("impulse 12", "prev weapon")
+        ("+jump", "jump / swim up")
+        ("+forward", "walk forward")
+        ("+back", "backpedal")
+        ("+left", "turn left")
+        ("+right", "turn right")
+        ("+speed", "run")
+        ("+moveleft", "step left")
+        ("+moveright", "step right")
+        ("+strafe", "sidestep")
+        ("+lookup", "look up")
+        ("+lookdown", "look down")
+        ("centerview", "center view")
+        ("+mlook", "mouse look")
+        ("+klook", "keyboard look")
+        ("+moveup", "swim up")
+        ("+movedown", "swim down")
+        ("impulse 1", "axe / chainsaw")
+        ("impulse 2", "shotgun")
+        ("impulse 3", "super shotgun")
+        ("impulse 4", "nailgun")
+        ("impulse 5", "super nailgun")
+        ("impulse 6", "grenades")
+        ("impulse 7", "rockets")
+        ("impulse 8", "thunderbolt")
+        ("+zoom", "zoom")
+        ("+showscores", "show scores")
+        ("messagemode", "talk")
+        ("pause", "pause")
+        ("screenshot", "screenshot")
+        ("save quick", "quick save")
+        ("load quick", "quick load")
+    ]
+}
+const KEYS_SHOWN: i32 = 18
+
+/// M_FindKeysForCommand. The whole command must match, so "impulse 1" does not find "impulse 10".
+priv fn keys_for(u: Ui, command: str) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for k in 0..q.MAX_KEYS {
+        let key: i32 = k.to_i32()
+        let bound: str = binding(u, key)
+        if std.text.trim(bound) == command || (command.ends_with(" quick") && quick(bound, command) is .Some(_)) { out.push(key) }
+    }
+    out
+}
+
+/// The name of the saved game, if a binding saves (or loads, as in `command`) at its end: default.cfg has "echo Saving; wait; save
+/// lq_quick" and id's "echo Quicksaving...; wait; save quick".
+priv fn quick(bound: str, command: str) -> Option<str> {
+    let last: str = bound.clone()
+    while last.contains(";") { last = last[(last.find(";") ?? 0) + 1..].clone() }
+    let a: q.Args = q.tokenize(last)
+    if a.len() == 2 && command.starts_with("${a.at(0)} ") { .Some(a.at(1)) } else { .None }
+}
+/// With the name that the keys use already, or a new key would load another game than the old one saves.
+priv fn named(u: Ui, command: str) -> str {
+    if !command.ends_with(" quick") { return command.clone() }
+    for c in [command.clone(), "save quick", "load quick"] {
+        for key in keys_for(u, c) { if quick(binding(u, key), c) is .Some(name) { return command.replace(" quick", " $name") } }
+    }
+    command.clone()
+}
+
+/// M_UnbindCommand
+priv fn unbind_all(mut u: Ui, command: str) {
+    for key in keys_for(u, command) { set_binding(mut u, key, "") }
+}
+
+/// The key that was pressed for the command under the cursor (bind_grab in M_Keys_Key).
+priv fn grab_key(mut cx: q.Ctx, mut u: Ui, k: i32) {
+    local_sound(mut u, "misc/menu1.wav")
+    u.menu.grab = false
+    if k == q.K_ESCAPE || k == '`' { return }
+    let command: str = named(u, bind_rows()[at(u).to_u64()].0)
+    let key: str = q.keynum_to_string(k)
+    cx.cmd.insert("bind \"$key\" \"$command\"\n")
+}
+
+priv fn keys_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    if k == q.K_ESCAPE { open_rows(mut cx, mut u, .Options); return }
+    let rows: Vec<(str, str)> = bind_rows()
+    if move_cursor(mut u, k, rows.len().to_i32(), true) { return }
+    let command: str = rows[at(u).to_u64()].0.clone()
+    if is_enter(k) {
+        local_sound(mut u, "misc/menu2.wav")
+        if keys_for(u, command).len() > 2 { unbind_all(mut u, command) }
+        u.menu.grab = true
+    }
+    if k == q.K_BACKSPACE || k == q.K_DEL {
+        local_sound(mut u, "misc/menu2.wav")
+        unbind_all(mut u, command)
+    }
+}
+
+/// M_Keys_Draw
+priv fn keys_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
+    shade_strip(u, mut out, k, 28.0, 168.0)
+    m_title(mut cx, mut u, mut out, k, "gfx/ttl_cstm.lmp", 0.0)
+    if u.menu.grab { m_print(mut out, k, 12.0, 32.0, "Press a key or button for this action") }
+    else { m_print(mut out, k, 18.0, 32.0, "Enter to change, backspace to clear") }
+    let rows: Vec<(str, str)> = bind_rows()
+    let count: i32 = rows.len().to_i32()
+    let n: i32 = at(u)
+    let top: i32 = scroll(mut u, n, count, KEYS_SHOWN)
+    let end: i32 = std.num.min(top + KEYS_SHOWN, count)
+    for i in top..end {
+        let y: f32 = 48.0 + 8.0 * (i - top).to_f32()
+        let (command, label) = rows[i.to_u64()]
+        let names: str = ""
+        for key in keys_for(u, command) {
+            let more: str = q.keynum_to_string(key)
+            // What does not fit on the page is left out, C writes past its edge.
+            if !names.is_empty() && letters(names) + letters(more) + 4 > 21 { break }
+            if !names.is_empty() { names.push(" or ") }
+            names.push(more)
+        }
+        if names.is_empty() { names = "???" }
+        if i == n { m_white(mut out, k, 16.0, y, label) } else { m_print(mut out, k, 16.0, y, label) }
+        if i == n { m_white(mut out, k, 140.0, y, names) } else { m_print(mut out, k, 140.0, y, names) }
+        hot(mut u, k, 8.0, y, 304.0, 8.0, i)
+    }
+    let mark: u32 = if u.menu.grab { '=' } else { arrow(cx) }
+    m_char(mut out, k, 130.0, 48.0 + 8.0 * (n - top).to_f32(), mark)
+    more_marks(mut out, k, top, end, count, 48.0, 48.0 + 8.0 * (KEYS_SHOWN - 1).to_f32())
+}

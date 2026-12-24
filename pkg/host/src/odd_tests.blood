@@ -1,0 +1,139 @@
+// What a player can do to the program with the console and with files: nothing of it may hang or spoil a game.
+namespace host
+
+test "aliases and files that call each other end" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 20)
+        g.cx.files.add_file("me.cfg", q.to_bytes("exec me.cfg\n"))
+        for text in ["alias a a\na\n", "alias a \"b;b\"\nalias b \"a;a\"\na\n", "exec me.cfg\n", "alias m \"map start;m\"\nm\n"] {
+            g.cx.cmd.add(text)
+            settle(mut g, 2)
+            assert g.cx.cmd.text.is_empty() && !g.cx.cmd.overflow
+        }
+        // The game goes on.
+        settle(mut g, 30)
+        assert g.sv.active && g.cl.cls.signon == 4 && g.errors == 0
+    }
+}
+
+test "a saved game loads whatever kind of game was played since" {
+    provide { std.sys.Host } {
+        let g: Game = play("lq_e1m3")?
+        settle(mut g, 30)
+        let _ = std.mem.take(mut g.wants)
+        g.cx.cmd.add("save x\n")
+        settle(mut g, 1)
+        let file: Option<Vec<u8>> = .None
+        for w in g.wants { if w is .Write { path, data } { if path == "x.sav" { file = .Some(data.clone()) } } }
+        assert file.is_some()
+        let models: u64 = g.sv.model_precache.len()
+        for other in ["deathmatch 1", "coop 1"] {
+            g.cx.cmd.add("$other\nmap start\n")
+            settle(mut g, 20)
+            g.cx.cmd.add("load x\n")
+            settle(mut g, 1)
+            assert g.halted
+            g.loaded("x.sav", file.clone())
+            settle(mut g, 20)
+            assert g.errors == 0 && g.cl.cls.signon == 4 && g.sv.name == "lq_e1m3" && g.sv.model_precache.len() == models
+            assert !g.cx.cv.on(.Deathmatch) && !g.cx.cv.on(.Coop)
+        }
+    }
+}
+
+/// The text of a game that is saved now.
+priv fn save_text(mut g: Game) -> str {
+    let _ = std.mem.take(mut g.wants)
+    g.cx.cmd.add("save x\n")
+    settle(mut g, 1)
+    for w in g.wants { if w is .Write { path, data } { if path == "x.sav" { return q.from_bytes(data) } } }
+    ""
+}
+
+test "a file that is no saved game, or one of a map that is not there, leaves the running game alone" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 30)
+        let good: str = save_text(mut g)
+        assert good.starts_with("5\n") && good.contains("\nstart\n")
+        for row in [
+            ("", "This is not a saved game")
+            ("PACK", "This is not a saved game")
+            (good.replace("5\n", "4\n"), "Savegame is version 4, not 5")
+            (good[0..70].clone(), "no number for a spawn parameter")
+            (good.replace("\nstart\n", "\n../start\n"), "no map")
+            (good.replace("\nstart\n", "\nnowhere\n"), "Couldn't load map nowhere")
+            (good.replace("\nstart\n", "\nstart\nlong ago\n"), "no number for the time")
+        ] {
+            let time: f64 = g.sv.time
+            // As the menu does it
+            g.ui.loading = true
+            g.cx.cmd.add("load x\n")
+            settle(mut g, 1)
+            assert g.halted
+            g.loaded("x.sav", .Some(q.to_bytes(row.0)))
+            settle(mut g, 1)
+            assert g.log.contains(row.1)
+            settle(mut g, 10)
+            assert g.errors == 0 && g.sv.active && g.cl.cls.signon == 4 && g.sv.time > time && !g.ui.loading
+        }
+        g.cx.cmd.add("load x\n")
+        settle(mut g, 1)
+        g.loaded("x.sav", .Some(q.to_bytes(good)))
+        settle(mut g, 20)
+        assert g.errors == 0 && g.cl.cls.signon == 4 && g.sv.name == "start"
+    }
+}
+
+test "a saved game that was cut off leaves the running game alone, wherever it ends" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 30)
+        let good: str = save_text(mut g)
+        assert sv.load_refused(g.cx, good).is_none()
+        for i in 0..100u64 {
+            // Behind an entity nothing tells that more were there.
+            let n: u64 = good.floor_char_boundary(good.len() * i / 100)
+            while n > 0 && good[..n].trim().ends_with("}") { n = good.floor_char_boundary(n - 1) }
+            assert sv.load_refused(g.cx, good[..n].clone()).is_some()
+        }
+        // A server that saved while nobody played: the third block, the player, is empty.
+        let at: u64 = 0
+        for _ in 0..3 { at = good.find_from("\n{", at + 1) ?? 0 }
+        assert at > 0 && sv.load_refused(g.cx, "${good[..at]}\n{\n}\n{\n}\n") is .Some(_)
+        // Text of newer engines behind the last entity, and a brace in the name of a player, are no faults.
+        assert sv.load_refused(g.cx, "$good/*\n{ \"a\"\n*/\n").is_none()
+        assert sv.load_refused(g.cx, good.replace("\"netname\" \"player\"", "\"netname\" \"}\"")).is_none()
+        for part in [2u64, 3, 5] {
+            let time: f64 = g.sv.time
+            g.cx.cmd.add("load x\n")
+            settle(mut g, 1)
+            g.loaded("x.sav", .Some(q.to_bytes(good[..good.floor_char_boundary(good.len() * (part - 1) / part)].clone())))
+            settle(mut g, 10)
+            assert g.errors == 0 && g.sv.active && g.cl.cls.signon == 4 && g.sv.time > time
+        }
+    }
+}
+
+test "wild settings and tiny windows leave a view and a console" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 20)
+        g.cx.cmd.add("+forward\n")
+        for text in ["v_idlescale 1e99", "cl_bob 1e99", "scr_ofsx 1e99", "cl_rollangle 1e99", "v_ipitch_level nan", "chase_active 1", "chase_back 1e99", "sensitivity 1e99", "fov 1e99", "viewsize -1e99", "scr_conscale 1e99"] {
+            g.cx.cmd.add("$text\n")
+            g.mouse(3.0, 3.0)
+            settle(mut g, 5)
+            let v: q.View = g.scene.view
+            assert v.org.length() < 1.0e5 && std.f32.abs(v.angles.x) < 1.0e31 && std.f32.abs(v.angles.y) < 1.0e31 && std.f32.abs(v.angles.z) < 1.0e31
+            assert v.fov_x > 0.0 && v.fov_x < 180.0 && v.fov_y > 0.0 && v.fov_y < 180.0
+        }
+        g.cx.cmd.add("toggleconsole\n")
+        for size in [(0.0f32, 0.0f32), (1.0, 1.0), (60.0, 40.0), (9000.0, 3.0), (5.0, 9000.0), (1280.0, 720.0)] {
+            g.resize(size.0, size.1)
+            settle(mut g, 30)
+        }
+        assert g.errors == 0
+    }
+}

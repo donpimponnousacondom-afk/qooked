@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Run a command so that it cannot take the machine down with it.
+#
+#   tools/capped CMD [ARG...]     run a command
+#   tools/capped -c 'SCRIPT'      run a line of shell (what CLAUDE_CODE_SHELL_PREFIX calls)
+#
+# The command gets a systemd scope of its own inside qooked.slice. The kernel holds it to the
+# limits below, and holds all such commands together to the limits of the slice. When the command
+# ends or is stopped, everything it left running is stopped too, whatever process group or
+# session it moved to.
+#
+# Stop all of them at once:  sudo systemctl stop qooked.slice
+#
+# Why: on 2026-12-24 one `blood pkg lock` turned into 838 git processes with 21 GB. `timeout`
+# stopped the command after a minute, not what it had started, and the machine froze.
+#
+#   CAP_MB      memory for this command       (default 6000)
+#   CAP_TASKS   processes and threads         (default 600)
+#
+# Needs systemd and sudo without a password. Without them it refuses, because a limit that is
+# silently missing is worse than none. CAP_OFF=1 runs the command without limits.
+set -u
+
+[ "${1-}" = -c ] && { shift; set -- /bin/bash -c "$@"; }
+[ $# -gt 0 ] || { echo "usage: tools/capped CMD [ARG...]" >&2; exit 64; }
+
+here() { local l; read -r l < /proc/self/cgroup; echo "${l#0::}"; }
+case "$(here)" in /qooked.slice/*) exec "$@" ;; esac      # already limited
+[ -n "${CAP_OFF-}" ] && exec "$@"
+
+refuse() { echo "capped: $1; not running the command" >&2; exit 69; }
+mb=$((1024 * 1024))
+
+# Limits for everything together. --runtime: gone after a reboot, nothing is written to /etc.
+total=/sys/fs/cgroup/qooked.slice/memory.max
+if ! [ -r "$total" ] || [ "$(cat "$total" 2>/dev/null)" = max ]; then
+    sudo -n systemctl set-property --runtime qooked.slice \
+        MemoryMax=10G MemorySwapMax=0 TasksMax=1500 CPUWeight=10 CPUQuota=1000% IOWeight=10 \
+        || refuse "cannot set limits with sudo and systemd"
+fi
+
+unit=qooked-$$-$RANDOM.scope
+sudo -n busctl --quiet call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+    org.freedesktop.systemd1.Manager StartTransientUnit 'ssa(sv)a(sa(sv))' "$unit" fail 7 \
+    PIDs au 1 $$ \
+    Slice s qooked.slice \
+    MemoryMax t $((${CAP_MB:-6000} * mb)) \
+    MemorySwapMax t 0 \
+    TasksMax t "${CAP_TASKS:-600}" \
+    OOMPolicy s kill \
+    CollectMode s inactive-or-failed \
+    0 || refuse "cannot create a systemd scope"
+
+# systemd moves this shell a moment later. Start nothing of the command before that.
+for _ in {1..250}; do
+    at=$(here)
+    [ "${at##*/}" = "$unit" ] && break
+    sleep 0.02
+done
+[ "${at##*/}" = "$unit" ] || refuse "the limits did not take effect"
+
+sweep() {   # stop everything in the scope except this shell
+    local pid left
+    for _ in {1..100}; do
+        left=
+        while read -r pid; do
+            [ "$pid" = $$ ] || { left=1; kill -KILL "$pid" 2>/dev/null; }
+        done < "/sys/fs/cgroup$at/cgroup.procs"
+        [ -n "$left" ] || return
+        sleep 0.02
+    done
+}
+stop() {    # the command gets two seconds to tidy up, then everything goes
+    trap '' TERM INT HUP
+    kill -TERM "$child" 2>/dev/null
+    for _ in {1..40}; do kill -0 "$child" 2>/dev/null || break; sleep 0.05; done
+    sweep
+    exit "$1"
+}
+
+# A shell starts background jobs with Ctrl+C ignored; env gives the command the normal behaviour.
+env --default-signal=INT,QUIT -- "$@" <&0 &
+child=$!
+trap 'stop 143' TERM; trap 'stop 130' INT; trap 'stop 129' HUP
+wait "$child"
+status=$?
+sweep
+exit "$status"

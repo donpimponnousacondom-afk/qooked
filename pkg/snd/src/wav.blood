@@ -1,0 +1,106 @@
+// snd_mem.c: reads WAV files.
+namespace snd
+
+/// wavinfo_t: what is in a WAV file, and where.
+@derive(Copy, Eq, Show)
+pub struct WavInfo {
+    pub rate: u32 = 0
+    /// Bytes per sample, 1 or 2.
+    pub width: u32 = 0
+    pub channels: u32 = 0
+    /// In samples, -1 if the sound does not loop.
+    pub loopstart: i64 = -1
+    /// Samples per channel, up to the end of the loop if there is one.
+    pub samples: u64 = 0
+    /// All samples per channel in the file, for music: C plays it to its end, whatever is marked in it.
+    pub there: u64 = 0
+    pub dataofs: u64 = 0
+}
+
+/// Why a file cannot be played. The text goes behind the file's name.
+pub struct BadWav { pub why: str }
+
+@derive(Copy)
+priv struct Chunk { at: u64, len: u64, next: u64 }
+
+/// FindNextChunk: `at` is where the contents start. Unlike C it takes a chunk that is cut off by
+/// the end of the file, as far as it goes.
+priv fn find_chunk(b: [u8], from: u64, name: [u8]) -> Option<Chunk> {
+    let at: u64 = from
+    while at + 8 <= b.len() {
+        let room: u64 = b.len() - at - 8
+        let said: u64 = std.bytes.load_u32_le(b, at + 4).to_u64()
+        let len: u64 = std.num.min(said, room)
+        if b[at..at + 4].eq(name) { return .Some(Chunk { at: at + 8, len, next: at + 8 + len + (len & 1) }) }
+        if said > room { return .None }
+        at = at + 8 + len + (len & 1)
+    }
+    .None
+}
+
+/// GetWavinfo.
+pub fn wav_info(b: [u8]) -> WavInfo fails { BadWav } {
+    if b.len() < 12 || !b[0..4].eq(b"RIFF") || !b[8..12].eq(b"WAVE") { fail BadWav { why: "missing RIFF/WAVE chunks" } }
+    let .Some(f) = find_chunk(b, 12, b"fmt ") else { fail BadWav { why: "is missing fmt chunk" } }
+    if f.len < 16 { fail BadWav { why: "is missing fmt chunk" } }
+    let format: u32 = std.bytes.load_u16_le(b, f.at).to_u32()
+    let channels: u32 = std.bytes.load_u16_le(b, f.at + 2).to_u32()
+    let rate: u32 = std.bytes.load_u32_le(b, f.at + 4)
+    let bits: u32 = std.bytes.load_u16_le(b, f.at + 14).to_u32()
+    // 0xfffe is the long form of the header. Its real format is the first word of the GUID.
+    let plain: bool = format == 1 || (format == 0xfffe && f.len >= 26 && std.bytes.load_u16_le(b, f.at + 24) == 1)
+    if !plain { fail BadWav { why: "is not Microsoft PCM format" } }
+    if bits != 8 && bits != 16 { fail BadWav { why: "is not 8 or 16 bit" } }
+    if channels != 1 && channels != 2 { fail BadWav { why: "has $channels channels" } }
+    if rate < 1000 || rate > 384000 { fail BadWav { why: "has a sample rate of $rate" } }
+    let width: u32 = bits / 8
+    let .Some(d) = find_chunk(b, 12, b"data") else { fail BadWav { why: "is missing data chunk" } }
+    let there: u64 = d.len / (width * channels).to_u64()
+    let samples: u64 = there
+    let loopstart: i64 = 0 - 1
+    if find_chunk(b, 12, b"cue ") is .Some(c) {
+        if c.len >= 28 {
+            loopstart = std.bytes.load_u32_le(b, c.at + 24).to_i32().to_i64()
+            // A LIST chunk behind it may hold a mark with the length of the loop.
+            if find_chunk(b, c.next, b"LIST") is .Some(l) {
+                if l.len >= 32 && b[l.at + 20..l.at + 24].eq(b"mark") {
+                    let turn: u64 = std.bytes.load_u32_le(b, l.at + 16).to_u64()
+                    if loopstart >= 0 && turn > 0 { samples = loopstart.to_u64() + turn }
+                }
+            }
+        }
+    }
+    // C ends the program here ("has a bad loop length").
+    if samples > there { samples = there }
+    if loopstart < 0 || loopstart.to_u64() >= samples { loopstart = 0 - 1; samples = there }
+    if samples == 0 { fail BadWav { why: "has zero samples" } }
+    WavInfo { rate, width, channels, loopstart, samples, there, dataofs: d.at }
+}
+
+/// The samples as -1..1, stereo mixed to one channel unless `both`.
+pub fn wav_samples(b: [u8], w: WavInfo, both: bool) -> Vec<f32> {
+    let ch: u64 = w.channels.to_u64()
+    let keep: bool = both || ch == 1
+    let n: u64 = w.samples * ch
+    let raw: Vec<f32> = Vec.with_capacity(if both && ch == 1 { n * 2 } else { n })
+    let i: u64 = 0
+    while i < n {
+        let v: f32 = wav_at(b, w, i)
+        if keep {
+            raw.push(v)
+            if both && ch == 1 { raw.push(v) }
+            i += 1
+        } else {
+            let r: f32 = wav_at(b, w, i + 1)
+            raw.push((v + r) * 0.5)
+            i += 2
+        }
+    }
+    raw
+}
+
+@inline
+pub fn wav_at(b: [u8], w: WavInfo, i: u64) -> f32 {
+    if w.width == 1 { (b[w.dataofs + i].to_i32() - 128).to_f32() / 128.0 }
+    else { std.bytes.load_u16_le(b, w.dataofs + i * 2).to_i16().to_i32().to_f32() / 32768.0 }
+}

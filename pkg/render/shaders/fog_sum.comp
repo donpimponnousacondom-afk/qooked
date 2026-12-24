@@ -1,0 +1,45 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Walks through the cells from the eye outwards and adds up the light on the way: `fog` as fog.glsl reads it.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint light; uint dst; uvec3 dim; float haze; float base;)
+#include "view.glsl"
+#include "fog.glsl"
+// Haze hangs in rooms: 900 units of it are all there is, or a lamp in the open would paint the night sky.
+float haze_way(float d) { return 900.0 * (1.0 - exp(-d / 900.0)); }
+void main() {
+  uvec2 c = gl_GlobalInvocationID.xy;
+  if (any(greaterThanEqual(c, pc.dim.xy))) return;
+  vec2 uv = (vec2(c) + 0.5) / vec2(pc.dim.xy), o = 0.75 / vec2(pc.dim.xy);
+  float len = length(view_ray(uv));                    // distance along the ray for one unit of depth
+  // Murk around the eye: colour of the light it returns, light of its own, density per unit.
+  vec3 tint = vec3(1), glow = vec3(0);
+  float murk = 0.0;
+  if (F.contents == CONTENTS_WATER) { tint = vec3(0.075, 0.185, 0.205); glow = vec3(0.011, 0.034, 0.043); murk = 0.0010; }
+  if (F.contents == CONTENTS_SLIME) { tint = vec3(0.35, 0.7, 0.12); glow = vec3(0.012, 0.035, 0.004); murk = 0.006; }
+  if (F.contents == CONTENTS_LAVA) { tint = vec3(1.0, 0.3, 0.05); glow = vec3(1.3, 0.24, 0.02); murk = 0.02; }
+  vec3 sum = vec3(0);
+  float left = 1.0, clear = 1.0, d0 = 0.0, share0 = 0.0;   // clear: what haze and murk alone let through
+  for (uint i = 0u; i < pc.dim.z; i++) {
+    float w = (float(i) + 0.5) / float(pc.dim.z), d1 = fog_depth(w) * len;
+    vec3 l = vec3(0);
+    for (int k = 0; k < 4; k++) l += textureLod(S3D(pc.light, LINEAR_CLAMP), vec3(uv + o * vec2((k & 1) * 2 - 1, (k >> 1) * 2 - 1), w), 0.0).rgb * 0.25;
+    // The map's fog is as thick as Quakespasm draws it: exp(-(distance * density)^2) is left at a distance, so its thickness per
+    // unit grows with the distance. Murk is the same everywhere.
+    float a = F.fog.a * F.fog.a * (d1 * d1 - d0 * d0), b = pc.haze * (haze_way(d1) - haze_way(d0)), m = murk * (d1 - d0);
+    // Quake's walls are painted so dark that even thin haze outshines them, and a dim room would drown in grey. So haze shows where light is
+    // strong, as a halo or a shaft, and leaves the dark alone.
+    vec3 shaft = l * (luminance(l) / (luminance(l) + 0.35));
+    if (b + m > 0.0) sum += left * exp(-0.5 * a) * (1.0 - exp(-b - m)) * (b * shaft + m * (tint * l + glow)) / (b + m);
+    // Quakespasm mixes the colours of the screen: a fifth of white fog over black is a fifth of a display value, a thirtieth of the
+    // light. Mappers chose their numbers by that look, so the light that the fog adds grows in the same way.
+    float bent = F.fog.a * d1, share1 = pow(1.0 - exp(-bent * bent), 2.2);
+    sum += clear * (share1 - share0) * F.fog.rgb * clamp(l, vec3(pc.base), vec3(1.5));
+    left *= exp(-a - b - m);
+    clear *= exp(-b - m);
+    share0 = share1;
+    d0 = d1;
+    imageStore(img3d[pc.dst], ivec3(c, i), vec4(sum, left));
+  }
+}

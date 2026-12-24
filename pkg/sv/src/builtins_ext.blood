@@ -1,0 +1,240 @@
+// Builtins that QuakeSpasm does not have: the small ones of DarkPlaces and ZQuake for numbers, texts and entities, which many mods
+// use when `checkextension` says that they are there. Numbers and behaviour are those of DarkPlaces' dpextensions.qc.
+namespace sv
+
+/// What `checkextension` answers yes to. Everything a name stands for is in this file or in the engine.
+priv fn has_extension(name: str) -> bool {
+    match name {
+        "DP_QC_ASINACOSATANATAN2TAN" | "DP_QC_COPYENTITY" | "DP_QC_CVAR_STRING" | "DP_QC_EDICT_NUM" | "DP_QC_ETOS" => true
+        "DP_QC_FINDCHAIN" | "DP_QC_FINDCHAINFLOAT" | "DP_QC_FINDCHAINFLAGS" | "DP_QC_FINDFLAGS" | "DP_QC_FINDFLOAT" => true
+        "DP_QC_LOG" | "DP_QC_MINMAXBOUND" | "DP_QC_NUM_FOR_EDICT" | "DP_QC_RANDOMVEC" | "DP_QC_SINCOSSQRTPOW" => true
+        "DP_QC_STRING_CASE_FUNCTIONS" | "DP_QC_STRREPLACE" | "DP_QC_TRACEBOX" | "DP_ENT_ALPHA" | "DP_REGISTERCVAR" | "ZQ_QC_STRINGS" => true
+        _ => false
+    }
+}
+
+@inline
+priv fn num(sv: Server, i: u32) -> f32 { sv.vm.gf(progs.OFS_PARM0 + i * 3) }
+@inline
+priv fn wide(sv: Server, i: u32) -> f64 { sv.vm.gf(progs.OFS_PARM0 + i * 3).to_f64() }
+@inline
+priv fn answer(mut sv: Server, v: f32) { sv.vm.set_gf(progs.OFS_RETURN, v) }
+priv fn answer_text(mut sv: Server, s: str) {
+    let at: i32 = sv.vm.temp_text(s)
+    sv.vm.set_gi(progs.OFS_RETURN, at)
+}
+/// A text parameter as Quake bytes, so that lengths and places count characters.
+priv fn bytes(sv: Server, i: u32) -> Vec<u8> { q.to_bytes(sv.vm.gs(progs.OFS_PARM0 + i * 3)) }
+
+/// False if nobody knows the number.
+priv fn call_extension(mut cx: q.Ctx, mut sv: Server, n: u32) -> bool fails { q.Stop } {
+    match n {
+        60 => answer(mut sv, std.f64.sin(wide(sv, 0)).to_f32())
+        61 => answer(mut sv, std.f64.cos(wide(sv, 0)).to_f32())
+        62 => answer(mut sv, std.f64.sqrt(wide(sv, 0)).to_f32())
+        65 => answer_text(mut sv, "entity ${sv.vm.gu(progs.OFS_PARM0)}")
+        90 => ext_tracebox(mut cx, mut sv)?
+        91 => ext_randomvec(mut cx, mut sv)
+        93 => ext_registercvar(mut cx, mut sv)
+        94 => ext_least(mut sv, false)
+        95 => ext_least(mut sv, true)
+        96 => {
+            let v: f32 = num(sv, 1)
+            if v < num(sv, 0) { v = num(sv, 0) } else if v > num(sv, 2) { v = num(sv, 2) }
+            answer(mut sv, v)
+        }
+        97 => answer(mut sv, std.f64.pow(wide(sv, 0), wide(sv, 1)).to_f32())
+        98 => ext_find_number(mut cx, mut sv, false)?
+        99 => {
+            let yes: bool = has_extension(sv.vm.gs(progs.OFS_PARM0))
+            answer(mut sv, if yes { 1.0 } else { 0.0 })
+        }
+        114 => {
+            let len: u64 = bytes(sv, 0).len()
+            answer(mut sv, len.to_i32().to_f32())
+        }
+        115 => {
+            let s: str = ""
+            for i in 0u32..std.num.min(sv.vm.argc, 8) { s.push(sv.vm.gs(progs.OFS_PARM0 + i * 3)) }
+            answer_text(mut sv, s)
+        }
+        116 => ext_substring(mut sv)
+        117 => {
+            let v: q.Vec3 = text_vector(sv.vm.gs(progs.OFS_PARM0))
+            sv.vm.set_gv(progs.OFS_RETURN, v)
+        }
+        118 => {
+            let at: i32 = sv.vm.new_text(sv.vm.gs(progs.OFS_PARM0))
+            sv.vm.set_gi(progs.OFS_RETURN, at)
+        }
+        119 => {}
+        400 => ext_copyentity(mut cx, mut sv)?
+        402 => ext_chain_text(mut cx, mut sv)?
+        403 => ext_chain_number(mut cx, mut sv, false)?
+        448 => answer_text(mut sv, cx.cv.text_of(sv.vm.gs(progs.OFS_PARM0)))
+        449 => ext_find_number(mut cx, mut sv, true)?
+        450 => ext_chain_number(mut cx, mut sv, true)?
+        459 => {
+            let e: i32 = num(sv, 0).to_i32()
+            sv.vm.set_gu(progs.OFS_RETURN, if e >= 0 && e.to_u32() < sv.vm.num_edicts { e.to_u32() } else { 0 })
+        }
+        471 => answer(mut sv, std.f64.asin(wide(sv, 0)).to_f32())
+        472 => answer(mut sv, std.f64.acos(wide(sv, 0)).to_f32())
+        473 => answer(mut sv, std.f64.atan(wide(sv, 0)).to_f32())
+        474 => answer(mut sv, std.f64.atan2(wide(sv, 0), wide(sv, 1)).to_f32())
+        475 => answer(mut sv, std.f64.tan(wide(sv, 0)).to_f32())
+        480 => answer_text(mut sv, std.text.ascii_lower_str(sv.vm.gs(progs.OFS_PARM0)))
+        481 => answer_text(mut sv, std.text.ascii_upper_str(sv.vm.gs(progs.OFS_PARM0)))
+        484 => ext_strreplace(mut sv)
+        512 => answer(mut sv, sv.vm.gu(progs.OFS_PARM0).to_i32().to_f32())
+        532 => {
+            let v: f64 = std.f64.ln(wide(sv, 0))
+            if sv.vm.argc > 1 { v = v / std.f64.ln(wide(sv, 1)) }
+            answer(mut sv, v.to_f32())
+        }
+        _ => return false
+    }
+    true
+}
+
+priv fn ext_tracebox(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let pass: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM5)?
+    let start: q.Vec3 = sv.vm.gv(progs.OFS_PARM0)
+    let end: q.Vec3 = sv.vm.gv(progs.OFS_PARM3)
+    if nan3(start) { start = q.Vec3 {} }
+    if nan3(end) { end = q.Vec3 {} }
+    let kind: i32 = num(sv, 4).to_i32()
+    let t: Trace = move_box(sv, start, sv.vm.gv(progs.OFS_PARM1), sv.vm.gv(progs.OFS_PARM2), end, kind, pass)
+    set_trace(mut sv, t)
+}
+
+/// A point inside the ball of radius 1.
+priv fn ext_randomvec(mut cx: q.Ctx, mut sv: Server) {
+    let v: q.Vec3 = q.Vec3 {}
+    while true {
+        let x: f32 = cx.rng.both()
+        let y: f32 = cx.rng.both()
+        let z: f32 = cx.rng.both()
+        v = q.v3(x, y, z)
+        if v.dot(v) < 1.0 { break }
+    }
+    sv.vm.set_gv(progs.OFS_RETURN, v)
+}
+
+priv fn ext_registercvar(mut cx: q.Ctx, mut sv: Server) {
+    let name: str = sv.vm.gs(progs.OFS_PARM0)
+    if name.len() == 0 || cx.cv.find(name) is .Some(_) {
+        answer(mut sv, 0.0)
+        return
+    }
+    cx.cv.add(name, sv.vm.gs(progs.OFS_PARM1), false, false)
+    answer(mut sv, 1.0)
+}
+
+/// min and max of two or more numbers
+priv fn ext_least(mut sv: Server, most: bool) {
+    let best: f32 = num(sv, 0)
+    for i in 1u32..std.num.min(sv.vm.argc, 8) {
+        let v: f32 = num(sv, i)
+        if (most && v > best) || (!most && v < best) { best = v }
+    }
+    answer(mut sv, best)
+}
+
+/// `substring(s, start, length)`: numbers below zero count from the end.
+priv fn ext_substring(mut sv: Server) {
+    let b: Vec<u8> = bytes(sv, 0)
+    let len: i64 = b.len().to_i64()
+    let start: i64 = std.f32.clamp(num(sv, 1), -1.0e6, 1.0e6).to_i64()
+    let count: i64 = std.f32.clamp(num(sv, 2), -1.0e6, 1.0e6).to_i64()
+    if start < 0 { start = std.num.max(len + start, 0) }
+    if count < 0 { count = len - start + count + 1 }
+    if start >= len || count <= 0 {
+        answer_text(mut sv, "")
+        return
+    }
+    let end: i64 = start + std.num.min(count, len - start)
+    answer_text(mut sv, q.from_bytes(b.view_of()[start.to_u64()..end.to_u64()]))
+}
+
+/// `'x y z'`, with or without the quotes.
+priv fn text_vector(s: str) -> q.Vec3 {
+    let words: Vec<str> = s.replace("'", " ").split(" ")
+    let v: q.Vec3 = q.Vec3 {}
+    let i: u64 = 0
+    for w in words {
+        if w.len() == 0 { continue }
+        if i < 3 { v.set(i, q.atof(w).to_f32()) }
+        i += 1
+    }
+    v
+}
+
+priv fn ext_strreplace(mut sv: Server) {
+    let find: str = sv.vm.gs(progs.OFS_PARM0)
+    let with: str = sv.vm.gs(progs.OFS_PARM1)
+    let text: str = sv.vm.gs(progs.OFS_PARM2)
+    if find.len() == 0 { answer_text(mut sv, text) } else { answer_text(mut sv, text.replace(find, with)) }
+}
+
+/// All fields of one entity to another.
+priv fn ext_copyentity(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let from: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    let to: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM1)?
+    for f in 0u32..sv.vm.stride { sv.vm.set_u(to, f, sv.vm.u(from, f)) }
+    let looks: Ent = sv.ents[from]
+    sv.ents[to].alpha = looks.alpha
+    sv.ents[to].scale = looks.scale
+    link_edict(mut cx, mut sv, to, false)?
+}
+
+priv fn field_arg(mut cx: q.Ctx, mut sv: Server, g: u32) -> u32 fails { q.Stop } {
+    let f: u32 = sv.vm.gu(g)
+    if f >= sv.vm.stride { run_error(mut cx, mut sv, "bad field")? }
+    f
+}
+
+/// Whether a number field has the value, or any of the bits.
+@inline
+priv fn matches(sv: Server, e: u32, f: u32, want: f32, bits: bool) -> bool {
+    let v: f32 = sv.vm.f(e, f)
+    if bits { v.to_i32() & want.to_i32() != 0 } else { v == want }
+}
+
+/// findfloat, findflags
+priv fn ext_find_number(mut cx: q.Ctx, mut sv: Server, bits: bool) fails { q.Stop } {
+    let from: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    let f: u32 = field_arg(mut cx, mut sv, progs.OFS_PARM1)?
+    let want: f32 = num(sv, 2)
+    let hit: u32 = 0
+    for e in from + 1..sv.vm.num_edicts {
+        if !sv.vm.free[e] && matches(sv, e, f, want, bits) { hit = e; break }
+    }
+    sv.vm.set_gu(progs.OFS_RETURN, hit)
+}
+
+/// findchain
+priv fn ext_chain_text(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let f: u32 = field_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    let want: i32 = sv.vm.gi(progs.OFS_PARM1)
+    let chain: u32 = 0
+    for e in 1u32..sv.vm.num_edicts {
+        if sv.vm.free[e] || !same_text(sv.vm.strings, sv.vm.i(e, f), want) { continue }
+        sv.vm.set_u(e, progs.E_CHAIN, chain)
+        chain = e
+    }
+    sv.vm.set_gu(progs.OFS_RETURN, chain)
+}
+
+/// findchainfloat, findchainflags
+priv fn ext_chain_number(mut cx: q.Ctx, mut sv: Server, bits: bool) fails { q.Stop } {
+    let f: u32 = field_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    let want: f32 = num(sv, 1)
+    let chain: u32 = 0
+    for e in 1u32..sv.vm.num_edicts {
+        if sv.vm.free[e] || !matches(sv, e, f, want, bits) { continue }
+        sv.vm.set_u(e, progs.E_CHAIN, chain)
+        chain = e
+    }
+    sv.vm.set_gu(progs.OFS_RETURN, chain)
+}

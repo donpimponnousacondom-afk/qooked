@@ -1,0 +1,171 @@
+// Messages over datagrams, the first half of net_dgrm.c. A reliable message is cut into fragments;
+// one is on its way at a time and is sent again every second until its acknowledgement arrives.
+namespace net
+
+/// What waits to be received at most. A datagram that does not fit is dropped without an
+/// acknowledgement, as if the system's own buffer were full, and the peer sends it again.
+const INBOX_PACKETS: u64 = 256
+const INBOX_BYTES: u64 = 1_000_000
+const RESEND: f64 = 1.0
+/// How long a closed connection waits for acknowledgements, as in Host_ShutdownServer.
+const LINGER: f64 = 3.0
+
+/// Datagram_SendMessage.
+fn Conn.start(mut k: Conn, mut out: Vec<Datagram>, mut st: Stats, now: f64, move data: Vec<u8>) {
+    k.sending = move data
+    k.sent = 0
+    k.can_send = false
+    k.fragment(mut out, now, k.send_seq)
+    k.send_seq = k.send_seq.wrapping_add(1)
+    st.packets_sent += 1
+}
+
+/// Sends the current fragment.
+fn Conn.fragment(mut k: Conn, mut out: Vec<Datagram>, now: f64, seq: u32) {
+    let end: u64 = std.num.min(k.sent + FRAGMENT, k.sending.len())
+    let flags: u32 = if end == k.sending.len() { FLAG_DATA | FLAG_EOM } else { FLAG_DATA }
+    out.push(Datagram { via: k.via, to: k.addr, data: packet(flags, seq, k.sending.view_of()[k.sent..end]) })
+    k.last_send = now
+}
+
+/// The part of Datagram_GetMessage that handles one datagram.
+fn Conn.receive(mut k: Conn, mut out: Vec<Datagram>, mut st: Stats, now: f64, data: [u8]) {
+    if data.len() < HEADER { st.short += 1; return }
+    let word: u32 = std.bytes.load_u32_be(data, 0)
+    let len: u64 = (word & LENGTH_MASK).to_u64()
+    // C believes the length. Bytes behind it are ignored, too few are an error.
+    if len < HEADER || len > data.len() { st.short += 1; return }
+    let seq: u32 = std.bytes.load_u32_be(data, 4)
+    let body: [u8] = data[HEADER..len]
+    st.packets_received += 1
+    k.last_message = now
+    k.heard = true
+    k.rival = false
+
+    if word & FLAG_UNRELIABLE != 0 {
+        if seq < k.unreliable_receive_seq { return }        // stale
+        if k.is_full() { st.dropped += 1; return }
+        st.dropped += (seq - k.unreliable_receive_seq).to_u64()
+        k.unreliable_receive_seq = seq.wrapping_add(1)
+        st.unreliable_received += 1
+        let copy: Vec<u8> = []
+        copy.push_bytes(body)
+        k.arrived(false, move copy)
+    } else if word & FLAG_ACK != 0 {
+        if k.can_send || seq != k.send_seq.wrapping_sub(1) || seq != k.ack_seq { return }
+        k.ack_seq = seq.wrapping_add(1)
+        k.sent += FRAGMENT
+        if k.sent < k.sending.len() {
+            // SendMessageNext
+            k.fragment(mut out, now, k.send_seq)
+            k.send_seq = k.send_seq.wrapping_add(1)
+            st.packets_sent += 1
+            return
+        }
+        k.sending.clear()
+        k.sent = 0
+        k.can_send = true
+        if k.waiting.try_remove(0) is .Some(next) { k.start(mut out, mut st, now, next) }
+    } else if word & FLAG_DATA != 0 {
+        if seq == k.receive_seq && k.is_full() { st.dropped += 1; return }
+        out.push(Datagram { via: k.via, to: k.addr, data: packet(FLAG_ACK, seq, []) })
+        if seq != k.receive_seq { st.duplicates += 1; return }
+        k.receive_seq = seq.wrapping_add(1)
+        if k.partial.len() + body.len() > MAX_MESSAGE {
+            k.status = .Closed
+            k.why = "Oversized message"
+            return
+        }
+        k.partial.push_bytes(body)
+        if word & FLAG_EOM != 0 {
+            st.reliable_received += 1
+            let whole: Vec<u8> = std.mem.take(mut k.partial)
+            k.arrived(true, move whole)
+        }
+    }
+}
+
+fn Conn.is_full(k: Conn) -> bool { k.inbox.len() >= INBOX_PACKETS || k.inbox_bytes >= INBOX_BYTES }
+fn Conn.arrived(mut k: Conn, reliable: bool, move data: Vec<u8>) {
+    k.inbox_bytes += data.len() + 4
+    k.inbox.push(Packet { reliable, data })
+}
+
+/// Takes in a datagram that arrived through the socket `via`. Anything can be in it.
+pub fn Net.incoming(mut n: Net, now: f64, via: u32, from: Addr, data: [u8]) {
+    if data.len() < 4 { n.stats.short += 1; return }
+    if std.bytes.load_u32_be(data, 0) & FLAG_CTL != 0 {
+        if read_ctl(data) is .Some(r) { n.control(now, via, from, r) }
+        return
+    }
+    for i in 0..n.conns.len() {
+        if n.conns[i].local || n.conns[i].via != via || n.conns[i].addr != from { continue }
+        if n.conns[i].status != .Open { continue }
+        n.conns[i].receive(mut n.out, mut n.stats, now, data)
+        return
+    }
+    for i in 0..n.leaving.len() {
+        if n.leaving[i].via != via || n.leaving[i].addr != from { continue }
+        n.leaving[i].receive(mut n.out, mut n.stats, now, data)
+        // Only acknowledgements matter now.
+        n.leaving[i].inbox.clear()
+        n.leaving[i].inbox_bytes = 0
+        return
+    }
+}
+
+/// Connections that are closed send again, too, until everything has arrived or time is up.
+priv fn Net.tick_leaving(mut n: Net, now: f64) {
+    let i: u64 = 0
+    while i < n.leaving.len() {
+        if n.leaving[i].can_send || n.leaving[i].status != .Open || now > n.leaving[i].leave_by { let _ = n.leaving.try_remove(i); continue }
+        if now - n.leaving[i].last_send > RESEND {
+            let seq: u32 = n.leaving[i].send_seq.wrapping_sub(1)
+            n.leaving[i].fragment(mut n.out, now, seq)
+            n.stats.packets_resent += 1
+        }
+        i += 1
+    }
+}
+
+/// What has to happen as time passes: sending again, giving up, searching. `pump` calls it; without
+/// a socket call it every frame.
+pub fn Net.tick(mut n: Net, now: f64) {
+    for i in 0..n.conns.len() {
+        if n.conns[i].local { continue }
+        if n.conns[i].status == .Connecting { n.tick_connect(now, i); continue }
+        if n.conns[i].status != .Open { continue }
+        if !n.conns[i].can_send && now - n.conns[i].last_send > RESEND {
+            let seq: u32 = n.conns[i].send_seq.wrapping_sub(1)
+            n.conns[i].fragment(mut n.out, now, seq)
+            n.stats.packets_resent += 1
+        }
+        let silent: f64 = now - n.conns[i].last_message
+        if n.conns[i].inbox.len() > 0 { continue }
+        if silent > n.timeout { n.lose(i, "Connection timed out") }
+        // A request with a forged address must not hold a place for five minutes.
+        else if n.conns[i].server && !n.conns[i].heard && silent > 30.0 { n.lose(i, "No Response") }
+        else if n.conns[i].rival && silent > 10.0 { n.lose(i, "Connected again") }
+    }
+    n.tick_leaving(now)
+    n.tick_search(now)
+}
+
+fn Net.lose(mut n: Net, i: u64, why: str) {
+    n.conns[i].status = .Closed
+    n.conns[i].why = why.clone()
+}
+
+/// The sockets that must be open now.
+pub fn Net.wants(n: Net, now: f64) -> Vec<u32> {
+    let v: Vec<u32> = []
+    let serves: bool = n.listening
+    for k in n.conns {
+        if k.local || k.status == .Closed { continue }
+        if k.server { serves = true } else { v.push(k.via) }
+    }
+    for k in n.leaving { if k.server { serves = true } else { v.push(k.via) } }
+    if serves { v.push(VIA_SERVER) }
+    if n.searching(now) || now < n.query_until { v.push(VIA_CONTROL) }
+    v
+}

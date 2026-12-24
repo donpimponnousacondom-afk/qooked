@@ -1,0 +1,162 @@
+// The lamps of LibreQuake's maps: read, fitted, sorted into the grid.
+namespace render
+
+priv fn open_test_map(name: str) -> model.Bsp needs { std.sys.Fs } fails { model.BadModel, std.sys.IoError } {
+    let d: Vec<u8> = std.sys.Fs.read("data/maps/$name.bsp")?
+    let lit: Vec<u8> = if std.sys.Fs.exists("data/maps/$name.lit")? { std.sys.Fs.read("data/maps/$name.lit")? } else { [] }
+    let log: Vec<str> = []
+    model.parse_bsp("maps/$name.bsp", d, lit, mut log)?
+}
+
+priv fn ms(from: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - from) / 1_000_000 }
+
+test "lamps of all kinds are read" {
+    let ents: Vec<EntText> = read_entities("{ \"classname\" \"worldspawn\" \"_sunlight\" \"200\" }\n{ \"light\" \"0 90 0\" \"light\" \"5\" \"wait\" \"2,5\" \"delay\" \"\" }")
+    assert ents.len() == 2
+    assert ents[1].num("light", 300.0) == 0.0
+    assert ents[1].num("wait", 1.0) == 2.0
+    assert ents[1].num("delay", 7.0) == 0.0
+    assert ents[0].num("_sunlight", 0.0) == 200.0
+}
+
+test "grids of the largest maps" {
+    provide { std.sys.Host } {
+        for name in ["lq_e4m3", "lq_e2m5", "lq_e1m4", "lq_e4m5", "lq_e2m4", "lq_e3m2"] {
+            let b: model.Bsp = open_test_map(name)?
+            let t0: u64 = std.sys.Clock.now()
+            let m: MapLamps = parse_lamps(b)
+            let t1: u64 = ms(t0)
+            let g: LightGrid = build_grid(b, m.list)
+            let used: u64 = 0
+            for i in 0..g.cells.len() / 2 { if g.cells[i * 2 + 1] > 0 { used += 1 } }
+            std.sys.Stdio.eprintln("$name: ${m.list.len()} lamps, ${m.suns.len()} suns, ${m.in_solid} in solid, cell ${g.cell}, ${g.cells.len() / 2} cells, $used used, ${g.items.len()} items, most ${g.most}, parse $t1 ms, all ${ms(t0)} ms")
+            assert used > 0 && m.list.len() > 0
+        }
+    }
+}
+
+test "a map whose box is nonsense gets a grid all the same" {
+    provide { std.sys.Host } {
+        let b: model.Bsp = open_test_map("lq_e0m4")?
+        let m: MapLamps = parse_lamps(b)
+        for size in [1.0e5f32, 1.0e9, 3.0e11, 3.0e38, std.f32.INFINITY] {
+            b.submodels[0].mins = q.v3(0.0 - size, 0.0 - size, 0.0 - size)
+            b.submodels[0].maxs = q.v3(size, size, size)
+            let g: LightGrid = build_grid(b, m.list)
+            assert g.cells.len() > 0 && g.cells.len() / 2 <= MAX_CELLS && g.items.len() > 0
+        }
+        // The wrong way round, as in a map without faces.
+        b.submodels[0].mins = q.v3(99999.0, 99999.0, 99999.0)
+        b.submodels[0].maxs = q.v3(-99999.0, -99999.0, -99999.0)
+        assert build_grid(b, m.list).cells.len() >= 2
+    }
+}
+
+test "a broken map without drawing nodes keeps its lamps" {
+    provide { std.sys.Host } {
+        let b: model.Bsp = open_test_map("lq_e0m4")?
+        b.nodes.clear()
+        b.leafs[0].contents = q.CONTENTS_EMPTY
+        let m: MapLamps = MapLamps {}
+        let f: Fit = Fit {}
+        let l: Vec<Lamp> = lamps_of(b, [], false, mut m, mut f)
+        assert l.len() > 0 && build_grid(b, l).cells.len() > 0
+    }
+}
+
+test "lamps without a colour take that of what burns there, and nothing gets brighter" {
+    for name in ["light_flame_large_yellow", "light_torch_small_walltorch", "light_flame_small_white", "light_fluoro", "light_globe", "light"] {
+        let t: q.Vec3 = tint_of_class(name)
+        assert std.f32.abs(lum(t) - 1.0) < 0.001
+        assert (t.x > t.z) == (name != "light_fluoro")
+    }
+    provide { std.sys.Host } {
+        let b: model.Bsp = open_test_map("lq_e1m4")?
+        let pal: Vec<u8> = std.sys.Fs.read("data/gfx/palette.lmp")?
+        let m: MapLamps = MapLamps {}
+        let f: Fit = Fit {}
+        let t0: u64 = std.sys.Clock.now()
+        let l: Vec<Lamp> = lamps_of(b, pal, true, mut m, mut f)
+        let g: LightGrid = build_grid(b, l)
+        let t1: u64 = ms(t0)
+        let map: Vec<u32> = tint_light_map(b, l, g)
+        let t2: u64 = ms(t0)
+        assert map.len() * 3 == b.light_rgb.len()
+        // Light before and after: samples near white cannot keep all of it.
+        let was: f32 = 0.0
+        let now: f32 = 0.0
+        let warm: u64 = 0
+        for i in 0..map.len() {
+            let a: q.Vec3 = q.v3(shade(b.light_rgb[i * 3].to_f32() / 255.0), shade(b.light_rgb[i * 3 + 1].to_f32() / 255.0), shade(b.light_rgb[i * 3 + 2].to_f32() / 255.0))
+            let c: q.Vec3 = q.v3(shade((map[i] & 255).to_f32() / 255.0), shade((map[i] >> 8 & 255).to_f32() / 255.0), shade((map[i] >> 16 & 255).to_f32() / 255.0))
+            was += lum(a)
+            now += lum(c)
+            if c.x * std.f32.max(a.z, 0.0001) > 1.3 * c.z * std.f32.max(a.x, 0.0001) { warm += 1 }
+        }
+        std.sys.Stdio.eprintln("tinted light map: ${now / was} of the light, $warm of ${map.len()} samples warmer, lamps and grid $t1 ms, tint ${t2 - t1} ms")
+        assert std.f32.abs(now / was - 1.0) < 0.05 && warm * 100 > map.len()
+    }
+}
+
+test "light that no lamp explains fills the cells" {
+    let g: LightGrid = LightGrid { cell: 64.0, dim: [8, 8, 8], cells: Vec.filled(1024, 3) }
+    let rest: Vec<Rest> = []
+    for i in 0u64..50 { rest.push(Rest { pos: q.v3(32.0, 32.0, 32.0), light: q.v3(0.5, 0.25, 0.0) }) }
+    g.add_rest(rest)
+    for c in 0u64..512 { assert g.cells[c * 2] == 3 && g.cells[c * 2 + 1] & 255 == 3 }
+    // (n / 255) ^ 2 * 4 = 0.5 and 0.25; places far away get it too, there is nothing else to go by.
+    let red: u32 = g.cells[1] >> 8 & 255
+    let green: u32 = g.cells[1] >> 16 & 255
+    assert red > 86 && red < 94 && green > 60 && green < 68 && g.cells[1] >> 24 == 0
+    assert g.cells[1023] >> 8 & 255 > 40
+}
+
+/// Average of a colour over the lamps that count.
+priv fn mean_light(l: Vec<Lamp>) -> f32 {
+    let sum: f32 = 0.0
+    let n: f32 = 0.0
+    for x in l { if !x.hidden { sum += lum(x.color); n += 1.0 } }
+    sum / std.f32.max(n, 1.0)
+}
+
+test "lamps fitted to the light maps of all maps" {
+    provide { std.sys.Host } {
+        for e in std.sys.Fs.list("data/maps")? {
+            if !e.name.ends_with(".bsp") || e.name.starts_with("b_") { continue }
+            let name: str = e.name[0..e.name.len() - 4]
+            let b: model.Bsp = open_test_map(name)?
+            let t0: u64 = std.sys.Clock.now()
+            let m: MapLamps = parse_lamps(b)
+            let was: f32 = mean_light(m.list)
+            let sun: f32 = if m.suns.len() > 0 { lum(m.suns[0].color) } else { 0.0 }
+            let dome: f32 = lum(m.dome)
+            let f: Fit = fit_lamps(b, mut m)
+            let took: u64 = ms(t0)
+            let sun2: f32 = if m.suns.len() > 0 { lum(m.suns[0].color) } else { 0.0 }
+            std.sys.Stdio.eprintln("$name: ${m.list.len()} lamps ${f.spots} spots ${f.links} links, error ${f.before} -> ${f.after} stops, explained ${f.lamps} , lamps $was -> ${mean_light(m.list)}, sun $sun -> $sun2, dome $dome -> ${lum(f.dome)}, rest ${lum(f.ambient)}, $took ms")
+            assert f.after <= f.before + 0.01
+            // Usually 50 to 800 ms; shared machines are slow at times.
+            assert took < 20000
+        }
+    }
+}
+
+test "torches of one kind come out alike" {
+    provide { std.sys.Host } {
+        let b: model.Bsp = open_test_map("lq_e1m4")?
+        let m: MapLamps = parse_lamps(b)
+        let _ = fit_lamps(b, mut m)
+        // The three at the start of the map stand over bowls that throw shadows. With too few places looked at, one of them went out.
+        let lo: f32 = 1000.0
+        let hi: f32 = 0.0
+        let n: u64 = 0
+        for l in m.list {
+            let d: q.Vec3 = l.org.sub(q.v3(-2544.0, -3984.0, -114.0))
+            if d.dot(d) > 160000.0 { continue }
+            lo = std.f32.min(lo, lum(l.color))
+            hi = std.f32.max(hi, lum(l.color))
+            n += 1
+        }
+        assert n == 3 && hi < 1.6 * lo && lo > 1.5
+    }
+}

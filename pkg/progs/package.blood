@@ -1,0 +1,6 @@
+Package {
+    name: "progs"
+    src: "src"
+    deps: [Dep { name: "q" }]
+    test_caps: [.Fs]
+}

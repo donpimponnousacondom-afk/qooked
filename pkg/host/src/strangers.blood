@@ -1,0 +1,57 @@
+// What a stranger may do here: a server on another machine, or a demo. Quake lets a server type into the console of its players
+// (svc_stufftext). Texts of strangers run apart from those of the player, and only what is over with the game. Everything else does
+// nothing; with `developer 1` the console names it. SECURITY.md promises this.
+namespace host
+
+/// None of these touches a file, a key or an alias. Of the settings that are kept, only `color` changes one.
+priv const MAY_RUN: [str; 18] = ["bf", "v_cshift", "fog", "sky", "centerview", "force_centerview", "impulse", "color", "echo", "wait"
+    "play", "playvol", "stopsound", "music", "music_stop", "music_pause", "music_resume", "music_loop"]
+/// With + or - in front. Not mlook: it changes `freelook`, which is kept.
+priv const MAY_PRESS: [str; 18] = ["attack", "jump", "use", "forward", "back", "moveleft", "moveright", "moveup", "movedown", "left", "right"
+    "lookup", "lookdown", "klook", "strafe", "speed", "zoom", "showscores"]
+/// Settings of the view and of walking that are not kept.
+priv const MAY_SET: [str; 41] = ["cl_sidespeed", "cl_upspeed", "cl_movespeedkey", "cl_yawspeed", "cl_pitchspeed", "cl_anglespeedkey"
+    "cl_rollspeed", "cl_bobcycle", "cl_bobup", "v_kicktime", "v_kickroll", "v_kickpitch", "v_idlescale", "v_iyaw_cycle", "v_iroll_cycle"
+    "v_ipitch_cycle", "v_iyaw_level", "v_iroll_level", "v_ipitch_level", "v_centermove", "v_centerspeed", "scr_ofsx", "scr_ofsy", "scr_ofsz"
+    "chase_active", "chase_back", "chase_up", "chase_right", "gl_cshiftpercent", "gl_cshiftpercent_contents", "gl_cshiftpercent_damage"
+    "gl_cshiftpercent_bonus", "gl_cshiftpercent_powerup", "gl_polyblend", "r_lerpmove", "r_lerpmodels", "r_flatlightstyles"
+    "scr_centertime", "scr_printspeed", "showpause", "con_logcenterprint"]
+
+priv fn among(list: [str], name: str) -> bool {
+    for x in list { if x == name { return true } }
+    false
+}
+
+/// Runs what strangers have sent, until nothing is left or a `wait` was read. The text of the player comes first. A flood takes several
+/// frames: nobody may stop the picture.
+fn Game.run_foreign(mut g: Game) fails { q.Stop } {
+    let spent: u64 = 0
+    while !g.cx.cmd.wait {
+        if spent >= MOST_CALLS { return }
+        let .Some(line) = g.cx.cmd.next_foreign() else { return }
+        spent += g.execute_foreign(line)?
+    }
+    // As for the player: with many pictures for each server frame it lasts until the next one of those.
+    if !g.apart() { g.cx.cmd.wait = false }
+}
+
+/// Cmd_ExecuteString for text of a stranger. An alias of the player would run with the rights of the player, so none counts here.
+/// Returns what it cost: a tune is read from its beginning each time.
+priv fn Game.execute_foreign(mut g: Game, line: str) -> u64 fails { q.Stop } {
+    let a: q.Args = q.tokenize(line)
+    if a.len() == 0 { return 0 }
+    let name: str = std.text.ascii_lower_str(a.at(0))
+    let button: bool = (name.starts_with("+") || name.starts_with("-")) && among(MAY_PRESS, name[1..])
+    if button || among(MAY_RUN, name) { g.execute(line)?; return if name == "music" { START_COST } else { 1 } }
+    // Goes back to the server that wrote it and does nothing here. FTE, QSS and vkQuake begin with `cmd pext` and wait for the answer
+    // before they send a map.
+    if name == "cmd" { g.forward(a)?; return 1 }
+    // Servers say this before a new map. Typed by hand, `reconnect` is something else.
+    if name == "reconnect" || name == "reconnect_now" { g.reconnect(); return 1 }
+    if among(MAY_SET, name) && g.cx.cv.find(name) is .Some(i) {
+        // `seta` keeps a setting that is not kept otherwise.
+        if !g.cx.cv.list[i].save { let _ = g.cvar_line(a); return 1 }
+    }
+    g.cx.dprint("Not run, because a server or a demo sent it: $line\n")
+    1
+}

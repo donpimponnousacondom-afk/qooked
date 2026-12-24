@@ -1,0 +1,60 @@
+// What other packages call to read and write fields of entities and globals. The rest: load.blood, exec.blood (programs),
+// edict.blood (texts, names, entities), print.blood (saved games, messages).
+namespace progs
+
+pub struct BadProgs { pub why: str }
+
+// Fields of entities, by the E_ constants or a cell from `field`.
+@inline
+pub fn Vm.f(vm: Vm, e: u32, f: u32) -> f32 { std.f32.from_bits(vm.cells[e * vm.stride + f]) }
+@inline
+pub fn Vm.i(vm: Vm, e: u32, f: u32) -> i32 { vm.cells[e * vm.stride + f].to_i32() }
+/// An entity, a function or another number that is never negative.
+@inline
+pub fn Vm.u(vm: Vm, e: u32, f: u32) -> u32 { vm.cells[e * vm.stride + f] }
+@inline
+pub fn Vm.v(vm: Vm, e: u32, f: u32) -> q.Vec3 {
+    let at = e * vm.stride + f
+    q.v3(std.f32.from_bits(vm.cells[at]), std.f32.from_bits(vm.cells[at + 1]), std.f32.from_bits(vm.cells[at + 2]))
+}
+@inline
+pub fn Vm.set_f(mut vm: Vm, e: u32, f: u32, x: f32) { vm.cells[e * vm.stride + f] = std.f32.to_bits(x) }
+@inline
+pub fn Vm.set_i(mut vm: Vm, e: u32, f: u32, x: i32) { vm.cells[e * vm.stride + f] = x.to_u32() }
+@inline
+pub fn Vm.set_u(mut vm: Vm, e: u32, f: u32, x: u32) { vm.cells[e * vm.stride + f] = x }
+@inline
+pub fn Vm.set_v(mut vm: Vm, e: u32, f: u32, x: q.Vec3) {
+    let at = e * vm.stride + f
+    vm.cells[at] = std.f32.to_bits(x.x)
+    vm.cells[at + 1] = std.f32.to_bits(x.y)
+    vm.cells[at + 2] = std.f32.to_bits(x.z)
+}
+/// The text in a field.
+pub fn Vm.s(vm: Vm, e: u32, f: u32) -> str { vm.text(vm.i(e, f)) }
+
+// Globals, by the G_ and OFS_ constants.
+@inline
+pub fn Vm.gf(vm: Vm, g: u32) -> f32 { std.f32.from_bits(vm.globals[g]) }
+@inline
+pub fn Vm.gi(vm: Vm, g: u32) -> i32 { vm.globals[g].to_i32() }
+@inline
+pub fn Vm.gu(vm: Vm, g: u32) -> u32 { vm.globals[g] }
+@inline
+pub fn Vm.gv(vm: Vm, g: u32) -> q.Vec3 {
+    q.v3(std.f32.from_bits(vm.globals[g]), std.f32.from_bits(vm.globals[g + 1]), std.f32.from_bits(vm.globals[g + 2]))
+}
+/// The text in a global: G_STRING.
+pub fn Vm.gs(vm: Vm, g: u32) -> str { vm.text(vm.gi(g)) }
+@inline
+pub fn Vm.set_gf(mut vm: Vm, g: u32, x: f32) { vm.globals[g] = std.f32.to_bits(x) }
+@inline
+pub fn Vm.set_gi(mut vm: Vm, g: u32, x: i32) { vm.globals[g] = x.to_u32() }
+@inline
+pub fn Vm.set_gu(mut vm: Vm, g: u32, x: u32) { vm.globals[g] = x }
+@inline
+pub fn Vm.set_gv(mut vm: Vm, g: u32, x: q.Vec3) {
+    vm.globals[g] = std.f32.to_bits(x.x)
+    vm.globals[g + 1] = std.f32.to_bits(x.y)
+    vm.globals[g + 2] = std.f32.to_bits(x.z)
+}

@@ -1,0 +1,182 @@
+# -map lq_e1m1 -skill 3 -frames 2600: killed by soldiers, gibbed by a rocket, the kill command
+10 setpos -1024 -200 124 0 270 0
+10 noclip 0
+700 impulse 9
+701 impulse 7
+720 viewangles 80 0 0
+721 +attack
+1000 -attack
+1100 +attack
+1110 -attack
+1150 +forward
+1150 +speed
+1150 +attack
+1150 viewangles 1.017 85.303 0
+1181 +moveleft
+1181 -speed
+1181 -attack
+1181 viewangles -10.009 48.516 0
+1212 -moveleft
+1212 +speed
+1212 +attack
+1212 +jump
+1212 viewangles 12.018 180.090 0
+1220 -forward
+1220 -speed
+1220 -jump
+1220 viewangles -6.008 139.448 0
+1230 +forward
+1230 -attack
+1230 +jump
+1230 viewangles 3.747 130.777 0
+1266 impulse 1
+1266 viewangles 7.645 50.669 0
+1289 +moveright
+1289 +attack
+1289 -jump
+1289 impulse 2
+1289 viewangles -5.094 352.852 0
+1306 -moveright
+1306 viewangles 2.394 309.224 0
+1324 +back
+1324 +moveleft
+1324 impulse 1
+1324 viewangles -18.122 307.704 0
+1335 -back
+1335 -moveleft
+1335 +moveright
+1335 +speed
+1335 viewangles -19.416 171.722 0
+1369 -moveright
+1369 -speed
+1369 viewangles -9.779 170.279 0
+1379 viewangles 19.639 166.569 0
+1412 -forward
+1412 +speed
+1412 viewangles 1.649 168.015 0
+1450 +forward
+1450 -speed
+1450 -attack
+1450 viewangles 18.755 177.141 0
+1475 -forward
+1475 +moveleft
+1475 +speed
+1475 impulse 1
+1475 viewangles 12.838 199.683 0
+1508 +jump
+1508 viewangles 8.949 205.342 0
+1528 +forward
+1528 -moveleft
+1528 -speed
+1528 -jump
+1528 impulse 1
+1528 viewangles 9.881 204.002 0
+1544 +back
+1544 +speed
+1544 +attack
+1544 +jump
+1544 viewangles 19.310 203.077 0
+1571 -back
+1571 -attack
+1571 -jump
+1571 viewangles 27.547 263.028 0
+1600 -forward
+1600 -speed
+1650 kill
+1800 +jump
+1810 -jump
+1850 +forward
+1850 +attack
+1850 impulse 1
+1850 viewangles 5.101 256.555 0
+1879 +moveleft
+1879 +jump
+1879 viewangles -18.665 292.913 0
+1902 -moveleft
+1902 viewangles 4.790 298.204 0
+1929 -forward
+1929 -jump
+1929 viewangles -18.477 279.009 0
+1946 +forward
+1946 +speed
+1946 -attack
+1946 viewangles 12.571 126.751 0
+1965 -speed
+1965 +attack
+1965 impulse 2
+1965 viewangles -10.791 132.896 0
+2004 +moveleft
+2004 viewangles -15.252 32.878 0
+2037 -forward
+2037 -moveleft
+2037 -attack
+2037 viewangles -7.312 27.104 0
+2065 +forward
+2065 +moveleft
+2065 viewangles -27.260 189.488 0
+2105 -moveleft
+2105 +attack
+2105 +jump
+2105 impulse 1
+2105 viewangles 5.998 206.280 0
+2117 +speed
+2117 -attack
+2117 -jump
+2117 viewangles -21.074 261.396 0
+2140 +moveleft
+2140 +attack
+2140 impulse 1
+2140 viewangles -14.789 344.673 0
+2156 -forward
+2156 -moveleft
+2156 -speed
+2156 impulse 2
+2156 viewangles -13.596 344.357 0
+2174 viewangles -30.848 174.456 0
+2191 +forward
+2191 +moveright
+2191 +speed
+2191 viewangles 9.398 220.712 0
+2223 -moveright
+2223 -speed
+2223 -attack
+2223 viewangles 9.704 260.533 0
+2233 viewangles 24.433 266.679 0
+2261 -forward
+2261 impulse 1
+2261 viewangles 28.574 265.990 0
+2284 +forward
+2284 +speed
+2284 +attack
+2284 viewangles -7.138 272.488 0
+2306 +moveleft
+2306 +jump
+2306 viewangles -11.321 52.946 0
+2333 -forward
+2333 -moveleft
+2333 -speed
+2333 -jump
+2333 viewangles 8.781 60.128 0
+2368 +forward
+2368 viewangles -4.549 111.451 0
+2389 +moveleft
+2389 +speed
+2389 -attack
+2389 +jump
+2389 viewangles 3.736 103.186 0
+2410 -forward
+2410 -moveleft
+2410 -speed
+2410 viewangles -10.924 97.260 0
+2424 +forward
+2424 viewangles 6.885 341.798 0
+2443 -jump
+2443 viewangles -19.082 335.045 0
+2454 -forward
+2454 +moveright
+2454 viewangles 5.347 327.130 0
+2487 +forward
+2487 -moveright
+2487 impulse 1
+2487 viewangles -10.413 310.110 0
+2500 -forward

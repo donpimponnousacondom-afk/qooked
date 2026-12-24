@@ -1,0 +1,292 @@
+// What the program outside relies on: requests, questions, sounds and failed connections.
+namespace host
+
+test "vid_restart asks the program for the window, and the settings that other packages read exist" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        assert g.cx.cv.text_of("external_ents") == "1" && g.cx.cv.find("saw_away").is_some()
+        assert g.cx.cv.text_of("max_edicts") == "8192"
+        for name in ["campaign", "horde", "sv_cheats"] { assert g.cx.cv.text_of(name) == "0" }
+        let _ = std.mem.take(mut g.wants)
+        g.cx.cmd.add("vid_restart\n")
+        settle(mut g, 1)
+        let seen: bool = false
+        for w in g.wants { if w is .Video { seen = true } }
+        assert seen
+    }
+}
+
+test "a game alone stands still while a question waits" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 30)
+        assert g.cl.cls.signon == 4
+        ui.ask(mut g.ui, "Sure?", "echo yes")
+        settle(mut g, 1)
+        let at: f64 = g.sv.time
+        settle(mut g, 20)
+        assert g.sv.time == at
+        g.char('n')
+        settle(mut g, 20)
+        assert g.sv.time > at
+    }
+}
+
+test "a failed connection leads back to the page it came from, with a short reason" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 5)
+        g.cx.cmd.add("disconnect\nmenu_join\n")
+        settle(mut g, 1)
+        g.ui.menu.joining = .Join
+        g.ui.dest = .Game
+        g.stop(.Error("connect failed: No Response"))
+        assert g.ui.dest == .Menu && g.ui.menu.page == .Join && g.ui.menu.reason == "No Response"
+        assert short_reason("CL_Connect: connect failed") == "connect failed"
+        assert short_reason("0123456789012345678901234567890123456789012345").len() == 39
+        // Without a page that waits the console opens.
+        g.ui.dest = .Game
+        g.ui.menu.joining = .None
+        g.stop(.Error("lost"))
+        assert g.ui.dest == .Console
+    }
+}
+
+test "play and its relatives belong to the mixer, and are quiet without a sound card" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 5)
+        let _ = g.cx.take_out()
+        for c in ["play misc/menu1", "soundlist", "music_stop", "stopsound"] { let _ = try g.execute(c) }
+        assert !g.cx.take_out().contains("Unknown command")
+        g.audible = true
+        let _ = try g.execute("soundinfo")
+        assert g.cx.take_out().contains("48000 Hz")
+    }
+}
+
+test "the r_scale of other engines, which LibreQuake sets, does not touch how many pixels are computed" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        g.cx.cmd.add("r_scale 1\n")
+        settle(mut g, 2)
+        assert g.cx.cv.f(.RScale) == 0.0 && !g.log.contains("Unknown")
+    }
+}
+
+test "setting the quality by command is a choice, and config.cfg brings back what was found" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        assert g.cx.cv.on(.RAutoquality)
+        g.cx.cmd.add("r_quality\n")
+        settle(mut g, 1)
+        assert g.cx.cv.on(.RAutoquality)
+        g.cx.cv.set(.RQuality, "1")
+        g.cx.cv.set(.RMeasured, "Card (X)|size 1")
+        let file: str = g.cx.cv.config()
+        g.cx.cmd.add("r_quality 3\n")
+        settle(mut g, 1)
+        assert !g.cx.cv.on(.RAutoquality) && g.cx.cv.i(.RQuality) == 3
+        g.cx.cmd.add(file)
+        settle(mut g, 1)
+        assert g.cx.cv.on(.RAutoquality) && g.cx.cv.i(.RQuality) == 1 && g.cx.cv.text(.RMeasured) == "Card (X)|size 1"
+    }
+}
+
+test "reconnect goes to the last server again, and no loading picture stays for ever" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 40)
+        assert g.cl.cls.signon == 4 && !g.ui.loading
+        // In a game of one's own there is no other server: in C the client waits for ever here.
+        g.cx.cmd.add("reconnect\n")
+        settle(mut g, 3)
+        assert g.cl.cls.signon == 4 && !g.ui.loading && g.sv.active
+        // What a server sends before a new map still works, through the same way.
+        g.cx.cmd.add("changelevel start\n")
+        settle(mut g, 1)
+        assert g.ui.loading
+        settle(mut g, 40)
+        assert g.cl.cls.signon == 4 && !g.ui.loading
+        g.cx.cmd.add("connect 127.0.0.1:26999; wait; disconnect\n")
+        settle(mut g, 1)
+        assert g.ui.loading && g.dialing != 0
+        settle(mut g, 2)
+        assert !g.ui.loading && g.dialing == 0
+        g.cx.cmd.add("reconnect\n")
+        settle(mut g, 1)
+        assert g.ui.loading && g.dialing != 0
+    }
+}
+
+test "what is said while a map loads does not lie over the game that begins" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        while g.cl.cls.signon < 4 { settle(mut g, 1) }
+        for t in g.ui.con.note_time { assert t == 0.0 }
+        g.cx.cmd.add("echo hello\n")
+        settle(mut g, 1)
+        let seen: u64 = 0
+        for t in g.ui.con.note_time { if t != 0.0 { seen += 1 } }
+        assert seen == 1
+        // Text of the old map goes with it.
+        g.cx.cmd.add("echo hello; changelevel start\n")
+        settle(mut g, 3)
+        assert g.ui.loading
+        while g.ui.loading { settle(mut g, 1) }
+        for t in g.ui.con.note_time { assert t == 0.0 }
+    }
+}
+
+test "the search of the menu asks on the port that stands on its page, and our own port stays" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 5)
+        let _ = g.net.outgoing()
+        g.ui.menu.port = "27001"
+        g.ui.wants_servers = true
+        settle(mut g, 1)
+        let out: Vec<net.Datagram> = g.net.outgoing()
+        assert out.len() == 1 && out[0].to.port == 27001 && g.net.port() == 26000
+        // Somebody may have left it empty.
+        g.ui.menu.port = ""
+        g.ui.wants_servers = true
+        settle(mut g, 1)
+        assert g.net.outgoing()[0].to.port == 26000
+    }
+}
+
+test "a random map may have a space in its name" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 5)
+        g.cx.files = q.Files.new()
+        g.cx.files.add_file("maps/my map.bsp", Vec.filled(40000, 0u8))
+        g.cx.cmd.add("randmap; wait\n")
+        settle(mut g, 1)
+        assert g.cx.cmd.text.starts_with("map \"my map\"")
+    }
+}
+
+test "every command that Tab offers exists, and cmdlist and apropos say what it does" {
+    provide { std.sys.Host } {
+        let unknown: Vec<str> = []
+        for c in q.cmd_names() {
+            let g: Game = at_console()?
+            let _ = g.cx.take_out()
+            let _ = try g.execute(c.name)
+            if g.cx.take_out().contains("Unknown command") { unknown.push(c.name.clone()) }
+        }
+        assert std.text.join(unknown, " ") == ""
+        let g: Game = at_console()?
+        assert said(mut g, "cmdlist unalias", 1) == "   unalias: unalias <name>: remove an alias   unaliasall: remove all aliases2 commands|"
+        assert said(mut g, "apropos skybox; apropos cutscene_", 1).contains("0 found")
+        assert said(mut g, "apropos startdemo", 1).contains("command startdemos: ")
+        let _ = said(mut g, "alias a echo a; alias b echo b; unaliasall", 1)
+        assert g.cx.cmd.aliases.is_empty()
+        assert said(mut g, "port 26005; port 70000; port", 1).contains("Bad value, must be between 1 and 65534\"port\" is \"26005\"")
+    }
+}
+
+test "a menu over the picture is known to the renderer" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 5)
+        assert !g.scene.covered
+        g.ui.dest = .Menu
+        settle(mut g, 1)
+        assert g.scene.covered && !g.scene.paused
+    }
+}
+
+test "game data without a default.cfg still has keys, and Reset to defaults brings them back" {
+    provide { std.sys.Host } {
+        let f: q.Files = q.Files.new()
+        f.add_file("quake.rc", q.to_bytes("exec default.cfg\nexec config.cfg\nexec autoexec.cfg\nstuffcmds\n"))
+        let g: Game = Game.new(move f, [])
+        settle(mut g, 1)
+        assert g.log.contains("execing default.cfg") && g.log.contains("couldn't exec config.cfg")
+        assert ui.binding(g.ui, 'w') == "+forward" && ui.binding(g.ui, q.K_ESCAPE) == "togglemenu" && ui.binding(g.ui, '\\') == "+mlook"
+        g.cx.cmd.add("unbindall; resetcfg; exec default.cfg\n")
+        settle(mut g, 1)
+        assert ui.binding(g.ui, q.K_F6) == "echo Quicksaving...; wait; save quick" && g.cx.cv.f(.Sensitivity) == 3.0
+        // A game that brings its own is asked first.
+        g.cx.files.add_file("default.cfg", q.to_bytes("echo mine\n"))
+        assert said(mut g, "exec default.cfg", 1).contains("mine")
+    }
+}
+
+test "a setting made with seta is there again at the next start" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        let _ = said(mut g, "set my_one 1; seta two 2; set three 3; seta three 4; seta fov 91", 1)
+        let file: str = g.cx.cv.config()
+        assert !file.contains("my_one") && file.contains("seta two \"2\"\n") && file.contains("seta three \"4\"\n") && file.contains("\nfov \"91\"\n")
+        let h: Game = at_console()?
+        h.cx.cmd.add(file)
+        let text: str = frames(mut h, 1, false)
+        assert !text.contains("Unknown command") && h.cx.cv.text_of("two") == "2" && h.cx.cv.config().contains("seta two \"2\"\n")
+    }
+}
+
+test "after a change to a broken map the next game starts at the first try" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 60)
+        assert g.cl.cls.signon == 4
+        g.cx.files.add_file("maps/broken.bsp", q.to_bytes("no map at all"))
+        g.cx.cmd.add("changelevel broken\n")
+        settle(mut g, 10)
+        assert !g.sv.active && g.cl.cls.state == .Disconnected
+        for c in g.sv.clients { assert !c.active }
+        g.cx.cmd.add("map start\n")
+        settle(mut g, 60)
+        assert g.sv.active && g.cl.cls.signon == 4 && g.errors == 1
+    }
+}
+
+test "max_edicts is how many entities a map may have" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 30)
+        assert g.sv.active && g.sv.vm.max_edicts == 8192
+        let list: [(str, u32); 4] = [("300", 300), ("9000", 9000), ("0", 8192), ("1", 256)]
+        for (wanted, given) in list {
+            g.cx.cmd.add("max_edicts $wanted; map start\n")
+            settle(mut g, 30)
+            assert g.sv.active && g.sv.vm.max_edicts == given && g.cl.cls.signon == 4
+        }
+    }
+}
+
+test "sv_protocol takes only what the server speaks, and a wrong number from elsewhere ends no game" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 30)
+        g.cx.cmd.add("sv_protocol 667\n")
+        settle(mut g, 1)
+        assert g.log.contains("sv_protocol must be 15 or 666 or 999") && g.cx.cv.i(.SvProtocol) == 999
+        g.cx.cmd.add("SV_Protocol 15\n")
+        settle(mut g, 1)
+        assert g.cx.cv.i(.SvProtocol) == 15
+        g.cx.cmd.add("sv_protocol\n")
+        settle(mut g, 1)
+        assert g.log.contains("\"sv_protocol\" is \"15\"")
+        g.cx.cmd.add("set sv_protocol 667; map start\n")
+        settle(mut g, 60)
+        assert g.sv.active && g.sv.protocol == 999 && g.cl.cls.signon == 4 && g.errors == 0
+    }
+}
+
+test "quit asks in the middle of a game, but not on the command line" {
+    provide { std.sys.Host } {
+        assert command_line(["+map", "start", "+quit"]) == "map start; quit now"
+        let g = play("start")?
+        g.cx.cmd.add("quit\n")
+        settle(mut g, 2)
+        assert !g.quit && g.ui.dest == .Menu
+        g.cx.cmd.add("quit now\n")
+        settle(mut g, 2)
+        assert g.quit
+    }
+}

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Run one heavy command (a build, the test suite, a render) without freezing the machine.
+#
+#   tools/heavy blood build --release
+#
+# At most three heavy commands run at once, counted across every agent and terminal.
+# Each waits until enough memory is free, then runs at low priority, so the desktop
+# stays usable while the command still gets every idle core. Where the machine allows it,
+# tools/capped also holds the command to a hard limit and stops what it leaves behind.
+#
+#   HEAVY_SLOTS=3     how many may run at once
+#   HEAVY_MB=4000     how much memory must be available before one starts
+#   HEAVY_WAIT=900    seconds to wait before giving up (exit code 75)
+set -euo pipefail
+[ $# -gt 0 ] || { sed -n '2,/^set /s/^# \{0,1\}//p' "$0"; exit 64; }
+
+# A heavy command that starts another one already holds a place.
+if [ -n "${HEAVY_HELD:-}" ]; then exec "$@"; fi
+
+run=(nice -n 10)
+command -v ionice >/dev/null && run+=(ionice -c 2 -n 7)
+capped=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/capped
+if "$capped" true 2>/dev/null; then
+  run+=("$capped")
+else
+  echo "heavy: running without a memory limit, tools/capped does not work on this machine" >&2
+fi
+if [ ! -r /proc/meminfo ] || ! command -v flock >/dev/null; then exec "${run[@]}" "$@"; fi
+
+locks=${HEAVY_LOCKS:-/var/tmp/qooked-heavy-$(id -u)}
+mkdir -p "$locks"
+free_mb() { awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo; }
+
+end=$((SECONDS + ${HEAVY_WAIT:-900})) told=
+while :; do
+  if [ "$(free_mb)" -ge "${HEAVY_MB:-4000}" ]; then
+    for ((i = 1; i <= ${HEAVY_SLOTS:-3}; i++)); do
+      exec 9>"$locks/$i"
+      if flock -n 9; then HEAVY_HELD=1 exec "${run[@]}" "$@"; fi
+    done
+    why="all places are taken"
+  else
+    why="only $(free_mb) MB of memory available"
+  fi
+  if [ $SECONDS -ge $end ]; then echo "heavy: gave up waiting, $why" >&2; exit 75; fi
+  [ -n "$told" ] || { echo "heavy: waiting, $why" >&2; told=1; }
+  sleep 1
+done

@@ -1,0 +1,228 @@
+// Where chainsaws are in a frame: ours in the hands, those of other players in theirs, and the light they throw.
+namespace cl
+
+/// The columns of turn(yaw, pitch, roll) in saw_pose.py: where the saw's x, y and z axes point in the view (x ahead, y left, z up).
+priv fn held_turn(yaw: f32, pitch: f32, roll: f32) -> [q.Vec3; 3] {
+    // angle_vectors turns the nose down for positive pitch and gives the right side; both are the other way round there.
+    let a: q.Axes = q.angle_vectors(q.v3(0.0 - HELD_PITCH - pitch, HELD_YAW + yaw, HELD_ROLL + roll))
+    [a.forward, a.right.neg(), a.up]
+}
+
+/// Moves the gun, chooses its poses, and tells the renderer where everything of it is.
+priv fn hold_saw(mut c: Client, mut d: q.DrawEnt) {
+    let .Some(at) = saw_model(c) else { return }
+    let time: f64 = c.st.time
+    let s: q.Saw = c.v.saw.all[0].now
+    let p: SawPose = c.v.saw.pose
+    let idle: f32 = std.f32.clamp(s.rev / 0.12, 0.0, 1.0) * std.f32.clamp(1.0 - (s.rev - 0.12) * 3.0, 0.0, 1.0)
+    let fast: f32 = std.f32.clamp((s.rev - 0.2) * 1.4, 0.0, 1.0) * (1.0 - s.load)
+    // Idle it lopes: a beat of the engine, louder every third time. Fast it hums. At work it rattles.
+    let beat: f32 = std.f64.sin(time * 91.1).to_f32() * (0.6 + 0.4 * std.f64.sin(time * 30.4).to_f32())
+    p.shift = p.shift.add(q.v3(0.10 * beat, 0.05 * hum(time, 11.0, 20), 0.13 * beat + 0.10 * hum(time, 2.0, 21)).scale(idle))
+    p.pitch += (0.32 * beat + 0.35 * hum(time, 1.3, 22)) * idle
+    p.roll += (0.75 * hum(time, 14.0, 23) + 0.4 * hum(time, 0.9, 24)) * idle
+    p.shift = p.shift.add(q.v3(0.12 * hum(time, 31.0, 25), 0.10 * hum(time, 37.0, 26), 0.12 * hum(time, 33.0, 27)).scale(fast))
+    p.pitch += (0.30 * hum(time, 29.0, 28) + 0.5 * hum(time, 2.2, 29)) * fast
+    p.roll += (0.7 * hum(time, 35.0, 30) + 0.6 * hum(time, 1.7, 31)) * fast
+    p.shift = p.shift.add(q.v3(0.22 * hum(time, 27.0, 32), 0.20 * hum(time, 31.0, 33), 0.24 * hum(time, 29.0, 34)).scale(s.load))
+    p.pitch += 0.8 * hum(time, 25.0, 35) * s.load
+    p.yaw += 0.6 * hum(time, 23.0, 36) * s.load
+    p.roll += 1.6 * hum(time, 28.0, 37) * s.load
+
+    // A wall before the bar pushes the saw back; at work the tip may go into it.
+    let view: q.Axes = q.angle_vectors(c.st.viewangles)
+    let to_tip: q.Vec3 = view.forward.scale(52.0).ma(-9.0, view.right).ma(1.5, view.up)
+    let room: f32 = 52.0
+    if saw_touch(c, c.v.org, c.v.org.add(to_tip)) is .Some(t) { room = 52.0 * t.0.part }
+    let push: f32 = std.f32.clamp(49.0 + p.shift.x - room - (if s.bites { 7.0 } else { -1.0 }), 0.0, 17.0)
+    let dt: f32 = c.v.saw.dt
+    c.v.saw.back = ease(c.v.saw.back, push, dt, if push > c.v.saw.back { 0.03 } else { 0.10 })
+    p.shift.x -= c.v.saw.back
+    p.shift.z -= 0.10 * c.v.saw.back
+    p.pitch += 0.55 * c.v.saw.back * (1.0 - s.load)
+
+    // The model stands still in its own frames. Its whole turn goes into the angles of the gun: turned around the root of the bar.
+    let stretch: q.Vec3 = q.v3(1.0, d.side_scale, d.side_scale)
+    let still: [q.Vec3; 3] = held_turn(0.0, 0.0, 0.0)
+    let turned: [q.Vec3; 3] = held_turn(p.yaw, p.pitch, p.roll)
+    let gun: q.Axes = q.angle_vectors(q.v3(0.0 - d.angles.x, d.angles.y, d.angles.z))
+    let left: q.Vec3 = gun.right.neg()
+    // M = turned * transpose(still), column by column, then as directions of the world.
+    let dirs: [q.Vec3; 3] = [q.Vec3 {}; 3]
+    for i in 0..3u64 {
+        let m: q.Vec3 = turned[0].scale(still[0].at(i)).ma(still[1].at(i), turned[1]).ma(still[2].at(i), turned[2])
+        dirs[i] = gun.forward.scale(m.x).ma(m.y, left).ma(m.z, gun.up)
+    }
+    let pivot: q.Vec3 = HELD.mul(stretch)
+    let hand: q.Vec3 = pivot.add(p.shift.mul(stretch))
+    let where: q.Vec3 = d.org.ma(hand.x, gun.forward).ma(hand.y, left).ma(hand.z, gun.up)
+    d.org = where.ma(0.0 - pivot.x, dirs[0]).ma(0.0 - pivot.y, dirs[1]).ma(0.0 - pivot.z, dirs[2])
+    d.angles = angles_of(dirs)
+
+    let first: u32 = c.models.alias[at].frames[OWN_FRAMES].firstpose
+    if p.pull < 0.01 && p.cord < 0.01 {
+        let k: f32 = std.f32.clamp(s.chain, 0.0, 1.9999) * 3.0
+        d.pose_a = first + k.to_u32()
+        d.pose_b = d.pose_a + 1
+        d.lerp = k - std.f32.floor(k)
+    } else {
+        let reach: u32 = c.models.alias[at].frames[OWN_FRAMES + 1].firstpose
+        let drawn: f32 = std.f32.clamp(p.cord / 1.1, 0.0, 1.0)
+        let hold: f32 = std.f32.clamp(p.pull, 0.0, 1.0) * 2.0
+        if drawn > 0.01 {
+            d.pose_a = reach + 1
+            d.pose_b = reach + 2
+            d.lerp = drawn
+        } else if hold >= 1.0 {
+            d.pose_a = reach
+            d.pose_b = reach + 1
+            d.lerp = hold - 1.0
+        } else {
+            d.pose_a = first
+            d.pose_b = reach
+            d.lerp = hold
+        }
+    }
+
+    let out: q.Saw = s
+    let mapped: [q.Vec3; 3] = [q.Vec3 {}; 3]
+    for i in 0..3u64 { mapped[i] = dirs[0].scale(still[i].x).ma(still[i].y * d.side_scale, dirs[1]).ma(still[i].z * d.side_scale, dirs[2]) }
+    out.root = where
+    out.ahead = mapped[0]
+    out.left = mapped[1]
+    out.up = mapped[2]
+    out.speed = c.st.velocity
+    if out.bites { meet(mut out, c.v.org) }
+    out.wet = contents_at(c, out.place(0.0, 0.0, 0.0)) <= q.CONTENTS_WATER && c.eye_contents <= q.CONTENTS_WATER
+    c.v.saw.all[0].now = out
+}
+
+/// The server says where its line hit. What one sees is the bar: there the work is done.
+priv fn meet(mut s: q.Saw, eye: q.Vec3) {
+    let long: f32 = std.f32.max(s.ahead.dot(s.ahead), 0.01)
+    let way: q.Vec3 = s.wall.sub(s.root)
+    let along: f32 = way.dot(s.ahead) / long
+    if s.stuff != .Flesh {
+        let slant: f32 = s.ahead.dot(s.normal)
+        along = if slant < -0.15 { way.dot(s.normal) / slant } else { q.SAW_BAR }
+    }
+    // Near a wall most of the bar is in it. The work is still done with its front half.
+    s.at = s.root.ma(std.f32.clamp(along, 19.0, q.SAW_BAR - 1.0), s.ahead)
+    if s.stuff == .Flesh { return }
+    // What is behind the surface would not be seen: to the place of the wall that hides it.
+    let deep: f32 = s.wall.sub(s.at).dot(s.normal)
+    let high: f32 = eye.sub(s.at).dot(s.normal)
+    if deep > 0.0 && high > deep + 0.5 { s.at = s.at.ma(std.f32.min(deep / high, 0.4), eye.sub(s.at)) }
+    s.wall = s.at.ma(s.wall.sub(s.at).dot(s.normal), s.normal)
+}
+
+/// The angles (as entities have them: positive pitch is up) of three directions at right angles: ahead, left, up.
+priv fn angles_of(d: [q.Vec3; 3]) -> q.Vec3 {
+    let k: f64 = 180.0 / std.f64.PI
+    let flat: f64 = std.f64.sqrt((d[0].x * d[0].x + d[0].y * d[0].y).to_f64())
+    let pitch: f64 = std.f64.atan2(d[0].z.to_f64(), flat) * k
+    let yaw: f64 = std.f64.atan2(d[0].y.to_f64(), d[0].x.to_f64()) * k
+    let roll: f64 = std.f64.atan2(d[1].z.to_f64(), d[2].z.to_f64()) * k
+    q.v3(pitch.to_f32(), yaw.to_f32(), roll.to_f32())
+}
+
+// --- Other players ---------------------------------------------------------------------------------------------------------------------
+
+/// Frames of player.mdl in which the saw cuts (POSE_CUT1 and 2 in qc/chainsaw.qc).
+const POSE_CUT: i32 = 103
+/// g_saw.mdl: frame 0 lies around and turns, frame 1 is the plain saw in its own space.
+const SAW_IN_HAND: u32 = 1
+
+/// Puts a saw into the hands of every player who holds one, and tells the renderer of all that run.
+priv fn show_saws(mut c: Client, chase: bool, mut out: q.Scene) {
+    out.saws.clear()
+    let time: f64 = c.st.time
+    let dt: f32 = c.v.saw.dt
+    let own: i32 = c.st.viewentity
+    if c.v.saw.held && out.gun.is_some() { out.saws.push(c.v.saw.all[0].now) }
+    // In another game the effect bit means something else.
+    let .Some(model) = c.st.saw_model else { return }
+    let n: u64 = std.num.min(c.ents.len(), std.num.max(c.st.maxclients, 0).to_u64() + 1)
+    for i in 1..n {
+        let e: Ent = c.ents[i]
+        let mine: bool = i.to_i64() == own.to_i64()
+        if (e.effects & EF_SAW) == 0 || e.model.is_none() || e.msgtime != c.st.mtime[0] || (mine && !chase) { continue }
+        let at: u64 = 0
+        if !mine {
+            at = c.v.saw.all.len()
+            for k in 1..c.v.saw.all.len() { if c.v.saw.all[k].now.id.to_u64() == i { at = k } }
+            if at == c.v.saw.all.len() { c.v.saw.all.push(SawEngine { now: q.Saw { id: i.to_u32() } }) }
+            let s: SawEngine = c.v.saw.all[at]
+            let cuts: bool = e.frame == POSE_CUT || e.frame == POSE_CUT + 1
+            run_engine(mut s, time, dt, if cuts { 1.0 } else { 0.12 }, cuts && time - s.bit < BITE_LASTS, true)
+            s.seen = time
+            c.v.saw.all[at] = s
+        }
+        let s: q.Saw = c.v.saw.all[at].now
+        // Before the chest, the bar ahead and a little to the left; it shakes with the engine.
+        let fast: f32 = 0.05 + 0.25 * s.rev + 0.35 * s.load
+        let look: q.Vec3 = if mine { q.v3(0.0, c.st.viewangles.y, 0.0) } else { q.v3(0.0, e.angles.y, 0.0) }
+        let up: f32 = if mine { 0.0 - c.st.viewangles.x } else { e.angles.x * 3.0 }
+        let body: q.Axes = q.angle_vectors(look)
+        let turn: q.Vec3 = q.v3(up * 0.7 + 4.0 + 3.0 * s.load * hum(time, 9.0, i.to_u32() + 40), look.y + 5.0 + 2.0 * fast * hum(time, 21.0, i.to_u32() + 50), 12.0 + 6.0 * fast * hum(time, 27.0, i.to_u32() + 60))
+        let where: q.Vec3 = e.origin.ma(15.0 + 3.0 * s.load + fast * hum(time, 23.0, i.to_u32() + 70), body.forward).ma(3.0, body.right)
+        where.z += 5.0 + fast * hum(time, 25.0, i.to_u32() + 80)
+        let a: q.Axes = q.angle_vectors(q.v3(0.0 - turn.x, turn.y, turn.z))
+        s.own = false
+        s.root = where
+        s.ahead = a.forward.scale(HAND_SIZE)
+        s.left = a.right.scale(0.0 - HAND_SIZE)
+        s.up = a.up.scale(HAND_SIZE)
+        s.speed = if mine { c.st.velocity } else { q.Vec3 {} }
+        s.wet = contents_at(c, where) <= q.CONTENTS_WATER
+        c.v.saw.all[at].now = s
+        out.saws.push(s)
+        if model.to_u64() < c.models.list.len() {
+            if c.models.list[model.to_u64()].what is .Alias { at: x } {
+                if c.models.alias[x].frames.len() > SAW_IN_HAND.to_u64() {
+                    let pose: u32 = c.models.alias[x].frames[SAW_IN_HAND].firstpose
+                    out.ents.push(q.DrawEnt { id: 600000 + i.to_u32(), model, org: where, angles: turn, pose_a: pose, pose_b: pose, scale: HAND_SIZE, jumped: !e.seen })
+                }
+            }
+        }
+    }
+    // Who threw it away, or went out of sight, takes its state along after a while.
+    let gone: f64 = time - 5.0
+    for k in 1..c.v.saw.all.len() { if c.v.saw.all[k].seen < gone { c.v.saw.all[k].now.rev = 0.0; c.v.saw.all[k].now.blood = 0.0 } }
+}
+/// The saw is built for the view, where things look small. In the hands of others it is a little shorter.
+const HAND_SIZE: f32 = 0.85
+
+// --- Light -----------------------------------------------------------------------------------------------------------------------------
+
+/// The exhaust glows, sparks light the wall, and a saw that waits for its owner shines a little.
+priv fn saw_lights(cx: q.Ctx, c: Client, saws: [q.Saw], mut out: Vec<q.DynLight>) {
+    if !cx.cv.on(.RDynamic) { return }
+    let time: f64 = c.st.time
+    for i in 0..saws.len() {
+        let s: q.Saw = saws[i]
+        let id: u32 = 610000 + s.id * 4
+        let n: u32 = s.id * 8
+        if s.rev > 0.03 && !s.wet {
+            // Between the two ends and a little behind them, so that it lights the engine and the floor and not one spot.
+            let from: q.Vec3 = s.pipe(0).lerp(s.pipe(1), 0.5).ma(4.0, s.up).ma(-3.0, s.ahead)
+            let flick: f32 = 0.86 + 0.14 * hum(time, 24.0, n + 100)
+            let far: f32 = (42.0 + 40.0 * s.heat + 26.0 * s.load) * flick + 95.0 * s.pop
+            out.push(q.DynLight { id, org: from, radius: far, color: q.v3(1.0, 0.38 + 0.16 * s.pop, 0.10 + 0.10 * s.pop) })
+        }
+        if s.bites && s.stuff != .Flesh && s.stuff != .Wood && !s.wet {
+            let flick: f32 = 0.72 + 0.28 * hum(time, 33.0, n + 101) + 0.12 * hum(time, 7.0, n + 102)
+            let metal: bool = s.stuff == .Metal
+            let color: q.Vec3 = if metal { q.v3(1.0, 0.80, 0.55) } else { q.v3(1.0, 0.58, 0.24) }
+            out.push(q.DynLight { id: id + 1, org: s.at.ma(7.0, s.normal), radius: (if metal { 250.0 } else { 215.0 }) * flick * (0.4 + 0.6 * s.load), color })
+        }
+    }
+    for i in 1..c.ents.len() {
+        let e: Ent = c.ents[i]
+        if e.msgtime != c.st.mtime[0] { continue }
+        let .Some(m) = e.model else { continue }
+        if m.to_u64() >= c.models.list.len() || c.models.list[m.to_u64()].name != "progs/g_saw.mdl" { continue }
+        let beat: f32 = 0.85 + 0.15 * std.f64.sin(time * 3.2 + i.to_f64()).to_f32()
+        out.push(q.DynLight { id: 620000 + i.to_u32(), org: e.origin.add(q.v3(0.0, 0.0, 34.0)), radius: 78.0 * beat, color: q.v3(1.0, 0.36, 0.10) })
+    }
+}

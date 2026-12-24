@@ -1,0 +1,52 @@
+// What a stranger on the network can do to a server or to a player: nothing that ends the program or somebody else's game.
+namespace host
+
+test "damaged messages throw out whoever sent or got them, and nobody else" {
+    provide { std.sys.Host } {
+        let lan: Lan = Lan.new("start", 2, ["-dedicated", "4"])?
+        lan.run(40)
+        assert lan.playing() == 2
+        for i in 0..3u64 { lan.say(i, "net_messagetimeout 1") }
+        lan.run(1)
+        lan.harm = 9
+        let thrown: u64 = 0
+        for _ in 0..40u64 {
+            for i in 1..3u64 {
+                if lan.games[i].cl.cls.state != .Disconnected { continue }
+                thrown += 1
+                lan.say(i, "connect 10.0.0.0")
+            }
+            lan.run(30)
+            assert !lan.games[0].quit && lan.games[0].sv.active && lan.games[0].errors == 0
+        }
+        assert thrown > 5
+        // With a good line everything works again.
+        lan.harm = 0
+        for i in 1..3u64 { lan.say(i, "disconnect"); lan.say(i, "connect 10.0.0.0") }
+        lan.run(120)
+        assert lan.playing() == 2
+    }
+}
+
+test "a bad line: talk arrives once and in order, nobody is lost" {
+    provide { std.sys.Host } {
+        let lan: Lan = Lan.new("start", 2, ["-dedicated", "2"])?
+        lan.run(40)
+        lan.lose = 5
+        for n in 0..12u64 {
+            lan.say(1, "say line $n.")
+            lan.run(40)
+        }
+        lan.lose = 0
+        lan.run(200)
+        assert lan.playing() == 2
+        for i in 1..3u64 {
+            let at: u64 = 0
+            for n in 0..12u64 {
+                let next: u64 = lan.said[i].find_from("bot1: line $n.", at)?
+                at = next + 1
+                assert !lan.said[i][at..].contains("bot1: line $n.")
+            }
+        }
+    }
+}

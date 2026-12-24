@@ -1,0 +1,282 @@
+// The whole game without window, sound card and graphics card (host.c, the other half of host_cmd.c). The program around it calls
+// `Game.new` with the game files, then `frame` again and again, and carries out what waits in `wants`.
+namespace host
+
+/// Work for the program outside, because this package never touches the operating system.
+pub enum Want {
+    /// Write a file in the folder of the game, `cx.files.save_dir`: config.cfg, a saved game, a demo, console text. Answer with `written`.
+    Write { path: str, data: Vec<u8> }
+    /// The next piece of a demo that is being recorded, in the same folder. An old file goes with the `first` one. The whole demo comes as
+    /// a `Write` in the end. If it cannot be written, call `pieces_failed`.
+    Append { path: str, data: Vec<u8>, first: bool }
+    /// Host_Loadgame_f: read this file from the same folder and answer with `loaded`. Commands wait until then.
+    Load { path: str }
+    /// The menu lists saved games: read s0.sav to s19.sav and answer with `saves`.
+    Saves
+    /// Keep a picture of the window under this name, after this frame was drawn.
+    Shot { path: str }
+    /// VID_Restart: give the window the size and mode of the vid_ settings.
+    Video
+    /// COM_Game_f: read the files of this game and answer with `change_game`. id1 stays beneath, and so does the mission pack `pack` if
+    /// it is not empty.
+    Game { name: str, pack: str }
+}
+
+/// The answer to `Want.Load`.
+struct Answer { path: str, data: Option<Vec<u8>> }
+
+/// All state of a running game.
+pub struct Game {
+    pub cx: q.Ctx = q.Ctx.new()
+    pub sv: sv.Server = sv.Server {}
+    pub cl: cl.Client = cl.Client {}
+    pub ui: ui.Ui = ui.Ui {}
+    pub net: net.Net = net.Net.new()
+    pub scene: q.Scene = q.Scene {}
+    pub quads: Vec<q.Quad> = []
+    /// What the mixer should do because of this frame, in order.
+    pub sounds: Vec<q.SndCmd> = []
+    /// Plays `sounds` if `audible` is set; the program takes the samples with `mixer.mix`.
+    pub mixer: snd.Mixer = snd.Mixer.new(48000)
+    pub audible: bool = false
+    /// Every call of `frame` runs one frame of exactly the given length, with the server in step: for tests and tools.
+    pub exact: bool = false
+    /// Requests of this frame. The program empties the list.
+    pub wants: Vec<Want> = []
+    /// Console text of this frame, for a terminal or a log file.
+    pub log: str = ""
+    pub quit: bool = false
+    /// The settings files of this game have been read. Before that, config.cfg would lose what it holds.
+    pub settled: bool = false
+    /// The command line, without the name of the program.
+    pub args: Vec<str> = []
+    /// Folders beside id1 that hold a game, for `mods` and `game`. The program fills it.
+    pub mods: Vec<str> = []
+    /// Saved games that `load` would find, without ".sav". The program fills it, and `written` adds to it.
+    pub saved: Vec<str> = []
+    /// Frames that ran the server, and errors that ended a game (Host_Error).
+    pub ticks: u64 = 0
+    pub errors: u64 = 0
+    /// A server without a player of its own (`-dedicated n`): no client, no screen; commands come in through `cx.cmd`.
+    pub dedicated: bool = false
+
+    /// For comparing with the C reference.
+    pub trace: Trace = Trace {}
+
+    /// The program outside limits the rate itself, exactly: every call of `frame` is a frame.
+    pub paced: bool = false
+
+    oldrealtime: f64 = 0.0
+    /// Time that the server has not simulated yet (host_netinterval of vkQuake).
+    accum: f64 = 0.0
+    /// Aliases and files that ran in this frame, against endless loops.
+    calls: u64 = 0
+    /// Commands wait for a file.
+    asked: bool = false
+    /// The last call of `frame` stopped to wait for a file: serve `wants`, then the next call finishes that frame.
+    pub halted: bool = false
+    answer: Option<Answer> = .None
+    /// Files of `save` that the program has not answered for yet.
+    saving: Vec<str> = []
+    /// A connection over the network that is not open yet, 0 for none.
+    dialing: u32 = 0
+    /// The last server on another machine, for `reconnect`.
+    last_server: str = ""
+    /// The game appeared in this frame (the last signon).
+    arrived: bool = false
+    /// Every connection that a client of our server has.
+    guests: Vec<u32> = []
+    searching: bool = false
+    /// The command `slist` waits for the end of the search to print what was found.
+    listing: bool = false
+    /// When `Net` was last told about players and rules.
+    told_at: f64 = -1.0
+    /// When the picture "loading" came up, or the last frame without it.
+    load_time: f64 = 0.0
+    fps_time: f64 = 0.0
+    fps_frames: u32 = 0
+}
+
+/// Host_Init: everything ready, `exec quake.rc` waiting in the command buffer.
+/// Options: -game and -basedir belong to the program; -dedicated n, -listen n, -port n, -skill n and "+command" are read here.
+pub fn Game.new(move files: q.Files, args: Vec<str>) -> Game {
+    let g = Game { args: args.clone() }
+    g.cx.files = move files
+    g.sv = sv.Server.new()
+    g.cl = cl.Client.new()
+    g.ui = ui.Ui.new(mut g.cx)
+    // Settings that other packages ask for by name: .ent files beside maps, a game that starts without the chainsaw, and how many
+    // entities a map may have.
+    g.cx.cv.add("external_ents", "1", true, false)
+    g.cx.cv.add("saw_away", "0", false, false)
+    g.cx.cv.add("max_edicts", "8192", false, false)
+    // The programs of the 2021 release ask for these.
+    for name in ["campaign", "horde", "sv_cheats"] { g.cx.cv.add(name, "0", false, false) }
+    g.options()
+    g.check_registered()
+    g.cx.print("\n========= Qooked Initialized =========\n\n")
+    // A dedicated server has no use for keys and settings of a player. It starts the map `start` if the command line names none.
+    g.cx.cmd.insert(if g.dedicated { "exec autoexec.cfg\nstuffcmds\n" } else { "exec quake.rc\n" })
+    g
+}
+
+/// COM_CheckRegistered: only the shareware lacks gfx/pop.lmp. QuakeC reads the setting and closes the way to episodes 2, 3 and 4.
+priv fn Game.check_registered(mut g: Game) {
+    let whole: bool = g.cx.files.has("gfx/pop.lmp")
+    g.cx.cv.set_rom(.Registered, if whole { "1" } else { "0" })
+    if !whole { g.cx.print("Playing shareware version.\n") }
+}
+
+priv fn Game.options(mut g: Game) {
+    let i: u64 = 0
+    while i < g.args.len() {
+        let next: str = if i + 1 < g.args.len() { g.args[i + 1].clone() } else { "" }
+        let has: bool = next.len() > 0 && !next.starts_with("+") && !next.starts_with("-")
+        match g.args[i] {
+            "-listen" => {
+                let n: i32 = if has { q.atoi(next) } else { 8 }
+                g.set_maxclients(n)
+            }
+            "-dedicated" => {
+                let n: i32 = if has { q.atoi(next) } else { 8 }
+                g.dedicated = true
+                g.sv.main.dedicated = true
+                g.set_maxclients(n)
+                g.net.listen(true, g.sv.maxclients, g.cx.cv.text(.Hostname))
+            }
+            "-port" => {
+                let n: i32 = q.atoi(next)
+                if has && n > 0 && n < 65535 { g.net.set_port(n.to_u16()) }
+            }
+            "-skill" => { if has { g.cx.cv.set(.Skill, next) } }
+            _ => {}
+        }
+        i += 1
+    }
+}
+
+/// MaxPlayers_f without its checks.
+fn Game.set_maxclients(mut g: Game, n: i32) {
+    let few: i32 = std.num.clamp(n, 1, 16)
+    g.sv.maxclients = few.to_u32()
+    g.net.listen(few > 1, few.to_u32(), g.cx.cv.text(.Hostname))
+    g.cx.cv.set(.Deathmatch, if few > 1 { "1" } else { "0" })
+}
+
+/// Host_WriteConfiguration
+pub fn Game.config(g: Game) -> str {
+    let out: str = ui.bindings_config(g.ui)
+    out.push(g.cx.cv.config())
+    out
+}
+
+/// Host_Shutdown: says goodbye and saves the settings. Call it when the window closes; `quit` does the same.
+pub fn Game.shutdown(mut g: Game) {
+    if g.quit { return }
+    g.disconnect()
+    g.shutdown_server(false)
+    g.save_settings()
+    g.quit = true
+}
+
+/// Host_WriteConfiguration. A server on a terminal has not read config.cfg, so it does not write it either.
+fn Game.save_settings(mut g: Game) { if g.settled && !g.dedicated { g.write("config.cfg", g.config()) } }
+
+fn Game.write(mut g: Game, path: str, text: str) { g.write_bytes(path, q.to_bytes(text)) }
+/// Settings and demos can be used again at once (exec, playdemo), so they join the files of the game too.
+fn Game.write_bytes(mut g: Game, path: str, move data: Vec<u8>) {
+    if !g.may_write(path) { return }
+    if path.ends_with(".cfg") || path.ends_with(".dem") { g.cx.files.add_file(path, data.clone()) }
+    g.wants.push(Want.Write { path: path.clone(), data: data })
+}
+
+/// The next piece of a recording.
+fn Game.write_piece(mut g: Game, p: cl.Piece) {
+    if g.may_write(p.name) { g.wants.push(Want.Append { path: p.name.clone(), data: p.data.clone(), first: p.first }) } else { g.pieces_failed() }
+}
+/// Every file that this package writes comes by here: nothing outside of the folder of the game, whoever asks for it.
+priv fn Game.may_write(mut g: Game, path: str) -> bool {
+    if q.good_path(path) { return true }
+    g.cx.print("ERROR: $path would lie outside of the game folder\n")
+    false
+}
+
+/// Every recording that has ended becomes a file at once, so that the next command can play it.
+fn Game.write_recordings(mut g: Game) {
+    while cl.take_recording(mut g.cl) is .Some(rec) {
+        let (name, data): (str, Vec<u8>) = rec
+        g.write_bytes(name, move data)
+    }
+}
+/// `Want.Append` cannot be done, for example because the disk is full. The recording goes on and is written when it ends.
+pub fn Game.pieces_failed(mut g: Game) { cl.keep_pieces(mut g.cl) }
+
+/// The answer to `Want.Load`: the file, or `.None` if it cannot be read.
+pub fn Game.loaded(mut g: Game, path: str, move data: Option<Vec<u8>>) {
+    if !g.asked { return }
+    g.asked = false
+    g.answer = .Some(Answer { path: path.clone(), data: move data })
+}
+
+/// The answer to `Want.Saves`: the text of each file, `.None` for a free slot.
+pub fn Game.saves(mut g: Game, texts: Vec<Option<str>>) {
+    g.ui.saves.clear()
+    for t in texts {
+        match t {
+            .Some(s) => g.ui.saves.push(sv.save_comment(s))
+            .None => g.ui.saves.push(.None)
+        }
+    }
+}
+
+/// The answer to `Want.Game`: starts over with other files (COM_Game_f).
+pub fn Game.change_game(mut g: Game, move files: q.Files) {
+    g.disconnect()
+    g.shutdown_server(true)
+    g.asked = false
+    g.settled = false
+    // A config.cfg that goes on to another game leaves its end here, which would say that the settings of the new one have been read.
+    g.cx.cmd.text = g.cx.cmd.text.replace("settings_read\n", "\n")
+    g.cx.files = move files
+    g.mixer.forget_files()
+    g.cl = cl.Client.new()
+    let seats: u32 = g.sv.maxclients
+    g.sv = sv.Server.new()
+    g.sv.maxclients = seats
+    g.sv.main.dedicated = g.dedicated
+    // A player gets his own settings from config.cfg again, or the ones of the other game. Those of a server were typed or came from its
+    // command line and are nowhere else, so they stay, as all of them do in C.
+    if !g.dedicated { for c in mut g.cx.cv.list { c.text = c.reset.clone(); c.value = q.atof(c.text).to_f32() } }
+    g.cx.cv.serial += 1
+    g.check_registered()
+    if seats > 1 && !g.dedicated { g.cx.cv.set(.Deathmatch, "1") }
+    let fresh: ui.Ui = ui.Ui.new(mut g.cx)
+    let old: ui.Ui = std.mem.replace(mut g.ui, move fresh)
+    ui.keep_console(mut g.ui, old)
+    ui.resize(mut g.cx, mut g.ui, old.w, old.h)
+    g.cx.print("\"game\" is now \"${g.cx.files.game}\"\n")
+    // After what was typed behind `game`, as in C: "game mod; map start" starts the map.
+    g.cx.cmd.add(if g.dedicated { "exec autoexec.cfg\n" } else { "exec quake.rc\n" })
+}
+
+// Input. The program calls these before `frame`.
+
+/// Key_Event
+pub fn Game.key(mut g: Game, key: i32, down: bool) {
+    if key == q.K_TAB && down { g.ui.mods = g.mods.clone(); g.ui.saved = g.saved.clone() }
+    ui.key_event(mut g.cx, mut g.ui, g.cl, key, down)
+}
+/// Char_Event
+pub fn Game.char(mut g: Game, ch: i32) { ui.char_event(mut g.cx, mut g.ui, ch) }
+/// Mouse movement in counts. It does nothing while a menu or the console is open.
+pub fn Game.mouse(mut g: Game, dx: f32, dy: f32) {
+    if ui.wants_mouse(g.ui) { cl.mouse_move(mut g.cx, mut g.cl, dx, dy) }
+}
+pub fn Game.sticks(mut g: Game, move_x: f32, move_y: f32, look_x: f32, look_y: f32) {
+    if ui.wants_mouse(g.ui) { cl.sticks(mut g.cl, move_x, move_y, look_x, look_y) } else { cl.sticks(mut g.cl, 0.0, 0.0, 0.0, 0.0) }
+}
+pub fn Game.resize(mut g: Game, w: f32, h: f32) { ui.resize(mut g.cx, mut g.ui, w, h) }
+/// The window lost the focus: nothing stays pressed.
+pub fn Game.release(mut g: Game) { cl.release_buttons(mut g.cl) }
+/// The answer to `Want.Game` when its files cannot be read: everything stays as it is.
+pub fn Game.game_failed(mut g: Game) { g.asked = false }

@@ -1,0 +1,328 @@
+// The lamps of a map as its author wrote them: entities, keys of the light tools (id's light, ericw-tools), glowing surfaces, the sun.
+namespace render
+
+/// How far a spot without `_softangle` fades towards its middle. The light tools cut spots off sharply, but the 16 units between two points of
+/// their light maps made soft pools of them.
+priv const SOFT_EDGE: f32 = 0.7
+
+/// An entity of the map's text. The first of two equal keys counts.
+pub struct EntText { pub keys: Vec<str> = [], pub vals: Vec<str> = [] }
+
+pub fn EntText.get(e: EntText, key: str) -> Option<str> {
+    for i in 0..e.keys.len() { if e.keys[i] == key { return .Some(e.vals[i].clone()) } }
+    .None
+}
+pub fn EntText.has(e: EntText, key: str) -> bool { e.get(key).is_some() }
+/// A number, `fallback` when the key is missing. Broken numbers read as atof reads them.
+pub fn EntText.num(e: EntText, key: str, fallback: f32) -> f32 {
+    if e.get(key) is .Some(v) { q.atof(v).to_f32() } else { fallback }
+}
+/// The same for `_key` and `key`.
+priv fn num2(e: EntText, key: str, fallback: f32) -> f32 {
+    if e.has("_$key") { return e.num("_$key", fallback) }
+    e.num(key, fallback)
+}
+pub fn EntText.vec(e: EntText, key: str) -> Option<q.Vec3> {
+    let .Some(text) = e.get(key) else { return .None }
+    let p: q.Parser = q.Parser.new(text)
+    let out: q.Vec3 = q.Vec3 {}
+    for i in 0u64..3 { if p.next() is .Some(w) { out.set(i, q.atof(w).to_f32()) } }
+    .Some(out)
+}
+
+pub fn read_entities(text: str) -> Vec<EntText> {
+    let out: Vec<EntText> = []
+    let p: q.Parser = q.Parser.new(text)
+    while p.next() is .Some(open) {
+        if open != "{" { continue }
+        let e: EntText = EntText {}
+        while p.next() is .Some(key) {
+            if key == "}" { break }
+            let .Some(value) = p.next() else { break }
+            e.keys.push(key)
+            e.vals.push(value)
+        }
+        out.push(e)
+    }
+    out
+}
+
+/// A lamp of the map. `color` is the light on a surface that faces it from very near: irradiance / pi. It gets less with distance d as
+/// core^2 / (d^2 + core^2), and fades out at `range`: close to the straight line of id's tool once Quake's display curve is taken into
+/// account, but round, as light is.
+@derive(Copy)
+pub struct Lamp {
+    pub org: q.Vec3 = q.Vec3 {}
+    pub color: q.Vec3 = q.Vec3 {}
+    pub core: f32 = 75.0
+    /// Falls off as the square of that: lamps with delay 2 and 5.
+    pub steep: bool = false
+    pub range: f32 = 300.0
+    pub radius: f32 = 8.0
+    pub dir: q.Vec3 = q.Vec3 {}
+    /// Cosines where a spot ends and where it is full. -1: shines everywhere.
+    pub cone: f32 = -1.0
+    pub soft: f32 = -1.0
+    pub style: u32 = 0
+    /// `_anglescale` of the light tools: how much less light a wall gets that the lamp shines along. 0: none.
+    pub angle: f32 = 0.5
+    /// Stands for a surface whose light another pass brings (lava). Only the fit wants it.
+    pub hidden: bool = false
+    /// A piece of a glowing texture (`_surface`).
+    pub surface: bool = false
+    /// Colour with the luminance 1 that a lamp without `_color` gets from what burns there (lights_color.blood). Not in `color`.
+    pub tint: q.Vec3 = q.v3(1.0, 1.0, 1.0)
+    /// A bare `light` without a colour: it may stand for a glowing texture.
+    pub plain: bool = false
+    /// `org` is the direction towards the sun, `radius` half its angle.
+    pub sun: bool = false
+}
+
+/// What a map says about its light.
+pub struct MapLamps {
+    pub list: Vec<Lamp> = []
+    pub suns: Vec<Lamp> = []
+    /// Light from the whole sky (_sunlight2) and everywhere (light, _minlight), irradiance / pi.
+    pub dome: q.Vec3 = q.Vec3 {}
+    pub min: q.Vec3 = q.Vec3 {}
+    pub in_solid: u64 = 0
+}
+
+/// Light that a level of the light tools gives: they halve it, 128 is a surface at its own colour, and the screen adds the 2.2 power.
+pub fn level_light(level: f32) -> f32 { std.f32.pow(std.f32.clamp(level * 0.5 / 128.0, 0.0, 2.0), 2.2) }
+
+/// The part of its light that a lamp gives a surface it meets at an angle with this cosine. The light tools take (1 - s) + s * cosine,
+/// so that walls beside a lamp are brighter than they would be. That
+/// rule on light itself fits the light maps of 41 maps better than its 2.2 power or the plain cosine.
+pub fn Lamp.shape(l: Lamp, cosine: f32) -> f32 {
+    if cosine <= 0.0 { return 0.0 }
+    1.0 - l.angle + l.angle * cosine
+}
+
+/// The brightest a light map gets.
+priv const TOP_LIGHT: f32 = 4.0
+
+/// `_color` in 0..1 or in 0..255, as light.
+priv fn color_of(e: EntText, key: str) -> q.Vec3 {
+    let c: q.Vec3 = e.vec("_$key") ?? (e.vec(key) ?? q.v3(1.0, 1.0, 1.0))
+    let top: f32 = std.f32.max(c.x, std.f32.max(c.y, c.z))
+    if top <= 0.0 { return q.v3(1.0, 1.0, 1.0) }
+    let k: f32 = if top > 1.0 { 1.0 / 255.0 } else { 1.0 }
+    q.v3(shade(c.x * k), shade(c.y * k), shade(c.z * k))
+}
+priv fn shade(c: f32) -> f32 { std.f32.pow(std.f32.clamp(c, 0.0, 1.0), 2.2) }
+
+/// "yaw pitch roll" with pitch up, as the light tools read a mangle: the way the light goes.
+priv fn mangle_dir(m: q.Vec3) -> q.Vec3 {
+    let k: f32 = 0.017453292
+    let yaw: f32 = m.x * k
+    let pitch: f32 = m.y * k
+    q.v3(std.f32.cos(yaw) * std.f32.cos(pitch), std.f32.sin(yaw) * std.f32.cos(pitch), std.f32.sin(pitch))
+}
+
+priv fn cos_half(degrees: f32) -> f32 { std.f32.cos(std.f32.clamp(degrees, 1.0, 359.0) * 0.5 * 0.017453292) }
+
+/// The strength of an entity's light and how it falls off, without place and direction.
+priv fn lamp_of(e: EntText) -> Option<Lamp> {
+    let level: f32 = num2(e, "light", 300.0)
+    if level == 0.0 { level = 300.0 }
+    if level < 0.0 { return .None }
+    let wait: f32 = num2(e, "wait", 1.0)
+    if wait <= 0.0 { wait = 1.0 }
+    let delay: i32 = num2(e, "delay", 0.0).to_i32()
+    let l: Lamp = Lamp {}
+    let light: f32 = level_light(level)
+    // Where the lamp alone shows a surface at its own colour, for the kinds that are endlessly bright from near.
+    if delay == 1 {
+        let one: f32 = level * 0.5 / wait
+        light = TOP_LIGHT
+        l.core = one * 0.577
+        l.range = one * 6.0
+    } else if delay == 2 {
+        let one: f32 = 128.0 / wait * std.f32.sqrt(level / 256.0)
+        light = TOP_LIGHT
+        l.steep = true
+        l.core = one
+        l.range = one * 4.0
+    } else if delay == 5 {
+        l.steep = true
+        l.core = 50.0 / wait
+        l.range = 128.0 / wait * (std.f32.sqrt(level * 0.2) - 1.0)
+    } else if delay == 3 || delay == 4 {
+        l.core = 1000.0
+        l.range = 2048.0
+        if delay == 4 { light *= 0.5 }
+    } else {
+        l.range = level / wait
+        l.core = l.range * 0.25
+    }
+    l.range = std.f32.clamp(l.range, 24.0, 3000.0)
+    l.core = std.f32.max(l.core, 8.0)
+    // Sums of numbers for the screen are more than sums of light: two equal lamps give 4.6 times one. Twice fits most maps.
+    l.color = color_of(e, "color").scale(2.0 * light)
+    let deviance: f32 = num2(e, "deviance", 0.0)
+    l.radius = std.f32.clamp(deviance, 8.0, 32.0)
+    let style: i32 = num2(e, "style", 0.0).to_i32()
+    l.style = if style > 0 && style < 64 { style.to_u32() } else { 0 }
+    .Some(l)
+}
+
+priv fn angle_scale(e: EntText, fallback: f32) -> f32 { std.f32.clamp(num2(e, "anglescale", num2(e, "anglesense", fallback)), 0.0, 1.0) }
+
+/// Where an entity's light goes, towards its target or as its mangle says. `.None`: everywhere.
+priv fn aim(e: EntText, org: q.Vec3, ents: Vec<EntText>) -> Option<q.Vec3> {
+    if e.get("target") is .Some(target) {
+        for t in ents {
+            if t.get("targetname") is .Some(name) {
+                if name == target {
+                    let d: q.Vec3 = (t.vec("origin") ?? q.Vec3 {}).sub(org)
+                    if d.normalize() > 1.0 { return .Some(d) }
+                }
+            }
+        }
+    }
+    if e.vec("mangle") is .Some(m) { return .Some(mangle_dir(m)) }
+    if e.vec("_mangle") is .Some(m) { return .Some(mangle_dir(m)) }
+    .None
+}
+
+priv fn sun_of(level: f32, color: q.Vec3, way: q.Vec3, penumbra: f32) -> Lamp {
+    let towards: q.Vec3 = way.neg()
+    let _ = towards.normalize()
+    Lamp { org: towards, color: color.scale(level_light(level)), radius: std.f32.clamp(penumbra, 0.6, 30.0) * 0.5 * 0.017453292, sun: true }
+}
+
+/// Moves a lamp out of a wall it was put into, if there is room within a few units.
+priv fn out_of_solid(b: model.Bsp, org: q.Vec3) -> Option<q.Vec3> {
+    if b.leafs[b.leaf_at(org)].contents != q.CONTENTS_SOLID { return .Some(org) }
+    for reach in [4.0f32, 10.0f32, 18.0f32] {
+        for i in 0u64..27 {
+            let p: q.Vec3 = q.v3(org.x + ((i % 3).to_f32() - 1.0) * reach, org.y + ((i / 3 % 3).to_f32() - 1.0) * reach, org.z + ((i / 9).to_f32() - 1.0) * reach)
+            if b.leafs[b.leaf_at(p)].contents != q.CONTENTS_SOLID { return .Some(p) }
+        }
+    }
+    .None
+}
+
+/// Reads everything that shines in a map.
+pub fn parse_lamps(b: model.Bsp) -> MapLamps {
+    let out: MapLamps = MapLamps {}
+    let ents: Vec<EntText> = read_entities(b.entities)
+    let angle: f32 = if ents.len() > 0 { angle_scale(ents[0], 0.5) } else { 0.5 }
+    for i in 0..ents.len() {
+        let name: str = ents[i].get("classname") ?? ""
+        if i == 0 || name == "worldspawn" {
+            read_world(ents[i], mut out)
+            continue
+        }
+        if !name.starts_with("light") && !ents[i].has("light") && !ents[i].has("_light") { continue }
+        let .Some(l) = lamp_of(ents[i]) else { continue }
+        l.angle = angle_scale(ents[i], angle)
+        if !ents[i].has("_color") && !ents[i].has("color") {
+            l.tint = tint_of_class(name)
+            l.plain = name == "light"
+        }
+        let org: q.Vec3 = ents[i].vec("origin") ?? q.Vec3 {}
+        let way: Option<q.Vec3> = aim(ents[i], org, ents)
+        if ents[i].num("_sun", 0.0) != 0.0 {
+            if way is .Some(d) { out.suns.push(sun_of(ents[i].num("light", 300.0), color_of(ents[i], "color"), d, ents[i].num("deviance", 1.0))) }
+            continue
+        }
+        if way is .Some(d) {
+            let angle: f32 = num2(ents[i], "angle", 40.0)
+            if angle <= 0.0 { angle = 40.0 }
+            let inner: f32 = num2(ents[i], "softangle", 0.0)
+            l.dir = d
+            l.cone = std.f32.max(cos_half(angle), -0.99)
+            l.soft = if inner > 0.0 && inner < angle { cos_half(inner) } else { l.cone + (1.0 - l.cone) * SOFT_EDGE }
+        }
+        if ents[i].get("_surface") is .Some(tex) {
+            surface_lamps(b, tex, l, mut out)
+            continue
+        }
+        let .Some(free) = out_of_solid(b, org) else {
+            out.in_solid += 1
+            continue
+        }
+        l.org = free
+        out.list.push(l)
+    }
+    out
+}
+
+priv fn read_world(e: EntText, mut out: MapLamps) {
+    let sun: f32 = num2(e, "sunlight", 0.0)
+    let way: q.Vec3 = e.vec("_sunlight_mangle") ?? (e.vec("_sun_mangle") ?? q.v3(0.0, -90.0, 0.0))
+    if sun > 0.0 { out.suns.push(sun_of(sun, color_of(e, "sunlight_color"), mangle_dir(way), num2(e, "sunlight_penumbra", 0.0))) }
+    let dome: f32 = num2(e, "sunlight2", 0.0)
+    if dome > 0.0 { out.dome = color_of(e, "sunlight2_color").scale(level_light(dome)) }
+    let min: f32 = std.f32.max(e.num("light", 0.0), num2(e, "minlight", 0.0))
+    if min > 0.0 { out.min = color_of(e, "minlight_color").scale(level_light(min)) }
+}
+
+/// `_surface`: every face with that texture carries a copy of the lamp, large faces one for each piece of 128 units.
+priv fn surface_lamps(b: model.Bsp, tex: str, proto: Lamp, mut out: MapLamps) {
+    let want: str = std.text.ascii_lower_str(tex)
+    for f in b.faces {
+        let info: model.TexInfo = b.texinfo[f.texinfo]
+        if std.text.ascii_lower_str(b.textures[info.tex].name) != want { continue }
+        if out.list.len() >= MAX_LAMPS { return }
+        let pl: model.Plane = b.planes[f.plane]
+        let n: q.Vec3 = if f.back { pl.normal.neg() } else { pl.normal }
+        let lo: q.Vec3 = b.face_verts[f.firstvert]
+        let hi: q.Vec3 = lo
+        let mid: q.Vec3 = q.Vec3 {}
+        for k in 0..f.numverts {
+            let v: q.Vec3 = b.face_verts[f.firstvert + k]
+            lo = lo.min(v)
+            hi = hi.max(v)
+            mid = mid.add(v)
+        }
+        mid = mid.scale(1.0 / f.numverts.to_f32())
+        let size: q.Vec3 = hi.sub(lo)
+        let l: Lamp = proto
+        l.dir = n
+        l.cone = -0.1
+        l.soft = 0.5
+        l.radius = 12.0
+        l.surface = true
+        l.plain = proto.plain
+        l.hidden = want.contains("lava")
+        let parts: [u64; 3] = [pieces(size.x), pieces(size.y), pieces(size.z)]
+        if parts[0] * parts[1] * parts[2] == 1 {
+            add_surface_lamp(b, mid, n, l, mut out)
+            continue
+        }
+        for i in 0..parts[0] * parts[1] * parts[2] {
+            let p: q.Vec3 = q.v3(
+                lo.x + size.x * ((i % parts[0]).to_f32() + 0.5) / parts[0].to_f32()
+                lo.y + size.y * ((i / parts[0] % parts[1]).to_f32() + 0.5) / parts[1].to_f32()
+                lo.z + size.z * ((i / parts[0] / parts[1]).to_f32() + 0.5) / parts[2].to_f32()
+            )
+            // Onto the plane, and only if that is still on the face.
+            p = p.ma(pl.dist - p.dot(pl.normal), pl.normal)
+            if on_face(b, f, n, p) { add_surface_lamp(b, p, n, l, mut out) }
+        }
+    }
+}
+/// More lamps than this and a map is broken, or a texture that covers everything was told to glow.
+pub const MAX_LAMPS: u64 = 4096
+
+priv fn pieces(size: f32) -> u64 { std.f32.clamp(size / 128.0 + 0.5, 1.0, 16.0).to_u64() }
+
+priv fn add_surface_lamp(b: model.Bsp, at: q.Vec3, n: q.Vec3, proto: Lamp, mut out: MapLamps) {
+    let l: Lamp = proto
+    l.org = at.ma(l.radius + 1.0, n)
+    if b.leafs[b.leaf_at(l.org)].contents == q.CONTENTS_SOLID { l.org = at.ma(2.0, n) }
+    if b.leafs[b.leaf_at(l.org)].contents != q.CONTENTS_SOLID { out.list.push(l) }
+}
+
+/// Whether a point of a face's plane lies between its edges. Corners run clockwise seen from the front.
+pub fn on_face(b: model.Bsp, f: model.Face, n: q.Vec3, p: q.Vec3) -> bool {
+    for k in 0..f.numverts {
+        let a: q.Vec3 = b.face_verts[f.firstvert + k]
+        let c: q.Vec3 = b.face_verts[f.firstvert + (k + 1) % f.numverts]
+        if c.sub(a).cross(p.sub(a)).dot(n) > 0.0 { return false }
+    }
+    true
+}

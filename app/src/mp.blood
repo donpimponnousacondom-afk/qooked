@@ -1,0 +1,269 @@
+// One player or server of a network game without a window, for tools/mpcheck.sh. tools/mpcheck/mpref.c does the same with
+// QuakeSpasm's code, and both write the same report, so that tools/mpcheck/check.py can compare every pair of them.
+//
+//   mp -basedir DIR [-game NAME] [-dedicated N | -listen N] [-port P] [-time SECONDS] [-speed X] [-fps N] [-script FILE] [-report FILE]
+//      [-smooth] [+command ...]
+//
+// A script has lines "seconds command", counted from the start of the program. Three of its commands belong to this program: `aim 1`
+// looks at the nearest player, `die` ends the program without a goodbye, `hang SECONDS` stops it for a while.
+//
+// The report has lines of words; t is sv.time as the bits of a f32, which a client gets with every message:
+//   M t protocol maxclients map            a map runs (server), the client is in it (client)
+//   S t slot frags health armor items weapon ammo shells nails rockets cells gun model frame skin effects colormap x y z ax ay dead
+//   C t entity health armor items weapon ammo shells nails rockets cells gun
+//   E t entity model frame skin effects colormap x y z ax ay
+//   P t slot frags colors name             whenever it changes
+//   N t entity channel x y z name          a sound begins (client)
+//   F realtime cltime entity x y z         where a player is shown, for every frame (-smooth)
+// The muzzle flash is left out of the effects, because the server forgets it as soon as it was sent.
+namespace qooked.mp
+
+priv struct Line { at: f64, text: str }
+
+priv struct Run {
+    g: host.Game
+    out: std.bytes.Bytes
+    server: bool
+    smooth: bool
+    aim: bool = false
+    /// The last time a line was written for.
+    st: f32 = -1.0
+    ct: f32 = -1.0
+    map: str = ""
+    told: Vec<str> = []
+}
+
+priv fn get(args: Vec<str>, name: str, otherwise: str) -> str {
+    for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return args[i + 1].clone() } }
+    otherwise.clone()
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let code: u8 = try { run(std.os.args())? } catch {
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("mp: cannot read or write $path ($kind)"); 2 }
+            q.BadPack { why } => { std.sys.Stdio.eprintln("mp: $why"); 2 }
+        }
+        code
+    }
+}
+
+priv fn read_script(text: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for l in text.lines() {
+        let line: str = l.trim().clone()
+        if line.is_empty() || line.byte(0) < '0' || line.byte(0) > '9' { continue }
+        let at: u64 = line.find(" ") ?? continue
+        out.push(Line { at: q.atof(line[..at]), text: line[at + 1..].trim().clone() })
+    }
+    out
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Dns } fails { std.sys.IoError, q.BadPack } {
+    let base: str = get(args, "-basedir", ".")
+    let games: Vec<str> = if args.contains("-game") { [get(args, "-game", "")] } else { [] }
+    let setup: qooked.gamedir.Setup = qooked.gamedir.Setup { base: base.clone(), games, save: get(args, "-savedir", "") }
+    let files: q.Files = qooked.gamedir.load(setup)?
+    let r: Run = Run { g: host.Game.new(files, args), out: std.bytes.Bytes.new(), server: false, smooth: args.contains("-smooth") }
+    r.server = r.g.dedicated || args.contains("-listen")
+    r.g.cl.cls.demonum = -1
+    let script: Vec<Line> = if args.contains("-script") { read_script(q.from_bytes(std.sys.Fs.read(get(args, "-script", ""))?)) } else { [] }
+    r.g.cx.rng.seed = q.atoi(get(args, "-seed", "1")).to_u32()
+    let limit: f64 = q.atof(get(args, "-time", "10"))
+    let speed: f64 = q.atof(get(args, "-speed", "1"))
+    let step: f64 = 1.0 / q.atof(get(args, "-fps", "72"))
+    let report: str = get(args, "-report", "")
+    let s: net.Socket = net.Socket.new()
+    let begun: u64 = std.sys.Clock.now()
+    let last: f64 = 0.0
+    let next: u64 = 0
+    let slowest: f64 = 0.0
+    while !r.g.quit {
+        let now: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e9 * speed
+        if now >= limit { break }
+        if now - last < step {
+            std.sys.Clock.sleep(std.time.nanos(std.num.max(((step - (now - last)) / speed * 1.0e9).to_u64(), 100_000)))
+            continue
+        }
+        while next < script.len() && script[next].at <= now {
+            let text: str = script[next].text.clone()
+            next += 1
+            if text == "die" { save(report, r.out)?; return 0 }
+            if text.starts_with("hang ") { std.sys.Clock.sleep(std.time.millis((q.atof(text[5..]) / speed * 1000.0).to_i64())); continue }
+            if text.starts_with("aim ") { r.aim = text != "aim 0"; continue }
+            r.g.cx.cmd.add("$text\n")
+        }
+        if r.aim { aim(mut r.g) }
+        net.pump(mut r.g.net, mut s, r.g.cx.realtime)
+        let ran: bool = r.g.frame(now - last)
+        last = now
+        net.pump(mut r.g.net, mut s, r.g.cx.realtime)
+        if ran {
+            r.note()
+            if r.g.log.len() > 0 { std.sys.Stdio.write_out(plain(r.g.log))? }
+        }
+        let took: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e9 * speed - now
+        if took > slowest { slowest = took }
+        let _ = qooked.gamedir.serve(mut r.g, mut setup)
+    }
+    r.g.shutdown()
+    net.pump(mut r.g.net, mut s, r.g.cx.realtime)
+    s.close()
+    save(report, r.out)?
+    std.sys.Stdio.write_out("\n${r.g.net.stats_text()}errors ${r.g.errors} slowest frame ${(slowest * 1000.0).to_i64()} ms\n")?
+    if r.g.errors > 0 { 1 } else { 0 }
+}
+priv fn save(path: str, out: std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path.is_empty() { return }
+    let data: Vec<u8> = []
+    data.push_bytes(out.view_of())
+    std.sys.Fs.write(path, data)?
+}
+
+/// Turns to the nearest player in sight.
+priv fn aim(mut g: host.Game) {
+    if g.cl.cls.signon != 4 { return }
+    let me: u64 = g.cl.st.viewentity.to_u64()
+    let best: f32 = 1.0e9
+    let to: q.Vec3 = q.Vec3 {}
+    let from: q.Vec3 = g.cl.ents[me].msg_origins[0]
+    for i in 1..std.num.min(g.cl.st.maxclients.to_u64() + 1, g.cl.ents.len()) {
+        if i == me || g.cl.ents[i].msgtime != g.cl.st.mtime[0] || g.cl.ents[i].model.is_none() { continue }
+        let d: q.Vec3 = g.cl.ents[i].msg_origins[0].sub(from)
+        if d.length() < best { best = d.length(); to = d }
+    }
+    if best > 1.0e8 { return }
+    let flat: f64 = std.f64.sqrt((to.x * to.x + to.y * to.y).to_f64())
+    let deg: f64 = 180.0 / 3.141592653589793
+    let pitch: f64 = 0.0 - std.f64.atan2(to.z.to_f64(), flat) * deg
+    g.cl.st.viewangles = q.v3(pitch.to_f32(), (std.f64.atan2(to.y.to_f64(), to.x.to_f64()) * deg).to_f32(), 0.0)
+}
+
+priv fn hex(mut b: std.bytes.Bytes, v: f32) {
+    let x: u32 = v.to_bits()
+    for i in 0u32..8 {
+        let d: u8 = ((x >> (28 - 4 * i)) & 15).to_u8()
+        b.push_byte(if d < 10 { '0' + d } else { 'a' + d - 10 })
+    }
+}
+priv fn put(mut b: std.bytes.Bytes, kind: u8, t: f32, numbers: [i32]) {
+    b.push_byte(kind)
+    b.push_byte(' ')
+    hex(mut b, t)
+    for n in numbers { b.push_byte(' '); b.push_i64(n.to_i64()) }
+}
+priv fn place(mut b: std.bytes.Bytes, v: q.Vec3) {
+    for i in 0..3 { b.push_byte(' '); hex(mut b, v.at(i)) }
+}
+priv fn turn(mut b: std.bytes.Bytes, v: q.Vec3) {
+    for i in 0..2 { b.push_byte(' '); hex(mut b, v.at(i)) }
+}
+
+priv fn Run.note(mut r: Run) {
+    if r.server { r.note_server() } else { r.note_client() }
+    if r.g.dedicated { return }
+    if r.g.cl.cls.signon != 4 { return }
+    for s in r.g.sounds {
+        if s is .Start { ent, channel, name, org, .. } {
+            put(mut r.out, 'N', r.g.cl.st.mtime[0].to_f32(), [ent, channel])
+            place(mut r.out, org)
+            r.out.push_str(" $name\n")
+        }
+    }
+    if !r.smooth { return }
+    for i in 1..std.num.min(r.g.cl.st.maxclients.to_u64() + 1, r.g.cl.ents.len()) {
+        if r.g.cl.ents[i].model.is_none() { continue }
+        r.out.push_str("F ${q.fmt_f(r.g.cx.realtime, 0, 5)} ${q.fmt_f(r.g.cl.st.time, 0, 5)} $i")
+        place(mut r.out, r.g.cl.ents[i].origin)
+        r.out.push_byte('\n')
+    }
+}
+
+/// `sv.time` after the physics is what the messages of this frame said.
+priv fn Run.note_server(mut r: Run) {
+    if !r.g.sv.active { r.map = ""; return }
+    let t: f32 = r.g.sv.time.to_f32()
+    if r.map != r.g.sv.name || t < r.st {
+        r.map = r.g.sv.name.clone()
+        r.told.clear()
+        put(mut r.out, 'M', t, [r.g.sv.protocol, r.g.sv.maxclients.to_i32()])
+        r.out.push_str(" ${r.map}\n")
+    }
+    if t == r.st { return }
+    r.st = t
+    for i in 0..r.g.sv.clients.len() {
+        let c: u32 = i.to_u32()
+        let on: bool = r.g.sv.clients[i].active
+        let e: u32 = c + 1
+        r.tell_player(t, i, r.g.sv.clients[i].old_frags, r.g.sv.clients[i].colors, if on { r.g.sv.clients[i].name.clone() } else { "" })
+        if !on || !r.g.sv.clients[i].spawned { continue }
+        let v: [i32; 19] = [0; 19]
+        v[0] = c.to_i32()
+        let cells: [u32; 11] = [progs.E_FRAGS, progs.E_HEALTH, progs.E_ARMORVALUE, progs.E_ITEMS, progs.E_WEAPON, progs.E_CURRENTAMMO,
+            progs.E_AMMO_SHELLS, progs.E_AMMO_NAILS, progs.E_AMMO_ROCKETS, progs.E_AMMO_CELLS, progs.E_WEAPONMODEL]
+        for k in 0..10 { v[k + 1] = r.g.sv.vm.f(e, cells[k]).to_i32() }
+        v[4] = v[4] | ((r.g.sv.vm.gf(progs.G_SERVERFLAGS).to_i32() & 15).to_u32() << 28).to_i32()
+        let gun: str = r.g.sv.vm.s(e, progs.E_WEAPONMODEL)
+        for k in 1..r.g.sv.model_precache.len() { if r.g.sv.model_precache[k] == gun { v[11] = k.to_i32(); break } }
+        v[12] = r.g.sv.vm.f(e, progs.E_MODELINDEX).to_i32()
+        v[13] = r.g.sv.vm.f(e, progs.E_FRAME).to_i32()
+        v[14] = r.g.sv.vm.f(e, progs.E_SKIN).to_i32()
+        v[15] = r.g.sv.vm.f(e, progs.E_EFFECTS).to_i32() & ~q.EF_MUZZLEFLASH
+        v[16] = r.g.sv.vm.f(e, progs.E_COLORMAP).to_i32()
+        put(mut r.out, 'S', t, v[0..17])
+        place(mut r.out, r.g.sv.vm.v(e, progs.E_ORIGIN))
+        turn(mut r.out, r.g.sv.vm.v(e, progs.E_ANGLES))
+        r.out.push_str(" ${r.g.sv.vm.f(e, progs.E_DEADFLAG).to_i32()}\n")
+    }
+}
+
+priv fn Run.note_client(mut r: Run) {
+    if r.g.cl.cls.signon != 4 { r.map = ""; return }
+    let t: f32 = r.g.cl.st.mtime[0].to_f32()
+    if r.map.is_empty() {
+        r.map = r.g.cl.st.mapname.clone()
+        r.told.clear()
+        put(mut r.out, 'M', t, [r.g.cl.st.protocol, r.g.cl.st.maxclients])
+        r.out.push_str(" ${r.map}\n")
+    }
+    if t == r.ct { return }
+    r.ct = t
+    for i in 0..r.g.cl.st.scores.len() {
+        let name: str = r.g.cl.st.scores[i].name.clone()
+        r.tell_player(t, i, r.g.cl.st.scores[i].frags, r.g.cl.st.scores[i].colors, name)
+    }
+    let s: [i32; 32] = r.g.cl.st.stats
+    put(mut r.out, 'C', t, [r.g.cl.st.viewentity, s[q.STAT_HEALTH.to_u64()], s[q.STAT_ARMOR.to_u64()], r.g.cl.st.items
+        s[q.STAT_ACTIVEWEAPON.to_u64()], s[q.STAT_AMMO.to_u64()], s[q.STAT_SHELLS.to_u64()], s[q.STAT_NAILS.to_u64()]
+        s[q.STAT_ROCKETS.to_u64()], s[q.STAT_CELLS.to_u64()], s[q.STAT_WEAPON.to_u64()]])
+    r.out.push_byte('\n')
+    for i in 1..std.num.min(r.g.cl.st.maxclients.to_u64() + 1, r.g.cl.ents.len()) {
+        if r.g.cl.ents[i].msgtime != r.g.cl.st.mtime[0] { continue }
+        let e: cl.Ent = r.g.cl.ents[i]
+        put(mut r.out, 'E', t, [i.to_i32(), e.modelindex, e.frame, e.skinnum, e.effects & ~q.EF_MUZZLEFLASH, e.colormap])
+        place(mut r.out, e.msg_origins[0])
+        turn(mut r.out, e.msg_angles[0])
+        r.out.push_byte('\n')
+    }
+}
+
+priv fn Run.tell_player(mut r: Run, t: f32, slot: u64, frags: i32, colors: i32, name: str) {
+    let line: str = if name.is_empty() { "-" } else { "$frags $colors $name" }
+    while r.told.len() <= slot { r.told.push("-") }
+    if r.told[slot] == line { return }
+    r.told[slot] = line.clone()
+    put(mut r.out, 'P', t, [slot.to_i32()])
+    r.out.push_byte(' ')
+    r.out.push_bytes(q.to_bytes(line))
+    r.out.push_byte('\n')
+}
+
+/// Console text for a terminal: the bronze letters become plain ones.
+priv fn plain(s: str) -> str {
+    let out: Vec<u8> = []
+    for c in q.to_bytes(s) {
+        let b: u8 = c & 127
+        out.push(if b < 32 && b != '\n' { '#' } else { b })
+    }
+    q.from_bytes(out)
+}

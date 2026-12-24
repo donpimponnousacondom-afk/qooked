@@ -1,0 +1,72 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The nearest solid surface of every pixel with all its light, or the sky. Air and liquids come after it, in water_front.comp.
+// Lava and other opaque liquids are solid here, their movement and glow comes from water.glsl.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint dst;)
+#include "view.glsl"
+#include "brdf.glsl"
+#include "material.glsl"
+#include "lights.glsl"
+#include "rays.glsl"
+#include "sky.glsl"
+#include "water.glsl"
+
+// Light on a surface when the passes that compute it are missing: the light map, found by a short ray, else a flat guess.
+vec3 plain_light(Pixel p, vec3 ray) {
+  // Without rays gbuffer.frag has put the light map into the glow already.
+  if ((F.flags & FRAME_RAYS) == 0) return moving_lights(p.pos, p.n);
+  vec3 e = vec3(0.12) * (0.7 + 0.3 * p.n.z);
+  if ((p.flags & GB_GUN) == 0) {
+    float l = length(ray), t = p.viewz * l;
+    Hit h = trace(F.eye, ray / l, max(0.0, t * 0.995 - 1.0), t * 1.005 + 1.0, MASK_WORLD | MASK_MODELS | MASK_LAMPS);
+    if (h.hit) {
+      HitInfo s = hit_info(h, F.eye, ray / l);
+      e = s.face == NONE ? F.insts.at[h.inst].light : lightmap(s.face, s.local);
+    }
+  }
+  return e + moving_lights(p.pos, p.n);
+}
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(F.size)))) return;
+  vec3 ray = view_ray(px_uv(px));
+  Pixel p = read_pixel(px);
+  if (p.sky) { imageStore(img2d[pc.dst], px, vec4(sky_color(normalize(ray)), 0.0)); return; }
+
+  vec4 indirect = vec4(0, 0, 0, 1);
+  vec3 direct = vec3(0), shine = vec3(0);
+  bool lit = F.img.direct_diff != 0 || F.img.indirect_diff != 0;
+  vec4 lamps = F.img.direct_diff != 0 ? FETCH(F.img.direct_diff, px) : vec4(0);
+  if (F.img.direct_spec != 0) shine = FETCH(F.img.direct_spec, px).rgb;
+  if (F.img.indirect_diff != 0) indirect = FETCH(F.img.indirect_diff, px);
+  // a of direct_diff: the part that comes from all sides.
+  direct = lamps.rgb * mix(1.0, clamp(indirect.a, 0.0, 1.0) * p.cavity, lamps.a);
+  if (!lit) indirect.rgb = plain_light(p, ray);
+  // Without rays the light is that of the light map, too coarse for corners: they get their shade from the depth picture. It lies in gb_glow,
+  // and `direct` only corrects it, often downwards: both need the same shade.
+  float shade = lit && (F.flags & FRAME_RAYS) == 0u ? mix(1.0, clamp(indirect.a, 0.0, 1.0), 0.6) : 1.0;
+  direct *= shade;
+  vec3 glow = F.img.gb_glow != 0 ? FETCH(F.img.gb_glow, px).rgb : vec3(0), mapped = vec3(0);
+  if ((p.flags & GB_GLOWS) == 0) {
+    if ((p.flags & GB_LIQUID) == 0) glow *= shade;
+    if ((F.flags & FRAME_RAYS) == 0u) mapped = glow / max(p.albedo, vec3(0.004));
+  }
+  // R_DrawViewModel: the gun always gets a light of 24, so that one sees in the darkest hole what one holds.
+  if ((p.flags & GB_GUN) != 0) indirect.rgb += vec3(0.026) * max(0.0, 1.0 - luminance(direct + indirect.rgb + mapped) / 0.052);
+
+  float nov = max(dot(p.n, p.v), 0.02);
+  vec3 mirror = F.img.indirect_spec != 0 ? FETCH(F.img.indirect_spec, px).rgb : (direct + indirect.rgb) * 0.5;
+  // indirect_spec knows what stands in the way of a mirror ray; only the cavities of the relief are missing there.
+  float occ = mix(1.0, p.cavity, 0.5);
+
+  vec3 c = diffuse_color(p) * (direct + indirect.rgb * p.cavity) + shine + mirror * env_share(specular_color(p), p.rough, nov) * occ;
+  float moves = 0.0;
+  if (F.img.gb_glow != 0) {
+    if ((p.flags & (GB_LIQUID | GB_GLOWS)) == (GB_LIQUID | GB_GLOWS)) { glow = lava_glow(glow, p.pos, p.ng, F.time, p.viewz * 2.0 * F.tan_y / float(F.size.y)); moves = 0.3; }
+    c += glow;
+  }
+  imageStore(img2d[pc.dst], px, vec4(min(c, vec3(2000.0)), moves));
+}

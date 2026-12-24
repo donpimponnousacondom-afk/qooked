@@ -1,0 +1,245 @@
+// Key numbers and their names (keys.h and the tables of keys.c). The platform layer produces the numbers,
+// `bind` and the menus use the names.
+namespace q
+
+/// Printable keys are their lower case ASCII code: `'w'`, `'1'`, `'['`.
+pub const K_TAB: i32 = 9
+pub const K_ENTER: i32 = 13
+pub const K_ESCAPE: i32 = 27
+pub const K_SPACE: i32 = 32
+pub const K_BACKSPACE: i32 = 127
+pub const K_UPARROW: i32 = 128
+pub const K_DOWNARROW: i32 = 129
+pub const K_LEFTARROW: i32 = 130
+pub const K_RIGHTARROW: i32 = 131
+pub const K_ALT: i32 = 132
+pub const K_CTRL: i32 = 133
+pub const K_SHIFT: i32 = 134
+pub const K_F1: i32 = 135
+pub const K_F2: i32 = 136
+pub const K_F3: i32 = 137
+pub const K_F4: i32 = 138
+pub const K_F5: i32 = 139
+pub const K_F6: i32 = 140
+pub const K_F7: i32 = 141
+pub const K_F8: i32 = 142
+pub const K_F9: i32 = 143
+pub const K_F10: i32 = 144
+pub const K_F11: i32 = 145
+pub const K_F12: i32 = 146
+pub const K_INS: i32 = 147
+pub const K_DEL: i32 = 148
+pub const K_PGDN: i32 = 149
+pub const K_PGUP: i32 = 150
+pub const K_HOME: i32 = 151
+pub const K_END: i32 = 152
+pub const K_KP_NUMLOCK: i32 = 153
+pub const K_KP_SLASH: i32 = 154
+pub const K_KP_STAR: i32 = 155
+pub const K_KP_MINUS: i32 = 156
+pub const K_KP_HOME: i32 = 157
+pub const K_KP_UPARROW: i32 = 158
+pub const K_KP_PGUP: i32 = 159
+pub const K_KP_PLUS: i32 = 160
+pub const K_KP_LEFTARROW: i32 = 161
+pub const K_KP_5: i32 = 162
+pub const K_KP_RIGHTARROW: i32 = 163
+pub const K_KP_END: i32 = 164
+pub const K_KP_DOWNARROW: i32 = 165
+pub const K_KP_PGDN: i32 = 166
+pub const K_KP_ENTER: i32 = 167
+pub const K_KP_INS: i32 = 168
+pub const K_KP_DEL: i32 = 169
+pub const K_COMMAND: i32 = 170
+pub const K_PRINTSCREEN: i32 = 171
+pub const K_PAUSE: i32 = 255
+pub const K_MOUSE1: i32 = 200
+pub const K_MOUSE2: i32 = 201
+pub const K_MOUSE3: i32 = 202
+pub const K_JOY1: i32 = 203
+pub const K_JOY2: i32 = 204
+pub const K_JOY3: i32 = 205
+pub const K_JOY4: i32 = 206
+pub const K_AUX1: i32 = 207
+pub const K_AUX2: i32 = 208
+pub const K_AUX3: i32 = 209
+pub const K_AUX4: i32 = 210
+pub const K_AUX5: i32 = 211
+pub const K_AUX6: i32 = 212
+pub const K_AUX7: i32 = 213
+pub const K_AUX8: i32 = 214
+pub const K_AUX9: i32 = 215
+pub const K_AUX10: i32 = 216
+pub const K_AUX11: i32 = 217
+pub const K_AUX12: i32 = 218
+pub const K_AUX13: i32 = 219
+pub const K_AUX14: i32 = 220
+pub const K_AUX15: i32 = 221
+pub const K_AUX16: i32 = 222
+pub const K_AUX17: i32 = 223
+pub const K_AUX18: i32 = 224
+pub const K_AUX19: i32 = 225
+pub const K_AUX20: i32 = 226
+pub const K_AUX21: i32 = 227
+pub const K_AUX22: i32 = 228
+pub const K_AUX23: i32 = 229
+pub const K_AUX24: i32 = 230
+pub const K_AUX25: i32 = 231
+pub const K_AUX26: i32 = 232
+pub const K_AUX27: i32 = 233
+pub const K_AUX28: i32 = 234
+pub const K_AUX29: i32 = 235
+pub const K_AUX30: i32 = 236
+pub const K_AUX31: i32 = 237
+pub const K_AUX32: i32 = 238
+pub const K_MWHEELUP: i32 = 239
+pub const K_MWHEELDOWN: i32 = 240
+pub const K_MOUSE4: i32 = 241
+pub const K_MOUSE5: i32 = 242
+pub const K_LTHUMB: i32 = 243
+pub const K_RTHUMB: i32 = 244
+pub const K_LSHOULDER: i32 = 245
+pub const K_RSHOULDER: i32 = 246
+pub const K_ABUTTON: i32 = 247
+pub const K_BBUTTON: i32 = 248
+pub const K_XBUTTON: i32 = 249
+pub const K_YBUTTON: i32 = 250
+pub const K_LTRIGGER: i32 = 251
+pub const K_RTRIGGER: i32 = 252
+/// Key numbers are below this.
+pub const MAX_KEYS: u64 = 256
+
+struct KeyName { name: str, key: i32 }
+
+const KEY_NAMES: [KeyName; 105] = [
+    KeyName { name: "TAB", key: K_TAB },
+    KeyName { name: "ENTER", key: K_ENTER },
+    KeyName { name: "ESCAPE", key: K_ESCAPE },
+    KeyName { name: "SPACE", key: K_SPACE },
+    KeyName { name: "BACKSPACE", key: K_BACKSPACE },
+    KeyName { name: "UPARROW", key: K_UPARROW },
+    KeyName { name: "DOWNARROW", key: K_DOWNARROW },
+    KeyName { name: "LEFTARROW", key: K_LEFTARROW },
+    KeyName { name: "RIGHTARROW", key: K_RIGHTARROW },
+    KeyName { name: "ALT", key: K_ALT },
+    KeyName { name: "CTRL", key: K_CTRL },
+    KeyName { name: "SHIFT", key: K_SHIFT },
+    KeyName { name: "KP_SLASH", key: K_KP_SLASH },
+    KeyName { name: "KP_STAR", key: K_KP_STAR },
+    KeyName { name: "KP_MINUS", key: K_KP_MINUS },
+    KeyName { name: "KP_HOME", key: K_KP_HOME },
+    KeyName { name: "KP_UPARROW", key: K_KP_UPARROW },
+    KeyName { name: "KP_PGUP", key: K_KP_PGUP },
+    KeyName { name: "KP_PLUS", key: K_KP_PLUS },
+    KeyName { name: "KP_LEFTARROW", key: K_KP_LEFTARROW },
+    KeyName { name: "KP_5", key: K_KP_5 },
+    KeyName { name: "KP_RIGHTARROW", key: K_KP_RIGHTARROW },
+    KeyName { name: "KP_END", key: K_KP_END },
+    KeyName { name: "KP_DOWNARROW", key: K_KP_DOWNARROW },
+    KeyName { name: "KP_PGDN", key: K_KP_PGDN },
+    KeyName { name: "KP_ENTER", key: K_KP_ENTER },
+    KeyName { name: "KP_INS", key: K_KP_INS },
+    KeyName { name: "KP_DEL", key: K_KP_DEL },
+    KeyName { name: "F1", key: K_F1 },
+    KeyName { name: "F2", key: K_F2 },
+    KeyName { name: "F3", key: K_F3 },
+    KeyName { name: "F4", key: K_F4 },
+    KeyName { name: "F5", key: K_F5 },
+    KeyName { name: "F6", key: K_F6 },
+    KeyName { name: "F7", key: K_F7 },
+    KeyName { name: "F8", key: K_F8 },
+    KeyName { name: "F9", key: K_F9 },
+    KeyName { name: "F10", key: K_F10 },
+    KeyName { name: "F11", key: K_F11 },
+    KeyName { name: "F12", key: K_F12 },
+    KeyName { name: "INS", key: K_INS },
+    KeyName { name: "DEL", key: K_DEL },
+    KeyName { name: "PGDN", key: K_PGDN },
+    KeyName { name: "PGUP", key: K_PGUP },
+    KeyName { name: "HOME", key: K_HOME },
+    KeyName { name: "END", key: K_END },
+    KeyName { name: "COMMAND", key: K_COMMAND },
+    KeyName { name: "MOUSE1", key: K_MOUSE1 },
+    KeyName { name: "MOUSE2", key: K_MOUSE2 },
+    KeyName { name: "MOUSE3", key: K_MOUSE3 },
+    KeyName { name: "MOUSE4", key: K_MOUSE4 },
+    KeyName { name: "MOUSE5", key: K_MOUSE5 },
+    KeyName { name: "JOY1", key: K_JOY1 },
+    KeyName { name: "JOY2", key: K_JOY2 },
+    KeyName { name: "JOY3", key: K_JOY3 },
+    KeyName { name: "JOY4", key: K_JOY4 },
+    KeyName { name: "AUX1", key: K_AUX1 },
+    KeyName { name: "AUX2", key: K_AUX2 },
+    KeyName { name: "AUX3", key: K_AUX3 },
+    KeyName { name: "AUX4", key: K_AUX4 },
+    KeyName { name: "AUX5", key: K_AUX5 },
+    KeyName { name: "AUX6", key: K_AUX6 },
+    KeyName { name: "AUX7", key: K_AUX7 },
+    KeyName { name: "AUX8", key: K_AUX8 },
+    KeyName { name: "AUX9", key: K_AUX9 },
+    KeyName { name: "AUX10", key: K_AUX10 },
+    KeyName { name: "AUX11", key: K_AUX11 },
+    KeyName { name: "AUX12", key: K_AUX12 },
+    KeyName { name: "AUX13", key: K_AUX13 },
+    KeyName { name: "AUX14", key: K_AUX14 },
+    KeyName { name: "AUX15", key: K_AUX15 },
+    KeyName { name: "AUX16", key: K_AUX16 },
+    KeyName { name: "AUX17", key: K_AUX17 },
+    KeyName { name: "AUX18", key: K_AUX18 },
+    KeyName { name: "AUX19", key: K_AUX19 },
+    KeyName { name: "AUX20", key: K_AUX20 },
+    KeyName { name: "AUX21", key: K_AUX21 },
+    KeyName { name: "AUX22", key: K_AUX22 },
+    KeyName { name: "AUX23", key: K_AUX23 },
+    KeyName { name: "AUX24", key: K_AUX24 },
+    KeyName { name: "AUX25", key: K_AUX25 },
+    KeyName { name: "AUX26", key: K_AUX26 },
+    KeyName { name: "AUX27", key: K_AUX27 },
+    KeyName { name: "AUX28", key: K_AUX28 },
+    KeyName { name: "AUX29", key: K_AUX29 },
+    KeyName { name: "AUX30", key: K_AUX30 },
+    KeyName { name: "AUX31", key: K_AUX31 },
+    KeyName { name: "AUX32", key: K_AUX32 },
+    KeyName { name: "PAUSE", key: K_PAUSE },
+    KeyName { name: "PRINTSCREEN", key: K_PRINTSCREEN },
+    KeyName { name: "MWHEELUP", key: K_MWHEELUP },
+    KeyName { name: "MWHEELDOWN", key: K_MWHEELDOWN },
+    KeyName { name: "SEMICOLON", key: 59 },
+    KeyName { name: "BACKQUOTE", key: 96 },
+    KeyName { name: "TILDE", key: 126 },
+    KeyName { name: "LTHUMB", key: K_LTHUMB },
+    KeyName { name: "RTHUMB", key: K_RTHUMB },
+    KeyName { name: "LSHOULDER", key: K_LSHOULDER },
+    KeyName { name: "RSHOULDER", key: K_RSHOULDER },
+    KeyName { name: "ABUTTON", key: K_ABUTTON },
+    KeyName { name: "BBUTTON", key: K_BBUTTON },
+    KeyName { name: "XBUTTON", key: K_XBUTTON },
+    KeyName { name: "YBUTTON", key: K_YBUTTON },
+    KeyName { name: "LTRIGGER", key: K_LTRIGGER },
+    KeyName { name: "RTRIGGER", key: K_RTRIGGER },
+]
+
+/// Key_KeynumToString.
+pub fn keynum_to_string(key: i32) -> str {
+    if key == -1 { return "<KEY NOT FOUND>" }
+    if key > 32 && key < 127 { return from_bytes([key.to_u8()]) }
+    // Reading a constant table copies it, so once for the whole loop.
+    let names = KEY_NAMES
+    for n in names {
+        if n.key == key { return n.name.clone() }
+    }
+    "<UNKNOWN KEYNUM>"
+}
+
+/// Key_StringToKeynum: a single character stands for itself, anything else is a name in any case. -1 if unknown.
+pub fn string_to_keynum(s: str) -> i32 {
+    let b: Vec<u8> = to_bytes(s)
+    if b.len() == 0 { return -1 }
+    if b.len() == 1 { return b[0].to_i32() }
+    let want: str = std.text.ascii_upper_str(s)
+    let names = KEY_NAMES
+    for n in names {
+        if n.name == want { return n.key }
+    }
+    -1
+}

@@ -1,0 +1,481 @@
+// Walks through every menu by keys and mouse and checks the pages and the commands that come out.
+namespace ui
+
+/// What waits in the command buffer, which is empty afterwards.
+priv fn commands(mut cx: q.Ctx) -> str { std.mem.take(mut cx.cmd.text) }
+/// All text of the picture, with bronze letters as plain ones.
+priv fn page_text(mut cx: q.Ctx, mut u: Ui, c: cl.Client) -> str {
+    let out: Vec<q.Quad> = []
+    frames(mut cx, mut u, c, mut out, 1)
+    let s: str = ""
+    for line in read_text(out) {
+        for ch in line.chars() { s.push_scalar(if ch >= 160 { ch - 128 } else { ch }) }
+        s.push("\n")
+    }
+    s
+}
+priv fn keys(mut cx: q.Ctx, mut u: Ui, c: cl.Client, list: [i32]) { for k in list { press(mut cx, mut u, c, k) } }
+/// Moves the mouse to a place in menu units.
+priv fn point(mut cx: q.Ctx, mut u: Ui, x: f32, y: f32, held: bool) {
+    let k: Canvas = menu_canvas(cx, u)
+    menu_mouse(mut cx, mut u, k.px(x), k.py(y), held)
+}
+priv fn offline() -> cl.Client {
+    let c = cl.Client.new()
+    c.cls.demos = ["demo1"]
+    c.cls.demonum = 0
+    c
+}
+
+test "main, single player, load and save" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = offline()
+        let game = playing_client()
+        assert menu_open(mut cx, mut u, c, "menu_main") && u.menu.page == .Main && u.dest == .Menu
+        let _ = page_text(mut cx, mut u, c)
+        let heard = take_sounds(mut u)
+        assert heard.len() == 1 && (heard[0] is .Local(name) && name == "misc/menu2.wav")
+        // Around both ends.
+        keys(mut cx, mut u, c, [q.K_UPARROW])
+        assert at(u) == 4
+        keys(mut cx, mut u, c, [q.K_DOWNARROW])
+        assert at(u) == 0
+        let moved = take_sounds(mut u)
+        assert moved.len() == 2 && (moved[1] is .Local(name) && name == "misc/menu1.wav")
+        // A new game when none runs asks nothing.
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        assert u.menu.page == .Single
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        assert commands(mut cx) == "maxplayers 1\ndeathmatch 0\ncoop 0\nmap start\n"
+        assert u.dest == .Game && u.menu.page == .None
+
+        // While one runs it asks, and the cursor is on "no".
+        u.dest = .Game
+        assert menu_open(mut cx, mut u, game, "menu_singleplayer")
+        keys(mut cx, mut u, game, [q.K_ENTER])
+        assert u.menu.page == .Confirm && commands(mut cx).is_empty()
+        assert page_text(mut cx, mut u, game).contains("start a new game?")
+        keys(mut cx, mut u, game, [q.K_ENTER])
+        assert u.menu.page == .Single && commands(mut cx).is_empty()
+        keys(mut cx, mut u, game, [q.K_ENTER])
+        type_text(mut cx, mut u, game, "y")
+        assert commands(mut cx) == "disconnect\nmaxplayers 1\ndeathmatch 0\ncoop 0\nmap start\n"
+        assert u.dest == .Game
+
+        // Load: only slots with a game.
+        assert menu_open(mut cx, mut u, game, "menu_load") && u.wants_saves
+        u.saves = [.None, .Some("The_Slipgate_Complex___kills:__3/_20")]
+        assert page_text(mut cx, mut u, game).contains("The Slipgate Complex   kills:  3/ 20")
+        keys(mut cx, mut u, game, [q.K_ENTER])
+        assert commands(mut cx).is_empty() && u.menu.page == .Load
+        keys(mut cx, mut u, game, [q.K_DOWNARROW, q.K_ENTER])
+        assert commands(mut cx) == "load s1\n" && u.loading && u.dest == .Game
+        u.loading = false
+
+        // Save: the cursor is where it was in Load. Not without a game, not in a net game, not at the end of a map.
+        assert menu_open(mut cx, mut u, game, "menu_save") && u.menu.page == .Save
+        keys(mut cx, mut u, game, [q.K_UPARROW, q.K_UPARROW, q.K_KP_ENTER])
+        assert commands(mut cx) == "save s19\n" && u.dest == .Game
+        assert menu_open(mut cx, mut u, c, "menu_save") && u.menu.page == .None
+        game.st.maxclients = 4
+        assert menu_open(mut cx, mut u, game, "menu_save") && u.menu.page == .None
+        game.st.maxclients = 1
+        game.st.intermission = 1
+        assert menu_open(mut cx, mut u, game, "menu_save") && u.menu.page == .None
+
+        // Escape goes back page by page; at the end the demos go on.
+        assert menu_open(mut cx, mut u, c, "menu_load")
+        keys(mut cx, mut u, c, [q.K_ESCAPE])
+        assert u.menu.page == .Single
+        keys(mut cx, mut u, c, [q.K_BBUTTON])
+        assert u.menu.page == .Main
+        keys(mut cx, mut u, c, [q.K_ESCAPE])
+        assert u.menu.page == .None && commands(mut cx) == "demos\n"
+        assert !menu_open(mut cx, mut u, c, "menu_nonsense")
+    }
+}
+
+test "help pages and quitting" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        assert menu_open(mut cx, mut u, c, "help")
+        keys(mut cx, mut u, c, [q.K_DOWNARROW])
+        assert u.menu.help_page == 5
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW, q.K_RIGHTARROW])
+        assert u.menu.help_page == 1
+        // Quit in front of the help: "no" leads back to it.
+        assert menu_open(mut cx, mut u, c, "menu_quit") && u.menu.page == .Quit
+        type_text(mut cx, mut u, c, "n")
+        assert u.menu.page == .Help && u.dest == .Menu
+        menu_close(mut u)
+        assert menu_open(mut cx, mut u, c, "menu_quit")
+        assert menu_wants_text(u)
+        keys(mut cx, mut u, c, [q.K_ESCAPE])
+        assert u.dest == .Game && commands(mut cx).is_empty()
+        assert menu_open(mut cx, mut u, c, "menu_quit")
+        keys(mut cx, mut u, c, [q.K_LEFTARROW, q.K_ENTER])
+        assert commands(mut cx) == "quit\n" && u.dest == .Console
+        // Every text fits into its box.
+        for n in 0..8u64 { for line in quit_lines(n) { assert letters(line) <= 24 } }
+    }
+}
+
+test "multiplayer: setup, join, search and new game" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        for map in ["start", "lq_e1m1", "lq_e1m2"] { cx.files.add_file("maps/$map.bsp", std.sys.Fs.read("data/maps/$map.bsp")?) }
+        // Names are enough to be listed; a broken map has no title.
+        for map in ["lq_e1m10", "lqdm2", "lqdm10", "b_rock0", "lq_end"] { cx.files.add_file("maps/$map.bsp", [1u8, 2, 3]) }
+        let u = Ui.new(mut cx)
+        let c = offline()
+        let first: str = page_text(mut cx, mut u, c)
+        assert menu_open(mut cx, mut u, c, "menu_multiplayer")
+        keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_DOWNARROW, q.K_ENTER])
+        assert u.menu.page == .Setup && at(u) == 4
+        // Shirt one back from 0 is 13, trousers one forward.
+        keys(mut cx, mut u, c, [q.K_UPARROW, q.K_ENTER, q.K_UPARROW, q.K_LEFTARROW, q.K_UPARROW])
+        assert menu_wants_text(u)
+        for _ in 0..20 { press(mut cx, mut u, c, q.K_BACKSPACE) }
+        type_text(mut cx, mut u, c, "ranger \"the\" 1234567")
+        assert u.menu.name == "ranger the 1234"
+        assert page_text(mut cx, mut u, c).contains("ranger the 1234")
+        keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_DOWNARROW, q.K_DOWNARROW, q.K_ENTER])
+        assert commands(mut cx) == "name \"ranger the 1234\"\ncolor 13 1\n"
+        assert u.menu.page == .Multi
+
+        // Join by address, with a port of its own and with the one of the page.
+        put_at(mut u, 0)
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        assert u.menu.page == .Join && at(u) == 2
+        keys(mut cx, mut u, c, [q.K_DOWNARROW])
+        for _ in 0..5 { press(mut cx, mut u, c, q.K_BACKSPACE) }
+        type_text(mut cx, mut u, c, "a27500")
+        assert u.menu.port == "27500"
+        keys(mut cx, mut u, c, [q.K_UPARROW])
+        type_text(mut cx, mut u, c, "quake.example.org")
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        assert commands(mut cx) == "connect \"quake.example.org:27500\"\n" && u.dest == .Game
+        assert menu_error(mut u, "No Response") && u.menu.page == .Join
+        assert page_text(mut cx, mut u, c).contains("No Response")
+        assert !menu_error(mut u, "again")
+
+        // Search: nothing found, then two servers.
+        put_at(mut u, 1)
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        assert u.wants_servers && u.menu.page == .Search
+        assert page_text(mut cx, mut u, c).contains("Searching...")
+        // The host clears the wish at once and searches on.
+        u.wants_servers = false
+        assert !page_text(mut cx, mut u, c).contains("No Quake")
+        cx.realtime += 2.6
+        assert page_text(mut cx, mut u, c).contains("No Quake servers found")
+        cx.realtime += 3.1
+        let _ = page_text(mut cx, mut u, c)
+        assert u.menu.page == .Join
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        u.servers = [["Qooked", "lq_e1m1", "2/ 8", "192.168.1.5:26000"], ["Another one with a long name", "start", "1/ 4", "10.0.0.9:26000"]]
+        u.wants_servers = false
+        let _ = page_text(mut cx, mut u, c)
+        assert u.menu.page == .Servers
+        assert page_text(mut cx, mut u, c).contains("Another one wit start")
+        keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_ENTER])
+        assert commands(mut cx) == "connect \"10.0.0.9:26000\"\n"
+
+        // New game: groups of maps in the order of their numbers.
+        assert menu_open(mut cx, mut u, c, "menu_newgame")
+        assert u.menu.episodes.len() == 4
+        assert u.menu.episodes[0].name == "start"
+        assert u.menu.level_name.len() > 0
+        for e in u.menu.episodes {
+            if e.name == "lq_e1" { assert e.maps == ["lq_e1m1", "lq_e1m2", "lq_e1m10"] }
+            if e.name == "lqdm" { assert e.maps == ["lqdm2", "lqdm10"] }
+        }
+        // Down to "Max players" 9, "Skill" hard, episode 2, level 2.
+        cx.cv.set(.Skill, "1")
+        keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_ENTER, q.K_DOWNARROW, q.K_DOWNARROW, q.K_RIGHTARROW])
+        keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_LEFTARROW, q.K_DOWNARROW, q.K_LEFTARROW, q.K_DOWNARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_RIGHTARROW])
+        assert cx.cv.on(.Coop) && cx.cv.i(.Skill) == 2 && cx.cv.i(.Fraglimit) == 100 && cx.cv.i(.Timelimit) == 60
+        let shown: str = page_text(mut cx, mut u, c)
+        assert shown.contains("Cooperative") && shown.contains("60 minutes") && shown.contains("Episode 1") && shown.contains("lq_e1m2")
+        keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_ENTER])
+        assert commands(mut cx) == "listen 0\nmaxplayers 9\nmap \"lq_e1m2\"\n"
+        assert first.len() > 0
+    }
+}
+
+test "every row of every settings page: values stay in their range and come back" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        for name in ["menu_video", "menu_graphics", "menu_sound", "menu_game", "menu_mouse"] {
+            assert menu_open(mut cx, mut u, c, name)
+            let rows: u64 = u.menu.rows.len()
+            assert rows > 3
+            for i in 0..rows {
+                assert at(u) == i.to_i32()
+                let r: Row = u.menu.rows[i].clone()
+                assert !r.help.is_empty() && letters(r.help) <= 76 && letters(r.label) <= 19
+                let shown: str = page_text(mut cx, mut u, c)
+                assert shown.contains(r.label)
+                let words: Vec<str> = r.help.split(" ")
+                let last: str = words[words.len() - 1].clone()
+                assert shown.contains(last)
+                if r.kind is .Do(_) {
+                    press(mut cx, mut u, c, q.K_DOWNARROW)
+                    continue
+                }
+                let before: f32 = cx.cv.f(r.cv)
+                press(mut cx, mut u, c, q.K_RIGHTARROW)
+                press(mut cx, mut u, c, q.K_LEFTARROW)
+                for _ in 0..70 { press(mut cx, mut u, c, q.K_RIGHTARROW) }
+                if r.kind == .Slider { assert cx.cv.f(r.cv) == r.hi }
+                for _ in 0..140 { press(mut cx, mut u, c, q.K_LEFTARROW) }
+                if r.kind == .Slider { assert cx.cv.f(r.cv) == r.lo }
+                press(mut cx, mut u, c, q.K_BACKSPACE)
+                assert cx.cv.text(r.cv) == cx.cv.list[r.cv.tag()].reset
+                assert cx.cv.f(r.cv) == before
+                // What a menu changes has to survive the end of the program.
+                assert cx.cv.list[r.cv.tag()].save
+                press(mut cx, mut u, c, q.K_DOWNARROW)
+            }
+            keys(mut cx, mut u, c, [q.K_ESCAPE])
+            assert u.menu.page == .Options
+        }
+        assert commands(mut cx).is_empty()
+    }
+}
+
+test "rows that are more than one setting" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        // Resolution and mode wait for "Apply".
+        assert menu_open(mut cx, mut u, c, "menu_video")
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_RIGHTARROW, q.K_DOWNARROW])
+        assert cx.cv.i(.VidWidth) == 1280 && commands(mut cx).is_empty()
+        assert page_text(mut cx, mut u, c).contains("1366 x 768")
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        assert cx.cv.i(.VidWidth) == 1366 && cx.cv.i(.VidHeight) == 768 && cx.cv.on(.VidFullscreen)
+        assert commands(mut cx) == "vid_restart\n"
+        // Presets switch the switches; one changed by hand shows.
+        assert menu_open(mut cx, mut u, c, "menu_graphics")
+        assert page_text(mut cx, mut u, c).contains("auto (high)")
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW])
+        assert !cx.cv.on(.RAutoquality)
+        assert cx.cv.i(.RQuality) == 0 && !cx.cv.on(.RRt) && !cx.cv.on(.RGi) && cx.cv.on(.RShadows)
+        cx.cv.set(.RMeasured, "a card")
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert cx.cv.on(.RAutoquality) && cx.cv.text(.RMeasured).is_empty() && page_text(mut cx, mut u, c).contains("auto (low)")
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert cx.cv.i(.RQuality) == 4 && cx.cv.on(.RGi) && !preset_changed(cx)
+        assert page_text(mut cx, mut u, c).contains("insane\n")
+        cx.cv.set(.RGi, "0")
+        assert page_text(mut cx, mut u, c).contains("insane, changed")
+        for _ in 0..13 { press(mut cx, mut u, c, q.K_DOWNARROW) }
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        assert cx.cv.on(.RClassic) && !cx.cv.on(.RTaa) && !cx.cv.on(.RRt)
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        assert !cx.cv.on(.RClassic) && cx.cv.on(.RTaa) && cx.cv.on(.RGi)
+        // Skies: only what is there, and around the end.
+        for _ in 0..5 { press(mut cx, mut u, c, q.K_UPARROW) }
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW])
+        assert cx.cv.text(.RSkyhdr) == "0" && page_text(mut cx, mut u, c).contains("drawn")
+        cx.files.add_file("gfx/env/Night_Clouds.hdr", [1])
+        cx.files.add_file("gfx/env/a_sky_with_a_name_that_never_ends.hdr", [1])
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert cx.cv.text(.RSkyhdr) == "night_clouds" && page_text(mut cx, mut u, c).contains("night clouds")
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert page_text(mut cx, mut u, c).contains("a sky with a name") && !page_text(mut cx, mut u, c).contains("a sky with a name that")
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert cx.cv.text(.RSkyhdr) == "0"
+        cx.cv.set(.RSkyhdr, "gone")
+        assert page_text(mut cx, mut u, c).contains("drawn")
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW, q.K_RIGHTARROW, q.K_RIGHTARROW])
+        assert cx.cv.text(.RSkyhdr) == "0"
+        // Always run: on, off, classic.
+        assert menu_open(mut cx, mut u, c, "menu_game")
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW])
+        assert !cx.cv.on(.ClAlwaysrun) && cx.cv.i(.ClForwardspeed) == 200
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW])
+        assert !cx.cv.on(.ClAlwaysrun) && cx.cv.i(.ClForwardspeed) == 400 && cx.cv.i(.ClBackspeed) == 400
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW])
+        assert cx.cv.on(.ClAlwaysrun) && cx.cv.i(.ClForwardspeed) == 200
+        assert menu_open(mut cx, mut u, c, "menu_mouse")
+        keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_ENTER])
+        assert cx.cv.f(.MPitch) == -0.022
+        // Options: to the console, and everything back to the start.
+        assert menu_open(mut cx, mut u, c, "menu_options")
+        keys(mut cx, mut u, c, [q.K_UPARROW, q.K_ENTER])
+        assert u.menu.page == .Confirm
+        type_text(mut cx, mut u, c, "Y")
+        assert commands(mut cx) == "resetcfg\nexec default.cfg\n" && u.menu.page == .Options
+        keys(mut cx, mut u, c, [q.K_UPARROW, q.K_ENTER])
+        assert u.dest == .Console && u.menu.page == .None
+    }
+}
+
+test "keys: show, capture, unbind" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        set_binding(mut u, 'w', "+forward")
+        set_binding(mut u, q.K_UPARROW, "+forward")
+        set_binding(mut u, '1', "impulse 1")
+        set_binding(mut u, '/', "impulse 10")
+        assert menu_open(mut cx, mut u, c, "menu_keys")
+        let shown: str = page_text(mut cx, mut u, c)
+        assert shown.contains("w or UPARROW") && shown.contains("???")
+        // "impulse 1" is not "impulse 10".
+        assert keys_for(u, "impulse 1").len() == 1
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        assert menu_grabs(u) && page_text(mut cx, mut u, c).contains("Press a key")
+        menu_key(mut cx, mut u, c, q.K_MOUSE1)
+        assert !menu_grabs(u) && commands(mut cx) == "bind \"MOUSE1\" \"+attack\"\n"
+        keys(mut cx, mut u, c, [q.K_ENTER, q.K_ESCAPE])
+        assert !menu_grabs(u) && commands(mut cx).is_empty() && u.menu.page == .Keys
+        // Backspace clears; a third key is the last one, the fourth replaces all.
+        put_at(mut u, 4)
+        keys(mut cx, mut u, c, [q.K_BACKSPACE])
+        assert binding(u, 'w').is_empty() && binding(u, q.K_UPARROW).is_empty() && binding(u, '1') == "impulse 1"
+        let three_keys: [i32; 3] = ['w', 'e', 'r']
+        for k in three_keys { set_binding(mut u, k, "+forward") }
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        assert keys_for(u, "+forward").is_empty()
+        menu_key(mut cx, mut u, c, 't')
+        assert commands(mut cx) == "bind \"t\" \"+forward\"\n"
+        // The list scrolls to its last row.
+        put_at(mut u, 0)
+        keys(mut cx, mut u, c, [q.K_UPARROW])
+        assert page_text(mut cx, mut u, c).contains("quick load")
+    }
+}
+
+test "the mouse: pointing, clicking, dragging, the wheel" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        assert menu_open(mut cx, mut u, c, "menu_main")
+        let _ = page_text(mut cx, mut u, c)
+        point(mut cx, mut u, 120.0, 32.0 + 2.5 * 20.0, false)
+        assert at(u) == 2
+        keys(mut cx, mut u, c, [q.K_MOUSE1])
+        assert u.menu.page == .Options
+        let _ = page_text(mut cx, mut u, c)
+        point(mut cx, mut u, 150.0, ROW_Y + 2.0 * 14.0 + 3.0, false)
+        keys(mut cx, mut u, c, [q.K_MOUSE1])
+        assert u.menu.page == .Sound
+        let _ = page_text(mut cx, mut u, c)
+        // The middle of the slider "Music", then dragged past its end.
+        point(mut cx, mut u, VALUE_X + 4.0 + 36.0, ROW_Y + ROW_H + 4.0, false)
+        assert at(u) == 1
+        menu_key(mut cx, mut u, c, q.K_MOUSE1)
+        assert cx.cv.f(.Bgmvolume) == 0.5
+        point(mut cx, mut u, 400.0, 10.0, true)
+        assert cx.cv.f(.Bgmvolume) == 1.0 && at(u) == 1
+        point(mut cx, mut u, 390.0, 10.0, false)
+        point(mut cx, mut u, 200.0, 10.0, true)
+        assert cx.cv.f(.Bgmvolume) == 1.0
+        // A click beside everything does nothing, the wheel moves the cursor, the right button goes back.
+        keys(mut cx, mut u, c, [q.K_MOUSE1, q.K_MWHEELDOWN])
+        assert at(u) == 2 && u.menu.page == .Sound
+        keys(mut cx, mut u, c, [q.K_MOUSE2])
+        assert u.menu.page == .Options
+        assert menu_open(mut cx, mut u, c, "menu_quit")
+        let _ = page_text(mut cx, mut u, c)
+        point(mut cx, mut u, 120.0, 116.0, false)
+        assert u.menu.yes
+        keys(mut cx, mut u, c, [q.K_MOUSE1])
+        assert commands(mut cx) == "quit\n"
+    }
+}
+
+test "pictures of every page" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        for map in ["start", "lq_e1m1"] { cx.files.add_file("maps/$map.bsp", std.sys.Fs.read("data/maps/$map.bsp")?) }
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        c.st.stats[4] = 100
+        u.saves = [.Some("Introduction____________kills:___0/__0"), .None, .Some("Slipgate Complex        kills:  12/ 31")]
+        for line in std.text.lines(cx.files.load_text("default.cfg") ?? std.sys.Fs.read_text("data/default.cfg")?) {
+            let a: q.Args = q.tokenize(line)
+            if a.at(0) == "bind" { let _ = command(mut cx, mut u, c, a) }
+        }
+        let out: Vec<q.Quad> = []
+        for name in ["menu_main", "menu_singleplayer", "menu_load", "menu_save", "menu_multiplayer", "menu_join", "menu_newgame", "menu_setup"
+            "menu_options", "menu_video", "menu_graphics", "menu_sound", "menu_game", "menu_mouse", "menu_keys", "help", "menu_quit"] {
+            assert command(mut cx, mut u, c, q.tokenize(name))
+            if name == "menu_setup" { u.menu.top_color = 4; u.menu.bottom_color = 13 }
+            if name == "menu_graphics" { put_at(mut u, 1) }
+            frames(mut cx, mut u, c, mut out, 1)
+            assert out.len() > 3
+            save_shot(render(cx, u, out), name)?
+        }
+        u.servers = [["Qooked", "lq_e1m1", "2/8", "192.168.1.5:26000"], ["Another one with a long name", "start", "1/4", "10.0.0.9:26000"]]
+        show(mut u, .Servers)
+        u.menu.reason = "Server is full."
+        frames(mut cx, mut u, c, mut out, 1)
+        save_shot(render(cx, u, out), "menu_servers")?
+        // The smallest and the narrowest window still show the page.
+        for (w, h, tag) in [(640.0f32, 480.0f32, "small"), (3440.0, 1440.0, "wide")] {
+            resize(mut cx, mut u, w, h)
+            assert command(mut cx, mut u, c, q.tokenize("menu_graphics"))
+            frames(mut cx, mut u, c, mut out, 1)
+            for d in out { assert d.x + d.w > 0.0 && d.x < w && d.y >= 0.0 && d.y + d.h <= h }
+            if tag == "small" { save_shot(render(cx, u, out), "graphics_$tag")? }
+        }
+    }
+}
+
+test "a menu that opens under the resting pointer starts on its first line" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = offline()
+        assert menu_open(mut cx, mut u, c, "menu_main")
+        let _ = page_text(mut cx, mut u, c)
+        let h: Hot = u.menu.hot[3].clone()
+        menu_close(mut u)
+        menu_mouse(mut cx, mut u, h.x + 2.0, h.y + 2.0, false)
+        assert menu_open(mut cx, mut u, c, "menu_main")
+        let _ = page_text(mut cx, mut u, c)
+        menu_mouse(mut cx, mut u, h.x + 2.0, h.y + 2.0, false)
+        assert at(u) == 0
+        menu_mouse(mut cx, mut u, h.x + 3.0, h.y + 2.0, false)
+        assert at(u) == h.item
+    }
+}
+
+test "the rows for quick saves know the keys of default.cfg, and a new key takes their name" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = offline()
+        let row: u64 = bind_rows().len() - 2
+        set_binding(mut u, q.K_F6, "echo Saving; wait; save lq_quick")
+        set_binding(mut u, q.K_F9, " echo Loading...; wait; load lq_quick ")
+        set_binding(mut u, 'x', "save")
+        set_binding(mut u, 'y', "savegame quick")
+        assert keys_for(u, "save quick") == [q.K_F6] && keys_for(u, "load quick") == [q.K_F9]
+        assert menu_open(mut cx, mut u, c, "menu_keys")
+        put_at(mut u, row.to_i32())
+        press(mut cx, mut u, c, q.K_ENTER)
+        press(mut cx, mut u, c, 'k')
+        assert commands(mut cx) == "bind \"k\" \"save lq_quick\"\n"
+        // Without the old keys the name is the usual one.
+        press(mut cx, mut u, c, q.K_BACKSPACE)
+        assert keys_for(u, "save quick").is_empty()
+        set_binding(mut u, q.K_F9, "")
+        press(mut cx, mut u, c, q.K_ENTER)
+        press(mut cx, mut u, c, 'k')
+        assert commands(mut cx) == "bind \"k\" \"save quick\"\n"
+    }
+}

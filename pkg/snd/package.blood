@@ -1,0 +1,7 @@
+// Mixer and music, plain Blood: the outside only asks it for stereo samples.
+Package {
+    name: "snd"
+    src: "src"
+    deps: [Dep { name: "q" }]
+    test_caps: [.Fs, .Env]
+}

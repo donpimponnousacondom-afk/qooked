@@ -1,0 +1,103 @@
+namespace q
+
+test "a loose file that is written again replaces itself" {
+    let f = Files.new()
+    f.add_file("Config.cfg", to_bytes("one"))
+    for i in 0..100 { f.add_file("config.cfg", to_bytes("number $i")) }
+    assert f.packs.len() == 1
+    assert from_bytes(f.load("config.cfg") ?? []) == "number 99"
+    // The file of a mod goes over it and leaves it alone.
+    f.layer += 1
+    f.add_file("config.cfg", to_bytes("mod"))
+    assert f.packs.len() == 2 && from_bytes(f.load("config.cfg") ?? []) == "mod"
+}
+
+test "command text has an end" {
+    let b = CmdBuf {}
+    let line: str = "echo 0123456789012345678901234567890123456789\n"
+    for _ in 0..10000 { b.add(line) }
+    assert b.overflow && b.text.len() < 262144 && b.text.ends_with("\n")
+    b.overflow = false
+    b.insert(line)
+    assert b.overflow
+}
+
+test "the text of a stranger stays apart, comes in the same pieces and has an end" {
+    let b = CmdBuf {}
+    b.add("echo mine\n")
+    b.add_foreign("bf; echo \"a;b\"\nquit")
+    assert b.next_foreign() == .Some("bf") && b.next_foreign() == .Some(" echo \"a;b\"") && b.next_foreign() == .Some("quit") && b.next_foreign().is_none()
+    assert b.text == "echo mine\n" && b.foreign.is_empty()
+    for _ in 0..10000 { b.add_foreign("echo 0123456789012345678901234567890123456789\n") }
+    assert b.foreign.len() < 262144 && !b.overflow
+    b.forget_foreign()
+    assert b.next_foreign().is_none() && b.next_line() == .Some("echo mine")
+}
+
+test "an alias has one text, however its name is written" {
+    let b = CmdBuf {}
+    b.set_alias("Zoom", "one")
+    b.set_alias("zoom", "two")
+    assert b.aliases.len() == 1 && b.alias("ZOOM") == .Some("two")
+}
+
+test "a file name leaves its folder neither by .. nor by a root or a drive" {
+    for good in ["s0.sav", "demos/run.dem", "a b.cfg", ".dem"] { assert good_path(good) }
+    for bad in ["", "..", "../x", "a/../../x", "/tmp/x", "\\x", "a\\b", "c:x", "c:/x"] { assert !good_path(bad) }
+}
+
+test "a mission pack is known however its folder is written, and under another game" {
+    let f = Files.new()
+    assert !f.hipnotic && !f.rogue
+    f.enter("id1")
+    assert !f.hipnotic && !f.rogue && f.game == "id1"
+    f.enter("HIPNOTIC")
+    assert f.hipnotic && !f.rogue && f.game == "HIPNOTIC"
+    f.enter("mymod")
+    assert f.hipnotic && f.game == "mymod"
+    let r = Files.new()
+    r.enter("Rogue")
+    assert r.rogue && !r.hipnotic
+    let t = Files.new()
+    t.enter("quoth")
+    assert t.hipnotic && !t.rogue
+}
+
+/// A pak file with these names, each file holding its own name.
+priv fn pak(names: [str]) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let dir: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("PACK")
+    let size: u64 = 0
+    for n in names { size += n.len() }
+    b.push_u32_le((12 + size).to_u32())
+    b.push_u32_le((names.len() * 64).to_u32())
+    for n in names {
+        dir.push_str(n)
+        for _ in n.len()..56 { dir.push_byte(0) }
+        dir.push_u32_le(b.len().to_u32())
+        dir.push_u32_le(n.len().to_u32())
+        b.push_str(n)
+    }
+    b.push_bytes(dir.view_of())
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "a broken pack leaves nothing behind" {
+    let f = Files.new()
+    f.add_file("two.cfg", to_bytes("mine"))
+    let bad: Vec<u8> = pak(["one.cfg", "two.cfg", "three.cfg"])
+    // The last file is longer than the pack.
+    bad[bad.len() - 2] = 1
+    assert (try f.add_pack("bad.pak", bad)).is_err()
+    assert !f.has("one.cfg") && f.load_text("two.cfg") == .Some("mine") && f.packs.len() == 1 && f.list("", "") == ["two.cfg"]
+    f.add_pack("good.pak", pak(["one.cfg", "two.cfg"]))?
+    assert f.load_text("one.cfg") == .Some("one.cfg") && f.load_text("two.cfg") == .Some("two.cfg")
+}
+
+test "a pack brings no compiled shaders" {
+    let f = Files.new()
+    f.add_file("shaders/a.comp.spv", to_bytes("ours"))
+    f.add_pack("mod.pak", pak(["shaders/a.comp.spv", "SHADERS\\B.SPV", "maps/a.bsp"]))?
+    assert f.load_text("shaders/a.comp.spv") == .Some("ours") && !f.has("shaders/b.spv") && f.has("maps/a.bsp")
+}

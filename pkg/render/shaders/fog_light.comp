@@ -1,0 +1,114 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// How much light arrives in every cell of the air. The light itself is exact and new in every frame, so lamps flicker and flashes end at
+// once; only the shares that arrive (of lamps, sun and sky) are random, one ray each, and gathered over time.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint light; uint share; uint past; uvec3 dim; uint use_past; uint sky;)
+#include "view.glsl"
+#include "fog.glsl"
+#include "lights.glsl"
+#include "material.glsl"
+#include "rays.glsl"
+#include "sky.glsl"
+
+#define FRAMES 48.0           // as many as are remembered
+vec3 cell_pos(vec3 at) { return F.eye + view_ray(at.xy) * fog_depth(at.z); }
+
+// Does the sky (or nothing) lie at the end of the ray?
+bool sees_sky(vec3 p, vec3 dir) {
+  Hit h = trace(p, dir, 0.0, 1e5, MASK_SHADOW | MASK_SKY);
+  return !h.hit || h.part == PART_SKY;
+}
+
+vec3 sample_up(vec2 u) { float r = sqrt(u.x), a = 2.0 * PI * u.y; return vec3(r * cos(a), r * sin(a), sqrt(1.0 - u.x)); }
+
+void main() {
+  uvec3 c = gl_GlobalInvocationID;
+  if (any(greaterThanEqual(c, pc.dim))) return;
+  vec3 at = (vec3(c) + 0.5) / vec3(pc.dim);
+  vec3 mid = cell_pos(at);
+  float z0 = fog_depth(float(c.z) / float(pc.dim.z)), z1 = fog_depth(float(c.z + 1u) / float(pc.dim.z));
+  float size = max(1.0, max(z1 - z0, 2.0 * F.tan_x * z1 / float(pc.dim.x)));
+
+  // Cells behind everything one sees need no rays. Neighbours count, because reading blends cells.
+  float far = 0.0;
+  for (int i = 0; i < 9; i++) {
+    vec2 uv = (vec2(c.xy) + 0.5 + vec2(i % 3 - 1, i / 3 - 1)) / vec2(pc.dim.xy);
+    far = max(far, F.img.gb_viewz == 0 ? SKY_Z : FETCH(F.img.gb_viewz, clamp(ivec2(uv * vec2(F.size)), ivec2(0), ivec2(F.size) - 1)).r);
+  }
+  bool hidden = fog_depth(max(0.0, (float(c.z) - 1.0) / float(pc.dim.z))) > far;
+
+  rnd_seed(c.xy + c.z * uvec2(977u, 491u), F.frame, 7u);
+  vec3 jit = vec3(rnd2(), rnd());
+  vec3 p = cell_pos((vec3(c) + jit) / vec3(pc.dim));
+
+  // Lamps: all of them without shadows, and one of them, picked by its share, with a ray.
+  vec3 sum = vec3(0), org = vec3(0), L;
+  float weight = 0.0, d, radius = 0.0;
+  uvec2 list = light_list(mid, vec3(0));
+  uint moving = F.num_lights - F.map_lights, n = min(list.y, 96u) + moving;
+  for (uint i = 0u; i < n; i++) {
+    Light l = F.lights.at[i < moving ? F.map_lights + i : F.light_items.at[list.x + i - moving]];
+    if (l.kind == LIGHT_SUN) continue;
+    // A lamp inside of a cell is spread over it.
+    l.radius = max(l.radius, 0.0);
+    vec3 e = light_arrives(l, mid, L, d);
+    float s = d * d / (d * d + 0.35 * size * size);
+    e *= s;
+    float w = luminance(e);
+    if (w <= 0.0) continue;
+    sum += e;
+    weight += w;
+    if (rnd() * weight < w) { org = l.org; radius = l.radius; }
+  }
+
+  // What the last frames found at this place: shares of the lamps' light, of the sun's, of the sky's, and how many frames (w).
+  vec4 old = vec4(0);
+  if (pc.use_past != 0u) {
+    vec3 q = prev_project(mid);
+    if (q.z > 0.0 && all(greaterThanEqual(q.xy, vec2(0))) && all(lessThanEqual(q.xy, vec2(1))))
+      old = textureLod(S3D(pc.past, LINEAR_CLAMP), vec3(q.xy, fog_slice(q.z)), 0.0);
+  }
+  float count = old.w * FRAMES;
+
+  vec4 share = old;                         // hidden cells keep what they had
+  if ((F.flags & FRAME_RAYS) == 0 || F.tlas == 0) share = vec4(0.35, 0, 0, 0);
+  else if (!hidden) {
+    vec3 now = vec3(1, 0, 0);
+    if (weight > 1e-5) {
+      vec3 to = org - p;
+      float len = length(to);
+      if (len > radius + 1.0) now.x = occluded(p, to / len, 0.0, len - radius, MASK_SHADOW) ? 0.0 : 1.0;
+    }
+    // Sun and sky take turns, unless the place just came into view: that starts with a few rays more.
+    bool fresh = count < 3.0, sun = F.sun != NONE, turn = ((c.x + c.y + c.z + F.frame) & 1u) == 0u;
+    bool ask_sun = sun && (fresh || pc.sky == 0u || turn), ask_sky = pc.sky != 0u && (fresh || !sun || !turn);
+    int tries = fresh ? 4 : 1;
+    for (int i = 0; i < tries; i++) {
+      if (ask_sun) now.y += sees_sky(p, normalize(F.lights.at[F.sun].org + 0.02 * (vec3(rnd2(), rnd()) - 0.5))) ? 1.0 : 0.0;
+      if (ask_sky) now.z += sees_sky(p, sample_up(rnd2())) ? 1.0 : 0.0;
+      p = cell_pos((vec3(c) + vec3(rnd2(), rnd())) / vec3(pc.dim));
+    }
+    now.yz /= float(tries);
+    // The sky's light is the noisiest and the slowest to change, so it is gathered for longest.
+    vec3 k = 1.0 / min(vec3(count + 1.0), vec3(16.0, 12.0, 32.0));
+    k.yz *= vec2(ask_sun, ask_sky);
+    share.xyz = count < 0.5 ? now : mix(old.xyz, now, k);
+    share.w = min(count + 1.0, FRAMES) / FRAMES;
+  }
+  imageStore(img3d[pc.share], ivec3(c), sane(share));
+
+  // Light that comes from all sides leaves in all directions: a quarter of what a surface facing the lamp gets. Mist throws sunlight
+  // forward (Henyey and Greenstein, g = 0.6).
+  vec3 light = sum * 0.25 * share.x;
+  if (F.sun != NONE) {
+    Light s = F.lights.at[F.sun];
+    float g = 0.6, k = 1.0 + g * g - 2.0 * g * dot(normalize(mid - F.eye), s.org);
+    light += s.color * 0.25 * share.y * min(4.0, (1.0 - g * g) / (k * sqrt(k)));
+  }
+  // The light a mapper gives his sky can be many times that of the clouds he shows: white rock under a dark sky. The air takes what one
+  // sees, or it hangs as a white sheet in front of it.
+  if (pc.sky != 0u) light += sky_light(vec3(0, 0, 1), 1.0) * (0.6 * share.z / max(1.0, SKY_DATA.gain));
+  imageStore(img3d[pc.light], ivec3(c), vec4(min(sane(vec4(light, 1.0)).rgb, vec3(200.0)), 1.0));
+}

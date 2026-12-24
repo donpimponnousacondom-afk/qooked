@@ -1,0 +1,155 @@
+// What a map says about its sky: the two small pictures of the sky texture, cleaned up for the shaders, and the light of the map.
+// Owner: the air job.
+namespace render
+
+/// One layer of the sky, `n` x `h` pixels of four numbers: linear light, then brightness (back) or cover (front).
+pub struct SkyLayer {
+    pub n: u32 = 0
+    pub h: u32 = 0
+    pub px: Vec<f32> = []
+    /// Average light of the cloud in it.
+    pub average: q.Vec3 = q.Vec3 {}
+    /// Spread of the brightness divided by its average, 0 for a single colour.
+    pub contrast: f32 = 0.0
+    /// The brightness that a tenth of the pixels exceed.
+    pub high: f32 = 0.0
+    /// Average cover.
+    pub cover: f32 = 1.0
+    /// Pixels that were stars, and the light of all of them.
+    pub stars: u32 = 0
+    pub star_light: q.Vec3 = q.Vec3 {}
+}
+
+pub fn sky_lum(c: q.Vec3) -> f32 { 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z }
+
+/// The linear colours of the palette.
+pub fn sky_palette(pal: [u8]) -> Vec<q.Vec3> {
+    let out: Vec<q.Vec3> = Vec.with_capacity(256)
+    for i in 0u64..256 {
+        if i * 3 + 2 >= pal.len() { out.push(q.Vec3 {}); continue }
+        out.push(q.v3(to_light(pal[i * 3]), to_light(pal[i * 3 + 1]), to_light(pal[i * 3 + 2])))
+    }
+    out
+}
+priv fn to_light(b: u8) -> f32 { std.f32.pow(b.to_f32() / 255.0, 2.2) }
+
+/// R_InitSky: the left half of the texture is the front layer, where index 0 is a hole, the right half the back.
+/// Single bright pixels are taken out as stars, and the pattern of dots that stands for shades in between is smoothed away.
+pub fn sky_layer(tex: model.Texture, pal: [q.Vec3], front: bool) -> SkyLayer {
+    let w: u64 = tex.w.to_u64()
+    let n: u64 = w / 2
+    let h: u64 = tex.h.to_u64()
+    let out: SkyLayer = SkyLayer { n: n.to_u32(), h: h.to_u32() }
+    if n == 0 || h == 0 || tex.pixels.len() < w * h { return out }
+    let x0: u64 = if front { 0 } else { n }
+    let col: Vec<q.Vec3> = Vec.with_capacity(n * h)
+    let mask: Vec<f32> = Vec.with_capacity(n * h)
+    for y in 0..h {
+        for x in 0..n {
+            let i: u8 = tex.pixels[y * w + x0 + x]
+            col.push(pal[i.to_u64()])
+            mask.push(if front && i == 0 { 0.0 } else { 1.0 })
+        }
+    }
+    let first: Vec<q.Vec3> = col.clone()
+    for y in 0..h {
+        for x in 0..n {
+            if mask[y * n + x] == 0.0 { continue }
+            let l: f32 = sky_lum(first[y * n + x])
+            if l < 0.02 { continue }
+            // A star stands out from a ring around it. Twice the size keeps the places above 0 in a picture of a single pixel.
+            let ring: q.Vec3 = q.Vec3 {}
+            let near: f32 = 0.0
+            for k in 0u64..16 {
+                let at: u64 = (y + 2 * h + RING_Y[k] - 2) % h * n + (x + 2 * n + RING_X[k] - 2) % n
+                ring = ring.ma(mask[at] / 16.0, first[at])
+                near += mask[at] / 16.0
+            }
+            if l < 0.02 + 5.0 * sky_lum(ring) { continue }
+            out.stars += 1
+            out.star_light = out.star_light.add(first[y * n + x])
+            col[y * n + x] = ring
+            if front && near < 0.4 { mask[y * n + x] = 0.0 }
+        }
+    }
+    let sum: q.Vec3 = q.Vec3 {}
+    let cover: f32 = 0.0
+    // In double: the difference of two large sums tells the contrast.
+    let sq: f64 = 0.0
+    let one: f64 = 0.0
+    let part: f64 = 0.0
+    let ls: Vec<f32> = Vec.with_capacity(n * h)
+    out.px = Vec.with_capacity(n * h * 4)
+    for y in 0..h {
+        for x in 0..n {
+            let c: q.Vec3 = q.Vec3 {}
+            let weight: f32 = 0.0
+            let hit: f32 = 0.0
+            let all: f32 = 0.0
+            for dy in 0u64..7 {
+                for dx in 0u64..7 {
+                    let at: u64 = (y + 3 * h + dy - 3) % h * n + (x + 3 * n + dx - 3) % n
+                    let g: f32 = GAUSS[dx] * GAUSS[dy]
+                    // Far pixels count a little, so that the colour goes on under the edge of a cloud.
+                    let k: f32 = (g + 0.0001) * mask[at]
+                    c = c.ma(k, col[at])
+                    weight += k
+                    hit += g * mask[at]
+                    all += g
+                }
+            }
+            c = if weight > 0.0 { c.scale(1.0 / weight) } else { q.Vec3 {} }
+            let a: f32 = hit / all
+            let l: f32 = sky_lum(c)
+            out.px.push(c.x)
+            out.px.push(c.y)
+            out.px.push(c.z)
+            out.px.push(if front { a } else { std.f32.min(1.0, l) })
+            sum = sum.ma(a, c)
+            cover += a
+            sq += a.to_f64() * l.to_f64() * l.to_f64()
+            one += a.to_f64() * l.to_f64()
+            part += a.to_f64()
+            if a > 0.5 { ls.push(l) }
+        }
+    }
+    let count: f32 = (n * h).to_f32()
+    out.cover = cover / count
+    if cover > 0.0 { out.average = sum.scale(1.0 / cover) }
+    let mean: f32 = sky_lum(out.average)
+    if mean > 0.00001 {
+        let m: f64 = one / part
+        out.contrast = (std.f64.sqrt(std.f64.max(0.0, sq / part - m * m)) / m).to_f32()
+    }
+    ls.sort()
+    if ls.len() > 0 { out.high = ls[ls.len() * 9 / 10] }
+    out
+}
+priv const GAUSS: [f32; 7] = [0.03, 0.11, 0.22, 0.28, 0.22, 0.11, 0.03]
+// Places of a ring of 16 pixels around the middle of 5 x 5.
+priv const RING_X: [u64; 16] = [0, 1, 2, 3, 4, 4, 4, 4, 4, 3, 2, 1, 0, 0, 0, 0]
+priv const RING_Y: [u64; 16] = [0, 0, 0, 0, 0, 1, 2, 3, 4, 4, 4, 4, 4, 3, 2, 1]
+
+/// Sun and sky light of the map.
+@derive(Copy)
+pub struct SkyKeys {
+    /// Direction towards the sun, irradiance / pi of a surface that faces it.
+    pub sun_dir: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+    pub sun_color: q.Vec3 = q.Vec3 {}
+    pub sun: bool = false
+    /// Irradiance / pi that the open sky gives a floor, 0 if the map does not say.
+    pub dome: f32 = 0.0
+}
+
+/// Average light of the map's light maps, irradiance / pi, from every 61st sample.
+pub fn map_light(b: model.Bsp) -> q.Vec3 {
+    let sum: q.Vec3 = q.Vec3 {}
+    let n: u64 = 0
+    let i: u64 = 0
+    while i + 2 < b.light_rgb.len() {
+        sum = sum.add(q.v3(to_light(b.light_rgb[i]), to_light(b.light_rgb[i + 1]), to_light(b.light_rgb[i + 2])))
+        n += 1
+        i += 183
+    }
+    if n == 0 { q.Vec3 {} } else { sum.scale(4.56 / n.to_f32()) }
+}

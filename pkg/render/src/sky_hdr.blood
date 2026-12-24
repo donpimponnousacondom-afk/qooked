@@ -1,0 +1,117 @@
+// Reads Radiance pictures (.hdr, RGBE), for panoramas of the sky. The format is described in Greg Ward's "Real Pixels" (Graphics
+// Gems II) and the file format notes of Radiance. Owner: the air job.
+namespace render
+
+/// `w` x `h` pixels, top row first, four numbers each: linear light and 1.
+pub struct HdrPicture { pub w: u32, pub h: u32, pub px: Vec<f32> }
+
+/// Largest picture that is read, in pixels.
+priv const HDR_MOST: u64 = 16384 * 8192
+
+pub fn read_hdr(d: [u8]) -> HdrPicture fails { RenderError } {
+    let at: u64 = 0
+    let first: str = hdr_line(d, mut at)
+    if !first.starts_with("#?") { fail RenderError { why: "not a Radiance picture" } }
+    let scale: f32 = 1.0
+    while true {
+        if at >= d.len() { fail RenderError { why: "the picture is cut off" } }
+        let line: str = hdr_line(d, mut at)
+        if line == "" { break }
+        if line.starts_with("FORMAT=") && line != "FORMAT=32-bit_rle_rgbe" { fail RenderError { why: "only RGBE pictures can be read" } }
+        if line.starts_with("EXPOSURE=") {
+            let e: f32 = q.atof(line[9..line.len()].trim()).to_f32()
+            if e > 0.0 { scale /= e }
+        }
+    }
+    let size: Vec<str> = hdr_line(d, mut at).split(" ")
+    if size.len() != 4 || size[0] != "-Y" || size[2] != "+X" { fail RenderError { why: "only pictures with -Y h +X w can be read" } }
+    let h: u64 = std.num.parse_u64(size[1]) ?? 0
+    let w: u64 = std.num.parse_u64(size[3]) ?? 0
+    if w == 0 || h == 0 || w > 65536 || h > 65536 || w * h > HDR_MOST { fail RenderError { why: "bad size of the picture" } }
+    // A run of 127 pixels takes 2 bytes: a file much shorter than that is broken, and asks for no memory.
+    if (d.len() - at) * 127 < w * h * 4 { fail RenderError { why: "the picture is cut off" } }
+    let out: HdrPicture = HdrPicture { w: w.to_u32(), h: h.to_u32(), px: Vec.with_capacity(w * h * 4) }
+    let row: Vec<u8> = []
+    row.resize_u8(w * 4, 0)
+    for y in 0..h {
+        at = hdr_row(d, at, w, mut row.items.slice_mut(0, w * 4))?
+        for x in 0..w {
+            let e: u8 = row[x * 4 + 3]
+            let f: f32 = if e == 0 { 0.0 } else { std.f32.exp2(e.to_f32() - 136.0) * scale }
+            out.px.push(row[x * 4].to_f32() * f)
+            out.px.push(row[x * 4 + 1].to_f32() * f)
+            out.px.push(row[x * 4 + 2].to_f32() * f)
+            out.px.push(1.0)
+        }
+    }
+    out
+}
+
+/// The picture at half its size, four pixels to one.
+pub fn half_pano(p: HdrPicture) -> HdrPicture {
+    let w: u64 = p.w.to_u64()
+    let h: u64 = p.h.to_u64()
+    let out: HdrPicture = HdrPicture { w: std.num.max(p.w / 2, 1), h: std.num.max(p.h / 2, 1), px: [] }
+    out.px = Vec.with_capacity(out.w.to_u64() * out.h.to_u64() * 4)
+    for y in 0..out.h.to_u64() {
+        for x in 0..out.w.to_u64() {
+            let a: u64 = (y * 2 * w + x * 2) * 4
+            let right: u64 = if w > 1 { 4 } else { 0 }
+            let down: u64 = if h > 1 { w * 4 } else { 0 }
+            for k in 0u64..4 { out.px.push((p.px[a + k] + p.px[a + right + k] + p.px[a + down + k] + p.px[a + down + right + k]) * 0.25) }
+        }
+    }
+    out
+}
+
+priv fn hdr_line(d: [u8], mut at: u64) -> str {
+    let from: u64 = at
+    while at < d.len() && d[at] != '\n' { at += 1 }
+    let out: str = std.text.from_utf8_slice(d[from..at]) ?? "?"
+    if at < d.len() { at += 1 }
+    out
+}
+
+/// One row into `row`, four bytes per pixel. Returns where the next one starts.
+priv fn hdr_row(d: [u8], start: u64, w: u64, mut row: [u8]) -> u64 fails { RenderError } {
+    let at: u64 = start
+    if at + 4 > d.len() { fail RenderError { why: "the picture is cut off" } }
+    // New kind: 2 2 and the width, then the four parts one after the other, packed.
+    if w >= 8 && w < 32768 && d[at] == 2 && d[at + 1] == 2 && d[at + 2].to_u64() * 256 + d[at + 3].to_u64() == w {
+        at += 4
+        for part in 0u64..4 {
+            let x: u64 = 0
+            while x < w {
+                if at + 1 >= d.len() { fail RenderError { why: "the picture is cut off" } }
+                let n: u64 = d[at].to_u64()
+                at += 1
+                let run: bool = n > 128
+                if run { n -= 128 }
+                if n == 0 || x + n > w || at + (if run { 1 } else { n }) > d.len() { fail RenderError { why: "a row of the picture is broken" } }
+                for i in 0..n { row[(x + i) * 4 + part] = if run { d[at] } else { d[at + i] } }
+                at += if run { 1 } else { n }
+                x += n
+            }
+        }
+        return at
+    }
+    // Old kind: plain pixels; 1 1 1 n repeats the last one.
+    let x: u64 = 0
+    let shift: u64 = 0
+    while x < w {
+        if at + 4 > d.len() { fail RenderError { why: "the picture is cut off" } }
+        if d[at] == 1 && d[at + 1] == 1 && d[at + 2] == 1 && x > 0 && shift <= 16 {
+            let n: u64 = d[at + 3].to_u64() << shift
+            if x + n > w { fail RenderError { why: "a row of the picture is broken" } }
+            for i in 0..n * 4 { row[x * 4 + i] = row[x * 4 + i - 4] }
+            x += n
+            shift += 8
+        } else {
+            for i in 0u64..4 { row[x * 4 + i] = d[at + i] }
+            x += 1
+            shift = 0
+        }
+        at += 4
+    }
+    at
+}

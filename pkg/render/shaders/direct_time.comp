@@ -1,0 +1,94 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Gathers the noisy share of light over frames, along the movement of surfaces. Also gives the variance that guides the blur.
+//   history  the share gathered so far;  moments  average, average square, number of frames
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint share; uint old; uint old_moments; uint now; uint now_moments; uint variance; uint most;)
+#include "view.glsl"
+#include "direct.glsl"
+
+float gray(vec4 s) { return (s.r + s.g + s.b) * 0.3 + s.a * 0.1; }
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy), size = ivec2(F.size);
+  if (any(greaterThanEqual(px, size))) return;
+  vec4 s = FETCH(pc.share, px);
+  float viewz = FETCH(F.img.gb_viewz, px).r;
+  if (viewz >= SKY_Z * 0.5) {
+    imageStore(img2d[pc.now], px, vec4(1));
+    imageStore(img2d[pc.now_moments], px, vec4(1, 1, 0, 0));
+    imageStore(img2d[pc.variance], px, vec4(0));
+    return;
+  }
+  vec3 ng = oct_decode(FETCH(F.img.gb_normal, px).zw);
+  vec3 pos = px_pos(px, viewz);
+  uint flags = uint(FETCH(F.img.gb_surface, px).a * 255.0 + 0.5);
+
+  // The noise around the pixel, from the same surface.
+  vec4 m1 = s, m2 = s * s;
+  float n = 1.0;
+  for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+    if ((x == 0 && y == 0) || abs(x * y) == 4) continue;
+    ivec2 q = px + ivec2(x, y);
+    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+    float z = FETCH(F.img.gb_viewz, q).r;
+    if (off_plane(px_pos(q, z), pos, ng, viewz) > 1.0) continue;
+    vec4 c = FETCH(pc.share, q);
+    m1 += c; m2 += c * c; n += 1.0;
+  }
+  m1 /= n; m2 /= n;
+  vec4 sigma = sqrt(max(m2 - m1 * m1, vec4(0)));
+
+  // Where this surface was: up to four pixels of the last frame, those that still fit.
+  vec4 past = vec4(0), moments = vec4(0);
+  float sum = 0.0;
+  if ((F.flags & FRAME_CUT) == 0 && (flags & GB_NOPAST) == 0) {
+    vec4 motion = FETCH(F.img.gb_motion, px);
+    vec2 at = (px_uv(px) + motion.xy) * vec2(size) + F.prev_jitter - 0.5;
+    // Without movement take the pixel itself: blending four would blur the past a little more in every frame.
+    if (dot(abs(motion.xy * vec2(size)), vec2(1)) < 0.05) at = vec2(px);
+    ivec2 a = ivec2(floor(at));
+    vec2 f = at - vec2(a);
+    float want = viewz + motion.z;
+    for (int i = 0; i < 4; i++) {
+      ivec2 o = ivec2(i & 1, i >> 1), q = a + o;
+      float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+      if (w <= 0.001 || any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+      float z = FETCH(F.img.prev_viewz, q).r;
+      // A surface seen at a small angle changes its depth a lot from pixel to pixel.
+      float slack = 1.0 + 0.01 * want + 3.0 * want * F.tan_x / float(size.x) / max(dot(ng, -normalize(pos - F.eye)), 0.05);
+      if (abs(z - want) > slack) continue;
+      if ((flags & GB_MODEL) == 0 && dot(oct_decode(FETCH(F.img.prev_normal, q).zw), ng) < 0.9) continue;
+      past += FETCH(pc.old, q) * w;
+      moments += FETCH(pc.old_moments, q) * w;
+      sum += w;
+    }
+  }
+  float frames = 0.0;
+  if (sum > 0.01) {
+    past /= sum; moments /= sum;
+    frames = moments.z;
+    // Lamps that flicker change the shares at once. The exact sum tells how much.
+    float change = FETCH(F.img.direct_diff, px).a;
+    frames *= 1.0 - min(1.0, 2.0 * change);
+    // The past may not say what no pixel around here says now.
+    vec4 wide = sigma * 1.0 + 0.02;
+    vec4 kept = clamp(past, m1 - wide, m1 + wide);
+    float off = dot(abs(past - kept), vec4(0.3, 0.3, 0.3, 0.1));
+    past = kept;
+    frames *= 1.0 / (1.0 + 4.0 * off);
+  }
+  frames = min(frames + 1.0, float(pc.most));
+  float k = 1.0 / frames;
+  vec4 now = mix(past, s, k);
+  float g = gray(s);
+  vec2 m = mix(moments.xy, vec2(g, g * g), k);
+  float noise = max(0.0, m.y - m.x * m.x);
+  float near = dot(sigma * sigma, vec4(0.3, 0.3, 0.3, 0.1));
+  // A young past knows little about its noise, the neighbours know more.
+  noise = mix(max(noise, near), noise, clamp((frames - 4.0) / 8.0, 0.0, 1.0));
+  imageStore(img2d[pc.now], px, sane(now));
+  imageStore(img2d[pc.now_moments], px, sane(vec4(m, frames, 0)));
+  imageStore(img2d[pc.variance], px, sane(vec4(noise * k)));
+}

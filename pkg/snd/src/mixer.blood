@@ -1,0 +1,516 @@
+// snd_dma.c: which sounds play, how loud and on which side. mix.blood turns them into samples.
+//
+// Once per game frame: `m.frame(mut cx, cmds, listener, dt)`. Whenever the sound card wants samples:
+// `m.mix(mut out)`. Both on one thread. After loading a map: `m.new_map()`.
+namespace snd
+
+pub const NUM_AMBIENTS: u64 = 4
+pub const MAX_DYNAMIC_CHANNELS: u64 = 128
+pub const MAX_CHANNELS: u64 = 1024
+/// Beyond this distance a sound with attenuation 1 is silent.
+pub const NOMINAL_CLIP_DIST: f32 = 1000.0
+priv const FIRST_STATIC: u64 = NUM_AMBIENTS + MAX_DYNAMIC_CHANNELS
+
+/// Where the ears are, and what surrounds them.
+@derive(Copy)
+pub struct Listener {
+    pub org: q.Vec3 = q.Vec3 {}
+    pub forward: q.Vec3 = q.Vec3 { x: 1.0 }
+    pub right: q.Vec3 = q.Vec3 { y: -1.0 }
+    pub up: q.Vec3 = q.Vec3 { z: 1.0 }
+    /// cl.viewentity: its sounds are always at full volume.
+    pub ent: i32 = 0
+    /// Ambient levels of the leaf at `org`: water, sky, slime, lava. All 0 without a map.
+    pub ambient: [u8; 4] = [0, 0, 0, 0]
+    /// The eye is under water, slime or lava.
+    pub underwater: bool = false
+    /// A map is running. Not needed by any rule so far.
+    pub moving: bool = false
+}
+
+/// sfx_t and sfxcache_t.
+pub struct Sfx {
+    pub name: str
+    /// One channel at the output rate, -1..1. Empty until it is loaded.
+    pub data: Vec<f32> = []
+    pub loopstart: i64 = -1
+    pub loaded: bool = false
+    /// It is not there or cannot be read. It was reported once, and is not tried again.
+    pub failed: bool = false
+    /// Of the file: bytes per sample, samples per second, samples.
+    pub width: u32 = 0
+    pub rate: u32 = 0
+    pub samples: u64 = 0
+}
+
+/// channel_t.
+@derive(Copy)
+pub struct Channel {
+    /// Index into `Mixer.sfx`, -1 when the channel is free.
+    pub sfx: i32 = -1
+    /// 0..255, more when equal static sounds are combined.
+    pub left: i32 = 0
+    pub right: i32 = 0
+    /// When the sound is over, on the clock of `Mixer.painted`.
+    pub end: i64 = 0
+    pub pos: u64 = 0
+    pub ent: i32 = 0
+    pub channel: i32 = 0
+    pub org: q.Vec3 = q.Vec3 {}
+    pub dist_mult: f32 = 0.0
+    pub master: i32 = 0
+    /// The gains that are playing now, on their way to `goal_l` and `goal_r` for `ramp` more samples.
+    pub gain_l: f32 = 0.0
+    pub gain_r: f32 = 0.0
+    pub goal_l: f32 = 0.0
+    pub goal_r: f32 = 0.0
+    pub ramp: u32 = 0
+    /// `mix` has not reached this sound yet: if it is cut off now, nobody has heard any of it.
+    pub fresh: bool = true
+}
+
+/// The owner of the sounds of the menu.
+const LOCAL: i32 = -2
+
+pub struct Mixer {
+    /// Samples per second and side.
+    pub rate: u32
+    pub sfx: Vec<Sfx> = []
+    priv index: Map<str, u64> = Map.new()
+    pub chans: Vec<Channel> = []
+    /// total_channels: ambient, dynamic, and the static ones of this map.
+    pub total: u64 = FIRST_STATIC
+    /// paintedtime: samples per side handed out so far.
+    pub painted: i64 = 0
+    pub at: Listener = Listener {}
+    priv kernels: Kernels = Kernels {}
+    priv ambient_sfx: [i32; 4] = [-1, -1, -1, -1]
+    priv ambient_vol: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    priv ambients_known: bool = false
+    /// The `volume` setting.
+    priv volume: f32 = 0.7
+    /// Fades of sounds that were cut off, and of music that was changed.
+    priv sfx_tail: Tail
+    priv music_tail: Tail
+    priv reverb: Reverb
+    priv water: Water = Water {}
+    priv limiter: Limiter = Limiter {}
+    pub music: Music
+    /// Entity numbers for the `play` and `playvol` commands.
+    priv play_ent: i32 = 345
+    priv playvol_ent: i32 = 543
+}
+
+/// `rate` is the rate of the sound card, 48000 for example.
+pub fn Mixer.new(rate: u32) -> Mixer {
+    let r: u32 = std.num.clamp(rate, 8000, 192000)
+    Mixer {
+        rate: r
+        chans: Vec.filled(MAX_CHANNELS, Channel {})
+        sfx_tail: Tail.new(r)
+        music_tail: Tail.new(r)
+        limiter: Limiter.new(r)
+        reverb: Reverb.new(r)
+        water: Water.new(r)
+        music: Music.new(r)
+    }
+}
+
+/// S_StopAllSounds, for a new map: forgets the static sounds and everything that plays. The music goes on.
+pub fn Mixer.new_map(mut m: Mixer) {
+    m.stop_all()
+}
+
+/// S_StopAllSounds. Like S_ClearBuffer it leaves nothing to be heard, so the echo ends too.
+pub fn Mixer.stop_all(mut m: Mixer) {
+    for i in 0..m.total {
+        m.silence(i)
+        m.chans[i] = Channel {}
+    }
+    m.total = FIRST_STATIC
+    m.ambient_vol = [0.0, 0.0, 0.0, 0.0]
+    m.reverb.clear()
+}
+
+/// Cache_Flush of COM_Game_f: another game has other files under the same names. The host calls it when the
+/// game changes. The numbers of the sounds stay as they are; the music ends.
+pub fn Mixer.forget_files(mut m: Mixer) {
+    m.stop_all()
+    m.music.stop(mut m.music_tail)
+    for i in 0..m.sfx.len() {
+        m.sfx[i].loaded = false
+        m.sfx[i].failed = false
+        m.sfx[i].data = []
+        m.sfx[i].loopstart = 0 - 1
+    }
+    m.ambients_known = false
+}
+
+/// How many sounds can be heard now.
+pub fn Mixer.active(m: Mixer) -> u32 {
+    let n: u32 = 0
+    for i in 0..m.total {
+        if m.chans[i].sfx >= 0 && (m.chans[i].left > 0 || m.chans[i].right > 0) { n += 1 }
+    }
+    n
+}
+
+/// S_FindName: the number of a sound, whether it can be loaded or not.
+pub fn Mixer.find(mut m: Mixer, name: str) -> u64 {
+    if m.index.lookup(name) is .Some(i) { return i }
+    let i: u64 = m.sfx.len()
+    m.index.insert(name.clone(), i)
+    m.sfx.push(Sfx { name: name.clone() })
+    i
+}
+
+/// More names of sounds than any game has. A server could think of new ones for ever.
+const MOST_NAMES: u64 = 16384
+/// MAX_QPATH without its last byte. In C a longer name ends the program.
+const LONGEST_NAME: u64 = 63
+
+/// The connection has ended. If its server used up the table, everything in it goes, or the next game would have no sounds.
+pub fn Mixer.forget_names(mut m: Mixer) {
+    if m.sfx.len() < MOST_NAMES { return }
+    m.stop_all()
+    m.sfx.clear()
+    m.index = Map.new()
+    m.ambient_sfx = [-1, -1, -1, -1]
+    m.ambients_known = false
+}
+
+/// S_PrecacheSound: the number of a sound, loaded if `precache` is on. `.None` with `nosound`.
+pub fn Mixer.precache(mut m: Mixer, mut cx: q.Ctx, name: str) -> Option<u64> {
+    if cx.cv.on(.Nosound) || (m.sfx.len() >= MOST_NAMES && m.index.lookup(name).is_none()) { return .None }
+    if name.len() > LONGEST_NAME && q.to_bytes(name).len() > LONGEST_NAME { cx.print("Sound name too long\n"); return .None }
+    let i: u64 = m.find(name)
+    if cx.cv.on(.Precache) { let _ = m.load(mut cx, i) }
+    .Some(i)
+}
+
+/// S_LoadSound: false if there is nothing to play.
+pub fn Mixer.load(mut m: Mixer, mut cx: q.Ctx, i: u64) -> bool {
+    if m.sfx[i].loaded { return true }
+    if m.sfx[i].failed { return false }
+    m.sfx[i].failed = true
+    let name: str = m.sfx[i].name.clone()
+    let .Some(at) = cx.files.find("sound/$name") else {
+        cx.print("Couldn't load sound/$name\n")
+        return false
+    }
+    let ambient: bool = false
+    for a in m.ambient_sfx { if a == i.to_i32() { ambient = true } }
+    let got: Loaded = m.read(cx.files.view(at), ambient) catch {
+        BadWav { why } => {
+            cx.print("$name $why\n")
+            return false
+        }
+    }
+    m.sfx[i].width = got.info.width
+    m.sfx[i].rate = got.info.rate
+    m.sfx[i].samples = got.info.samples
+    m.sfx[i].loopstart = got.sound.loopstart
+    m.sfx[i].data = got.sound.data
+    m.sfx[i].loaded = true
+    m.sfx[i].failed = false
+    true
+}
+
+priv struct Loaded { info: WavInfo, sound: Resampled }
+
+priv fn Mixer.read(mut m: Mixer, bytes: [u8], ambient: bool) -> Loaded fails { BadWav } {
+    let info: WavInfo = wav_info(bytes)?
+    if info.channels != 1 { fail BadWav { why: "is a stereo sample" } }
+    let raw: Vec<f32> = wav_samples(bytes, info, false)
+    let loopstart: i64 = info.loopstart
+    if ambient && loopstart < 0 {
+        raw = close_loop(raw, info.rate)
+        loopstart = 0
+    }
+    let k: u64 = m.kernels.get(info.rate, m.rate)
+    let sound: Resampled = resample(m.kernels.list[k], raw, loopstart, info.rate, m.rate)
+    if sound.data.is_empty() { fail BadWav { why: "has zero samples" } }
+    Loaded { info, sound }
+}
+
+/// LibreQuake's ambience/water1.wav has no loop point, and id's mixer then plays nothing. This makes
+/// a loop of it: the end fades into the start.
+priv fn close_loop(src: [f32], rate: u32) -> Vec<f32> {
+    let fade: u64 = std.num.min(src.len() / 4, (rate / 4).to_u64())
+    let n: u64 = src.len() - fade
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        if i < fade {
+            let t: f32 = (i.to_f32() + 0.5) / fade.to_f32() * (std.f32.PI * 0.5)
+            out.push(src[i] * std.f32.sin(t) + src[n + i] * std.f32.cos(t))
+        } else {
+            out.push(src[i])
+        }
+    }
+    out
+}
+
+/// SND_PickChannel: the dynamic channel for a new sound of `ent`, by its rules. The sound that
+/// plays there ends.
+pub fn Mixer.pick_channel(mut m: Mixer, ent: i32, channel: i32) -> Option<u64> {
+    let die: Option<u64> = .None
+    let life: i64 = 0x7fff_ffff
+    for i in NUM_AMBIENTS..FIRST_STATIC {
+        let c: Channel = m.chans[i]
+        // Channel 0 never overrides. Otherwise a sound replaces the one its entity played there.
+        if channel != 0 && c.ent == ent && (c.channel == channel || channel == 0 - 1) {
+            die = .Some(i)
+            break
+        }
+        // Don't let monster sounds override player sounds.
+        if c.ent == m.at.ent && ent != m.at.ent && ent != LOCAL && c.sfx >= 0 { continue }
+        if c.end - m.painted < life {
+            life = c.end - m.painted
+            die = .Some(i)
+        }
+    }
+    let .Some(i) = die else { return .None }
+    m.silence(i)
+    die
+}
+
+/// Frees a channel. What it was playing fades out in a few milliseconds instead of stopping with a click.
+priv fn Mixer.silence(mut m: Mixer, i: u64) {
+    let c: Channel = m.chans[i]
+    if c.sfx < 0 { return }
+    m.chans[i].sfx = 0 - 1
+    if c.fresh { return }
+    let s: u64 = c.sfx.to_u64()
+    m.sfx_tail.add_sound(m.sfx[s].data, m.sfx[s].loopstart, c)
+}
+
+/// SND_Spatialize: the volumes of a channel, 0..255, for a listener.
+pub fn Channel.spatialize(mut c: Channel, at: Listener) {
+    // Anything coming from the view entity will always be full volume.
+    if c.ent == at.ent || c.ent == LOCAL {
+        c.left = c.master
+        c.right = c.master
+        return
+    }
+    let dir: q.Vec3 = c.org.sub(at.org)
+    let length: f32 = dir.normalize()
+    let dist: f32 = length * c.dist_mult
+    let dot: f32 = at.right.dot(dir)
+    let near: f64 = 1.0 - dist.to_f64()
+    let rscale: f32 = (1.0 + dot.to_f64()).to_f32()
+    let lscale: f32 = (1.0 - dot.to_f64()).to_f32()
+    let r: f32 = (near * rscale.to_f64()).to_f32()
+    let l: f32 = (near * lscale.to_f64()).to_f32()
+    c.right = std.num.max((c.master.to_f32() * r).to_i32(), 0)
+    c.left = std.num.max((c.master.to_f32() * l).to_i32(), 0)
+}
+
+/// S_StartSound: `volume` 0..1, `atten` as in QuakeC (0 is heard everywhere).
+pub fn Mixer.start(mut m: Mixer, mut cx: q.Ctx, ent: i32, channel: i32, sfx: u64, org: q.Vec3, volume: f32, atten: f32) {
+    if cx.cv.on(.Nosound) { return }
+    let .Some(i) = m.pick_channel(ent, channel) else { return }
+    let c: Channel = Channel { org, dist_mult: atten / NOMINAL_CLIP_DIST, master: (volume * 255.0).to_i32(), ent, channel }
+    c.spatialize(m.at)
+    m.chans[i] = c
+    if c.left == 0 && c.right == 0 { return }
+    if !m.load(mut cx, sfx) { return }
+    let length: i64 = m.sfx[sfx].data.len().to_i64()
+    c.sfx = sfx.to_i32()
+    c.end = m.painted + length
+    // If an identical sound has also been started this frame, offset the pos a bit to keep it from
+    // just making the first one louder.
+    for j in NUM_AMBIENTS..FIRST_STATIC {
+        if j == i || m.chans[j].sfx != c.sfx || m.chans[j].pos != 0 { continue }
+        let skip: i64 = std.num.min((0.1 * m.rate.to_f64()).to_i64(), length)
+        if skip > 0 { skip = cx.rng.next().to_i64() % skip }
+        c.pos = skip.to_u64()
+        c.end -= skip
+        break
+    }
+    m.set_goal(mut c, true)
+    if c.pos > 0 {
+        // It starts in the middle of a wave: two milliseconds of fade instead of a click.
+        c.gain_l = 0.0
+        c.gain_r = 0.0
+        c.ramp = m.rate / 500
+    }
+    m.chans[i] = c
+}
+
+/// S_StopSound. In C the last four dynamic channels cannot be stopped, because the loop starts at
+/// the ambient ones. Here all of them can.
+pub fn Mixer.stop(mut m: Mixer, ent: i32, channel: i32) {
+    for i in NUM_AMBIENTS..FIRST_STATIC {
+        if m.chans[i].ent == ent && m.chans[i].channel == channel {
+            m.silence(i)
+            m.chans[i].end = 0
+            return
+        }
+    }
+}
+
+/// S_StaticSound: `volume` 0..255 and `atten` in 1/64, the bytes of svc_spawnstaticsound.
+pub fn Mixer.add_static(mut m: Mixer, mut cx: q.Ctx, sfx: u64, org: q.Vec3, volume: f32, atten: f32) {
+    if m.total == MAX_CHANNELS {
+        cx.print("total_channels == MAX_CHANNELS\n")
+        return
+    }
+    if !m.load(mut cx, sfx) { return }
+    if m.sfx[sfx].loopstart < 0 {
+        cx.print("Sound ${m.sfx[sfx].name} not looped\n")
+        return
+    }
+    let c: Channel = Channel {
+        sfx: sfx.to_i32()
+        org
+        // C leaves this 0. While cl.viewentity is 0 too, all of them play at full volume.
+        ent: 0 - 1
+        master: volume.to_i32()
+        dist_mult: (atten / 64.0) / NOMINAL_CLIP_DIST
+        end: m.painted + m.sfx[sfx].data.len().to_i64()
+    }
+    c.spatialize(m.at)
+    m.chans[m.total] = c
+    m.total += 1
+}
+
+/// S_LocalSound: the menu. In C these are sounds of the player that replace any other of the player's. Here they have an owner of
+/// their own, or a click in the menu would end the engine of the saw for good.
+pub fn Mixer.local(mut m: Mixer, mut cx: q.Ctx, name: str) {
+    let .Some(i) = m.precache(mut cx, name) else { return }
+    m.start(mut cx, LOCAL, 0 - 1, i, q.Vec3 {}, 1.0, 1.0)
+}
+
+/// S_Update and BGM_Update, once per game frame. `dt` is the length of the frame (host_frametime),
+/// `still` says that a menu or a pause holds the game.
+pub fn Mixer.frame(mut m: Mixer, mut cx: q.Ctx, cmds: [q.SndCmd], at: Listener, dt: f64, still: bool = false) {
+    m.at = at
+    m.volume = std.f32.clamp(cx.cv.f(.Volume), 0.0, 2.0)
+    if !m.ambients_known { m.find_ambients(mut cx) }
+    // Only the last tune is heard, and each is read from its file: a server that names thousands at once must not stop the picture.
+    let last: u64 = 0
+    for i in 0..cmds.len() { if cmds[i] is .Music { .. } { last = i } }
+    for i in 0..cmds.len() { if i >= last || !(cmds[i] is .Music { .. }) { m.run(mut cx, cmds[i]) } }
+    m.update_ambients(mut cx, dt)
+    m.respatialize()
+    for i in 0..m.total {
+        let c: Channel = m.chans[i]
+        if c.sfx < 0 { continue }
+        // While the world stands still, what hums by itself waits: the saw, lifts and doors. The rest ends soon.
+        if still && i >= NUM_AMBIENTS && i < FIRST_STATIC && m.sfx[c.sfx.to_u64()].loopstart >= 0 { c.left = 0; c.right = 0 }
+        m.set_goal(mut c, false)
+        m.chans[i] = c
+    }
+    m.reverb.update(cx.cv.f(.SndReverb), at.ambient[1])
+    m.water.update(at.underwater, cx.cv.f(.SndWaterfx), dt)
+    m.music.update(mut cx, mut m.kernels)
+    if cx.cv.on(.SndShow) { cx.print("----(${m.active()})----\n") }
+}
+
+/// Carries out one command. `frame` does this for a whole list.
+pub fn Mixer.run(mut m: Mixer, mut cx: q.Ctx, cmd: q.SndCmd) {
+    match cmd {
+        .Start { ent, channel, name, org, volume, atten } => {
+            if m.precache(mut cx, name) is .Some(i) { m.start(mut cx, ent, channel, i, org, volume, atten) }
+        }
+        .Static { name, org, volume, atten } => {
+            if m.precache(mut cx, name) is .Some(i) { m.add_static(mut cx, i, org, volume, atten) }
+        }
+        .Local(name) => m.local(mut cx, name)
+        .Stop { ent, channel } => m.stop(ent, channel)
+        .StopAll => m.stop_all()
+        .Precache(name) => { let _ = m.precache(mut cx, name) }
+        .Music { track, looping } => m.play_track(mut cx, track, looping)
+        .MusicPause(on) => m.music.pause(on)
+    }
+}
+
+priv fn Mixer.find_ambients(mut m: Mixer, mut cx: q.Ctx) {
+    m.ambients_known = true
+    let water: u64 = m.find("ambience/water1.wav")
+    let sky: u64 = m.find("ambience/wind2.wav")
+    m.ambient_sfx[0] = water.to_i32()
+    m.ambient_sfx[1] = sky.to_i32()
+    if cx.cv.on(.Nosound) || !cx.cv.on(.Precache) { return }
+    let _ = m.load(mut cx, water)
+    let _ = m.load(mut cx, sky)
+}
+
+/// S_UpdateAmbientSounds. C rounds the step of a fade down to a whole number in every frame, so that
+/// above 100 frames a second nothing ever fades in. Here the fraction is kept.
+priv fn Mixer.update_ambients(mut m: Mixer, mut cx: q.Ctx, dt: f64) {
+    let level: f32 = cx.cv.f(.AmbientLevel)
+    let step: f32 = (dt * cx.cv.f(.AmbientFade).to_f64()).to_f32()
+    for i in 0..NUM_AMBIENTS {
+        let s: i32 = m.ambient_sfx[i]
+        if level == 0.0 || cx.cv.on(.Nosound) || s < 0 {
+            m.silence(i)
+            m.ambient_vol[i] = 0.0
+            continue
+        }
+        let vol: f32 = (level * m.at.ambient[i].to_f32()).to_i32().to_f32()
+        if vol < 8.0 { vol = 0.0 }
+        let now: f32 = m.ambient_vol[i]
+        if now < vol { now = if now + step > vol { vol } else { now + step } }
+        else if now > vol { now = if now - step < vol { vol } else { now - step } }
+        m.ambient_vol[i] = now
+        if now > 0.0 && !m.load(mut cx, s.to_u64()) { continue }
+        if m.chans[i].sfx < 0 && now > 0.0 {
+            m.chans[i] = Channel { sfx: s, end: m.painted + m.sfx[s.to_u64()].data.len().to_i64(), ent: 0 - 1 }
+        }
+        m.chans[i].master = now.to_i32()
+        m.chans[i].left = now.to_i32()
+        m.chans[i].right = now.to_i32()
+    }
+}
+
+/// The loop of S_Update: new volumes for all sounds, and one channel for equal static sounds, so that
+/// five torches are not mixed five times.
+priv fn Mixer.respatialize(mut m: Mixer) {
+    let at: Listener = m.at
+    let last: Option<u64> = .None
+    for i in NUM_AMBIENTS..m.total {
+        if m.chans[i].sfx < 0 { continue }
+        m.chans[i].spatialize(at)
+        if m.chans[i].left == 0 && m.chans[i].right == 0 { continue }
+        if i < FIRST_STATIC { continue }
+        let s: i32 = m.chans[i].sfx
+        let into: u64 = i
+        let found: bool = false
+        // See if it can just use the last one, else search for one.
+        if last is .Some(k) { if m.chans[k].sfx == s { into = k; found = true } }
+        if !found {
+            into = FIRST_STATIC
+            while m.chans[into].sfx != s { into += 1 }
+            last = .Some(into)
+        }
+        if into == i { continue }
+        m.chans[into].left += m.chans[i].left
+        m.chans[into].right += m.chans[i].right
+        m.chans[i].left = 0
+        m.chans[i].right = 0
+    }
+}
+
+/// Turns the volumes of a channel into gains and lets the gains glide there, or jump for a new sound.
+priv fn Mixer.set_goal(m: Mixer, mut c: Channel, jump: bool) {
+    let l: i32 = c.left
+    let r: i32 = c.right
+    if m.sfx[c.sfx.to_u64()].width == 1 {
+        l = std.num.min(l, 255)
+        r = std.num.min(r, 255)
+    }
+    let gl: f32 = l.to_f32() / 256.0 * m.volume * HEADROOM
+    let gr: f32 = r.to_f32() / 256.0 * m.volume * HEADROOM
+    if jump {
+        c.gain_l = gl
+        c.gain_r = gr
+        c.goal_l = gl
+        c.goal_r = gr
+        c.ramp = 0
+    } else if gl != c.goal_l || gr != c.goal_r {
+        c.goal_l = gl
+        c.goal_r = gr
+        c.ramp = m.rate / RAMP_PART
+    }
+}

@@ -1,0 +1,298 @@
+// Lights, fog and sky (the client's half of gl_rlight.c, gl_fog.c, gl_sky.c, gl_rmisc.c).
+namespace cl
+
+/// What this package adds to a model: how it shines and which light it throws.
+@derive(Copy)
+pub struct Look {
+    /// MOD_NOLERP: flames jump from pose to pose.
+    pub nolerp: bool = false
+    pub glow: f32 = 0.0
+    pub bolt: bool = false
+    /// Colour of its muzzle flash, and of any other light it carries.
+    pub flash: q.Vec3 = q.Vec3 { x: 1.0, y: 0.72, z: 0.42 }
+    pub light: q.Vec3 = q.Vec3 { x: 1.0, y: 0.92, z: 0.8 }
+}
+
+/// A light of our own that fades out, for effects that had none in 1996.
+@derive(Copy)
+pub struct Flash { pub id: u32, pub org: q.Vec3, pub radius: f32, pub born: f64, pub life: f32, pub color: q.Vec3 }
+
+/// What the map says about its air, sky and liquids.
+pub struct MapLook {
+    /// Goes up with every map; 0 before the first.
+    pub serial: u64 = 0
+    pub world: Option<u32> = .None
+    pub name: str = ""
+    /// Density, red, green, blue: now, and before the change that is under way.
+    pub fog: [f32; 4] = [0.0, 0.3, 0.3, 0.3]
+    pub fog_old: [f32; 4] = [0.0, 0.3, 0.3, 0.3]
+    pub fade: f32 = 0.0
+    pub fade_done: f64 = 0.0
+    pub sky: str = ""
+    pub skyfog: f32 = 0.5
+    /// Water, slime, lava, teleporters: what the map asks for, and the settings when it was loaded. A setting that is changed later wins.
+    pub alpha: [f32; 4] = [1.0, 0.0, 0.0, 0.0]
+    pub alpha_cv: [f32; 4] = [1.0, 0.0, 0.0, 0.0]
+}
+
+const LIGHTNING: q.Vec3 = q.Vec3 { x: 0.62, y: 0.8, z: 1.0 }
+
+priv fn look_of(name: str, flags: u32) -> Look {
+    let l = Look {}
+    let short: str = if name.starts_with("progs/") { name[6..].clone() } else { name.clone() }
+    match short {
+        "flame.mdl" | "flame0.mdl" | "flame2.mdl" | "braztall.mdl" | "brazshrt.mdl" | "longtrch.mdl" | "flame_pyre.mdl" => {
+            l.nolerp = true
+            l.glow = 0.8
+            l.light = q.v3(1.0, 0.6, 0.28)
+        }
+        "v_xfist.mdl" | "h2stuff/newfire.mdl" => { l.nolerp = true }
+        "bolt.mdl" | "bolt2.mdl" | "bolt3.mdl" | "beam.mdl" => {
+            l.glow = 1.0
+            l.bolt = true
+            l.light = LIGHTNING
+        }
+        "laser.mdl" => {
+            l.glow = 1.0
+            l.light = q.v3(1.0, 0.35, 0.2)
+        }
+        "lavaball.mdl" => {
+            l.glow = 0.9
+            l.light = q.v3(1.0, 0.45, 0.15)
+        }
+        "k_spike.mdl" | "s_light.mdl" | "s_expl.spr" => { l.glow = 0.8 }
+        "shambler.mdl" | "v_light.mdl" => { l.flash = LIGHTNING }
+        "enforcer.mdl" => { l.flash = q.v3(1.0, 0.45, 0.25) }
+        _ => {}
+    }
+    if (flags & model.MF_ROCKET) != 0 { l.light = q.v3(1.0, 0.62, 0.3) }
+    l
+}
+
+/// Looks up new models by name, only when the table of models changed.
+priv fn update_looks(mut c: Client) {
+    if c.v.looks.len() == c.models.list.len() && c.v.looks_serial == c.models.serial { return }
+    c.v.looks.clear()
+    for m in c.models.list { c.v.looks.push(look_of(m.name, m.flags)) }
+    c.v.looks_serial = c.models.serial
+}
+
+@inline
+priv fn look_at(c: Client, at: Option<u32>) -> Look {
+    if at is .Some(m) { if m.to_u64() < c.v.looks.len() { return c.v.looks[m.to_u64()] } }
+    Look {}
+}
+
+/// Adds a light that fades out in `life` seconds.
+priv fn add_flash(mut c: Client, org: q.Vec3, radius: f32, life: f32, color: q.Vec3) {
+    if c.v.flashes.len() >= 32 { let _ = c.v.flashes.swap_remove(0) catch { std.NotFound { .. } => return } }
+    c.v.flash_count = (c.v.flash_count + 1) & 0xffff
+    c.v.flashes.push(Flash { id: 400000 + c.v.flash_count, org, radius, born: c.st.time, life, color })
+}
+
+/// The colour of a light that the parser left white, from the thing that carries it.
+priv fn light_color(c: Client, l: Light) -> q.Vec3 {
+    if l.color.x != 1.0 || l.color.y != 1.0 || l.color.z != 1.0 { return l.color }
+    // Explosions have no key.
+    if l.key <= 0 { return q.v3(1.0, 0.6, 0.28) }
+    if l.key.to_u64() >= c.ents.len() { return q.v3(1.0, 0.9, 0.75) }
+    let e: Ent = c.ents[l.key.to_u64()]
+    let look: Look = look_at(c, e.model)
+    // Only muzzle flashes have a least light. They outlive the flag by a moment.
+    if l.minlight > 0.0 {
+        if l.key == c.st.viewentity { return look_at(c, c.viewent.model).flash }
+        return look.flash
+    }
+    if (e.effects & q.EF_DIMLIGHT) != 0 && l.key <= c.st.maxclients {
+        // Our own powerups are known; on other players this light means quad damage or the pentagram.
+        let items: i32 = if l.key == c.st.viewentity { c.st.items } else { q.IT_QUAD }
+        if (items & q.IT_QUAD) != 0 && (items & q.IT_INVULNERABILITY) != 0 { return q.v3(0.9, 0.35, 1.0) }
+        if (items & q.IT_QUAD) != 0 { return q.v3(0.3, 0.42, 1.0) }
+        if (items & q.IT_INVULNERABILITY) != 0 { return q.v3(1.0, 0.3, 0.22) }
+        if (items & q.IT_SUIT) != 0 { return q.v3(0.3, 1.0, 0.35) }
+    }
+    look.light
+}
+
+/// All lights that live for a moment: those of the game, our own flashes, and lightning.
+priv fn scene_lights(cx: q.Ctx, mut c: Client, mut out: Vec<q.DynLight>) {
+    out.clear()
+    let time: f64 = c.st.time
+    let i: u64 = 0
+    while i < c.v.flashes.len() {
+        let f: Flash = c.v.flashes[i]
+        let age: f32 = (time - f.born).to_f32()
+        if age < 0.0 || age >= f.life {
+            let _ = c.v.flashes.swap_remove(i) catch { std.NotFound { .. } => return }
+            continue
+        }
+        if cx.cv.on(.RDynamic) { out.push(q.DynLight { id: f.id, org: f.org, radius: f.radius * (1.0 - age / f.life), color: f.color }) }
+        i += 1
+    }
+    if !cx.cv.on(.RDynamic) { return }
+    for k in 0..c.lights.len() {
+        let l: Light = c.lights[k]
+        if l.die.to_f64() < time || l.radius <= 0.0 { continue }
+        let id: u32 = if l.key > 0 { l.key.to_u32() } else { 500000 + k.to_u32() }
+        out.push(q.DynLight { id, org: l.origin, radius: l.radius, color: light_color(c, l) })
+    }
+    // Bolts light the room, one light for every fourth piece of 30 units.
+    let bolts: u32 = 0
+    for t in c.p.temps {
+        if !look_at(c, t.model).bolt { continue }
+        if bolts % 4 == 0 && bolts < 64 { out.push(q.DynLight { id: 300000 + bolts, org: t.origin, radius: 170.0, color: LIGHTNING }) }
+        bolts += 1
+    }
+}
+
+/// R_AnimateLight: 'a' is dark, 'm' is normal, 'z' is about twice that. r_lerplightstyles 1 smooths all but hard jumps, 2 everything.
+priv fn scene_styles(cx: q.Ctx, c: Client, mut out: Vec<f32>) {
+    out.clear()
+    let steps: f64 = std.f64.max(c.st.time, 0.0) * 10.0
+    let i: u64 = steps.to_u64()
+    let frac: f32 = (steps - i.to_f64()).to_f32()
+    let flat: i32 = cx.cv.i(.RFlatlightstyles)
+    let smooth: i32 = cx.cv.i(.RLerplightstyles)
+    for j in 0..q.MAX_LIGHTSTYLES.to_u64() {
+        let n: u64 = if j < c.st.lightstyles.len() { c.st.lightstyles[j].len() } else { 0 }
+        // 256 of the 264 that "m" has in the C code.
+        if n == 0 { out.push(256.0 / 264.0); continue }
+        out.push(style_value(c.st.lightstyles[j], i, frac, flat, smooth) / 12.0)
+    }
+}
+
+priv fn style_value(s: str, step: u64, frac: f32, flat: i32, smooth: i32) -> f32 {
+    let n: u64 = s.len()
+    if flat != 0 {
+        let sum: f32 = 0.0
+        let peak: f32 = 0.0
+        for k in 0..n {
+            let v: f32 = letter(s, k)
+            sum += v
+            peak = std.f32.max(peak, v)
+        }
+        // C keeps the average as a whole letter.
+        return if flat == 2 { peak } else { std.f32.trunc(sum / n.to_f32()) }
+    }
+    let now: f32 = letter(s, step % n)
+    if smooth == 0 { return now }
+    let next: f32 = letter(s, (step + 1) % n)
+    if smooth == 1 && std.f32.abs(next - now) >= 6.0 { return now }
+    now + (next - now) * frac
+}
+
+@inline
+priv fn letter(s: str, at: u64) -> f32 { s.byte(at).to_f32() - 97.0 }
+
+/// Fog_Update: svc_fog and the `fog` command. Density as in the map's "fog" key, colours 0..1, seconds until it is reached.
+pub fn fog_update(mut c: Client, density: f32, r: f32, g: f32, b: f32, time: f32) {
+    if time > 0.0 { c.v.map.fog_old = fog_mix(c) }
+    c.v.map.fog = [density, r, g, b]
+    c.v.map.fade = time
+    c.v.map.fade_done = c.st.time + time.to_f64()
+}
+
+/// Fog_GetDensity, Fog_GetColor. Maps ask for colours above 1, or for less than no fog.
+priv fn fog_now(c: Client) -> [f32; 4] {
+    let out: [f32; 4] = fog_mix(c)
+    out[0] = std.f32.max(out[0], 0.0)
+    for i in 1..4u64 { out[i] = std.f32.clamp(out[i], 0.0, 1.0) }
+    out
+}
+
+priv fn fog_mix(c: Client) -> [f32; 4] {
+    let out: [f32; 4] = c.v.map.fog
+    let left: f64 = c.v.map.fade_done - c.st.time
+    if left <= 0.0 || c.v.map.fade <= 0.0 { return out }
+    let f: f32 = std.f32.min(left.to_f32() / c.v.map.fade, 1.0)
+    for i in 0..4u64 { out[i] = f * c.v.map.fog_old[i] + (1.0 - f) * out[i] }
+    out
+}
+
+/// svc_skybox and the `sky` command: the name of the sky box, empty for the sky of the map's textures.
+pub fn set_sky(mut c: Client, name: str) { c.v.map.sky = name.clone() }
+
+/// Fog_FogCommand_f
+priv fn fog_command(mut cx: q.Ctx, mut c: Client, a: q.Args) {
+    let f: [f32; 4] = c.v.map.fog
+    let n: u64 = a.len()
+    let v: [f32; 5] = [0.0; 5]
+    for i in 0..5u64 { v[i] = q.atof(a.at(i + 1)).to_f32() }
+    let time: f32 = 0.0
+    match n {
+        2 => { f[0] = v[0] }
+        3 => { f[0] = v[0]; time = v[1] }
+        4 => { f = [f[0], v[0], v[1], v[2]] }
+        5 => { f = [v[0], v[1], v[2], v[3]] }
+        6 => { f = [v[0], v[1], v[2], v[3]]; time = v[4] }
+        _ => {
+            cx.print("usage:\n   fog <density>\n   fog <red> <green> <blue>\n   fog <density> <red> <green> <blue>\ncurrent values:\n")
+            cx.print("   \"density\" is \"${f[0]}\"\n   \"red\" is \"${f[1]}\"\n   \"green\" is \"${f[2]}\"\n   \"blue\" is \"${f[3]}\"\n")
+            return
+        }
+    }
+    fog_update(
+        mut c, std.f32.max(f[0], 0.0), std.f32.clamp(f[1], 0.0, 1.0), std.f32.clamp(f[2], 0.0, 1.0), std.f32.clamp(f[3], 0.0, 1.0), time
+    )
+}
+
+/// Sky_SkyCommand_f
+priv fn sky_command(mut cx: q.Ctx, mut c: Client, a: q.Args) {
+    if a.len() == 2 { set_sky(mut c, a.at(1)) }
+    else if a.len() == 1 { cx.print("\"sky\" is \"${c.v.map.sky}\"\n") }
+    else { cx.print("usage: sky <skyname>\n") }
+}
+
+priv fn alpha_settings(cx: q.Ctx) -> [f32; 4] { [cx.cv.f(.RWateralpha), cx.cv.f(.RSlimealpha), cx.cv.f(.RLavaalpha), cx.cv.f(.RTelealpha)] }
+
+/// GL_WaterAlphaForTextureType for water, slime, lava and teleporters.
+priv fn liquid_alpha(cx: q.Ctx, mut c: Client) -> [f32; 4] {
+    let now: [f32; 4] = alpha_settings(cx)
+    for i in 0..4u64 {
+        if now[i] != c.v.map.alpha_cv[i] {
+            c.v.map.alpha[i] = now[i]
+            c.v.map.alpha_cv[i] = now[i]
+        }
+    }
+    let a: [f32; 4] = c.v.map.alpha
+    for i in 1..4u64 { if a[i] <= 0.0 { a[i] = a[0] } }
+    for i in 0..4u64 { a[i] = std.f32.clamp(a[i], 0.0, 1.0) }
+    a
+}
+
+/// Fog_ParseWorldspawn, Sky_NewMap, R_ParseWorldspawn: the keys of the first entity.
+priv fn read_worldspawn(cx: q.Ctx, mut m: MapLook, entities: str) {
+    m.fog = [0.0, 0.3, 0.3, 0.3]
+    m.fog_old = m.fog
+    m.fade = 0.0
+    m.fade_done = 0.0
+    m.sky = ""
+    m.skyfog = cx.cv.f(.RSkyfog)
+    m.alpha = alpha_settings(cx)
+    m.alpha_cv = m.alpha
+    let p = q.Parser.new(entities)
+    if p.next() != .Some("{") { return }
+    while true {
+        let .Some(raw) = p.next() else { return }
+        if raw.starts_with("}") { return }
+        let .Some(value) = p.next() else { return }
+        let key: str = std.text.trim_end(raw)
+        if key.starts_with("_") { key = key[1..].clone() }
+        match key {
+            "fog" => {
+                let n = q.Parser.new(value)
+                for i in 0..4u64 {
+                    let .Some(word) = n.next() else { break }
+                    m.fog[i] = q.atof(word).to_f32()
+                }
+            }
+            "sky" | "skyname" | "qlsky" => { m.sky = value.clone() }
+            "skyfog" => { m.skyfog = q.atof(value).to_f32() }
+            "wateralpha" => { m.alpha[0] = q.atof(value).to_f32() }
+            "slimealpha" => { m.alpha[1] = q.atof(value).to_f32() }
+            "lavaalpha" => { m.alpha[2] = q.atof(value).to_f32() }
+            "telealpha" => { m.alpha[3] = q.atof(value).to_f32() }
+            _ => {}
+        }
+    }
+}

@@ -1,0 +1,96 @@
+// Where the eye is and what it sees: matrices, jitter, and the box test that says what is out of sight.
+namespace render
+
+/// The camera of one frame.
+@derive(Copy)
+pub struct Camera {
+    pub eye: q.Vec3 = q.Vec3 {}
+    pub fwd: q.Vec3 = q.Vec3 { x: 1.0 }
+    pub right: q.Vec3 = q.Vec3 { y: -1.0 }
+    pub up: q.Vec3 = q.Vec3 { z: 1.0 }
+    pub tan_x: f32 = 1.0
+    pub tan_y: f32 = 1.0
+    /// Where the picture has the point that the camera looks at, -1..1 across and down. 0: in its middle.
+    pub shift_x: f32 = 0.0
+    pub shift_y: f32 = 0.0
+}
+
+pub fn camera_of(v: q.View) -> Camera {
+    let a: q.Axes = q.angle_vectors(v.angles)
+    Camera { eye: v.org, fwd: a.forward, right: a.right, up: a.up, tan_x: half_tan(v.fov_x), tan_y: half_tan(v.fov_y) }
+}
+priv fn half_tan(degrees: f32) -> f32 { std.f32.tan(std.f32.clamp(degrees, 1.0, 175.0) * 0.5 * 0.017453292) }
+
+/// World to clip space in columns. Depth is `near` / view depth, y points down. `jx`, `jy`: shift of the picture in clip units.
+pub fn Camera.matrix(c: Camera, near: f32, jx: f32, jy: f32) -> [f32; 16] {
+    let x: q.Vec3 = c.right.scale(1.0 / c.tan_x).ma(jx + c.shift_x, c.fwd)
+    let y: q.Vec3 = c.up.scale(-1.0 / c.tan_y).ma(jy + c.shift_y, c.fwd)
+    [x.x, y.x, 0.0, c.fwd.x, x.y, y.y, 0.0, c.fwd.y, x.z, y.z, 0.0, c.fwd.z, 0.0 - x.dot(c.eye), 0.0 - y.dot(c.eye), near, 0.0 - c.fwd.dot(c.eye)]
+}
+
+/// Whether a box in the world may be in the picture: its corner that lies furthest along each side plane decides.
+pub fn Camera.sees(c: Camera, mins: q.Vec3, maxs: q.Vec3) -> bool {
+    let mid: q.Vec3 = mins.add(maxs).scale(0.5).sub(c.eye)
+    let half: q.Vec3 = maxs.sub(mins).scale(0.5)
+    // A picture whose middle is shifted sees less to one side and more to the other.
+    let left: q.Vec3 = c.fwd.scale(c.tan_x * (1.0 + c.shift_x)).add(c.right)
+    let right: q.Vec3 = c.fwd.scale(c.tan_x * (1.0 - c.shift_x)).sub(c.right)
+    let below: q.Vec3 = c.fwd.scale(c.tan_y * (1.0 - c.shift_y)).add(c.up)
+    let above: q.Vec3 = c.fwd.scale(c.tan_y * (1.0 + c.shift_y)).sub(c.up)
+    reaches(c.fwd, mid, half) && reaches(left, mid, half) && reaches(right, mid, half) && reaches(below, mid, half) && reaches(above, mid, half)
+}
+@inline
+priv fn reaches(n: q.Vec3, mid: q.Vec3, half: q.Vec3) -> bool {
+    n.dot(mid) + std.f32.abs(n.x) * half.x + std.f32.abs(n.y) * half.y + std.f32.abs(n.z) * half.z >= 0.0
+}
+
+/// Halton's sequence, 0..1: points that fill a pixel evenly however many there are.
+pub fn halton(index: u32, base: u32) -> f32 {
+    let f: f32 = 1.0
+    let r: f32 = 0.0
+    let i: u32 = index
+    while i > 0 {
+        f /= base.to_f32()
+        r += f * (i % base).to_f32()
+        i /= base
+    }
+    r
+}
+
+/// Object to world for something at `org`: x, y and z axis and origin, as Inst wants them. Brush models lean forward with a
+/// positive pitch, other models backward: a mistake of 1996 that all of the game's data relies on.
+pub fn place(org: q.Vec3, angles: q.Vec3, scale: f32, is_brush: bool) -> [f32; 12] {
+    if angles.is_zero() { return [scale, 0.0, 0.0, 0.0, scale, 0.0, 0.0, 0.0, scale, org.x, org.y, org.z] }
+    let a: q.Axes = q.angle_vectors(q.v3(if is_brush { angles.x } else { 0.0 - angles.x }, angles.y, angles.z))
+    let f: q.Vec3 = a.forward.scale(scale)
+    let l: q.Vec3 = a.right.scale(0.0 - scale)
+    let u: q.Vec3 = a.up.scale(scale)
+    [f.x, f.y, f.z, l.x, l.y, l.z, u.x, u.y, u.z, org.x, org.y, org.z]
+}
+
+/// The box around a moved box.
+pub fn moved_box(m: [f32; 12], mins: q.Vec3, maxs: q.Vec3) -> (q.Vec3, q.Vec3) {
+    let c: q.Vec3 = mins.add(maxs).scale(0.5)
+    let h: q.Vec3 = maxs.sub(mins).scale(0.5)
+    let mid: q.Vec3 = q.v3(m[0] * c.x + m[3] * c.y + m[6] * c.z + m[9], m[1] * c.x + m[4] * c.y + m[7] * c.z + m[10], m[2] * c.x + m[5] * c.y + m[8] * c.z + m[11])
+    let half: q.Vec3 = q.v3(
+        std.f32.abs(m[0]) * h.x + std.f32.abs(m[3]) * h.y + std.f32.abs(m[6]) * h.z
+        std.f32.abs(m[1]) * h.x + std.f32.abs(m[4]) * h.y + std.f32.abs(m[7]) * h.z
+        std.f32.abs(m[2]) * h.x + std.f32.abs(m[5]) * h.y + std.f32.abs(m[8]) * h.z)
+    (mid.sub(half), mid.add(half))
+}
+
+test "a point goes to its pixel with reversed depth" {
+    let c: Camera = camera_of(q.View { org: q.v3(10.0, 20.0, 30.0), fov_x: 90.0, fov_y: 90.0 })
+    let m: [f32; 16] = c.matrix(1.0, 0.0, 0.0)
+    // 8 ahead, 4 to the left, 2 up.
+    let p: [f32; 3] = [18.0, 24.0, 32.0]
+    let o: [f32; 4] = [0.0; 4]
+    for r in 0u64..4 { o[r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r] }
+    assert (o[0] / o[3] + 0.5).abs() < 0.0001
+    assert (o[1] / o[3] + 0.25).abs() < 0.0001
+    assert (o[2] / o[3] - 0.125).abs() < 0.0001
+    assert c.sees(q.v3(20.0, 19.0, 29.0), q.v3(22.0, 21.0, 31.0))
+    assert !c.sees(q.v3(-20.0, 19.0, 29.0), q.v3(9.0, 21.0, 31.0))
+    assert !c.sees(q.v3(20.0, 60.0, 29.0), q.v3(22.0, 61.0, 31.0))
+}

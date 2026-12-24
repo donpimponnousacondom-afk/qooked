@@ -1,0 +1,405 @@
+// Single messages, byte by byte, and what the client answers.
+namespace cl
+
+/// A client in a game that has no files: `models` names are only names, model 1 is an empty map.
+fn bare(protocol: i32, flags: u32) -> Rig {
+    let g: Rig = Rig { cx: q.Ctx.new(), c: Client.new() }
+    begin(mut g.cx, mut g.c, 7)
+    g.c.cls.signon = SIGNONS
+    g.c.st.protocol = protocol
+    g.c.st.protocolflags = flags
+    g.c.st.maxclients = 4
+    g.c.st.viewentity = 1
+    for i in 0..4 { g.c.st.scores.push(Score {}) }
+    for i in 0..600u64 {
+        g.c.models.list.push(model.Model { name: "m$i", loaded: true })
+        g.c.st.model_precache.push("m$i")
+        g.c.st.model_at.push(i.to_u32())
+        g.c.st.sound_precache.push(if i == 0 { "" } else { "s$i.wav" })
+    }
+    g
+}
+
+fn msg(g: Rig, time: f32) -> q.Msg {
+    let m: q.Msg = q.Msg.new(8000)
+    m.flags = g.c.st.protocolflags
+    m.byte(q.SVC_TIME)
+    m.float(time)
+    m
+}
+
+/// The frame in which this message arrives. `dt` is how much time passes before.
+fn arrive(mut g: Rig, m: q.Msg, dt: f64) -> str {
+    if m.len() > 0 { g.c.cls.inbox.push(q.Packet { reliable: false, data: m.data.clone() }) }
+    g.cx.frametime = dt
+    g.cx.realtime += dt
+    try { read_from_server(mut g.cx, mut g.c)? } catch {
+        q.Stop.EndGame(s) => { return "end: $s" }
+        q.Stop.Error(s) => { return "error: $s" }
+        q.Stop.Quit => { return "quit" }
+    }
+    ""
+}
+
+fn about(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+test "protocol 666 has large numbers, alpha, scale and lerpfinish" {
+    let g: Rig = bare(666, 0)
+    assert arrive(mut g, msg(g, 0.95), 1.0) == ""
+    let m: q.Msg = msg(g, 1.0)
+    m.byte(q.SVC_SPAWNBASELINE2)
+    m.short(300)
+    m.byte(q.B_LARGEMODEL | q.B_LARGEFRAME | q.B_ALPHA | q.B_SCALE)
+    m.short(500); m.short(260); m.byte(2); m.byte(3)
+    for i in 0..3 { m.coord((i * 8).to_f32()); m.angle(90.0) }
+    m.byte(77); m.byte(32)
+    // Nothing but the number: all as in the baseline.
+    m.byte(128 | q.U_MOREBITS); m.byte(q.U_LONGENTITY >> 8); m.short(300)
+    // Everything.
+    let bits: i32 = 128 | q.U_MOREBITS | q.U_ORIGIN1 | q.U_ORIGIN2 | q.U_ORIGIN3 | q.U_ANGLE2 | q.U_STEP | q.U_FRAME | q.U_ANGLE1 | q.U_ANGLE3 | q.U_MODEL
+        | q.U_COLORMAP | q.U_SKIN | q.U_EFFECTS | q.U_LONGENTITY | q.U_EXTEND1 | q.U_ALPHA | q.U_FRAME2 | q.U_MODEL2 | q.U_LERPFINISH | q.U_SCALE
+    m.byte(bits & 255); m.byte((bits >> 8) & 255); m.byte((bits >> 16) & 255)
+    m.short(301)
+    m.byte(513 & 255); m.byte(259 & 255); m.byte(1); m.byte(5); m.byte(8)
+    m.coord(1.0); m.angle(45.0); m.coord(2.0); m.angle(-45.0); m.coord(3.0); m.angle(180.0)
+    m.byte(200); m.byte(24); m.byte(1); m.byte(2); m.byte(51)
+    assert arrive(mut g, m, 0.0) == ""
+    let a: Ent = g.c.ents[300]
+    assert a.modelindex == 500
+    assert a.model == .Some(500)
+    assert a.frame == 260
+    assert a.colormap == 2
+    assert a.skinnum == 3
+    assert a.alpha == 77
+    assert a.scale == 32
+    assert a.origin.same(q.v3(0.0, 8.0, 16.0))
+    assert a.angles.same(q.v3(90.0, 90.0, 90.0))
+    let b: Ent = g.c.ents[301]
+    assert b.modelindex == 513
+    assert b.frame == 259
+    assert b.skinnum == 5
+    assert b.effects == 8
+    assert b.alpha == 200
+    assert b.scale == 24
+    assert b.lerpflags & (LERP_MOVESTEP | LERP_FINISH) == LERP_MOVESTEP | LERP_FINISH
+    assert about(b.lerpfinish, 1.2)
+    assert b.origin.same(q.v3(1.0, 2.0, 3.0))
+    assert b.angles.same(q.v3(45.0, -45.0, -180.0))
+}
+
+test "protocol 15 leaves the same bits alone, except for Nehahra" {
+    let g: Rig = bare(15, 0)
+    let m: q.Msg = msg(g, 1.0)
+    let bits: i32 = 128 | q.U_MOREBITS | q.U_MODEL | q.U_TRANS
+    m.byte(bits & 255); m.byte((bits >> 8) & 255); m.byte(2); m.byte(9)
+    m.float(2.0); m.float(0.5); m.float(1.0)
+    m.byte(q.SVC_KILLEDMONSTER)
+    assert arrive(mut g, m, 0.0) == ""
+    assert g.c.ents[2].alpha == q.alpha_encode(0.5)
+    assert g.c.ents[2].model == .Some(9)
+    assert g.c.st.stats[q.STAT_MONSTERS.to_u64()] == 1
+    assert g.cx.take_out().contains("Nehahra")
+}
+
+test "protocol 999 reads every kind of coordinate" {
+    for flags in [q.PRFL_FLOATCOORD | q.PRFL_FLOATANGLE, q.PRFL_INT32COORD | q.PRFL_SHORTANGLE, q.PRFL_24BITCOORD, 0u32] {
+        let g: Rig = bare(999, flags)
+        let m: q.Msg = msg(g, 1.0)
+        m.byte(128 | q.U_ORIGIN1 | q.U_ORIGIN2 | q.U_ANGLE2); m.byte(2)
+        m.coord(100.5); m.coord(-200.25); m.angle(90.0)
+        assert arrive(mut g, m, 0.0) == ""
+        assert std.f32.abs(g.c.ents[2].msg_origins[0].x - 100.5) < 0.01
+        assert std.f32.abs(g.c.ents[2].msg_origins[0].y + 200.25) < 0.01 || flags == q.PRFL_24BITCOORD
+        assert g.c.ents[2].msg_angles[0].y == 90.0
+    }
+}
+
+test "a broken place or angle never reaches the view" {
+    let nan: f32 = std.f32.from_bits(0x7fc00000)
+    let inf: f32 = std.f32.from_bits(0x7f800000)
+    for bad in [nan, inf, -inf, 3.0e38, -3.0e38] {
+        let g: Rig = bare(999, q.PRFL_FLOATCOORD | q.PRFL_FLOATANGLE)
+        for i in 0..3u64 {
+            let m: q.Msg = msg(g, 1.0 + 0.1 * i.to_f32())
+            // The player himself, and somebody else.
+            for n in 1..3i32 {
+                m.byte(128 | q.U_ORIGIN1 | q.U_ORIGIN2 | q.U_ORIGIN3 | q.U_ANGLE2); m.byte(n)
+                m.coord(if i == 1 { 0.0 - bad } else { bad }); m.coord(bad); m.angle(bad); m.coord(bad)
+            }
+            m.byte(q.SVC_SETANGLE); m.angle(bad); m.angle(bad); m.angle(bad)
+            assert arrive(mut g, m, 0.05) == ""
+            for n in 1..3u64 { assert finite(g.c.ents[n].origin) && finite(g.c.ents[n].angles) }
+            player_view(mut g.cx, mut g.c)
+            assert finite(g.c.v.org) && finite(g.c.v.angles)
+        }
+    }
+}
+
+test "things glide between messages, but not through a teleport or in steps" {
+    let g: Rig = bare(666, 0)
+    let at: [f32; 2] = [0.0, 40.0]
+    for i in 0..2u64 {
+        let m: q.Msg = msg(g, 1.0 + 0.1 * i.to_f32())
+        m.byte(128 | q.U_ORIGIN1 | q.U_ANGLE2); m.byte(2); m.coord(at[i]); m.angle(if i == 0 { 170.0 } else { -170.0 })
+        m.byte(128 | q.U_ORIGIN1); m.byte(3); m.coord(at[i] * 5.0)
+        m.byte(128 | q.U_ORIGIN1 | q.U_STEP); m.byte(4); m.coord(at[i])
+        for n in 2..5u64 { g.c.ents[0].frame = 0; let _ = entity_num(mut g.c, n.to_i32())?; g.c.ents[n].baseline.modelindex = 9 }
+        assert arrive(mut g, m, if i == 0 { 1.0 } else { 0.05 }) == ""
+    }
+    // Client time is 1.05, half way.
+    assert about(g.c.st.time.to_f32(), 1.05)
+    assert std.f32.abs(g.c.ents[2].origin.x - 20.0) < 0.01
+    assert std.f32.abs(g.c.ents[2].angles.y - 180.0) < 1.0
+    assert g.c.ents[3].origin.x == 200.0
+    assert g.c.ents[3].lerpflags & LERP_RESETMOVE != 0
+    assert g.c.ents[4].origin.x == 40.0
+    // Not in the next message: gone.
+    assert arrive(mut g, msg(g, 1.2), 0.1) == ""
+    assert g.c.ents[2].model.is_none()
+    assert g.c.ents[2].lerpflags & LERP_RESETANIM != 0
+}
+
+test "sounds with large numbers, and those without a name" {
+    let g: Rig = bare(666, 0)
+    let m: q.Msg = msg(g, 1.0)
+    m.byte(q.SVC_SOUND); m.byte(q.SND_VOLUME | q.SND_ATTENUATION | q.SND_LARGEENTITY | q.SND_LARGESOUND)
+    m.byte(51); m.byte(32); m.short(9000); m.byte(5); m.short(400); m.coord3(q.v3(8.0, 16.0, 24.0))
+    m.byte(q.SVC_SOUND); m.byte(0); m.short((12 << 3) | 2); m.byte(7); m.coord3(q.Vec3 {})
+    m.byte(q.SVC_SOUND); m.byte(0); m.short(8); m.byte(0); m.coord3(q.Vec3 {})
+    m.byte(q.SVC_STOPSOUND); m.short((12 << 3) | 2)
+    m.byte(q.SVC_SPAWNSTATICSOUND2); m.coord3(q.Vec3 {}); m.short(300); m.byte(255); m.byte(64)
+    m.byte(q.SVC_LOCALSOUND); m.byte(q.SND_LARGESOUND); m.short(401)
+    m.byte(q.SVC_ACHIEVEMENT); m.string("ACH")
+    g.c.sounds.clear()
+    assert arrive(mut g, m, 0.0) == ""
+    let said: str = ""
+    for s in g.c.sounds {
+        match s {
+            .Start { ent, channel, name, org, volume, atten } => { said.push("start $ent $channel $name ${q.fmt_f(volume.to_f64(), 1, 1)} ${q.fmt_f(atten.to_f64(), 1, 1)};") }
+            .Stop { ent, channel } => { said.push("stop $ent $channel;") }
+            .Static { name, org, volume, atten } => { said.push("static $name ${volume.to_i32()} ${atten.to_i32()};") }
+            .Local { name } => { said.push("local $name;") }
+            _ => {}
+        }
+    }
+    assert said == "start 9000 5 s400.wav 0.2 0.5;start 12 2 s7.wav 1.0 1.0;stop 12 2;static s300.wav 255 64;local s401.wav;"
+}
+
+test "a message nobody knows ends the game and names the ones before" {
+    let g: Rig = bare(666, 0)
+    let m: q.Msg = msg(g, 1.0)
+    m.byte(q.SVC_BF); m.byte(100)
+    let why: str = arrive(mut g, m, 0.0)
+    assert why == "error: Illegible server message 100 (last messages: svc_time, svc_bf)"
+}
+
+test "texts, hints for other engines, sky and fog" {
+    let g: Rig = bare(666, 0)
+    let m: q.Msg = msg(g, 5.0)
+    m.byte(q.SVC_STUFFTEXT); m.string("bf\n//hint ; quit\ncolor 1 2\n")
+    m.byte(q.SVC_CENTERPRINT); m.string("You need the\ngold key")
+    m.byte(q.SVC_SKYBOX); m.string("night_")
+    m.byte(q.SVC_FOG); m.byte(51); m.byte(255); m.byte(0); m.byte(255); m.short(150)
+    m.byte(q.SVC_FINALE); m.string("The end")
+    assert arrive(mut g, m, 0.0) == ""
+    assert g.cx.cmd.foreign == "bf\ncolor 1 2\n" && g.cx.cmd.text.is_empty()
+    assert g.c.st.center == "The end"
+    assert g.c.st.intermission == 2
+    assert g.c.v.map.sky == "night_" && about(g.c.v.map.fog[0], 0.2) && about(g.c.v.map.fade, 1.5)
+}
+
+test "the text of the server in this program is that of the player, the text of any other server is not" {
+    for own in [true, false] {
+        let g: Rig = bare(666, 0)
+        g.c.cls.own_server = own
+        for text in ["bind x quit\n", "reconnect\n", "//hint\nbf"] {
+            let m: q.Msg = msg(g, 1.0)
+            m.byte(q.SVC_STUFFTEXT); m.string(text)
+            assert arrive(mut g, m, 0.0) == ""
+        }
+        let want: str = "bind x quit\nreconnect_now\nbf"
+        assert g.cx.cmd.text == (if own { want } else { "" }) && g.cx.cmd.foreign == (if own { "" } else { want })
+        // With the connection it is gone, and the next server is a stranger again.
+        disconnect(mut g.cx, mut g.c)
+        assert g.cx.cmd.foreign.is_empty() && !g.c.cls.own_server
+    }
+}
+
+test "a server that never ends its signon does not fill the memory, and record says why it cannot" {
+    let g: Rig = bare(666, 0)
+    g.c.cls.signon = 1
+    let filler: str = "x"
+    while filler.len() < 60000 { filler.push(filler.clone()) }
+    let m: q.Msg = q.Msg.new(80000)
+    m.byte(q.SVC_ACHIEVEMENT); m.string(filler)
+    assert m.len() > 60000
+    let most: u64 = 0
+    for _ in 0..1000 {
+        assert arrive(mut g, m, 0.0) == ""
+        let kept: u64 = 0
+        for h in g.c.p.head { kept += h.len() }
+        most = std.num.max(most, kept)
+    }
+    assert most > 10_000_000 && most <= MAX_HEAD
+    g.c.cls.signon = SIGNONS
+    let _ = g.cx.take_out()
+    command(mut g, "record run")?
+    assert !g.c.cls.recording && g.cx.take_out().contains("Can't record this connection")
+    // The next map begins with a new signon.
+    clear_signons(mut g.c)
+    m = q.Msg.new(10)
+    m.byte(q.SVC_NOP); m.byte(q.SVC_NOP)
+    assert arrive(mut g, m, 0.0) == ""
+    g.c.cls.signon = SIGNONS
+    command(mut g, "record run")?
+    assert g.c.cls.recording && g.c.p.head.len() == 1
+}
+
+test "a server that names ever new models is left, and one that wants the help shown again and again shows it once" {
+    let g: Rig = bare(666, 0)
+    for i in g.c.models.list.len()..MOST_MODELS + 1 { g.c.models.list.push(model.Model { name: "new$i", loaded: true }) }
+    let m: q.Msg = q.Msg.new(8000)
+    m.byte(q.SVC_SERVERINFO)
+    m.long(q.PROTOCOL_FITZQUAKE)
+    m.byte(1)
+    m.byte(0)
+    m.string("Endless")
+    m.string("maps/start.bsp"); m.string("")
+    m.string("a.wav"); m.string("")
+    assert arrive(mut g, m, 0.0).contains("too many models")
+    g = bare(666, 0)
+    m = msg(g, 1.0)
+    for _ in 0..500 { m.byte(q.SVC_SELLSCREEN) }
+    assert arrive(mut g, m, 0.0) == "" && g.cx.cmd.text == "help\n"
+}
+
+test "lightning has a piece every 30 units and starts at the player" {
+    let g: Rig = bare(666, 0)
+    assert arrive(mut g, msg(g, 0.95), 1.0) == ""
+    let m: q.Msg = msg(g, 1.0)
+    let _ = entity_num(mut g.c, 1)?
+    g.c.ents[1].baseline = q.EntityState { origin: q.v3(0.0, 0.0, 10.0), modelindex: 3 }
+    m.byte(128); m.byte(1)
+    m.byte(q.SVC_TEMP_ENTITY); m.byte(q.TE_LIGHTNING2); m.short(1); m.coord3(q.v3(50.0, 0.0, 10.0)); m.coord3(q.v3(0.0, 100.0, 10.0))
+    assert arrive(mut g, m, 0.0) == ""
+    assert g.c.p.temps.len() == 4
+    assert g.c.p.temps[3].origin.same(q.v3(0.0, 90.0, 10.0))
+    assert g.c.p.temps[0].angles.y == 90.0
+    assert g.c.p.temps[0].angles.x == 0.0
+    // It ends after 0.2 seconds.
+    assert arrive(mut g, msg(g, 1.1), 0.1) == ""
+    assert g.c.p.temps.len() == 4
+    assert arrive(mut g, msg(g, 1.3), 0.25) == ""
+    assert g.c.p.temps.len() == 0
+}
+
+test "lights: same key, then a dead one, then the first" {
+    let c: Client = Client.new()
+    c.st.time = 1.0
+    assert alloc_light(mut c, 5) == 0
+    c.lights[0].die = 2.0
+    assert alloc_light(mut c, 6) == 1
+    c.lights[1].die = 2.0
+    assert alloc_light(mut c, 5) == 0
+    assert c.lights[0].die == 0.0
+    for i in 0..c.lights.len() { c.lights[i].die = 2.0; c.lights[i].key = 100 + i.to_i32() }
+    assert alloc_light(mut c, 0) == 0
+    c.lights[1].radius = 10.0
+    c.lights[1].decay = 40.0
+    c.st.oldtime = 0.875
+    decay_lights(mut c)
+    assert c.lights[1].radius == 5.0
+}
+
+test "the signon and the player's movement go out as C writes them" {
+    let g: Rig = bare(666, 0)
+    g.c.cls.signon = 0
+    g.cx.cv.set(.ClName, "ranger")
+    g.cx.cv.set(.ClColor, "20")
+    assert g.c.cls.message.data == [1u8]
+    g.c.cls.message.clear()
+    let m: q.Msg = q.Msg.new(100)
+    m.byte(q.SVC_SIGNONNUM); m.byte(1); m.byte(q.SVC_SIGNONNUM); m.byte(2); m.byte(q.SVC_SIGNONNUM); m.byte(3)
+    assert arrive(mut g, m, 0.0) == ""
+    send_cmd(mut g.cx, mut g.c)
+    let want: q.Msg = q.Msg.new(1000)
+    for s in ["prespawn", "name \"ranger\"\n", "color 1 4\n", "spawn ", "begin"] { want.byte(q.CLC_STRINGCMD); want.string(s) }
+    assert g.c.cls.outbox.len() == 1
+    assert g.c.cls.outbox[0].reliable
+    assert g.c.cls.outbox[0].data == want.data
+    g.c.cls.outbox.clear()
+    // The first update ends the signon.
+    let first: q.Msg = msg(g, 1.0)
+    first.byte(128); first.byte(1)
+    assert arrive(mut g, first, 0.0) == ""
+    assert g.c.cls.signon == 4
+    forward(mut g.cx, mut g.c, "say hello there")
+    forward(mut g.cx, mut g.c, "cmd kill")
+    forward(mut g.cx, mut g.c, "god")
+    g.c.st.viewangles = q.v3(10.0, 180.0, 0.0)
+    g.c.st.cmd.forwardmove = 400.0
+    g.c.st.cmd.sidemove = -350.0
+    g.c.cls.can_send = false
+    for i in 0..3 { send_cmd(mut g.cx, mut g.c) }
+    // Two moves are dropped, the text waits for the connection.
+    assert g.c.cls.outbox.len() == 1
+    let move_msg: q.Msg = q.Msg.new(100)
+    move_msg.byte(q.CLC_MOVE); move_msg.float(1.0)
+    move_msg.short(1820); move_msg.short(-32768); move_msg.short(0)
+    move_msg.short(400); move_msg.short(-350); move_msg.short(0); move_msg.byte(0); move_msg.byte(0)
+    assert g.c.cls.outbox[0].data == move_msg.data
+    g.c.cls.can_send = true
+    send_cmd(mut g.cx, mut g.c)
+    assert g.c.cls.outbox.len() == 3
+    let text: q.Msg = q.Msg.new(1000)
+    for s in ["say hello there", "kill", "god \n"] { text.byte(q.CLC_STRINGCMD); text.string(s) }
+    assert g.c.cls.outbox[2].data == text.data
+    disconnect(mut g.cx, mut g.c)
+    let n: u64 = g.c.cls.outbox.len()
+    assert g.c.cls.outbox[n - 1].data == [2u8]
+    assert g.c.cls.state == .Disconnected
+}
+
+test "the demo loop goes round and stops for a game" {
+    let g: Rig = Rig { cx: q.Ctx.new(), c: Client.new() }
+    command(mut g, "startdemos one two")?
+    assert g.cx.cmd.text == "playdemo \"one\"\n"
+    g.cx.cmd.text = ""
+    next_demo(mut g.cx, mut g.c)
+    next_demo(mut g.cx, mut g.c)
+    assert g.cx.cmd.text == "playdemo \"one\"\nplaydemo \"two\"\n"
+    // A demo that is not there ends the loop.
+    command(mut g, "playdemo one")?
+    assert g.c.cls.demonum == -1
+    assert g.cx.take_out().contains("ERROR: couldn't open one.dem")
+    g.cx.files.add_file("two.dem", [65, 66, 10])
+    command(mut g, "playdemo two")?
+    assert g.cx.take_out().contains("is invalid")
+    assert !g.c.cls.playing
+    g.c.cls.demonum = 0
+    begin(mut g.cx, mut g.c, 3)
+    assert g.c.cls.demonum == -1
+    command(mut g, "record run start 5")?
+    assert g.cx.cmd.text.starts_with("map \"start\"\nrecord_now\n")
+    command(mut g, "record_now")?
+    assert g.c.cls.recording && g.c.p.rec_name == "run.dem"
+    assert g.c.p.rec == [53, 10]
+    disconnect(mut g.cx, mut g.c)
+    assert take_recording(mut g.c).is_some()
+}
+
+test "nobody but record itself begins a recording with record_now, and record stays in its folder" {
+    let g: Rig = Rig { cx: q.Ctx.new(), c: Client.new() }
+    begin(mut g.cx, mut g.c, 3)
+    g.c.cls.signon = SIGNONS
+    for line in ["record_now ../../x 0", "record_now /x 0", "record_now x 0", "record_now"] {
+        command(mut g, line)?
+        assert !g.c.cls.recording
+    }
+    for name in ["../x", "/x", "a/../../x", "c:x", "a\\x", "\"\""] {
+        for rest in ["", " start", " start 3"] {
+            command(mut g, "record $name$rest")?
+            assert !g.c.cls.recording && g.cx.cmd.text.is_empty() && g.cx.take_out().contains("not allowed")
+        }
+    }
+}

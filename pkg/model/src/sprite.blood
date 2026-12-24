@@ -1,0 +1,54 @@
+// Reading sprites, "progs/*.spr" (Mod_LoadSpriteModel and what it calls, gl_model.c).
+namespace model
+
+priv const SPR_HEADER: u64 = 36
+
+/// Mod_LoadSpriteModel
+pub fn parse_sprite(name: str, d: [u8]) -> Sprite fails { BadModel } {
+    if d.len() < SPR_HEADER || d[0] != 'I' || d[1] != 'D' || d[2] != 'S' || d[3] != 'P' { fail BadModel { why: "$name is not a sprite" } }
+    if rd_i32(d, 4) != 1 { fail BadModel { why: "$name has wrong version number (${rd_i32(d, 4)} should be 1)" } }
+    // Only for the box of the model. Each picture has its own size.
+    let w: i32 = std.num.clamp(rd_i32(d, 16), 0, 16384)
+    let h: i32 = std.num.clamp(rd_i32(d, 20), 0, 16384)
+    let frames: u64 = counted(rd_i32(d, 24), 65536, name, "frames")?
+    let s: Sprite = Sprite { name: name.clone(), kind: rd_i32(d, 8), maxwidth: w.to_u32(), maxheight: h.to_u32(), synctype: rd_i32(d, 32) }
+    let r: Reader = Reader { at: SPR_HEADER, name: name.clone() }
+    for _ in 0..frames {
+        let kind: i32 = r.int(d)?
+        let f: SpriteFrame = SpriteFrame { pics: [], ends: [], angled: kind == 2 }
+        if kind == 0 {
+            let pic: SpritePic = read_picture(mut r, d)?
+            f.pics.push(pic)
+            f.ends.push(0.1)
+        } else {
+            let n: i32 = r.int(d)?
+            let count: u64 = counted(n, 4096, name, "pictures in a group")?
+            if kind == 2 && count != 8 { fail BadModel { why: "$name has $count directions, not 8" } }
+            let times: u64 = r.take(d, count * 4)?
+            for i in 0..count {
+                let end: f32 = rd_f32(d, times + i * 4)
+                if !finite(end) || end <= 0.0 { fail BadModel { why: "$name: interval<=0" } }
+                f.ends.push(end)
+            }
+            for _ in 0..count {
+                let pic: SpritePic = read_picture(mut r, d)?
+                f.pics.push(pic)
+            }
+        }
+        s.frames.push(f)
+    }
+    s
+}
+
+/// Mod_LoadSpriteFrame
+priv fn read_picture(mut r: Reader, d: [u8]) -> SpritePic fails { BadModel } {
+    let at: u64 = r.take(d, 16)?
+    let w: u64 = counted(rd_i32(d, at + 8), 16384, r.name, "columns in a picture")?
+    let h: u64 = counted(rd_i32(d, at + 12), 16384, r.name, "rows in a picture")?
+    let from: u64 = r.take(d, w * h)?
+    let pixels: Vec<u8> = Vec.with_capacity(w * h)
+    pixels.push_bytes(d[from..from + w * h])
+    let left: f32 = rd_i32(d, at).to_f32()
+    let up: f32 = rd_i32(d, at + 4).to_f32()
+    SpritePic { up, down: up - h.to_f32(), left, right: left + w.to_f32(), w: w.to_u32(), h: h.to_u32(), pixels }
+}

@@ -1,0 +1,130 @@
+namespace qooked.folders
+
+/// A small pretend installation on the real disk.
+priv fn make(dir: str, files: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in files {
+        std.sys.Fs.make_dir_all(std.path.parent("$dir/$f") ?? ".")?
+        std.sys.Fs.write("$dir/$f", std.bytes.of_str(f))?
+    }
+}
+
+test "the base folder: orders first, then beside the program, the player's folder, Steam in any capitals" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-folders")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        make(root, ["prog/bin/qooked", "prog/share/qooked/id1/pak0.pak", "share/qooked/id1/maps/a.bsp", "share/qooked/id1/progs.dat", "home/.steam/steam/steamapps/common/Quake/Id1/PAK0.PAK", "order/id1/gfx.wad", "flat/pak0.pak"])?
+        let p: Places = Places { program: "$root/prog/bin", share: "$root/share", home: "$root/home" }
+        assert base(p).base == "$root/prog/share/qooked"
+        p.program = "$root/some/where"
+        // A folder id1 with nothing but the player's own maps does not hide the game data that comes later.
+        assert base(p).base == "$root/home/.steam/steam/steamapps/common/Quake"
+        make(root, ["share/qooked/id1/gfx.wad"])?
+        assert base(p).base == "$root/share/qooked"
+        p.share = "$root/other"
+        assert base(p).base == "$root/home/.steam/steam/steamapps/common/Quake"
+        assert game(base(p).base, "id1") == .Some("$root/home/.steam/steam/steamapps/common/Quake/Id1")
+        // An order is an order: a wrong one finds nothing and does not fall back.
+        p.variable = "$root/order"
+        assert base(p).base == "$root/order"
+        p.given = "$root/wrong"
+        assert base(p).base.is_empty() && base(p).looked.len() == 1
+        // A link in the middle: the system follows it, the text of the path does not tell where ".." leads.
+        make(root, ["far/full/id1/pak0.pak", "far/maps/x", "near/y"])?
+        std.sys.Fs.symlink("$root/far/maps", "$root/near/link")?
+        p.given = "$root/near/link/../full/"
+        assert base(p).base == "$root/near/link/../full"
+        // The folder of id1 itself.
+        p.given = "$root/flat"
+        assert base(p).base == "$root/flat" && game("$root/flat", "id1") == .Some("$root/flat")
+    }
+}
+
+test "files: our own over id1, a mod over both, the player's settings last, and each folder is a layer" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-files")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        make(root, ["b/id1/progs.dat", "b/id1/maps/a.bsp", "b/id1/config.cfg", "b/id1/film.avi", "own/progs.dat", "own/shaders/x.spv", "b/Mod/progs.dat", "b/Mod/maps/a.bsp", "save/config.cfg", "save/s0.sav"])?
+        let s: qooked.gamedir.Setup = qooked.gamedir.Setup { base: "$root/b", own: "$root/own", save: "$root/save" }
+        let f: q.Files = qooked.gamedir.load(s)?
+        assert f.load_text("progs.dat") == .Some("own/progs.dat") && f.load_text("config.cfg") == .Some("save/config.cfg")
+        assert !f.has("film.avi") && !f.has("s0.sav") && f.has("shaders/x.spv") && f.save_dir == "$root/save"
+        assert games("$root/b", "") == ["Mod"]
+        s.games = ["mod"]
+        f = qooked.gamedir.load(s)?
+        assert f.load_text("progs.dat") == .Some("b/Mod/progs.dat") && f.game == "mod"
+        let low: u32 = f.layer_of(f.find("shaders/x.spv") ?? q.FileAt { pack: 0, at: 0, len: 0 })
+        let high: u32 = f.layer_of(f.find("maps/a.bsp") ?? q.FileAt { pack: 0, at: 0, len: 0 })
+        assert low == 1 && high == 2
+    }
+}
+
+test "compiled shaders come from our own folder and from no other" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-files")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        make(root, ["b/id1/progs.dat", "b/id1/gfx.wad", "b/id1/shaders/x.spv", "b/mod/progs.dat", "b/mod/shaders/x.spv", "b/mod/Shaders/Y.SPV", "b/mod/shaders/x.norays.spv",
+            "me/id1/shaders/x.spv", "me/mod/shaders/x.spv", "save/shaders/x.spv", "own/progs.dat", "own/shaders/x.spv"])?
+        let s: qooked.gamedir.Setup = qooked.gamedir.Setup { base: "$root/b", own: "$root/own", games: ["mod"], share: "$root/me", save: "$root/save" }
+        let f: q.Files = qooked.gamedir.load(s)?
+        assert f.load_text("shaders/x.spv") == .Some("own/shaders/x.spv") && f.list("", ".spv") == ["shaders/x.spv"]
+        // Somebody else's game program with our renderer: qooked.film --plain
+        s.own = ""
+        f = qooked.gamedir.load(s)?
+        assert f.list("", ".spv") == []
+        qooked.gamedir.add_shaders(mut f, "$root/own")?
+        assert f.load_text("shaders/x.spv") == .Some("own/shaders/x.spv") && f.load_text("progs.dat") == .Some("b/mod/progs.dat")
+        // The game data lie in the folder of our release, beside our own files.
+        make(root, ["release/id1/gfx.wad", "release/qooked.game/progs.dat", "release/qooked.game/shaders/x.spv"])?
+        s = qooked.gamedir.Setup { base: "$root/release", own: "$root/release/qooked.game", games: ["qooked.game"] }
+        assert qooked.gamedir.load(s)?.load_text("shaders/x.spv") == .Some("release/qooked.game/shaders/x.spv")
+    }
+}
+
+test "on Windows: beside the program first, then the player's own folder, and nothing of Linux" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-folders")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        make(root, ["game/id1/pak0.pak", "Roaming/qooked/id1/pak0.pak"])?
+        let p: Places = Places { home: "$root/home" }
+        on_windows(mut p, "$root/game", "$root/Roaming/qooked")
+        assert base(p).base == "$root/game"
+        assert save(p, "id1") == "$root/Roaming/qooked/id1"
+        p.program = "$root/elsewhere"
+        assert base(p).base == "$root/Roaming/qooked"
+        p.share = "$root/nobody"
+        for l in base(p).looked { assert !l.starts_with("/usr") }
+    }
+}
+
+test "the player's folder for id1 lies below every mod, and mods may lie beside it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-player")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        make(root, ["b/id1/gfx.wad", "b/id1/config.cfg", "b/id1/autoexec.cfg", "b/Mod/autoexec.cfg", "b/Rogue/progs.dat", "b/looks/progs/player.mdl", "b/empty/readme",
+            "share/id1/config.cfg", "share/id1/autoexec.cfg", "share/id1/maps/mine.bsp", "share/mod/s0.sav", "share/Mine/maps/x.bsp", "share/mine/demo9.dem"])?
+        assert games("$root/b", "$root/share") == ["Mine", "Mod", "Rogue", "looks"]
+        let s: qooked.gamedir.Setup = qooked.gamedir.Setup { base: "$root/b", share: "$root/share", save: "$root/share/id1" }
+        let f: q.Files = qooked.gamedir.load(s)?
+        assert f.load_text("config.cfg") == .Some("share/id1/config.cfg") && f.has("maps/mine.bsp") && !f.rogue
+        // Settings and maps of the player are there in a mod; what the mod brings wins.
+        s.games = ["mod"]
+        s.save = "$root/share/mod"
+        f = qooked.gamedir.load(s)?
+        assert f.load_text("config.cfg") == .Some("share/id1/config.cfg") && f.load_text("autoexec.cfg") == .Some("b/Mod/autoexec.cfg") && f.has("maps/mine.bsp")
+        assert f.save_dir == "$root/share/mod" && f.game == "mod" && !f.rogue
+        // A mission pack stays one below a mod, however it is written.
+        s.games = ["ROGUE", "Mine"]
+        s.save = "$root/share/mine"
+        f = qooked.gamedir.load(s)?
+        assert f.rogue && !f.hipnotic && f.has("progs.dat") && f.has("maps/x.bsp") && f.has("demo9.dem") && f.game == "Mine"
+        // The player's folder is that of the game data: its files are there once, and below our own.
+        make(root, ["own/progs.dat", "b/id1/progs.dat"])?
+        f = qooked.gamedir.load(qooked.gamedir.Setup { base: "$root/b", own: "$root/own", share: "$root/b", save: "$root/b/id1" })?
+        assert f.load_text("progs.dat") == .Some("own/progs.dat") && f.save_dir == "$root/b/id1"
+    }
+}

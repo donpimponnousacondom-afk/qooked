@@ -1,0 +1,125 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Mirror images at full size. Each pixel takes the rays of its small neighbours, weighted by how well they fit its own lobe (stochastic
+// screen space reflections, Stachowiak 2015), so relief shows although only a quarter of the pixels sent a ray. Then it joins the past, looked up
+// where the mirrored thing was seen, not the mirror. M: luminance of the rays
+// around, before any blur: x mean of the last few frames, y long mean of its square, z frames gathered, w long mean.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint geo; int step_; uvec2 size; uint light; uint ray; uint old; uint old_m; uint to; uint to_m; uint past; float mirror_rough;)
+#include "view.glsl"
+#include "brdf.glsl"
+#include "indirect.glsl"
+
+// The past at a place of the last picture, as far as it shows the same surface. w: how much of it does.
+float look_back(vec2 uv, vec3 then, vec3 ng, float slack, out vec4 s, out vec4 m) {
+  s = m = vec4(0);
+  if (any(lessThanEqual(uv, vec2(0))) || any(greaterThanEqual(uv, vec2(1)))) return 0.0;
+  vec2 at = uv * vec2(F.size) + F.jitter - 0.5;   // this frame's jitter, so that what rests is not blurred by looking it up
+  ivec2 base = ivec2(floor(at));
+  vec2 k = at - vec2(base);
+  float sum = 0.0;
+  for (int i = 0; i < 4; i++) {
+    ivec2 t = base + ivec2(i & 1, i >> 1);
+    if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, ivec2(F.size)))) continue;
+    float z = FETCH(F.img.prev_viewz, t).r;
+    if (z >= SKY_Z * 0.5) continue;
+    vec3 q = F.prev_eye + prev_view_ray((vec2(t) + 0.5 - F.prev_jitter) / vec2(F.size)) * z;
+    vec4 nn = FETCH(F.img.prev_normal, t);
+    vec4 mm = FETCH(pc.old_m, t);
+    float w = ((i & 1) == 1 ? k.x : 1.0 - k.x) * ((i >> 1) == 1 ? k.y : 1.0 - k.y);
+    w *= step(1e-3, plane_weight(ng, q - then, slack)) * normal_weight(oct_decode(nn.zw), ng, 0.8, 0.95) * step(0.5, mm.z);
+    if (w <= 0.0) continue;
+    s += w * FETCH(pc.old, t);
+    m += w * mm;
+    sum += w;
+  }
+  if (sum <= 0.01) return 0.0;
+  s /= sum;
+  m /= sum;
+  return sum;
+}
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(F.size)))) return;
+  Pixel p = read_pixel(px);
+  if (p.sky || p.rough >= pc.mirror_rough * 1.1) {
+    imageStore(img2d[pc.to], px, vec4(0));
+    imageStore(img2d[pc.to_m], px, vec4(0));
+    return;
+  }
+  // The lobe is never narrower than what a small pixel covers.
+  float a = max(p.rough * p.rough, 6.0 * F.tan_y / float(pc.size.y)), nov = max(dot(p.n, p.v), 1e-3);
+  float slack = plane_slack(p.viewz);
+  rnd_seed(uvec2(px), F.frame, 55u);
+  float turn = 6.2831853 * rnd();
+  float reach = mix(0.9, 3.0, smoothstep(0.05, 0.5, p.rough));
+  vec2 mid = (vec2(px) + 0.5) / float(pc.step_) - 0.5;
+  // Light at a flat angle comes back brighter: green stands for the colour here.
+  float f0 = specular_color(p).g, edge = max(min(50.0 * f0, 1.0), f0);
+  vec3 sum = vec3(0);
+  float weight = 1e-9, dist = 0.0, m1 = 0.0, m2 = 0.0, close_d = 1e9, close_t = 1e4, n1 = 0.0;
+  vec3 close_c = vec3(0);
+  for (int i = 0; i < 9; i++) {
+    ivec2 t = i == 0 ? px / pc.step_ : ivec2(round(mid + disc8(i - 1, turn) * reach));
+    if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, ivec2(pc.size)))) continue;
+    vec4 ray = FETCH(pc.ray, t);
+    if (ray.w <= 0.0) continue;
+    Geo o = geo_at(pc.geo, t, pc.step_);
+    vec3 op = geo_pos(o);
+    if (((o.flags ^ p.flags) & GB_GUN) != 0u || plane_weight(p.ng, op - p.pos, slack) <= 0.0) continue;
+    vec4 c = FETCH(pc.light, t);
+    vec3 d = c.a >= 9e3 ? normalize(ray.xyz) : normalize(op + ray.xyz - p.pos);
+    float nol = dot(p.n, d);
+    float far = dot(vec2(o.px - px), vec2(o.px - px));
+    float l = luminance(c.rgb);
+    if (far < close_d) { close_d = far; close_c = c.rgb; close_t = c.a; }
+    m1 += l; m2 += l * l; n1 += 1.0;
+    if (nol <= 0.0) continue;
+    vec3 h = half_way(d, p.v);
+    float w = d_ggx(max(dot(p.n, h), 0.0), a) * v_smith(nov, nol, a) * nol / max(ray.w, 1e-3);
+    w = min(w, 8.0) * mix(f0, edge, pow(1.0 - clamp(dot(p.v, h), 0.0, 1.0), 5.0));
+    sum += w * c.rgb;
+    dist += w * c.a;
+    weight += w;
+  }
+  vec3 now = weight > 1e-3 * f0 ? sum / weight : close_c;
+  float t = weight > 1e-3 * f0 ? dist / weight : close_t;
+  m1 /= max(n1, 1.0);
+  m2 /= max(n1, 1.0);
+  float spread = sqrt(max(m2 - m1 * m1, 0.0));
+
+  vec4 was = vec4(0), m = vec4(0);
+  float n = 0.0;
+  if (pc.past != 0u && (p.flags & GB_NOPAST) == 0u && n1 > 0.0) {
+    vec3 motion = FETCH(F.img.gb_motion, px).xyz;
+    vec2 uv = px_uv(px) + motion.xy;
+    vec3 then = F.prev_eye + prev_view_ray(uv) * (p.viewz + motion.z);
+    // What a smooth mirror shows moves as if it stood behind it; the rougher, the more it sticks to the surface.
+    float sm = 1.0 - p.rough, stick = sm * (sqrt(sm) + p.rough);
+    vec3 behind = then + normalize(then - F.prev_eye) * (min(t, 4096.0) * stick);
+    float got = look_back(prev_project(behind).xy, then, p.ng, slack * 1.5, was, m);
+    // The mirrored thing was elsewhere: that was another one.
+    if (got > 0.0) got *= 1.0 - smoothstep(0.3, 1.0, stick * abs(was.a - t) / (0.1 * p.viewz + max(t, was.a)) * (1.0 - p.rough));
+    if (got < 0.2) got = look_back(uv, then, p.ng, slack * 1.5, was, m) * mix(0.3, 1.0, smoothstep(0.1, 0.5, p.rough));
+    n = m.z * min(1.0, sqrt(got) * 1.2);
+  }
+  float quick = m1, square = m2, slow = m1;
+  if (n > 0.0) {
+    float longest = mix(10.0, 31.0, smoothstep(0.05, 0.35, p.rough));
+    n = min(n, longest);
+    // As in indirect_diff_time.comp: forget the past when the last few frames differ from it by more than noise.
+    quick = mix(m.x, m1, 0.25);
+    float noise = sqrt(max(m.y - m.w * m.w, 0.0) / (7.0 * max(n1, 1.0))) + 0.25 * spread / sqrt(max(n1, 1.0));
+    float off = max(0.0, abs(quick - m.w) - 2.0 * noise) / max(max(quick, m.w), 1e-4);
+    n *= 1.0 - smoothstep(0.05, 0.08, off);
+    float k = 1.0 / (n + 1.0);
+    square = mix(m.y, m2, k);
+    slow = mix(m.w, m1, k);
+    now = mix(was.rgb, now, k);
+    t = mix(was.a, t, max(k, 0.1));
+  }
+  imageStore(img2d[pc.to], px, to_half(vec4(now, t)));
+  imageStore(img2d[pc.to_m], px, sane(vec4(quick, square, n + 1.0, slow)));
+}

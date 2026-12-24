@@ -1,0 +1,48 @@
+// One file out of a ZIP archive. The edition of 2021 keeps its texts in QuakeEX.kpf (LOC_LoadFile of common.c does this with miniz).
+namespace qooked.kpf
+
+/// The texts have about 100 KB. A damaged archive may claim anything.
+priv const MOST: u64 = 1 << 24
+
+priv fn word(b: [u8], at: u64) -> u64 { std.bytes.load_u16_le(b, at).to_u64() }
+priv fn long(b: [u8], at: u64) -> u64 { std.bytes.load_u32_le(b, at).to_u64() }
+
+/// The contents of `name`, or nothing if the archive does not hold it or is damaged.
+pub fn extract(zip: [u8], name: str) -> Option<Vec<u8>> {
+    if zip.len() < 22 { return .None }
+    // The list of files is found from the end of the archive: a record of 22 bytes, then a comment of up to 64 KB.
+    let end: u64 = zip.len() - 22
+    let last: u64 = if end > 65535 { end - 65535 } else { 0 }
+    while long(zip, end) != 0x0605_4b50 {
+        if end == last { return .None }
+        end -= 1
+    }
+    let at: u64 = long(zip, end + 16)
+    for _ in 0..word(zip, end + 10) {
+        if at + 46 > zip.len() || long(zip, at) != 0x0201_4b50 { return .None }
+        let letters: u64 = at + 46
+        let next: u64 = letters + word(zip, at + 28) + word(zip, at + 30) + word(zip, at + 32)
+        if next > zip.len() { return .None }
+        if q.same_nocase(q.from_bytes(zip[letters..letters + word(zip, at + 28)]), name) { return contents(zip, at) }
+        at = next
+    }
+    .None
+}
+
+/// The file whose line in the list is at `line`.
+priv fn contents(zip: [u8], line: u64) -> Option<Vec<u8>> {
+    let packed: u64 = long(zip, line + 20)
+    let size: u64 = long(zip, line + 24)
+    let at: u64 = long(zip, line + 42)
+    if size > MOST || at + 30 > zip.len() || long(zip, at) != 0x0403_4b50 { return .None }
+    let from: u64 = at + 30 + word(zip, at + 26) + word(zip, at + 28)
+    if from + packed > zip.len() { return .None }
+    let out: Vec<u8> = []
+    match word(zip, line + 10) {
+        0 => out.push_bytes(zip[from..from + packed])
+        8 => { out = std.compress.deflate.inflate_raw(zip[from..from + packed], size) ?? [] }
+        _ => {}
+    }
+    if out.len() != size || std.hash.crc32(out).to_u64() != long(zip, line + 16) { return .None }
+    .Some(out)
+}
