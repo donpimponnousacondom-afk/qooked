@@ -10,6 +10,8 @@ const DEFAULT_MAX_EDICTS: i32 = 8192
 pub struct Main {
     /// The host sets it while the console or a menu covers a single player game: the world stands still (key_dest != key_game).
     pub frozen: bool = false
+    /// How protocol 999 sends places and angles. QuakeSpasm uses PRFL_INT32COORD, sixteenths of a unit; floats (16) with short angles (2) keep slow movement smooth.
+    pub rmq_flags: u32 = 18
     /// No player sits at this machine (ca_dedicated).
     pub dedicated: bool = false
     /// The map was started with `nomonsters`: it can't be saved.
@@ -111,8 +113,7 @@ pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {
         fail q.Stop.Error("Bad protocol version request $wanted. Accepted values: ${q.PROTOCOL_NETQUAKE}, ${q.PROTOCOL_FITZQUAKE}, ${q.PROTOCOL_RMQ}.")
     }
     sv.protocol = wanted
-    // QuakeSpasm asks for PRFL_INT32COORD, sixteenths of a unit. Floats keep slow movement smooth.
-    sv.protocolflags = if wanted == q.PROTOCOL_RMQ { q.PRFL_FLOATCOORD | q.PRFL_SHORTANGLE } else { 0 }
+    sv.protocolflags = if wanted == q.PROTOCOL_RMQ { sv.main.rmq_flags } else { 0 }
     set_message_flags(mut sv)
 
     load_progs(mut cx, mut sv)?

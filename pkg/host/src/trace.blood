@@ -111,6 +111,8 @@ fn Game.trace_state(mut g: Game) {
 /// A packet from the server to the first client.
 fn Game.trace_packet(mut g: Game, p: q.Packet) {
     if !g.trace.on { return }
+    // Sent at once by SV_SendReconnect, not with the messages of a frame.
+    if p.data == q.to_bytes("\treconnect\n\0") { return }
     if p.reliable {
         g.trace.reliable.h = fnv(g.trace.reliable.h, p.data)
         g.trace.reliable.n += p.data.len()

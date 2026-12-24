@@ -56,6 +56,8 @@ pub struct Game {
     accum: f64 = 0.0
     /// Commands wait for a file.
     asked: bool = false
+    /// The last call of `frame` stopped to wait for a file: serve `wants`, then the next call finishes that frame.
+    pub halted: bool = false
     answer: Option<Answer> = .None
     /// A connection over the network that is not open yet, 0 for none.
     dialing: u32 = 0
