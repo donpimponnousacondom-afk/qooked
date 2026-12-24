@@ -16,6 +16,9 @@ cp "$here"/src/*.[ch] "$to/src/"
 cd "$to/src"
 # Particles have random numbers of their own, as in the port: the number of particles must not decide what monsters do.
 sed -i 's/\brand *()/Parity_ParticleRand ()/g' r_part.c
+# Beams stand still in a pause. QuakeSpasm gives rand() the same start in every frame for that; the port has numbers of their own for it.
+sed -i 's/^\tsrand ((int) (cl.time \* 1000));/\tParity_StillSeed (cl.time * 1000);/; s/= rand()%360/= (cl.paused ? Parity_StillRand () : rand ())%360/' cl_tent.c
+grep -q Parity_StillRand cl_tent.c
 # Beams, lights and particles of the old map would be drawn, with random numbers, until the new one is announced. The port forgets them at once.
 sed -i 's/^\tmemset (&cl, 0, sizeof(cl));$/&\n\tmemset (cl_beams, 0, sizeof(cl_beams));\n\tmemset (cl_dlights, 0, sizeof(cl_dlights));\n\tR_ClearParticles ();/' host.c
 files="strlcat strlcpy gl_refrag gl_rlight gl_rmain gl_fog gl_rmisc r_part r_world gl_screen gl_sky gl_warp gl_draw image

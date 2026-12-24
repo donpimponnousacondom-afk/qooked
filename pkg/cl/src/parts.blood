@@ -256,7 +256,7 @@ pub fn rocket_trail(mut cx: q.Ctx, mut c: Client, start: q.Vec3, end: q.Vec3, ki
                 p.kind = .Trail
                 c.v.parts.tracers = (c.v.parts.tracers + 1) & 0xffff
                 let side: f32 = if (c.v.parts.tracers & 1) != 0 { 30.0 } else { -30.0 }
-                p.vel = q.v3(side * dir.y, 0.0 - side * dir.x, 0.0)
+                p.vel = q.v3(side * dir.y, side * -dir.x, 0.0)
             }
             6 => {
                 let shade: i32 = c.v.parts.rng.next() & 3

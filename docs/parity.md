@@ -37,9 +37,10 @@ Both sides must follow these, or the first line already differs.
    on the mixer. Give the mixer a generator of its own.)
 7. **The key destination** is the game, the console is closed, the window is 800 x 600.
 8. In C, `steptrace` in `SV_WalkMove` can be used without a value. Here it starts as zero.
-7. **A new map** takes the beams, lights and particles of the old one away at once (`Host_ClearMemory`). In QuakeSpasm they stay for the
+9. **A new map** takes the beams, lights and particles of the old one away at once (`Host_ClearMemory`). In QuakeSpasm they stay for the
    one frame until the server's greeting arrives, and beams draw random numbers meanwhile.
-8. **One known difference**: the port's eye does not climb out of the floor when a map starts (`v_oldz`). Seen on `lqdm11`, frame 3.
+10. **Known differences**: the port's eye does not climb out of the floor when a map starts (`v_oldz`). Seen on `lqdm11`, frame 3. And while a new
+   map is on its way (signon 0), C goes on tilting the old view if the player was hurt just before; the port leaves it alone.
 
 ## The trace
 

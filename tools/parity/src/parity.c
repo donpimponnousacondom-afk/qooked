@@ -28,6 +28,13 @@ int __wrap_rand (void)
 	return (parity_seed >> 16) & 0x7fff;
 }
 
+static unsigned int still_seed;
+void Parity_StillSeed (double t) { still_seed = (unsigned int)(int)t; }
+int Parity_StillRand (void)
+{
+	still_seed = still_seed * 1103515245u + 12345u;
+	return (still_seed >> 16) & 0x7fff;
+}
 int Parity_ParticleRand (void)
 {
 	static unsigned int seed = 77;
