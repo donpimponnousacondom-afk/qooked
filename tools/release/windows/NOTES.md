@@ -4,7 +4,7 @@ Qooked is Quake (1996), ported to the programming language [Blood](https://blood
 
 ### New in alpha 4
 
-- More than 120 repairs from a review of the whole program: saved games, menus, key bindings, settings, demos, music, network games, mirrors and shadows after a change of settings, and the end of a program that is closed while it loads.
+- More than 150 repairs from a review of the whole program: saved games, menus, key bindings, settings, demos, music, network games, mirrors and shadows after a change of settings, and the end of a program that is closed while it loads.
 - An even pace on fast screens: with 75, 144 or 240 pictures a second the game now keeps the best rhythm.
 - One sees more under water. Dark corners get more light from the walls around them, and rough metal mirrors as brightly as it should.
 - A server or a demo from a stranger can no longer change your settings, keys and files.
