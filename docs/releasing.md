@@ -1,0 +1,88 @@
+# Releases
+
+How to check a version of Qooked that you downloaded, and how to make a new one. GitHub builds and tries it. A person decides when, and has the last look.
+
+## Check a download
+
+Every [release](https://github.com/donpimponnousacondom-afk/qooked/releases) comes with a file `SHA256SUMS`. Put it beside the archive. This tells whether the download is complete:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+GitHub also signs what it builds. This tells whether an archive was made from the code in this repository, by its release workflow and by nobody else:
+
+```sh
+gh attestation verify qooked-0.1.0-linux-x86_64.tar.gz --repo donpimponnousacondom-afk/qooked
+```
+
+It needs the [GitHub CLI](https://cli.github.com) and an account that is logged in (`gh auth login`). The answer names the tag.
+
+## Versions
+
+The numbers are those of [Semantic Versioning](https://semver.org), seen by a player:
+
+| Example | What changed |
+|---|---|
+| 0.1.0 to 0.1.1 | faults are gone, everything of yours goes on working |
+| 0.1.1 to 0.2.0 | something new. Before 1.0.0 that may break old saved games or settings; the changelog then says so |
+| 0.2.0-rc1 | a try before 0.2.0. GitHub shows it as a pre-release |
+
+A tag is the number with a `v` in front: `v0.1.0`.
+
+## Changelog
+
+[CHANGELOG.md](../CHANGELOG.md) is written by hand, for players, along with the change itself. The newest section is on top and says "unreleased" until its day comes. Its text becomes the text of the release, so read it as a player would.
+
+## Make a release
+
+1. Everything is in `main`, and [CI](https://github.com/donpimponnousacondom-afk/qooked/actions) is green.
+2. Do what no machine does: play a map on a real computer, with sound. Save, load, change the quality, take a picture.
+3. Make one commit with
+   - the number in `pkg/ui/src/screen.blood` (`VERSION`), which the console and `--version` show,
+   - the date in the changelog instead of "unreleased",
+   - what is no longer true in the readme and the [roadmap](roadmap.md).
+4. Rehearse: on GitHub open Actions, Release, "Run workflow", or type `gh workflow run release.yml`. It does everything except the signature and the draft. The archives stay with the run for seven days.
+5. Tag it:
+
+   ```sh
+   git tag -a v0.1.0 -m "Qooked 0.1.0"
+   git push origin v0.1.0
+   ```
+
+6. After about a quarter of an hour there is a draft under [Releases](https://github.com/donpimponnousacondom-afk/qooked/releases) that only the maintainers see. Read its text, download an archive, start it. Then press "Publish release".
+7. Begin the next section of the changelog.
+
+## What the workflow does
+
+[`release.yml`](../.github/workflows/release.yml) starts with a tag that begins with `v`. Each step waits for the ones it needs, and any fault ends it.
+
+| Step | What happens |
+|---|---|
+| Tests | all that CI does on every push: types, tests, the comparison with the C program, pictures |
+| Build | compiles the game from nothing on Debian 11, for any 64-bit PC. A program built there starts on every Linux since 2020 (glibc 2.31). A script then checks that it needs nothing but the C library, and that no path of the building machine is in it |
+| Pack | compiles the shaders, fetches LibreQuake and compares its checksum, collects the licences, and makes two archives, one with LibreQuake and one without. No section in the changelog for this version: no release |
+| Try | unpacks both on a bare Ubuntu, 24.04 and 22.04. Fetches the data as a player would, adds the menu entry, plays a demo, draws a picture with a driver for the CPU, asks for `--version` |
+| Draft | only for a tag: signs the archives and puts them with `SHA256SUMS` and the text into a draft |
+
+Nothing that was compiled earlier is used anywhere. Every download has its checksum in the script that fetches it, and the actions of others are named by commit, not by tag.
+
+Linux on x86-64 is the only system for now. Windows is on the [roadmap](roadmap.md) and will get its own build step.
+
+## When something goes wrong
+
+- **A step fails.** Nobody has seen the tag yet, so you may take it back: `git push --delete origin v0.1.0`, then `git tag -d v0.1.0`. Repair `main` and tag again.
+- **A fault shows after the release.** A published archive never changes, not even for a small thing. Release the next number, and add a sentence to the text of the old one.
+- **It is a security hole.** Follow [SECURITY.md](../SECURITY.md): prepare the new version in private, publish it, then the advisory.
+
+## Newer versions of what we build with
+
+They stay as they are until a person changes them, each in a commit of its own that says why.
+
+| What | Where |
+|---|---|
+| Blood | `toolchain` in `workspace.blood`, and the checksum in `tools/ci/blood.sh`. The skill in `.claude/skills/blood` has to be the one of the same version |
+| SDL3 | `tools/deps/sdl3.sh` |
+| shader compiler, Vulkan headers, validation layer | `tools/deps/vulkan.sh` |
+| LibreQuake | `tools/get-data.sh`. Its maps are what the tests play, so expect new expected values |
+| GitHub's actions | Dependabot opens a pull request once a week |

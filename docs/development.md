@@ -17,7 +17,7 @@ Read [architecture.md](architecture.md) first for the map of the code, and [port
 This was tried on Debian 13 and Ubuntu 24.04, on x86-64.
 
 ```sh
-sudo apt install git curl unzip python3 clang cmake ninja-build pkg-config
+sudo apt install git curl unzip python3 build-essential clang cmake ninja-build pkg-config
 
 # the Blood compiler, into ~/.blood
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
@@ -105,22 +105,33 @@ tools/parity/check.py build/headless      # nine games and 54 maps, about ten se
 
 It must say that everything is the same. **Run it after every change in `q`, `model`, `progs`, `sv`, `cl` or `host`.** If a difference is wanted, say so in `docs/parity.md` and in the commit.
 
-To record new games or to look inside the C program you need its source, exactly this version:
+For more you need the C program itself, exactly this version:
 
 ```sh
 git clone https://github.com/sezero/quakespasm build/quakespasm
 git -C build/quakespasm checkout 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f
-QS=$PWD/build/quakespasm tools/parity/build.sh
+export QS=$PWD/build/quakespasm
+tools/parity/build.sh
+tools/parity/beside.sh build/beside random 1 400     # random play on every map, in both programs: under a minute
 ```
 
-Smaller comparisons for one part, all with QuakeSpasm's code on the other side:
+Whole network games, with players and servers of both programs in one game:
+
+```sh
+tools/mpcheck/build.sh
+blood build qooked.mp.main --release -o build/mpcheck/mp
+export DATA=~/.cache/qooked/librequake/full
+python3 tools/mpcheck/play.py --list                 # the games; without --list it plays them
+python3 tools/mpcheck/play.py mix                    # some of them
+```
+
+And for single parts:
 
 | | |
 |---|---|
 | `tools/vmref/build.sh build/quakespasm/Quake` | the QuakeC machine: random programs, and with `bench` the speed |
-| `tools/parity/world/build.sh` | physics and walking monsters |
+| `tools/parity/world/build.sh build/quakespasm/Quake build/world $PWD/data/maps/start` | physics and walking monsters of a map; the tests `world_ref_tests` and `world_odd_tests` of `pkg/sv` hold the same numbers |
 | `tools/netcheck/run build/quakespasm/Quake` | network messages, in both directions |
-| `tools/mpcheck/` | whole network games between both programs |
 
 ## Shaders and pictures
 

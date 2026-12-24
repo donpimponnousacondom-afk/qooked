@@ -9,11 +9,21 @@
 - [Saved games, demos and pictures](#saved-games-demos-and-pictures)
 - [Mods](#mods)
 - [Command line](#command-line)
+- [When it does not work](#when-it-does-not-work)
 
 ## Start
 
-Qooked needs a computer with Linux (x86-64) and a graphics card with a driver for Vulkan 1.3. The full picture needs ray queries as well (Nvidia RTX, AMD from the RX 6000 series, Intel Arc).
-Without them Qooked uses the light that is stored in the maps. Windows comes later, see the [roadmap](roadmap.md).
+You need a 64-bit PC with Linux and a graphics card with a driver for Vulkan 1.3. For the full picture the card has to know ray queries: NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer ones do. On others Qooked uses the light that is stored in the maps. A version for Windows is on the [roadmap](roadmap.md).
+
+Take one of the two archives from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases), unpack it and start the program:
+
+```sh
+tar -xf qooked-*-linux-x86_64-librequake.tar.gz
+cd qooked-*-linux-x86_64-librequake
+./qooked
+```
+
+`./add-to-menu.sh` puts Qooked into the menu of your desktop, `./add-to-menu.sh --remove` takes it out again.
 
 Then choose Single Player and New Game. The first map is a hall: one of four gates sets the skill, the gates behind it lead to the episodes.
 
@@ -21,21 +31,30 @@ Then choose Single Player and New Game. The first map is a hall: one of four gat
 
 Qooked is a program. Levels, monsters, sounds and pictures are separate files, in a folder with the name `id1`.
 
-**LibreQuake** is free and complete: 41 maps for the story, 13 for deathmatch, all monsters and weapons, music. A download of Qooked brings it along. If you built Qooked yourself, this fetches it (116 MB):
+**LibreQuake** is free and complete: 41 maps for the story, 13 for deathmatch, all monsters and weapons, music. It lies in the larger archive. If you took the smaller one or built Qooked yourself, a script fetches it (116 MB) into `~/.local/share/qooked`:
 
 ```sh
-tools/get-data.sh
+./get-data.sh           # in the archive
+tools/get-data.sh       # in the source code
 ```
 
-**Your own Quake** works too. Copy `pak0.pak` and `pak1.pak` from the folder `id1` of your copy (Steam: right-click on Quake, Manage, Browse local files) into a folder `id1` and start Qooked
-with the folder above it:
+**Your own Quake** works too. Qooked finds the one of Steam by itself, the version of 2021 included, as long as no other data comes first in the list below. For any other copy, name the folder that holds `id1`:
 
 ```sh
-qooked -basedir ~/games/quake        # holds id1/pak0.pak and id1/pak1.pak
+./qooked -basedir ~/games/quake        # holds id1/pak0.pak and id1/pak1.pak
 ```
 
-The names must be written in small letters, because Linux makes a difference. Steam's `Id1/PAK0.PAK` has to become `id1/pak0.pak`. Music comes from `id1/music/track02.ogg` and so on;
-`.ogg` and `.wav` are played. We only have free data to test with, so tell us when something looks wrong with the original.
+Capital letters do not matter: `Id1/PAK0.PAK` is fine. Music is played from `id1/music/track02.ogg` and so on, as `.ogg` or `.wav`. We only have free data to test with, so please tell us when something looks wrong with the original.
+
+Qooked takes the first of these places that holds a game:
+
+1. the folder after `-basedir`, or else the one in the variable `QOOKED_DATA`. If one of them is given and holds no game, Qooked stops and says so
+2. the folder of the program, and `../share/qooked` beside it
+3. `~/.local/share/qooked`
+4. `/usr/share/qooked`, `/usr/share/games/quake`
+5. the Quake of Steam, also when Steam comes from Flatpak or Snap
+
+The chainsaw comes along with every one of them. Its files lie in `assets/qooked` beside the program and go over those of `id1`; files of a mod go over both.
 
 ## Controls
 
@@ -67,7 +86,7 @@ There is no key for the zoom until you choose one: Options, Controls, "zoom".
 **Gamepad:** left stick walks, right stick looks. Right trigger attacks, left trigger, A and B jump. The shoulder buttons change the weapon, the directional pad picks a kind of weapon
 (up shotguns, right nail guns, left explosives, down lightning). Pressing the left stick walks slowly, pressing the right one hits with axe or chainsaw. Y saves, X loads.
 
-With your own copy of Quake its `default.cfg` counts: Ctrl attacks, the arrow keys walk.
+With your own copy of Quake its `default.cfg` counts at the first start: Ctrl attacks, the arrow keys walk. Keys that you have used before stay as they are.
 
 In the console a key is changed like this:
 
@@ -108,8 +127,7 @@ Cheats do not work in deathmatch.
 
 ## Settings
 
-Everything here can be typed in the console, for example `fov 100`. Without a value the console tells you the current one. Most settings are also in the menu under Options. Qooked keeps them in `config.cfg`.
-Put your own lines into `autoexec.cfg` beside it: it runs after `config.cfg` at every start.
+Everything here can be typed in the console, for example `fov 100`. Without a value the console tells you the current one. Most settings are also in the menu under Options. Qooked keeps them in `~/.local/share/qooked/id1/config.cfg`. Put your own lines into a file `autoexec.cfg` beside it: it runs after `config.cfg` at every start.
 
 LibreQuake's `default.cfg` sets a few of them itself before that (your name to "LQ Player", for example).
 
@@ -141,8 +159,6 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_ibl` | 1 | light and shine from the sky |
 | `r_fog`, `r_fog_density` | 1 | air that catches the light, and how thick it is |
 | `r_pom` | 1 | gaps between stones look deep |
-| `r_detail` | 1 | fine structure on walls when you stand close |
-| `r_classic` | 0 | big pixels and flat light, as in 1996 |
 | `r_taa` | 1 | clean edges from several frames; needed for `r_scale` below 1 |
 | `r_sharpen` | 0.4 | makes up for the softness of that |
 | `r_motionblur` | 0.5 | smears what moves fast, 0 is off |
@@ -155,27 +171,37 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_dof` | 0 | blurs what you do not look at |
 | `gamma` | 1 | lower values lift the dark parts |
 | `r_contrast`, `r_saturation` | 1 | contrast and strength of the colours |
-| `r_light_scale`, `r_emissive_scale` | 1 | strength of the lamps, and of what glows by itself |
-| `r_wateralpha` | 1 | lower values let you see through the surface of water |
-| `r_slimealpha`, `r_lavaalpha`, `r_telealpha` | 0 | the same for slime, lava and teleporters; 0 takes the value of water |
+| `r_light_scale` | 1 | strength of the lamps |
+| `r_wateralpha` | 1 | how solid water and slime look: from 0 to 0.99 you choose, 1 leaves it to the map. In a map that was not made for clear water they are always solid |
 | `r_waterwarp` | 1 | the picture sways under water |
 | `r_skyfog` | 0.5 | how much of the map's fog lies over the sky |
 | `r_particles`, `r_particle_scale` | 1 | sparks, smoke and blood, and their size |
+| `r_decals` | 1 | burns, bullet holes and blood on the walls |
 | `r_lerpmodels`, `r_lerpmove` | 1 | monsters move smoothly; 0 is jerky as in 1996 |
 | `r_dynamic` | 1 | explosions and muzzle flashes light the room |
+| `r_speeds` | 0 | 1 prints once a second how many milliseconds the graphics card needs for each part of the picture |
+
+These have a name, and some have a row in the menu, but they change nothing yet:
+
+| Setting | Default | |
+|---|---|---|
+| `r_detail` | 1 | fine structure on walls when you stand close |
+| `r_classic` | 0 | big pixels and flat light, as in 1996. For now it only turns off the switches above |
+| `r_emissive_scale` | 1 | strength of what glows by itself |
+| `r_slimealpha`, `r_lavaalpha`, `r_telealpha` | 0 | how solid slime, lava and teleporters look |
 
 ### Window and HDR
 
-Resolution and mode change with Options, Video, Apply, or with `vid_restart` in the console.
+Resolution and mode change with Options, Video, Apply, or with `vid_restart` in the console. A window that you make larger or smaller by hand keeps its size for the next start. The whole screen always has the resolution of the screen; if that is too much for your card, lower `r_scale`.
 
 | Setting | Default | |
 |---|---|---|
 | `vid_width` | 1280 | width of the window |
 | `vid_height` | 720 | height of the window |
 | `vid_fullscreen` | 0 | 1 for the whole screen |
-| `vid_vsync` | 1 | waits for the screen so that the picture never tears; -1 is adaptive, 0 off |
+| `vid_vsync` | 1 | 1 waits for the screen, so that the picture never tears. -1 shows the newest finished picture, without tearing and with less delay. 0 does not wait |
 | `host_maxfps` | 250 | most frames per second |
-| `vid_hdr` | 1 | HDR output, if screen and desktop offer it |
+| `vid_hdr` | 1 | 1 uses HDR when the desktop shows it, 0 never, 2 always (for desktops that do not tell) |
 | `r_tonemap` | 1 | fits the range of the light to the screen |
 | `r_sdr_white` | 203 | HDR: brightness of menus and white walls in nits |
 | `r_hdr_peak` | 1000 | HDR: the brightest your screen can show in nits |
@@ -262,7 +288,7 @@ They count on the computer that runs the server, that is yours in single player.
 
 ## Multiplayer
 
-Up to 16 players, over a local network or the internet, together against the monsters or against each other.
+Up to 16 players, over a local network or the internet, together against the monsters or against each other. Everybody needs the same maps and the same game folder.
 
 **Start a game:** Multiplayer, New Game. Or in the console:
 
@@ -271,29 +297,53 @@ maxplayers 8        // this also sets deathmatch to 1; for coop: deathmatch 0, t
 map lqdm1
 ```
 
-**Join:** Multiplayer, Join a Game. "Search for local games" finds games in your network. For others type the address, or `connect 192.0.2.7` in the console. `slist` searches there, `status` shows
-who plays, `kick` throws somebody out.
+**Join:** Multiplayer, Join a Game. "Search for local games" finds games in your network. For others type the address, or `connect 192.0.2.7` in the console. `slist` searches there, `status` shows who plays.
 
-The game uses UDP port 26000, which `port 27000` or `-port 27000` changes. If others can't reach you from the internet, open that port in your router. Only IPv4 works.
+**In the game:** `say hello` or the key T talks to all, `say_team` to your team. The one who runs the server can `kick NAME`, or `ban 192.0.2.7` to keep an address out.
 
-QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's (666) or that of the remaster (999) should be able to join and to be joined; every message was compared with QuakeSpasm's code,
-but nobody has tried it with the real program yet. Qooked does not speak to QuakeWorld servers. `sv_protocol 666` helps with older programs, the default is 999.
+The game uses UDP port 26000; `port 27000` in the console or `-port 27000` at the start changes it. If others can't reach you from the internet, open that port in your router. Only IPv4 works.
 
-Everybody needs the same maps and the same game folder.
+QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's (666) or that of the remaster (999) can join, and you can join them. In our tests whole games ran between Qooked and QuakeSpasm's code, both ways and with all three protocols, up to 16 players, also over lines that lose packets. Nobody has tried it over the internet yet. `sv_protocol 666` helps with older programs, the default is 999. Qooked does not speak to QuakeWorld servers.
+
+### A server without a window
+
+```sh
+./qooked -dedicated 8 +map lqdm1
+```
+
+It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. Without `+map` it takes the map `start`. For a game against the monsters:
+
+```sh
+./qooked -dedicated 4 +deathmatch 0 +coop 1 +skill 2 +map start
+```
+
+It reads `autoexec.cfg`, too, but not `config.cfg`: what you have set for yourself does not count there. `sys_ticrate` is the time between two steps of the game in seconds, 0.05 at first; `sys_ticrate 0.0139` gives 72 a second.
 
 ## Saved games, demos and pictures
 
-- `save name` and `load name`, the menu with its 20 places, or F6 and F9. The files are `name.sav` in the folder of the game. QuakeSpasm can read them, and the other way around, as long as both have the same game data.
-- `record name` writes everything from now on into `name.dem`, `record name lq_e1m1` starts that map first, `stop` ends it. `playdemo name` plays it, `timedemo name` plays it as fast as possible and
-  tells the frame rate. Demos of Quake and QuakeSpasm work.
+- `save name` and `load name`, the menu with its 20 places, or F6 and F9. QuakeSpasm can read the files, and the other way around, as long as both have the same game data.
+- `record name` writes everything from now on into `name.dem`, `record name lq_e1m1` starts that map first, `stop` ends it. `playdemo name` plays it, `timedemo name` plays it as fast as possible and tells the frame rate. Demos of Quake and QuakeSpasm work.
 - `screenshot` or F12 writes a PNG file.
+
+All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its name beside that:
+
+| File | |
+|---|---|
+| `config.cfg`, `autoexec.cfg` | settings and keys, and your own additions |
+| `NAME.sav`, `NAME.dem` | saved games and demos |
+| `qooked0000.png` and so on | pictures of the screen |
+| `history.txt` | what you typed in the console |
+| `qconsole.log` | the text of the console, if you started with `-condebug` |
+| `bench.txt` | the last report of `--bench` |
+
+If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too.
 
 ## Mods
 
 A mod is a folder beside `id1` with files that replace or add to it. Start with it, or change to it in the console:
 
 ```sh
-qooked -game mymod
+./qooked -game mymod
 ```
 
 ```
@@ -302,5 +352,39 @@ game mymod
 game id1          // back
 ```
 
-Saved games and settings of a mod stay in its folder. Mods for QuakeSpasm that need its extensions work as far as we know which ones they use: more entities, big maps (BSP2, 2PSB), coloured light (`.lit`),
-fog and skies, transparent things, the builtins that QuakeSpasm has. Music as `.mp3`, `.flac` or `.opus`, replacement textures and maps of Half-Life or Quake 64 do not work.
+Mods for QuakeSpasm that need its extensions should work: more entities, big maps (BSP2, 2PSB), coloured light (`.lit`), fog and skies, transparent things, the builtins that QuakeSpasm has. A mod with its own `progs.dat` has no chainsaw. Music as `.mp3`, `.flac` or `.opus`, replacement textures and maps of Half-Life or Quake 64 do not work.
+
+## Command line
+
+```sh
+./qooked [options] [+command ...]
+```
+
+| Option | |
+|---|---|
+| `-basedir DIR` | the folder with the game data: it holds `id1` |
+| `-game NAME` | play a mod; may be there more than once, the last one wins |
+| `-width N`, `-height N` | size of the window |
+| `-window`, `-fullscreen` | start in a window, or on the whole screen with all its pixels |
+| `-nosound` | no sound |
+| `-condebug` | write the text of the console into `qconsole.log` |
+| `-listen N` | play, and let up to N players join |
+| `-dedicated N` | a server for N players without a window; 8 if you leave out the number |
+| `-port N` | the network port, 26000 |
+| `-skill N` | 0 easy to 3 nightmare |
+| `+command` | what follows is a line for the console, up to the next `+` or `-`: `+map lq_e1m1 +fov 100` |
+| `--bench [DEMO]` | measures the speed, see below |
+| `--validate` | for developers: the validation layer checks how Qooked uses Vulkan |
+| `--help`, `--version` | |
+
+The program ends with 0 when all was well, 1 when the game could not go on (no window, no Vulkan), 2 for a wrong option and 3 without game data.
+
+**How fast is it?** `./qooked --bench` plays LibreQuake's three demos without a limit, then prints frames per second, the slowest hundredth, and the time of every part of the picture. `./qooked --bench demo1 -fullscreen +r_quality 3` measures one of them your way. Your settings stay as they are.
+
+## When it does not work
+
+- **"Qooked found no game data":** the message lists the folders where it looked. See [game data](#game-data).
+- **It says something about Vulkan:** install the Vulkan driver of your card (package `mesa-vulkan-drivers`, `vulkan-radeon`, `vulkan-intel` or `nvidia-utils`, depending on the distribution). The program `vulkaninfo` tells whether it works and which version it has; you need 1.3.
+- **There are two graphics cards.** Qooked takes the one that is not built into the processor, and names it in the console at the start.
+- **It is too slow:** `r_quality 1`, then 0. A smaller `r_scale` helps most at high resolutions. `./qooked --bench` shows what takes the time.
+- **It ends with `blood trap:`** or does something odd: that is our fault. Start with `-condebug`, make it happen again and [send us the text](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose).

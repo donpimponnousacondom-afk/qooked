@@ -2,7 +2,7 @@
 
 # Qooked
 
-Qooked is Quake, the shooter from 1996, ported to the programming language [Blood](https://blood-lang.org). It plays exactly like the original, its light is ray traced, and you carry a chainsaw.
+Qooked is Quake, the shooter from 1996, ported to the programming language [Blood](https://blood-lang.org). It plays like the original, its light is ray traced, and you carry a chainsaw.
 
 <!-- PICTURES: when docs/images/ holds the four files, delete this line and the line with the arrow below the table.
 
@@ -46,14 +46,14 @@ These are the keys that LibreQuake sets. The original has keys of its own: Ctrl 
 
 ## What is special
 
-- **The rules of 1996.** Given the same input, server, view and sounds are the same as in QuakeSpasm, a well kept C version of Quake, down to the last bit.
+- **The rules of 1996.** Given the same input, the game does the same as QuakeSpasm, a well kept C version of Quake, down to the last bit.
 - **Light from its source.** Torches, lava, explosions and the sky light the room with traced rays: soft shadows, light that bounces, mirrors in water and metal.
 - **The old textures as real materials.** Qooked works out relief, roughness and metal from Quake's 256 colours when a map loads, so you need no pack of new textures.
 - **It also runs without ray tracing.** Then the light comes from the maps as in 1996, with the same materials, sky, fog and effects.
 - **HDR.** On a screen and desktop that can show it, lava and explosions are brighter than white.
 - **A chainsaw.** You have it from the start, next to the axe.
 - **Rooms you can hear.** Halls echo, tunnels boom, and under water everything sounds dull.
-- **Network games,** together or against each other, also with QuakeSpasm's network code on the other end, and a server for the terminal.
+- **Network games** for up to 16 players, together or against each other, also with QuakeSpasm at the other end, and a server that needs no window.
 - **Almost all of it is Blood:** about 50,000 lines. C appears in two places, where the program talks to SDL and to Vulkan. [What the port says about the language](docs/blood.md) is a result of its own.
 
 ## What your computer needs
@@ -66,15 +66,16 @@ We aim at 60 frames per second at 1920 x 1080 on a GeForce RTX 3060 or Radeon RX
 
 ## How close it is to the original
 
-Our yardstick is [QuakeSpasm](https://github.com/sezero/quakespasm). Its code and ours run without a window, get the same input and write down in every frame what the server knows and what the player sees and hears. Nine games with 18,800 frames and the first 200 frames of all 54 maps of LibreQuake come out equal. Every change is tested against that. [docs/parity.md](docs/parity.md) explains how it works and how to repeat it.
+Our yardstick is [QuakeSpasm](https://github.com/sezero/quakespasm). Its code and ours run without a window, get the same input and write down in every frame what the server knows and what the player sees and hears. Nine games with 18,800 frames, the start of all 54 maps of LibreQuake and random play on each of them come out equal. One difference is wanted: when a map starts, the eye is in its place at once, while in C it may climb out of the floor first. Every change is tested against that. [docs/parity.md](docs/parity.md) explains how it works and how to repeat it.
 
 Different on purpose: the picture, the echo of rooms, the chainsaw, and the rhythm above 72 frames per second, where the picture runs faster than the world, as in vkQuake.
 
 ## Build it
 
-You need Linux, git, curl, a C compiler, cmake, ninja and pkg-config. [Development](docs/development.md) has the details.
+On Debian 13 or Ubuntu 24.04. [Development](docs/development.md) has the details, also for other systems.
 
 ```sh
+sudo apt install git curl unzip build-essential clang cmake ninja-build pkg-config
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
 export PATH="$HOME/.blood/bin:$PATH"
 
@@ -108,7 +109,7 @@ build/qooked
 Version 0.1 is young. AI agents wrote it in one day, on 24 December 2026, and nobody has played it for long. The whole game is there. What we know to be missing or untested:
 
 - **No real graphics card has drawn it yet.** All tests ran on Mesa's lavapipe, a Vulkan driver for the CPU. If your card shows something odd, please [tell us](https://github.com/donpimponnousacondom-afk/qooked/issues).
-- HDR output, gamepads and Wayland have only been tried with stand-ins, and nobody has listened to the sound with ears.
+- HDR output, gamepads and Wayland have only been tried with stand-ins, network games only inside one computer, and nobody has listened to the sound with ears.
 - We only have free data. The original Quake and its mission packs should work, but we could not try them.
 - No QuakeWorld, no replacement textures, no music as mp3 or flac.
 

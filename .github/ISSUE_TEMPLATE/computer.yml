@@ -1,0 +1,23 @@
+name: How it runs on your computer
+description: Good or bad. Until now only a driver for the CPU has drawn the picture, so every report from a real graphics card counts.
+body:
+  - type: textarea
+    id: bench
+    attributes:
+      label: The report of `./qooked --bench`
+      description: It plays three demos as fast as it can, prints a report and leaves it in `~/.local/share/qooked/id1/bench.txt`.
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      description: Linux distribution, desktop, screen (size, rate, HDR or not)
+    validations:
+      required: true
+  - type: textarea
+    id: looks
+    attributes:
+      label: How does it look, sound and feel?
+      description: Noise, trails, flicker, wrong colours, stutter? Gamepad, HDR, headphones? A picture helps.
+    validations:
+      required: true
