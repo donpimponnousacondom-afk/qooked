@@ -1,9 +1,10 @@
 // What the passes of bounced light share: small versions of the surfaces, tests whether two places belong together, the form in which
 // bounced light is stored. Include it after PUSH(...) and view.glsl.
 //
-// Bounced light is gathered around the normal of the face, not of the relief, so that a whole wall may share its rays. Two images hold it:
+// Bounced light is gathered around the normal of the face, not of the relief, so that a whole wall may share its rays. Three images hold it:
 //   A  rgb mean radiance over the cosine (= irradiance / pi of the bare face), a: openness
 //   B  xyz mean of direction * luminance, w: depends on the pass (length of the past, share of sky)
+//   C  rgb what a rough surface mirrors to the eye, from the same rays, without its reflectance (env_share)
 // `bounce_on()` turns that into the light on a normal with relief, for every pixel of the full picture.
 #ifndef INDIRECT_GLSL
 #define INDIRECT_GLSL

@@ -10,8 +10,10 @@ pub struct WavInfo {
     pub channels: u32 = 0
     /// In samples, -1 if the sound does not loop.
     pub loopstart: i64 = -1
-    /// Samples per channel.
+    /// Samples per channel, up to the end of the loop if there is one.
     pub samples: u64 = 0
+    /// All samples per channel in the file, for music: C plays it to its end, whatever is marked in it.
+    pub there: u64 = 0
     pub dataofs: u64 = 0
 }
 
@@ -72,7 +74,7 @@ pub fn wav_info(b: [u8]) -> WavInfo fails { BadWav } {
     if samples > there { samples = there }
     if loopstart < 0 || loopstart.to_u64() >= samples { loopstart = 0 - 1; samples = there }
     if samples == 0 { fail BadWav { why: "has zero samples" } }
-    WavInfo { rate, width, channels, loopstart, samples, dataofs: d.at }
+    WavInfo { rate, width, channels, loopstart, samples, there, dataofs: d.at }
 }
 
 /// The samples as -1..1, stereo mixed to one channel unless `both`.

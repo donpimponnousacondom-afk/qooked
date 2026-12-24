@@ -102,3 +102,111 @@ test "the second of two equal sounds starts later in the wave, without a click" 
     assert out[0] < 0.26 && out[398] > 0.45
     for i in 1..200 { assert out[i * 2] - out[i * 2 - 2] < 0.004 }
 }
+
+/// Writes `n` bits, lowest first, as a Vorbis header has them.
+priv fn put_bits(mut out: Vec<u8>, mut at: u64, v: u64, n: u64) {
+    for i in 0..n {
+        if at % 8 == 0 { out.push(0) }
+        let last: u64 = out.len() - 1
+        out[last] = out[last] | (((v >> i) & 1) << (at % 8)).to_u8()
+        at += 1
+    }
+}
+/// A codebook whose `entries` codes all have the length `len`.
+priv fn even_book(entries: u64, dims: u64, len: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    for (v, n) in [(0x56_4342u64, 24u64), (dims, 16), (entries, 24), (1, 1), (len - 1, 5), (entries, ilog(entries.to_u32()).to_u64()), (0, 4)] { put_bits(mut out, mut at, v, n) }
+    for _ in 0..8 { out.push(0) }
+    out
+}
+
+test "the codebooks of a small file cannot fill the memory" {
+    let room: u64 = BOOK_ROOM
+    let small: Vec<u8> = even_book(4, 2, 2)
+    let b: Bits = Bits { end: small.len() * 8 - 64 }
+    let one: Codebook = Codebook.read(small, mut b, mut room)?
+    assert one.entries == 4 && room == BOOK_ROOM - 8
+    let large: Vec<u8> = even_book(0xff_ffff, 1, 24)
+    let c: Bits = Bits { end: large.len() * 8 - 64 }
+    assert (try Codebook.read(large, mut c, mut room)).is_err()
+    // Together they are too large, although each of them would do.
+    room = 7
+    b = Bits { end: small.len() * 8 - 64 }
+    assert (try Codebook.read(small, mut b, mut room)).is_err()
+}
+
+test "a place in the music that cannot be is ignored" {
+    provide { std.sys.Host } {
+        let good: Vec<u8> = std.sys.Fs.read("$MUSIC_DIR/track11.ogg")?
+        good.truncate(60000)
+        let want: i64 = 0
+        for place in [0u64, 0x7fff_ffff_ffff_ffff, 0x8000_0000_0000_0000, 0xffff_ffff_ffff_fff0] {
+            let d: Vec<u8> = good.clone()
+            let table: [u32; 256] = Ogg.new([]).crc
+            // Every page that ends a packet of sound, not the headers.
+            let from: u64 = 0
+            while from + 27 < d.len() {
+                let end: u64 = from + 27 + d[from + 26].to_u64()
+                for i in from + 27..end { end += d[i].to_u64() }
+                if end > d.len() { break }
+                if place != 0 && std.bytes.load_u64_le(d, from + 6) != 0 {
+                    d.put_u32_le(from + 6, (place & 0xffff_ffff).to_u32())
+                    d.put_u32_le(from + 10, (place >> 32).to_u32())
+                    d.put_u32_le(from + 22, 0)
+                    let sum: u32 = page_crc(table, d.view_of()[from..end])
+                    d.put_u32_le(from + 22, sum)
+                }
+                from = end
+            }
+            let f: OggVorbis = OggVorbis.open(move d)?
+            while f.read() > 0 {}
+            if place == 0 { want = f.done } else { assert f.done == want }
+        }
+        assert want > 20000
+    }
+}
+
+test "the filter also has a row for a place that rounds up to the next sample" {
+    let k: Kernel = Kernel.new(1.0)
+    let src: Vec<f32> = sine(400, 8000.0, 22050, 0.5)
+    for at in 10..200 { assert std.f32.abs(filter_at(k.rows, k.taps, src, at, 1.0) - filter_at(k.rows, k.taps, src, at + 1, 0.0)) < 0.00001 }
+}
+
+test "one sample that is infinite does not silence the rest of the game" {
+    for bad in [std.f32.INFINITY, 0.0 - std.f32.INFINITY, 3.0e38] {
+        let lim: Limiter = Limiter.new(48000)
+        let out: Vec<f32> = Vec.filled(512, 0.25)
+        out[10] = bad
+        lim.apply(mut out, 256)
+        out = Vec.filled(512, 0.25)
+        lim.apply(mut out, 256)
+        assert out[0] == 0.25 && out[511] == 0.25
+        let l: Vec<f32> = Vec.filled(2, 1.0)
+        let r: Vec<f32> = Vec.filled(2, 1.0)
+        split([bad, 0.5, 0.25, bad], mut l, mut r)
+        assert l == [0.0, 0.25] && r == [0.5, 0.0]
+    }
+}
+
+test "music from a WAV file plays to its end, whatever region is marked in it" {
+    let d: Vec<u8> = make_wav(sine(44100, 441.0, 44100, 0.5), 44100, 16, 100)
+    d.push_str("LIST")
+    d.push_u32_le(32)
+    for v in [0u32, 0, 0, 0, 1000, 0x6b72_616d, 0, 0] { d.push_u32_le(v) }
+    let info: WavInfo = wav_info(d)?
+    assert info.samples == 1100 && info.loopstart == 100 && info.there == 44100
+    let cx: q.Ctx = q.Ctx.new()
+    cx.files.add_file("music/track03.wav", move d)
+    cx.cv.set(.Bgmvolume, "1")
+    let m: Mixer = Mixer.new(44100)
+    m.play_track(mut cx, 3, false)
+    let out: Vec<f32> = Vec.filled(882, 0.0)
+    let most: u64 = 0
+    for _ in 0..150 {
+        m.frame(mut cx, [], Listener {}, 0.01)
+        m.mix(mut out)
+        most = std.num.max(most, m.music.played)
+    }
+    assert most == 44100 && !m.music.playing
+}

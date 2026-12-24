@@ -17,7 +17,7 @@ fn recording() -> Game needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 /// The file that the game asks to write under this name; empty if it does not ask.
-fn written(g: Game, name: str) -> Vec<u8> {
+priv fn file_of(g: Game, name: str) -> Vec<u8> {
     let out: Vec<u8> = []
     for w in g.wants { if w is .Write { path, data } { if path == name { out = data.clone() } } }
     out
@@ -29,7 +29,7 @@ test "closing the window while a demo is recorded keeps the demo" {
     provide { std.sys.Host } {
         let g: Game = recording()?
         g.shutdown()
-        assert is_whole(written(g, "foo.dem")) && written(g, "config.cfg").len() > 0
+        assert is_whole(file_of(g, "foo.dem")) && file_of(g, "config.cfg").len() > 0
     }
 }
 
@@ -40,7 +40,7 @@ test "changing the game while a demo is recorded writes it into the old folder" 
             g.mods = ["other"]
             g.cx.cmd.add("$line\n")
             let _ = g.frame(1.0 / 72.0)
-            assert g.halted && is_whole(written(g, "foo.dem"))
+            assert g.halted && is_whole(file_of(g, "foo.dem"))
             // The program carries out the requests in their order, and the folder changes with this one.
             assert g.wants[g.wants.len() - 1] is .Game { .. }
         }
@@ -56,7 +56,7 @@ test "a demo can be played in the moment in which its recording ends" {
             g.cx.cmd.add("$line\n")
             let _ = g.frame(1.0 / 72.0)
             assert !g.log.contains("ERROR") && g.cl.cls.playing
-            assert is_whole(written(g, "foo.dem"))
+            assert is_whole(file_of(g, "foo.dem"))
         }
     }
 }
@@ -66,7 +66,7 @@ test "two recordings that end in one frame are two files" {
         let g: Game = recording()?
         g.cx.cmd.add("stop; record bar; stop; record last; stop\n")
         let _ = g.frame(1.0 / 72.0)
-        for name in ["foo.dem", "bar.dem", "last.dem"] { assert is_whole(written(g, name)) }
+        for name in ["foo.dem", "bar.dem", "last.dem"] { assert is_whole(file_of(g, name)) }
     }
 }
 
@@ -94,7 +94,7 @@ test "a recording goes to the disk while it runs" {
         // Then one a second.
         assert pieces >= 4 && pieces <= 6
         g.shutdown()
-        let whole: Vec<u8> = written(g, "bar.dem")
+        let whole: Vec<u8> = file_of(g, "bar.dem")
         assert is_whole(whole) && on_disk.len() > 1000 && on_disk.len() < whole.len()
         assert whole.view_of()[0..on_disk.len()] == on_disk.view_of()
         // Without a disk that takes them, only the whole demo at the end is left.
@@ -105,6 +105,6 @@ test "a recording goes to the disk while it runs" {
             for w in h.wants { assert !(w is .Append { .. }) }
         }
         h.shutdown()
-        assert is_whole(written(h, "foo.dem"))
+        assert is_whole(file_of(h, "foo.dem"))
     }
 }

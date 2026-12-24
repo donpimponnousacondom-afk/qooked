@@ -208,7 +208,7 @@ priv fn saw_lights(cx: q.Ctx, c: Client, saws: [q.Saw], mut out: Vec<q.DynLight>
             let flick: f32 = 0.72 + 0.28 * hum(time, 33.0, n + 101) + 0.12 * hum(time, 7.0, n + 102)
             let metal: bool = s.stuff == .Metal
             let color: q.Vec3 = if metal { q.v3(1.0, 0.80, 0.55) } else { q.v3(1.0, 0.58, 0.24) }
-            out.push(q.DynLight { id: id + 1, org: s.at.ma(7.0, s.normal), radius: (if metal { 190.0 } else { 150.0 }) * flick * (0.4 + 0.6 * s.load), color })
+            out.push(q.DynLight { id: id + 1, org: s.at.ma(7.0, s.normal), radius: (if metal { 250.0 } else { 215.0 }) * flick * (0.4 + 0.6 * s.load), color })
         }
     }
     for i in 1..c.ents.len() {

@@ -451,6 +451,10 @@ pub struct Cvar {
     pub reset: str
     pub save: bool
     pub notify: bool
+    /// Kept only because somebody said `seta`: config.cfg has to say it again.
+    pub seta: bool = false
+    /// CVAR_ROM: nobody but the program changes it.
+    pub rom: bool = false
 }
 
 pub struct Cvars {
@@ -507,8 +511,15 @@ pub fn Cvars.set(mut cv: Cvars, id: Cv, text: str) { cv.set_at(id.tag(), text) }
 /// Cvar_SetValue.
 pub fn Cvars.set_f(mut cv: Cvars, id: Cv, v: f32) { cv.set_at(id.tag(), fmt_short(v.to_f64())) }
 
+/// Cvar_SetROM: from now on `set` and the console leave it as it is.
+pub fn Cvars.set_rom(mut cv: Cvars, id: Cv, text: str) {
+    cv.list[id.tag()].rom = false
+    cv.set(id, text)
+    cv.list[id.tag()].rom = true
+}
+
 pub fn Cvars.set_at(mut cv: Cvars, i: u64, text: str) {
-    if cv.list[i].text == text { return }
+    if cv.list[i].rom || cv.list[i].text == text { return }
     cv.list[i].text = text.clone()
     cv.list[i].value = atof(text).to_f32()
     cv.serial += 1
@@ -519,7 +530,7 @@ pub fn Cvars.set_at(mut cv: Cvars, i: u64, text: str) {
 pub fn Cvars.config(cv: Cvars) -> str {
     let out: str = ""
     for v in cv.list {
-        if v.save { out.push("${v.name} \"${v.text}\"\n") }
+        if v.save { out.push("${if v.seta { "seta " } else { "" }}${v.name} \"${v.text}\"\n") }
     }
     out
 }

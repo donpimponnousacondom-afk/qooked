@@ -24,6 +24,8 @@ pub fn Game.frame(mut g: Game, dt: f64) -> bool {
         .Err(why) => g.stop(why)
     }
     if g.halted { return true }
+    // Config files may say `wait`; then their rest runs later.
+    if g.dedicated || g.cx.cmd.text.is_empty() { g.settled = true }
     g.show()
     g.cx.framecount += 1
     true
@@ -53,7 +55,7 @@ priv fn Game.scaled(g: Game, past: f64) -> f64 {
 
 priv fn Game.step(mut g: Game) fails { q.Stop } {
     let waiting: bool = g.asked
-    let first: bool = g.dedicated && g.cx.framecount == 0
+    let first: bool = g.dedicated && !g.settled
     g.run_commands()?
     if g.quit { return }
     if first && !g.sv.active { g.start_map("start")? }
@@ -232,12 +234,6 @@ priv fn Game.dial(mut g: Game) fails { q.Stop } {
 /// SCR_UpdateScreen as data, sounds, texts and requests for the outside.
 priv fn Game.show(mut g: Game) {
     g.count_fps()
-    // SCR_UpdateScreen gives up after a minute: a server can fall silent while the player joins.
-    if !g.ui.loading { g.loaded_at = g.cx.realtime }
-    if g.cx.realtime - g.loaded_at > 60.0 {
-        g.ui.loading = false
-        g.cx.print("load failed.\n")
-    }
     let news: str = g.net.take_text()
     g.cx.print(news)
     if g.listing && !g.net.searching(g.cx.realtime) {
@@ -246,6 +242,12 @@ priv fn Game.show(mut g: Game) {
     }
     if g.sv.active == false { g.cx.cv.notices.clear() }
     if cl.next_piece(mut g.cl, g.cx.realtime) is .Some(p) { g.wants.push(Want.Append { path: p.name.clone(), data: p.data.clone(), first: p.first }) }
+    g.write_recordings()
+    // SCR_UpdateScreen: a server that never sends its map must not hide the game for ever.
+    if !g.ui.loading { g.load_time = g.cx.realtime } else if g.cx.realtime - g.load_time > 60.0 {
+        g.ui.loading = false
+        g.cx.print("load failed.\n")
+    }
     let text: str = g.cx.take_out()
     if text.len() > 0 { g.log.push(text) }
     if g.dedicated { return }

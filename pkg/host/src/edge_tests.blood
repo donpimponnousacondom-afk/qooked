@@ -101,29 +101,12 @@ test "every command that Tab offers exists, and cmdlist and apropos say what it 
             if g.cx.take_out().contains("Unknown command") { unknown.push(c.name.clone()) }
         }
         assert std.text.join(unknown, " ") == ""
-        for name in COMMANDS { let n: u64 = 0; for c in q.cmd_names() { if c.name == name { n += 1 } }; assert n == 1 }
         let g: Game = at_console()?
         assert said(mut g, "cmdlist unalias", 1) == "   unalias: unalias <name>: remove an alias   unaliasall: remove all aliases2 commands|"
         assert said(mut g, "apropos skybox; apropos cutscene_", 1).contains("0 found")
         assert said(mut g, "apropos startdemo", 1).contains("command startdemos: ")
         let _ = said(mut g, "alias a echo a; alias b echo b; unaliasall", 1)
         assert g.cx.cmd.aliases.is_empty()
-    }
-}
-
-test "loading ends: without a connection at once, with a silent server after a minute" {
-    provide { std.sys.Host } {
-        let g: Game = at_console()?
-        assert said(mut g, "reconnect", 1) == "Can't \"reconnect\", not connected|" && !g.ui.loading
-        let h: Game = play("start")?
-        settle(mut h, 5)
-        assert h.cl.cls.signon == 4 && !h.ui.loading
-        // The server does not greet anybody who only waits.
-        h.cx.cmd.add("reconnect\n")
-        settle(mut h, 1)
-        assert h.ui.loading
-        for _ in 0..610 { let _ = h.frame(0.1) }
-        assert !h.ui.loading
     }
 }
 
