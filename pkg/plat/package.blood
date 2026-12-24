@@ -17,6 +17,7 @@ Package {
         }
         // `user32` also makes Blood write a manifest for high DPI into the .exe.
         windows: Link {
+            c_sources: ["src/windows.c"]
             lib_dirs: [".deps/sdl3/windows-x64"]
             libs: ["SDL3", "user32"]
         }

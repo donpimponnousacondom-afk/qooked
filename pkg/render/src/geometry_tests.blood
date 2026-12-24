@@ -67,6 +67,20 @@ test "scene: rays meet what is drawn" {
     }
 }
 
+test "scene: a map without doors and triggers is a map too" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1"], GEO_THINGS)?
+        let whole: u64 = over_limit(geo_fight(mut s, "1")?, 20)
+        // The same map with the world as its only submodel.
+        let d: Vec<u8> = std.sys.Fs.read("data/maps/lq_e1m1.bsp")?
+        d.put_u32_le(8 + 14 * 8, 64)
+        s.cx.files.add_file("maps/bare.bsp", move d)
+        let bare: u64 = over_limit(geo_draw(mut s, "bare", q.v3(177.0, -471.0, 217.0), q.v3(26.0, 269.0, 0.0), GEO_THINGS, "1")?, 20)
+        assert whole > 10000 && bare > 10000
+        s.r.close()
+    }
+}
+
 test "scene: maps leave nothing behind" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: GeoStage = geo_open(["lq_e1m1", "lq_e0m4"], GEO_THINGS)?
