@@ -42,8 +42,6 @@ struct PostPipes {
 }
 
 pub struct Post {
-    /// What the window shows, `gpu.Info.swap_hdr`: 0 sRGB, 1 scRGB, 2 HDR10. The renderer sets it before every frame.
-    pub hdr: u32 = 0
     /// Brightness that the automatic exposure is used to, as log2, and its factor. A few frames old.
     pub level: f32 = 0.0
     pub auto_exposure: f32 = 1.0
@@ -62,6 +60,11 @@ pub struct Post {
 }
 
 const POST_STATE: u64 = 272
+
+/// Brightness of paper white in nits, for the scene and for the 2D layer.
+pub fn paper_white(cx: q.Ctx) -> f32 { std.f32.clamp(cx.cv.f(.RSdrWhite), 80.0, 500.0) }
+/// The player's gamma, a power on display values as in the original: below 1 is brighter.
+pub fn gamma_of(cx: q.Ctx) -> f32 { std.f32.clamp(cx.cv.f(.RGamma), 0.25, 2.0) }
 
 pub fn Post.new(mut cx: q.Ctx, mut sh: Shaders) -> Post needs { gpu.Vk, Pod } fails { RenderError } {
     let p: Post = Post {}
@@ -105,9 +108,9 @@ pub fn Post.resize(mut p: Post, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Po
     if fr.d.img.result != 0 { gpu.Vk.img_free(fr.d.img.result) }
     fr.d.img.result = 0
     fr.d.img.history = 0
-    let format: u32 = if p.hdr == 1 { gpu.FMT_RGBA16F } else if p.hdr == 2 { gpu.FMT_RGB10A2 } else { gpu.FMT_RGBA8 }
+    let format: u32 = if fr.screen == 1 { gpu.FMT_RGBA16F } else if fr.screen == 2 { gpu.FMT_RGB10A2 } else { gpu.FMT_RGBA8 }
     fr.d.img.result = new_image(w, h, format, RW | gpu.USE_TARGET)?
-    p.made_for = p.hdr
+    p.made_for = fr.screen
     p.over_time = false
 
     p.img.hist[0] = new_image(w, h, gpu.FMT_RGBA16F, RW)?
@@ -135,7 +138,7 @@ pub fn Post.resize(mut p: Post, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Po
 
 /// From `hdr` to `result`.
 pub fn Post.run(mut p: Post, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
-    if p.made_for != p.hdr || p.img.toned == 0 { p.resize(mut cx, mut fr)? }
+    if p.made_for != fr.screen || p.img.toned == 0 { p.resize(mut cx, mut fr)? }
     let w: u32 = fr.d.out_size[0]
     let h: u32 = fr.d.out_size[1]
     if fr.d.img.hdr == 0 {
@@ -238,10 +241,10 @@ priv fn Post.finish(mut p: Post, cx: q.Ctx, fr: Frame, sc: q.Scene, src: u32, bl
     let w: u32 = fr.d.out_size[0]
     let h: u32 = fr.d.out_size[1]
     let at: u64 = gpu.Vk.buf_addr(p.state)
-    p.white = std.f32.clamp(cx.cv.f(.RSdrWhite), 80.0, 500.0)
+    p.white = paper_white(cx)
     // Behind a menu the scene is no brighter than the menu's paper, so that its letters can be read.
     let peak: f32 = 1.0
-    if p.hdr != 0 && !sc.paused { peak = std.f32.max(1.0, cx.cv.f(.RHdrPeak) / p.white) }
+    if fr.screen != 0 && !sc.paused { peak = std.f32.max(1.0, cx.cv.f(.RHdrPeak) / p.white) }
     let curve: u32 = std.f32.clamp(cx.cv.f(.RTonemap), 0.0, 4.0).to_u32()
     over(fr, p.pipes.tone, w, h, [
         gpu.lo(at), gpu.hi(at), src, bloom, p.img.toned, curve, w, h, bits(cx.cv.f(.RExposure)),
@@ -254,9 +257,9 @@ priv fn Post.finish(mut p: Post, cx: q.Ctx, fr: Frame, sc: q.Scene, src: u32, bl
     let sharp: f32 = std.f32.clamp(cx.cv.f(.RSharpen) * std.f32.min(grown, 1.6), 0.0, 1.0)
     over(fr, p.pipes.out, w, h, [
         p.img.toned, fr.d.img.result, w, h, bits(sharp), bits(std.f32.clamp(cx.cv.f(.RGrain), 0.0, 4.0)),
-        bits(std.f32.clamp(cx.cv.f(.RGamma), 0.25, 2.0)), p.hdr, bits(p.white), bits(peak),
+        bits(gamma_of(cx)), fr.screen, bits(p.white), bits(peak),
     ])
-    if p.hdr != 0 { gpu.Vk.hdr_nits(peak * p.white, p.white * 0.25) }
+    if fr.screen != 0 { gpu.Vk.hdr_nits(peak * p.white, p.white * 0.25) }
 }
 
 /// The finished picture: width, height, RGBA.

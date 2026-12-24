@@ -21,6 +21,9 @@ vec3 shoulder(vec3 x, float knee, float peak) {
 // Curve 1, Qooked's own: Quake's tones as they are up to the middle, a soft shoulder above. Mostly per channel, so that hot lava
 // goes from red over orange to yellow; a part keeps the hue, so that it does not turn into lemonade.
 vec3 curve_qooked(vec3 c, float peak) {
+  // The toe of film: what is nearly black gets a little blacker, so that haze and bounced light leave the shadows deep.
+  float l = luminance(c);
+  c *= (l + 0.0002) / (l + 0.0018);
   float knee = peak > 1.0 ? 1.0 : 0.45;
   vec3 each = shoulder(c, knee, peak);
   float m = max(max3(c), 1e-6);
