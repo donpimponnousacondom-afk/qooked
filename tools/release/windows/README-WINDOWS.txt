@@ -1,0 +1,75 @@
+Qooked @VERSION@ for Windows 11
+https://github.com/donpimponnousacondom-afk/qooked
+
+Quake (1996), ported to the programming language Blood, with ray traced light and a chainsaw.
+
+THIS IS AN ALPHA, made for testing. Expect faults.
+
+
+What you need
+
+  - Windows 11, 64 bit
+  - a processor with AVX2
+  - a graphics card with a current driver that knows Vulkan 1.3. Ray traced light needs an NVIDIA RTX, AMD Radeon RX 6000,
+    Intel Arc or something newer. Other cards play with the original light maps.
+
+
+Start
+
+  Unpack the whole zip, leave everything in one folder and double click qooked.exe.
+
+  Windows will warn you, because the program is not signed: click "More info", then "Run anyway".
+@RUNTIME@
+  The first start takes longer, because the graphics driver translates the shaders.
+
+
+Keys
+
+  W A S D and mouse   walk and look around        Escape             menu
+  left mouse button   shoot                       key left of 1      console
+  Space               jump                        Alt+Enter          window or whole screen
+  1 to 8              weapons                     F12                picture
+  chainsaw            key 1, and again for the axe
+
+  Picture quality is in the menu under Options, Graphics, Quality. "Auto" finds out in the first seconds of play what
+  your card can do.
+
+
+Your files
+
+  Press Windows+R and open  %APPDATA%\qooked
+
+    qooked.log            what the program said at the last start, with the name of your graphics card
+    qooked.previous.log   the same for the start before
+    id1                   settings (config.cfg), saved games and pictures
+
+  To remove Qooked, delete that folder and this one.
+
+
+Something is wrong?
+
+  Please report it at https://github.com/donpimponnousacondom-afk/qooked/issues with the file qooked.log and the name of
+  your graphics card. If the game crashed, copy the log before you start the game again twice.
+
+  To start in a window:        qooked.exe -window
+  To choose another card:      qooked.exe -gpu 2
+
+
+What was checked
+
+  This version was built on a Windows computer of GitHub. There it was started once with a software driver for Vulkan, which
+  draws on the processor. It never ran on a real graphics card under Windows. The test suites were not run on Windows.
+  Servers without a window (-dedicated) and games over the network were not tried on Windows.
+
+
+Licences
+
+  Qooked is free software under the GNU General Public License, version 2 or later, see LICENSE.txt. It comes from the source
+  code of Quake, copyright (C) 1996-1997 Id Software, Inc., and of QuakeSpasm. The source of this version is at the address
+  above, under the tag v@VERSION@. That includes the QuakeC of assets/qooked/progs.dat, in the folder qc.
+
+  assets/qooked/CREDITS says where the files there come from. The folder licenses holds the terms of SDL 3 (zlib licence, with
+  parts by others), which is SDL3.dll, and of Blood's standard library (MIT, with parts by others), which is in qooked.exe.
+
+  The game data in id1 is LibreQuake v0.09-beta: BSD-3-Clause, its game code progs.dat and pop.lmp are GPL-2.0-or-later. Its
+  licences and credits are in id1/docs, its source is at https://github.com/lavenderdotpet/LibreQuake under the tag v0.09-beta.
