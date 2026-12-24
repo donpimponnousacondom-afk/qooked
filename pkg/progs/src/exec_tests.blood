@@ -154,51 +154,124 @@ priv fn random_entities(mut vm: Vm, mut rng: q.Rand) {
     }
 }
 
-test "every function of LibreQuake leaves the state that C leaves" {
-    provide { std.sys.Host } {
-        let vm: Vm = load(std.sys.Fs.read(PROGS)?)?
-        let rng: q.Rand = q.Rand {}
-        random_entities(mut vm, mut rng)
-        // Addresses are private numbers of each machine. RETURN copies two cells too many, sometimes such numbers, to 2 and 3.
-        let skip: Vec<bool> = Vec.filled(65536, false)
-        skip[2] = true
-        skip[3] = true
-        for s in vm.code.raw { if s.op == OP_ADDRESS { skip[s.c] = true } }
-        let all: u32 = HASH_START
-        let calls: u32 = 0
-        let faults: u32 = 0
-        for round in 0u32..5 {
-            for f in 1u32..vm.funcs.len().to_u32() {
-                if vm.funcs[f].first <= 0 { continue }
-                vm.set_gu(G_SELF, 1 + (f & 7))
-                vm.set_gu(G_OTHER, 1 + (f * 3 & 7))
-                vm.set_gf(G_TIME, (10 + round).to_f32())
-                let bad: bool = false
-                let d: u32 = vm.enter(f)
-                while true {
-                    match vm.run(d) {
-                        .Done => { break }
-                        .Builtin(n) => {
-                            calls += 1
-                            fake_builtin(mut vm, mut rng, n)
-                        }
-                        .Fault(why) => {
-                            bad = true
-                            faults += 1
-                            for c in why.chars() { all = hash_word(all, c) }
-                            vm.unwind()
-                            break
-                        }
+struct Played { calls: u32, faults: u32, sum: u32 }
+
+/// Runs every function of the progs `rounds` times and sums up what each one leaves behind.
+priv fn play(mut vm: Vm, rounds: u32) -> Played {
+    let rng: q.Rand = q.Rand {}
+    random_entities(mut vm, mut rng)
+    // Addresses are private numbers of each machine. RETURN copies two cells too many, sometimes such numbers, to 2 and 3.
+    let skip: Vec<bool> = Vec.filled(65536, false)
+    skip[2] = true
+    skip[3] = true
+    for s in vm.code.raw { if s.op == OP_ADDRESS { skip[s.c] = true } }
+    let out: Played = Played { calls: 0, faults: 0, sum: HASH_START }
+    for round in 0u32..rounds {
+        for f in 1u32..vm.funcs.len().to_u32() {
+            if vm.funcs[f].first <= 0 { continue }
+            set_stage(mut vm, f, 10 + round)
+            let d: u32 = vm.enter(f)
+            let bad: bool = false
+            while true {
+                match vm.run(d) {
+                    .Done => { break }
+                    .Builtin(n) => {
+                        out.calls += 1
+                        fake_builtin(mut vm, mut rng, n)
+                    }
+                    .Fault(why) => {
+                        bad = true
+                        out.faults += 1
+                        for c in why.chars() { out.sum = hash_word(out.sum, c) }
+                        vm.unwind()
+                        break
                     }
                 }
-                let h: u32 = HASH_START
-                for i in 0..vm.num_globals.to_u64() { if !skip[i] { h = hash_word(h, canon(vm.globals[i])) } }
-                if f & 15 == 0 || bad { for x in vm.cells { h = hash_word(h, canon(x)) } }
-                all = hash_word(all, h)
+            }
+            let h: u32 = HASH_START
+            for i in 0..vm.num_globals.to_u64() { if !skip[i] { h = hash_word(h, canon(vm.globals[i])) } }
+            if f & 15 == 0 || bad { for x in vm.cells { h = hash_word(h, canon(x)) } }
+            out.sum = hash_word(out.sum, h)
+        }
+    }
+    out
+}
+
+priv fn set_stage(mut vm: Vm, f: u32, time: u32) {
+    vm.set_gu(G_SELF, 1 + (f & 7))
+    vm.set_gu(G_OTHER, 1 + (f * 3 & 7))
+    vm.set_gf(G_TIME, time.to_f32())
+}
+
+test "every function of LibreQuake leaves the state that C leaves" {
+    provide { std.sys.Host } {
+        let image: Vec<u8> = std.sys.Fs.read(PROGS)?
+        let vm: Vm = load(image)?
+        let a: Played = play(mut vm, 5)
+        assert(a.calls == 26089)
+        assert(a.faults == 412)
+        assert(a.sum == 0xf1646799)
+        // And the same without joined statements.
+        let plain: Vm = load(image)?
+        plain.code.st = plain.code.raw.clone()
+        let b: Played = play(mut plain, 1)
+        assert(b.calls == 5162)
+        assert(b.sum == 0xd01b61d6)
+    }
+}
+
+/// What the C program printed: traced statements, and the last words of PR_RunError.
+priv fn console_text(mut vm: Vm, mut rng: q.Rand, f: u32, trace: bool) -> str {
+    let out: str = ""
+    set_stage(mut vm, f, 10)
+    let d: u32 = vm.enter(f)
+    while true {
+        let step: Step = vm.run(d)
+        out.push(vm.trace_out)
+        vm.trace_out = ""
+        match step {
+            .Done => { break }
+            .Builtin(n) => {
+                fake_builtin(mut vm, mut rng, n)
+                if trace { vm.trace = true }
+            }
+            .Fault(why) => {
+                // C ends the game here without printing where it was.
+                if !why.starts_with("NUM_FOR_EDICT") { out.push(vm.run_error(why)) }
+                vm.unwind()
+                break
             }
         }
-        assert(calls == 26089)
-        assert(faults == 412)
-        assert(all == 0xf1646799)
+    }
+    out
+}
+
+const FAULTY: [u32; 60] = [137, 138, 152, 161, 162, 163, 164, 220, 224, 226, 227, 238, 239, 240, 243, 263, 267, 280, 291, 300, 312, 316, 320, 324, 351, 423, 424, 426, 438, 441, 543, 565, 566, 567, 571, 575, 711, 715, 719, 723, 791, 795, 799, 803, 818, 856, 862, 863, 864, 887, 891, 895, 914, 987, 991, 1026, 1031, 1070, 1098, 1103]
+
+test "faults and traces read as in C" {
+    provide { std.sys.Host } {
+        let image: Vec<u8> = std.sys.Fs.read(PROGS)?
+        let vm: Vm = load(image)?
+        let rng: q.Rand = q.Rand {}
+        random_entities(mut vm, mut rng)
+        let text: str = ""
+        for f in FAULTY {
+            let t: str = console_text(mut vm, mut rng, f, false)
+            text.push(t)
+        }
+        assert(hash_text(text) == 0xb0a12c72)
+        let other: Vm = load(image)?
+        rng = q.Rand {}
+        random_entities(mut other, mut rng)
+        text = ""
+        for f in 240u32..261 {
+            let t: str = console_text(mut other, mut rng, f, true)
+            text.push(t)
+        }
+        for f in 1040u32..1081 {
+            let t: str = console_text(mut other, mut rng, f, true)
+            text.push(t)
+        }
+        assert(hash_text(text) == 0xc56904d8)
     }
 }
