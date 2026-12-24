@@ -72,13 +72,31 @@ priv fn saw_note(mut c: Client, org: q.Vec3, dir: q.Vec3, color: i32) -> bool {
     true
 }
 
+/// The server hears stone or metal; the wall's picture knows better. The bite comes right before its sound.
+priv fn saw_sound(c: Client, name: str) -> str {
+    if name != "weapons/saw_stone.wav" && name != "weapons/saw_metal.wav" || c.v.saw.notes.is_empty() { return name.clone() }
+    let n: SawNote = c.v.saw.notes[c.v.saw.notes.len() - 1]
+    if n.flesh || n.dir.is_zero() { return name.clone() }
+    let out: q.Vec3 = n.dir.unit()
+    let .Some(t) = saw_touch(c, n.org.ma(6.0, out), n.org.ma(-12.0, out)) else { return name.clone() }
+    let better: str = match t.1 { .Wood => "weapons/saw_wood.wav", .Metal => "weapons/saw_metal.wav", _ => "weapons/saw_stone.wav" }
+    // A mod may not have it.
+    for s in c.st.sound_precache { if s == better { return better.clone() } }
+    name.clone()
+}
+
 /// What the wall that a saw bites is made of, from the name of its texture: LibreQuake's follow those of Quake.
 pub fn saw_stuff(name: str) -> q.SawStuff {
-    for w in ["wood", "wd", "plank", "crate", "door0", "grk_door", "med_door", "dr0", "tree", "bark", "book", "table", "beam"] { if name.contains(w) { return .Wood } }
-    for w in ["met", "tek", "tech", "t_", "aq", "iron", "steel", "rust", "comp", "elev", "lift", "plat", "sw", "+0b", "+0s", "basebutn", "edoor", "adoor", "grate", "pipe", "vent", "light"] {
-        if name.starts_with(w) || (w.len() > 3 && name.contains(w)) { return .Metal }
-    }
+    for w in ["wood", "plank", "crate4", "crwd", "metw", "book", "bark", "tree"] { if name.contains(w) { return .Wood } }
+    for w in ["t_", "tw", "tech", "tek", "aq", "comp", "cop", "ecop", "sw", "+0b", "+0s", "+0t", "bas", "edoor", "adoor"] { if name.starts_with(w) { return .Metal } }
+    for w in ["met", "door", "crate", "rust", "steel", "iron", "grate", "lift", "plat", "pipe", "vent", "light", "rivet"] { if name.contains(w) { return .Metal } }
     .Stone
+}
+
+test "walls are of what they look like" {
+    for n in ["med_wood_riv1c", "med_metw1a", "plank3", "crate4", "crwdl12"] { std.testing.expect(saw_stuff(n) == .Wood, n) }
+    for n in ["t_blok05", "crate0_side", "med_rmet_tile", "grk_door1", "aqrust04", "met_blu_flat"] { std.testing.expect(saw_stuff(n) == .Metal, n) }
+    for n in ["med_ebrick9", "med_dbrick6b", "uwall1_2", "med_csl_brk10b", "med_tanwall7"] { std.testing.expect(saw_stuff(n) == .Stone, n) }
 }
 
 /// A line through the map and its doors.
