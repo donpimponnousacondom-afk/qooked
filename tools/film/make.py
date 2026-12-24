@@ -87,6 +87,9 @@ class Shot:
             cmd += ["--seed", self.d["seed"]]
         for s in self.d.get("sets", []):
             cmd += ["--set", s]
+            sky = ROOT / "assets/qooked/gfx/env" / (s.split()[1] + ".hdr")
+            if s.startswith("r_skyhdr") and not sky.exists():
+                raise SystemExit(f"{self.name} wants the sky {sky.stem}: run tools/get-skies.sh {sky.stem}")
         return cmd
 
 
