@@ -1,6 +1,10 @@
 // The lamps of a map as its author wrote them: entities, keys of the light tools (id's light, ericw-tools), glowing surfaces, the sun.
 namespace render
 
+/// How far a spot without `_softangle` fades towards its middle. The light tools cut spots off sharply, but the 16 units between two points of
+/// their light maps made soft pools of them.
+priv const SOFT_EDGE: f32 = 0.7
+
 /// An entity of the map's text. The first of two equal keys counts.
 pub struct EntText { pub keys: Vec<str> = [], pub vals: Vec<str> = [] }
 
@@ -230,7 +234,7 @@ pub fn parse_lamps(b: model.Bsp) -> MapLamps {
             let inner: f32 = num2(ents[i], "softangle", 0.0)
             l.dir = d
             l.cone = std.f32.max(cos_half(angle), -0.99)
-            l.soft = if inner > 0.0 && inner < angle { cos_half(inner) } else { l.cone + (1.0 - l.cone) * 0.2 }
+            l.soft = if inner > 0.0 && inner < angle { cos_half(inner) } else { l.cone + (1.0 - l.cone) * SOFT_EDGE }
         }
         if ents[i].get("_surface") is .Some(tex) {
             surface_lamps(b, tex, l, mut out)
