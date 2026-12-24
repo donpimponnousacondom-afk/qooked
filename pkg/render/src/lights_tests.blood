@@ -35,6 +35,53 @@ test "grids of the largest maps" {
     }
 }
 
+test "lamps without a colour take that of what burns there, and nothing gets brighter" {
+    for name in ["light_flame_large_yellow", "light_torch_small_walltorch", "light_flame_small_white", "light_fluoro", "light_globe", "light"] {
+        let t: q.Vec3 = tint_of_class(name)
+        assert std.f32.abs(lum(t) - 1.0) < 0.001
+        assert (t.x > t.z) == (name != "light_fluoro")
+    }
+    provide { std.sys.Host } {
+        let b: model.Bsp = open_test_map("lq_e1m4")?
+        let pal: Vec<u8> = std.sys.Fs.read("data/gfx/palette.lmp")?
+        let m: MapLamps = MapLamps {}
+        let f: Fit = Fit {}
+        let t0: u64 = std.sys.Clock.now()
+        let l: Vec<Lamp> = lamps_of(b, pal, true, mut m, mut f)
+        let g: LightGrid = build_grid(b, l)
+        let t1: u64 = ms(t0)
+        let map: Vec<u32> = tint_light_map(b, l, g)
+        let t2: u64 = ms(t0)
+        assert map.len() * 3 == b.light_rgb.len()
+        // Light before and after: samples near white cannot keep all of it.
+        let was: f32 = 0.0
+        let now: f32 = 0.0
+        let warm: u64 = 0
+        for i in 0..map.len() {
+            let a: q.Vec3 = q.v3(shade(b.light_rgb[i * 3].to_f32() / 255.0), shade(b.light_rgb[i * 3 + 1].to_f32() / 255.0), shade(b.light_rgb[i * 3 + 2].to_f32() / 255.0))
+            let c: q.Vec3 = q.v3(shade((map[i] & 255).to_f32() / 255.0), shade((map[i] >> 8 & 255).to_f32() / 255.0), shade((map[i] >> 16 & 255).to_f32() / 255.0))
+            was += lum(a)
+            now += lum(c)
+            if c.x * std.f32.max(a.z, 0.0001) > 1.3 * c.z * std.f32.max(a.x, 0.0001) { warm += 1 }
+        }
+        std.sys.Stdio.eprintln("tinted light map: ${now / was} of the light, $warm of ${map.len()} samples warmer, lamps and grid $t1 ms, tint ${t2 - t1} ms")
+        assert std.f32.abs(now / was - 1.0) < 0.05 && warm * 100 > map.len()
+    }
+}
+
+test "light that no lamp explains fills the cells" {
+    let g: LightGrid = LightGrid { cell: 64.0, dim: [8, 8, 8], cells: Vec.filled(1024, 3) }
+    let rest: Vec<Rest> = []
+    for i in 0u64..50 { rest.push(Rest { pos: q.v3(32.0, 32.0, 32.0), light: q.v3(0.5, 0.25, 0.0) }) }
+    g.add_rest(rest)
+    for c in 0u64..512 { assert g.cells[c * 2] == 3 && g.cells[c * 2 + 1] & 255 == 3 }
+    // (n / 255) ^ 2 * 4 = 0.5 and 0.25; places far away get it too, there is nothing else to go by.
+    let red: u32 = g.cells[1] >> 8 & 255
+    let green: u32 = g.cells[1] >> 16 & 255
+    assert red > 86 && red < 94 && green > 60 && green < 68 && g.cells[1] >> 24 == 0
+    assert g.cells[1023] >> 8 & 255 > 40
+}
+
 /// Average of a colour over the lamps that count.
 priv fn mean_light(l: Vec<Lamp>) -> f32 {
     let sum: f32 = 0.0
@@ -59,40 +106,8 @@ test "lamps fitted to the light maps of all maps" {
             let sun2: f32 = if m.suns.len() > 0 { lum(m.suns[0].color) } else { 0.0 }
             std.sys.Stdio.eprintln("$name: ${m.list.len()} lamps ${f.spots} spots ${f.links} links, error ${f.before} -> ${f.after} stops, explained ${f.lamps} , lamps $was -> ${mean_light(m.list)}, sun $sun -> $sun2, dome $dome -> ${lum(f.dome)}, rest ${lum(f.ambient)}, $took ms")
             assert f.after <= f.before + 0.01
-            // Usually 100 to 200 ms; shared machines are slow at times.
-            assert took < 5000
+            // Usually 50 to 800 ms; shared machines are slow at times.
+            assert took < 20000
         }
     }
-}
-
-/// The places where lamps and light map disagree most, to find out why.
-priv fn show_worst(b: model.Bsp, m: MapLamps, most: u64) needs { std.sys.Stdio } {
-    let spots: Vec<Spot> = []
-    let rows: Vec<Row> = []
-    take_spots(b, mut spots, mut rows)
-    let links: Vec<Link> = []
-    let pvs: Vec<u8> = []
-    let x: Vec<q.Vec3> = []
-    for i in 0..m.list.len() {
-        b.fat_pvs(m.list[i].org, mut pvs)
-        link_lamp(b.nodes, b.planes, b.leafs, spots, m.list[i], i.to_u32(), pvs, mut links)
-        x.push(m.list[i].color)
-    }
-    predict(mut rows, links, x)
-    let n: u64 = 0
-    let bad: u64 = 0
-    for s in spots {
-        for k in 0u64..4 {
-            if s.styles[k] == 255 { break }
-            let r: Row = rows[s.first.to_u64() + k]
-            let e: f32 = std.f32.log2(std.f32.max(lum(r.sum), 0.0001) / std.f32.max(lum(r.want), 0.0001))
-            if lum(r.want) < 0.2 || std.f32.abs(e) < 2.5 { continue }
-            bad += 1
-            if n < most && bad % 7 == 0 {
-                n += 1
-                std.sys.Stdio.eprintln("  style ${s.styles[k]} err $e want ${lum(r.want)} at ${s.pos.x} ${s.pos.y} ${s.pos.z} n ${s.n.x} ${s.n.y} ${s.n.z} leaf ${b.leafs[s.leaf].contents}")
-            }
-        }
-    }
-    std.sys.Stdio.eprintln("$bad of ${rows.len()} are far off")
 }
