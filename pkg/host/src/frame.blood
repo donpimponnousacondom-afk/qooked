@@ -8,15 +8,22 @@ const NET_INTERVAL: f64 = 1.0 / 72.0
 /// has changed.
 pub fn Game.frame(mut g: Game, dt: f64) -> bool {
     if g.quit { return false }
-    // Keeps the random numbers dependent on time.
-    let _ = g.cx.rng.next()
-    if !g.filter_time(dt) { return false }
+    if g.halted {
+        // The second half of a frame that waited for a saved game.
+        g.halted = false
+        if !g.exact { g.cx.realtime += dt }
+    } else {
+        // Keeps the random numbers dependent on time.
+        let _ = g.cx.rng.next()
+        if !g.filter_time(dt) { return false }
+    }
     g.log.clear()
     let done = try g.step()
     match done {
         .Ok(_) => {}
         .Err(why) => g.stop(why)
     }
+    if g.halted { return true }
     g.show()
     g.cx.framecount += 1
     true
@@ -45,8 +52,13 @@ priv fn Game.scaled(g: Game, past: f64) -> f64 {
 }
 
 priv fn Game.step(mut g: Game) fails { q.Stop } {
+    let waiting: bool = g.asked
     g.run_commands()?
     if g.quit { return }
+    if g.asked && !waiting {
+        g.halted = true
+        return
+    }
     g.dial()?
     g.net.tick(g.cx.realtime)
 
@@ -127,7 +139,9 @@ priv fn Game.server_frame(mut g: Game) fails { q.Stop } {
     if !g.sv.active { return }
     g.trace_state()
     sv.send_client_messages(mut g.cx, mut g.sv)?
+    g.trace.sending = true
     g.flush_server()
+    g.trace.sending = false
     g.trace_sent()
     g.net.set_info(g.sv.name, g.guests.len().to_u32())
 }

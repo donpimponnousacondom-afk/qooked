@@ -62,6 +62,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         g.ui.dest = .Game
         g.cl.cls.demonum = -1
         g.cx.cmd.add("sv_protocol ${o.get("--protocol", "666")}\nskill ${o.get("--skill", "1")}\n")
+        g.sv.main.rmq_flags = q.PRFL_INT32COORD | q.PRFL_SHORTANGLE
         // Where Qooked's settings start differently from QuakeSpasm's.
         g.cx.cmd.add("cl_alwaysrun 0\nv_gunkick 1\nm_forward 1\nhostname UNNAMED\nhost_maxfps 72\ncrosshair 0\n")
     } else if o.has("--map") || o.has("--demo") {
@@ -97,6 +98,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         if !quiet && g.log.len() > 0 { std.sys.Stdio.write_out(plain(g.log))? }
         let _ = qooked.gamedir.serve(mut g, base, g.audible)
         if g.cl.cls.playing { played = true }
+        if g.halted { continue }
         frame += 1
         if o.has("--demo") && played && !g.cl.cls.playing { break }
     }
