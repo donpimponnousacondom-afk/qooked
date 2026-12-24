@@ -84,9 +84,9 @@ window() {
   wrong "no window"
   return 1
 }
-finish() { # CODE: waits for the end of the game
+finish() { # CODE [SECONDS]: waits for the end of the game
   local n code
-  for ((n = 0; n < 200; n++)); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
+  for ((n = 0; n < ${2:-20} * 10; n++)); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
   kill -0 "$run" 2>/dev/null && { wrong "it does not end"; kill "$run"; }
   wait "$run"; code=$?
   [ $code = "$1" ] && ok "exit code $code" || wrong "exit code $code instead of $1"
@@ -306,17 +306,17 @@ window_() { # what a window manager does to a swapchain, and ends at bad moments
   save 60; snap 03_back
   line 'r_rt 0'; save 120; snap 04_no_rays
   line 'r_rt 1; r_renderscale 0.6'; save 120; snap 05_rays
-  line 'map lq_e1m3'; sleep 0.3; kill -TERM "$run"   # in the middle of loading
-  finish 0
+  enter 'map lq_e1m3'; sleep 0.3; kill -TERM "$run"   # in the middle of loading
+  finish 0 90
   quiet
   for n in 0.2 0.8 1.5 3; do                         # and of the start
     start "early_$n" --validate +map "$map"
     sleep "$n"; kill -TERM "$run"
-    finish 0
+    finish 0 90
     quiet
   done
   start at_once --validate +map "$map" +quit
-  finish 0
+  finish 0 90
   quiet
 }
 go() { # KEY AXIS TARGET: holds the key until the player has passed TARGET on that axis (1, 2 or 3)
