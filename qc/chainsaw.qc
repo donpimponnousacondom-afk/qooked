@@ -157,7 +157,7 @@ void() Saw_Frame =
 	}
 
 	// Picking something up ends the frames of sawing (W_SetCurrentAmmo), and nobody else would see that the trigger is free.
-	if (self.saw_state == SAW_REV && !self.button0 && time > self.attack_finished)
+	if ((self.saw_state == SAW_REV || self.saw_state == SAW_LOAD) && !self.button0 && time > self.attack_finished)
 	{
 		Saw_Engine (SAW_DOWN, "weapons/saw_down.wav", 1, 0.75);
 		return;
