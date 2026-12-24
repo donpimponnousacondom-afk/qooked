@@ -19,8 +19,8 @@ pub struct Fog {
     pub haze: f32 = 0.0
 }
 
-/// Optical thickness of the haze per unit with r_fog_density 1: at the far end of a hall of 1000 units a twentieth is gone.
-priv const HAZE: f32 = 0.00005
+/// Optical thickness of the haze per unit with r_fog_density 1: at the far end of a hall of 1000 units a fortieth is gone.
+pub const HAZE: f32 = 0.000025
 
 /// Cells across, down and into the depth for `Quality.fog` 1..3.
 pub fn fog_size(level: u32) -> [u32; 3] {
