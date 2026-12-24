@@ -8,6 +8,7 @@ The player's files lie in FOLDER/a/b/save, so that a way out of there by ../ lea
 import hashlib
 import os
 import random
+import shutil
 import socket
 import struct
 import subprocess
@@ -205,7 +206,9 @@ def memory(pid):
 def play(name, g, keep, port, program):
     folder = os.path.abspath(os.path.join(keep, name))
     save = folder + "/a/b/save"
-    os.makedirs(save, exist_ok=True)
+    # What an earlier run left would hide what this one does.
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(save)
     for file, inside in (("config.cfg", 'bind "x" "echo mine"\nsensitivity "7"\n'), ("autoexec.cfg", "echo mine\n"), ("s0.sav", "a saved game\n")):
         with open(f"{save}/{file}", "w") as f:
             f.write(inside)
@@ -242,7 +245,7 @@ def play(name, g, keep, port, program):
     if sorted(os.listdir(os.environ["DATA"] + "/id1")) != id1:
         problems.append("there are other files in id1")
     g.grown = most - first
-    if g.grown > 150:
+    if g.grown > 60:
         problems.append(f"the program grew by {g.grown} MB")
     return folder, problems
 
