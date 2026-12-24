@@ -82,6 +82,12 @@ GAMES = {
     "line-loss": Game("q", "qqc", relay="--delay 30 --jitter 30 --loss 10 --dup 5", smooth=True, seconds=20, lag=6),
     "line-loss-c": Game("c", "qqc", relay="--delay 30 --jitter 30 --loss 10 --dup 5", smooth=True, seconds=20, lag=6),
     "line-cut": Game("q", "qqc", relay="--delay 10 --cut 6 9", seconds=18, lag=6),
+    # a fast screen, and the 20 messages a second of a real dedicated server
+    "line-fast": Game("q", "qqc", smooth=True, fps=200, args={"server": ["-fps", "72"]}, extra={i: [(0, "host_maxfps 250")] for i in range(3)}),
+    "line-tick": Game("q", "qqc", smooth=True, fps=144, args={"server": ["-fps", "20"]}, extra={i: [(0, "host_maxfps 200")] for i in range(3)},
+                      relay="--delay 30 --jitter 10 --loss 2"),
+    "line-tick-c": Game("c", "qqc", smooth=True, fps=144, args={"server": ["-fps", "20"]}, extra={i: [(0, "host_maxfps 200")] for i in range(3)},
+                        relay="--delay 30 --jitter 10 --loss 2"),
     "line-none": Game("q", "qqc", smooth=True),
 }
 GAMES |= both("talk", players="qcq", spread=0.7, bots=False, cvars="teamplay 1", extra=TALK, expect=TALK_HEARD)
