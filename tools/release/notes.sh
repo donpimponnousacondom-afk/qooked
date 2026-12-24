@@ -28,6 +28,7 @@ if [ -z "${changes//[[:space:]]/}" ]; then
   [ -z "$wanted" ] || { echo "notes.sh: CHANGELOG.md says nothing about $version" >&2; exit 1; }
   changes="(CHANGELOG.md has no section yet.)"
 fi
+# A paragraph stays on one line: in the text of a release GitHub shows every line break.
 cat <<E2
 $changes
 
@@ -38,8 +39,7 @@ $changes
 | \`qooked-$version-linux-x86_64-librequake.tar.gz\` | Ready to play: Qooked and the free game LibreQuake |
 | \`qooked-$version-linux-x86_64.tar.gz\` | Qooked alone, if you own Quake or fetch LibreQuake with \`./get-data.sh\` |
 
-Unpack it and start \`./qooked\`. It runs on 64-bit Linux with glibc 2.31 or newer (Debian 11, Ubuntu 20.04, Fedora 32 or later) and
-needs a graphics card with Vulkan 1.3. For Windows 11 there are only trial versions so far: the pre-releases with "alpha" in the name.
+Unpack it and start \`./qooked\`. It runs on 64-bit Linux with glibc 2.31 or newer (Debian 11, Ubuntu 20.04, Fedora 32 or later) and needs a graphics card with Vulkan 1.3 and a driver from 2023 or later. For Windows 11 there are only trial versions so far: the pre-releases with "alpha" in the name.
 
 \`SHA256SUMS\` holds the checksums. To see that a file was built from this tag by this repository's workflow and by nobody else:
 

@@ -19,8 +19,8 @@ Game data
 What you need
 
   - a 64-bit PC with Linux and glibc 2.31 or newer: Debian 11, Ubuntu 20.04, Fedora 32 or anything later
-  - a graphics card whose driver knows Vulkan 1.3. Ray traced light needs "ray queries" as well, which NVIDIA RTX, AMD Radeon
-    RX 6000, Intel Arc and newer cards have. Without them the game takes Quake's own light maps.
+  - a graphics card that knows Vulkan 1.3, with a driver from 2023 or later. Ray traced light needs "ray queries" as well, which
+    NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer cards have. Without them the game takes Quake's own light maps.
 
   This is the version for Linux. For Windows 11 there are trial versions at the address above, under Releases.
 
