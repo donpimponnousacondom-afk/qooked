@@ -81,6 +81,8 @@ pub struct Game {
     listing: bool = false
     /// When `Net` was last told about players and rules.
     told_at: f64 = -1.0
+    /// The last moment in which nothing was loading.
+    loaded_at: f64 = 0.0
     fps_time: f64 = 0.0
     fps_frames: u32 = 0
 }

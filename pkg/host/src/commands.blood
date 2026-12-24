@@ -3,14 +3,14 @@ namespace host
 
 /// Commands that the engine sends on to the server (Cmd_ForwardToServer).
 priv const FORWARDED: [str; 11] = ["god", "notarget", "fly", "noclip", "setpos", "give", "kill", "say", "say_team", "tell", "ping"]
-/// All commands of this file, for `cmdlist` and `find`.
-pub const COMMANDS: [str; 77] = [
+/// All commands of this file. What they do for the player is in `q.cmd_names`.
+pub const COMMANDS: [str; 78] = [
     "alias", "ban", "begin", "changelevel", "cmd", "cmdlist", "color", "connect", "cvarlist", "cycle", "demos", "disconnect", "echo",
     "edict", "edictcount", "edicts", "exec", "find", "fly", "game", "games", "give", "god", "inc", "kick", "kill", "listen", "load",
     "map", "mapname", "maps", "maxplayers", "mods", "name", "net_stats", "noclip", "notarget", "path", "pause", "ping", "play",
     "playvol", "port", "prespawn", "profile", "quit", "randmap", "reconnect", "record", "reset", "resetall", "resetcfg", "restart",
     "save", "say", "say_team", "set", "seta", "setpos", "slist", "spawn", "startdemos", "status", "stopdemo", "stopsound",
-    "stuffcmds", "tell", "toggle", "unalias", "version", "vid_restart", "viewangles", "wait", "writeconfig", "apropos", "test", "test2",
+    "stuffcmds", "tell", "toggle", "unalias", "unaliasall", "version", "vid_restart", "viewangles", "wait", "writeconfig", "apropos", "test", "test2",
 ]
 
 /// Aliases and files that one frame may run. A loop like `alias a a` hangs the C program for ever.
@@ -83,6 +83,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "stuffcmds" => g.cx.cmd.insert(command_line(g.args))
         "alias" => g.alias(a)
         "unalias" => g.unalias(a)
+        "unaliasall" => g.cx.cmd.aliases.clear()
         "cmdlist" => g.cmdlist(a)
         "find" => g.find(a)
         "apropos" => g.find(a)
@@ -113,7 +114,9 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
             if a.len() == 2 { g.changelevel(a.at(1))? } else { g.cx.print("changelevel <levelname> : continue game on a new level\n") }
         }
         "restart" => g.restart()?
-        "reconnect" => g.reconnect()
+        "reconnect" => {
+            if g.cl.cls.state == .Disconnected && !g.cl.cls.playing { g.cx.print("Can't \"reconnect\", not connected\n") } else { g.reconnect() }
+        }
         "connect" => if g.dedicated { g.cx.print("A dedicated server cannot join a game\n") } else { g.connect(a.at(1))? }
         "disconnect" => {
             g.disconnect()
@@ -187,6 +190,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "ban" => g.ban(a)?
         "test" => { let _ = g.net.query_players(g.cx.realtime, a.at(1)) }
         "test2" => { let _ = g.net.query_rules(g.cx.realtime, a.at(1)) }
+        "net_stats" => g.cx.print(g.net.stats_text())
         "slist" => { g.net.search(g.cx.realtime); g.searching = true; g.listing = true; g.cx.print("Looking for Quake servers...\n") }
         _ => {
             for f in FORWARDED { if name == f { g.forward(a)?; return true } }

@@ -16,20 +16,20 @@ Qooked needs a folder that holds `id1` with `pak0.pak`. [LibreQuake](https://git
 3. `~/.local/share/qooked` (`$XDG_DATA_HOME/qooked`), `/usr/share/qooked`, `/usr/share/games/quake`.
 4. Quake from Steam: the version of 1996 and the one of 2021, also in Flatpak and Snap.
 
-Capital letters in the names do not matter. Mods are folders beside `id1`: `-game NAME`, or `game NAME` in the console.
+Capital letters in the names do not matter. Mods are folders beside `id1`: `-game NAME`, or `game NAME` in the console. For a mod that needs a mission pack: `-game hipnotic -game NAME`, or `game NAME -hipnotic` (`-rogue`, `-quoth`).
 
 Qooked's own files (the chainsaw, the shaders) lie over `id1` in every game, and the files of a mod lie over them. The program finds them in `qooked.game` or `assets/qooked` beside itself, in `share/qooked/assets` next to its `bin`, or where `QOOKED_ASSETS` says.
 
 ## Your files
 
-Everything that the program writes goes to `~/.local/share/qooked/id1`, or the name of the mod instead of `id1`. The folder of the game data is never written to; settings and saved games that another Quake left there can be read.
+Everything that the program writes goes to `~/.local/share/qooked/id1`, or the name of the mod instead of `id1`. The folder of the game data is never written to; settings and saved games that another Quake left there can be read. A mod starts with the settings and keys of `id1`; from its first end on it has a `config.cfg` of its own.
 
 | file | what |
 |---|---|
 | `config.cfg` | settings and keys |
-| `*.sav`, `*.dem` | saved games, recorded demos |
+| `*.sav`, `*.dem` | saved games, recorded demos (they grow while they are recorded) |
 | `qooked0000.png` | pictures (`screenshot`, F12) |
-| `history.txt` | the last lines of the console |
+| `../history.txt` | the last lines typed on the console, for all games together |
 | `qconsole.log` | the text of the console, with `-condebug` |
 | `bench.txt` | the last report of `--bench` |
 

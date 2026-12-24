@@ -232,6 +232,12 @@ priv fn Game.dial(mut g: Game) fails { q.Stop } {
 /// SCR_UpdateScreen as data, sounds, texts and requests for the outside.
 priv fn Game.show(mut g: Game) {
     g.count_fps()
+    // SCR_UpdateScreen gives up after a minute: a server can fall silent while the player joins.
+    if !g.ui.loading { g.loaded_at = g.cx.realtime }
+    if g.cx.realtime - g.loaded_at > 60.0 {
+        g.ui.loading = false
+        g.cx.print("load failed.\n")
+    }
     let news: str = g.net.take_text()
     g.cx.print(news)
     if g.listing && !g.net.searching(g.cx.realtime) {
@@ -247,6 +253,7 @@ priv fn Game.show(mut g: Game) {
     if g.cl.cls.signon >= 4 && g.cl.st.worldmodel.is_some() {
         let view: q.View = ui.view_of(g.cx, g.ui, g.cl)
         cl.build_scene(mut g.cx, mut g.cl, view, mut g.scene)
+        g.scene.covered = g.ui.dest != .Game || ui.asking(g.ui)
     } else {
         g.scene.world = .None
         g.scene.ents.clear()

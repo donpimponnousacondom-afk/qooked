@@ -26,6 +26,7 @@ const COMMANDS: str = """
 +zoom|zoom in to zoom_fov while held
 alias|alias <name> [commands]: a new command made of others
 apropos|apropos <text>: commands and settings that contain the text
+ban|ban [address] [mask]: let nobody from there join; "ban off" ends it
 begin|sent by the client when it is ready to play
 bf|bonus flash
 bind|bind <key> [command]: what a key does
@@ -40,7 +41,6 @@ condump|write the console text to condump.txt
 connect|connect <address>: join a game
 cvarlist|cvarlist [start]: all settings
 cycle|cycle <setting> <values>: the next one of the values
-cycleback|cycleback <setting> <values>: the one before
 demos|go on with the loop of demos
 disconnect|leave the game
 echo|print text
@@ -102,7 +102,7 @@ prespawn|sent by the client while it connects
 profile|the QuakeC functions that took the most time
 quit|end the program
 randmap|start a map picked at random
-reconnect|connect to the same server again
+reconnect|wait for the map of the server again, which sends this before it changes the map
 record|record <name> [map]: record a demo
 reset|reset <setting>: back to its default
 resetall|all settings back to their defaults
@@ -129,8 +129,9 @@ stopdemo|stop the demo
 stopsound|silence
 stuffcmds|run the commands of the command line
 tell|tell <name> <text>: talk to one player
+test|test <address>: who plays on that server
+test2|test2 <address>: the rules of that server
 timedemo|timedemo <name>: play a demo as fast as possible
-timerefresh|measure the speed of the renderer
 toggle|toggle <setting>: 0 to 1 and back
 toggleconsole|open or close the console
 togglemenu|open or close the menu
@@ -143,11 +144,7 @@ v_cshift|v_cshift <red> <green> <blue> <percent>: tint the view
 version|which Qooked this is
 vid_restart|open the window again with the current settings
 viewangles|viewangles <pitch> <yaw> <roll>: look in this direction
-viewframe|viewframe <number>: a frame for the test model
-viewmodel|viewmodel <file>: change the test model
-viewnext|the next frame of the test model
 viewpos|where you are and look
-viewprev|the frame before of the test model
 wait|go on with the next command in the next frame
 writeconfig|writeconfig [file]: save the settings and keys now, to config.cfg if nothing else is said
 """
