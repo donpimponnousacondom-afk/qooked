@@ -1,0 +1,150 @@
+# What every push and every pull request must pass. The jobs run side by side; the slowest decides how long it takes.
+# The same commands work on your computer, see docs/porting.md. Linux only for now, Windows is on the roadmap.
+name: CI
+on:
+  push:
+    branches: [main, quake-port, project/ci]
+  pull_request:
+  workflow_call: # the release runs the same tests first
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  # Compile everything anew. After a small change Blood 0.0.22 can link the old code (anomalyco/blood#2519).
+  BLOOD_QUERY_V2_COLD: 1
+  BLOOD_TEST_TIMEOUT_MS: 150000
+
+jobs:
+  check:
+    name: Types, scripts, workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+      - name: blood check
+        run: blood check
+      - name: Workflows and shell scripts
+        run: tools/ci/lint.sh
+      # Blood has no formatter yet. Its linter has opinions that a port of C does not always share, such as
+      # "do not drop a failure" where Quake does just that. So this shows what it says and fails nothing.
+      - name: blood lint, for information
+        run: |
+          blood lint > lint.txt 2>&1 || true
+          {
+            echo "### What \`blood lint\` says"
+            echo "| Kind | Times |"
+            echo "|---|---:|"
+            grep -oE '(advice|warning|error) lint\[[a-z_]+\]' lint.txt | sort | uniq -c | sort -rn |
+              sed -E 's/^ *([0-9]+) (.*)$/| \2 | \1 |/'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat lint.txt
+
+  sdl3:
+    name: SDL3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+        with: { blood: "false", sdl: "true" }
+
+  test:
+    name: Test ${{ matrix.name }}
+    needs: sdl3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: base, what: pkg/q pkg/model pkg/progs pkg/net pkg/parity }
+          - { name: server, what: pkg/sv --release }
+          - { name: client, what: pkg/cl --release }
+          - { name: screen and sound, what: pkg/ui pkg/snd }
+          - { name: host and platform, what: pkg/host pkg/plat, sdl: true }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+        with: { data: "true", sdl: "${{ matrix.sdl || 'false' }}" }
+      - name: blood test ${{ matrix.what }}
+        env: { WHAT: "${{ matrix.what }}" }
+        run: |
+          mkdir -p build/logs
+          # shellcheck disable=SC2086 # several words on purpose
+          blood test $WHAT --slowest 10 2>&1 | tee build/logs/test.txt
+      - name: Keep the log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "log of ${{ matrix.name }}", path: build/logs, retention-days: 7 }
+
+  vulkan:
+    name: Vulkan with validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+        with: { data: "true", vulkan: "true", lavapipe: "true" }
+      - name: Compile the shaders
+        run: tools/shaders.sh
+      - name: blood test pkg/gpu pkg/render
+        run: |
+          mkdir -p build/logs
+          blood test pkg/gpu pkg/render --slowest 10 2>&1 | tee build/logs/test.txt
+      - name: Keep the log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: log of Vulkan, path: build/logs, retention-days: 7 }
+
+  native:
+    name: Shaders and C
+    needs: sdl3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+        with: { blood: "false", sdl: "true", vulkan: "true" }
+      - name: Compile and validate the shaders
+        run: tools/shaders.sh
+      - name: The test shaders in the repository are up to date
+        run: |
+          tools/shaders.sh -f pkg/gpu/test pkg/gpu/test
+          git diff --exit-code --stat -- pkg/gpu/test
+      - name: C without a single warning
+        run: tools/ci/c-warnings.sh
+
+  play:
+    name: Play maps and demos
+    needs: sdl3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+        with: { data: "true", sdl: "true" }
+      - name: Build the game without a window, as a release
+        run: blood build qooked.headless.main --release -o build/headless
+      - name: Play
+        run: |
+          game=~/.cache/qooked/librequake/full
+          for demo in demo1 demo2 demo3; do
+            echo "$demo: $(build/headless -basedir "$game" --demo "$demo" --frames 100000 --quiet)"
+          done
+          for map in "$game"/id1/maps/*.bsp data/maps/*.bsp; do
+            map=$(basename "$map" .bsp)
+            case $map in b_*) continue ;; esac # the item boxes are no maps to play
+            echo "$map: $(build/headless -basedir "$game" --map "$map" --frames 720 --quiet)"
+          done

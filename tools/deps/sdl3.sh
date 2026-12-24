@@ -70,7 +70,7 @@ cmake --install "$work/build/full" --prefix "$work/out" > /dev/null
 
 rm -rf "$deps/include" "$deps/linux-x64"
 mkdir -p "$deps/include" "$deps/linux-x64" "$deps/licenses"
-cp -r "$work/out/include/SDL3" "$deps/include/"
+cp -R "$work/out/include/SDL3" "$deps/include/"
 cp "$work/out/lib/libSDL3.a" "$deps/linux-x64/"
 cp "$work/out/share/licenses/SDL3/LICENSE.txt" "$deps/licenses/SDL3-LICENSE.txt"
 echo "SDL $ver is in $deps"
