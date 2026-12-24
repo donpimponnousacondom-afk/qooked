@@ -127,12 +127,13 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
     d.w = i.px_w
     d.h = i.px_h
     d.g.resize(d.w.to_f32(), d.h.to_f32())
+    // Before anything can fail, because `end` writes the file again.
+    let old: str = q.from_bytes(std.sys.Fs.read(d.history()) ?? [])
+    ui.load_history(mut d.g.ui, old)
     d.g.cx.print("Window ${i.px_w} x ${i.px_h}, ${plat.Host.drivers()}\n")
     if d.setup.own.is_empty() { d.g.cx.warn("our own files (assets/qooked) were not found: there is no chainsaw\n") }
     d.start_sound(i)
     d.start_renderer()?
-    let old: str = q.from_bytes(std.sys.Fs.read("${d.setup.save}/history.txt") ?? [])
-    ui.load_history(mut d.g.ui, old)
     d.settle = plat.Host.now_ns() + HALF_SECOND
     d.last = plat.Host.now_ns()
     let first: bool = true
@@ -173,6 +174,9 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
     }
 }
 
+/// Where the lines of the console are kept: one file for all games, as in C.
+priv fn Desk.history(d: Desk) -> str { "${if d.share.is_empty() { d.setup.save } else { d.share }}/history.txt" }
+
 /// Saves the settings and closes everything, whatever happened before.
 priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
     let report: str = if d.bench.on { d.report() } else { "" }
@@ -187,7 +191,8 @@ priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
         qooked.gamedir.write(mut d.g, "bench.txt", std.bytes.of_str(report))
         std.sys.Stdio.write_out("\n$report\nThis report is also in ${d.g.cx.files.save_dir}/bench.txt\n") ?? ()
     }
-    qooked.gamedir.write(mut d.g, "history.txt", q.to_bytes(ui.history_text(d.g.ui)))
+    let to: str = d.history()
+    qooked.gamedir.write_to(mut d.g, to, q.to_bytes(ui.history_text(d.g.ui)))
     let _ = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
     d.g.log = d.g.cx.take_out()
     d.say()

@@ -25,6 +25,12 @@ pub fn load(s: Setup) -> q.Files needs { std.sys.Fs } fails { std.sys.IoError, q
         f.layer += 1
         add_loose(mut f, s.own, "", s.music, true)?
     }
+    // The player's settings and demos of id1 count in every game that has none of its own, as in C.
+    let home: str = "${std.path.parent(s.save) ?? ""}/id1"
+    if s.save.len() > 0 && s.save != home && exists(home) {
+        f.layer += 1
+        add_loose(mut f, home, "", false, false)?
+    }
     for name in s.games {
         if q.same_nocase(name, "id1") { continue }
         f.layer += 1
@@ -134,8 +140,10 @@ pub fn serve(mut g: host.Game, mut s: Setup, share: str) -> Left needs { std.sys
     left
 }
 
-pub fn write(mut g: host.Game, path: str, data: Vec<u8>) needs { std.sys.Fs } {
-    let to: str = "${g.cx.files.save_dir}/$path"
+/// Writes into the folder of the game.
+pub fn write(mut g: host.Game, path: str, data: Vec<u8>) needs { std.sys.Fs } { write_to(mut g, "${g.cx.files.save_dir}/$path", data) }
+
+pub fn write_to(mut g: host.Game, to: str, data: Vec<u8>) needs { std.sys.Fs } {
     let ok: bool = try {
         std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
         // First beside it: a full disk or a crash must not cost an old saved game.
