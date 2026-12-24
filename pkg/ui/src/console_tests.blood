@@ -135,6 +135,11 @@ test "Tab completes commands, settings, aliases, maps, demos and saves" {
         assert input(u) == t.1
         press(mut cx, mut u, c, q.K_ENTER)
     }
+    u.mods = ["hipnotic", "Mymod"]
+    type_text(mut cx, mut u, c, "game my")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "game Mymod "
+    press(mut cx, mut u, c, q.K_ENTER)
     // An empty word after a command lists all there is.
     let _ = cx.take_out()
     type_text(mut cx, mut u, c, "map ")

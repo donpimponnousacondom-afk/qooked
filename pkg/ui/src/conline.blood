@@ -260,6 +260,10 @@ priv fn find_matches(cx: q.Ctx, u: Ui, command: str, typed: str) -> Vec<Match> {
             }
         }
         "playdemo" | "timedemo" | "record" => for f in cx.files.list("", ".dem") { add_match(mut out, partial, f[0..f.len() - 4].clone(), "") }
+        "game" => {
+            add_match(mut out, partial, "id1", "")
+            for m in u.mods { add_match(mut out, partial, m, "") }
+        }
         "exec" => for f in cx.files.list("", ".cfg") { add_match(mut out, partial, f, "") }
         "load" | "save" => {
             for f in cx.files.list("", ".sav") { add_match(mut out, partial, f[0..f.len() - 4].clone(), "") }

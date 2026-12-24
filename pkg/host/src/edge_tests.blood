@@ -195,3 +195,33 @@ test "a menu over the picture is known to the renderer" {
         assert g.scene.covered && !g.scene.paused
     }
 }
+
+test "game data without a default.cfg still has keys, and Reset to defaults brings them back" {
+    provide { std.sys.Host } {
+        let f: q.Files = q.Files.new()
+        f.add_file("quake.rc", q.to_bytes("exec default.cfg\nexec config.cfg\nexec autoexec.cfg\nstuffcmds\n"))
+        let g: Game = Game.new(move f, [])
+        settle(mut g, 1)
+        assert g.log.contains("execing default.cfg") && g.log.contains("couldn't exec config.cfg")
+        assert ui.binding(g.ui, 'w') == "+forward" && ui.binding(g.ui, q.K_ESCAPE) == "togglemenu" && ui.binding(g.ui, '\\') == "+mlook"
+        g.cx.cmd.add("unbindall; resetcfg; exec default.cfg\n")
+        settle(mut g, 1)
+        assert ui.binding(g.ui, q.K_F6) == "echo Quicksaving...; wait; save quick" && g.cx.cv.f(.Sensitivity) == 3.0
+        // A game that brings its own is asked first.
+        g.cx.files.add_file("default.cfg", q.to_bytes("echo mine\n"))
+        assert said(mut g, "exec default.cfg", 1).contains("mine")
+    }
+}
+
+test "a setting made with seta is there again at the next start" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        let _ = said(mut g, "set my_one 1; seta two 2; set three 3; seta three 4; seta fov 91", 1)
+        let file: str = g.cx.cv.config()
+        assert !file.contains("my_one") && file.contains("seta two \"2\"\n") && file.contains("seta three \"4\"\n") && file.contains("\nfov \"91\"\n")
+        let h: Game = at_console()?
+        h.cx.cmd.add(file)
+        let text: str = frames(mut h, 1, false)
+        assert !text.contains("Unknown command") && h.cx.cv.text_of("two") == "2" && h.cx.cv.config().contains("seta two \"2\"\n")
+    }
+}
