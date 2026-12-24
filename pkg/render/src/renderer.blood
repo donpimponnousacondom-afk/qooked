@@ -94,6 +94,7 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
             r.mats.clear_bsps()
             r.geo.load_map(mut cx, mut r.fr, models, world, mut r.mats)?
             r.lights.load_map(mut cx, mut r.fr, models, world)?
+            r.sky.lit_by(r.lights.map.dome, r.lights.lamps)
             r.sky.load_map(mut cx, mut r.fr, models, world, sc)?
             r.map_serial = sc.map_serial
             r.has_map = true
