@@ -20,6 +20,9 @@ pub struct Lights {
     /// Moving lights of the last frame: number and strength.
     was: Vec<(u32, f32)> = []
     styles: [f32; 64] = [1.0; 64]
+    /// The sun of the map, and how many lights fit into a part of `buf`.
+    own_sun: Option<Lamp> = .None
+    room: u64 = 0
 }
 /// Moving lights in one frame. Quake has room for 32, QuakeSpasm for 64.
 pub const MAX_MOVING: u64 = 64
@@ -84,7 +87,10 @@ pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: mode
     l.fit.rest.clear()
     for x in mut l.lamps { x.color = x.color.mul(x.tint) }
     for b in [l.buf, l.cells, l.items] { if b != 0 { gpu.Vk.buf_free(b) } }
-    l.buf = gpu.Vk.buf_new((l.lamps.len() + MAX_MOVING) * 64 * 3, gpu.UPLOAD)
+    l.own_sun = if l.lamps.len() > 0 && l.lamps[l.lamps.len() - 1].sun { .Some(l.lamps[l.lamps.len() - 1]) } else { .None }
+    // One more: a photographed sky may bring a sun to a map without one.
+    l.room = l.lamps.len() + 1 + MAX_MOVING
+    l.buf = gpu.Vk.buf_new(l.room * 64 * 3, gpu.UPLOAD)
     l.cells = gpu.Vk.buf_new(l.grid.cells.len() * 4, gpu.GPU)
     l.items = gpu.Vk.buf_new(std.num.max(l.grid.items.len(), 1) * 4, gpu.GPU)
     if l.buf == 0 || l.cells == 0 || l.items == 0 { fail RenderError { why: "no memory for lights: ${gpu.error_text()}" } }
@@ -92,6 +98,12 @@ pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: mode
     if l.grid.items.len() > 0 { let _ = gpu.Vk.buf_put_u32(l.items, 0, l.grid.items) }
     l.was.clear()
     cx.dprint("${l.lamps.len()} lamps, ${l.grid.items.len()} in the light grid, fitted to ${l.fit.after} stops\n")
+}
+
+/// Another sky, another sun: `other` with the one of a photographed sky, which may have none, else the map's own.
+pub fn Lights.sky_sun(mut l: Lights, other: bool, sun: Option<Lamp>) {
+    if l.lamps.len() > 0 && l.lamps[l.lamps.len() - 1].sun { let _ = l.lamps.pop() ?? l.lamps[0] }
+    if (if other { sun } else { l.own_sun }) is .Some(s) { l.lamps.push(s) }
 }
 
 /// The mean tint of the lamps of a cell, by their light at the lamp and their place in the list.
@@ -129,13 +141,13 @@ priv fn pack_falloff(core: f32, angle: f32, steep: bool, soft: f32) -> u32 {
     std.f32.clamp(core + 0.5, 1.0, 4095.0).to_u32() | (angle * 4.0 + 0.5).to_u32() << 12 | (if steep { 0x8000u32 } else { 0u32 }) | std.f32.clamp((soft + 1.0) * 32767.5, 0.0, 65535.0).to_u32() << 16
 }
 
-/// Muzzle flash, rocket, explosion: a lamp of that level (Hexenlicht, R81), gone at 1.5 times its reach. A ball of fire is as wide as a man, so
-/// its light is round near it, and like Quake's own it reaches the floor of a whole room, not only a white spot below.
+/// Muzzle flash, rocket, explosion: gone at 1.5 times its reach. A ball of fire is as wide as a man, so its light is round near it and cares little
+/// for angles. The strength is Quake's own: an explosion of 350 gives a floor 100 units away the light that `R_AddDynamicLights` gives it.
 priv fn moving_entry(d: q.DynLight, was: f32) -> Light {
     let x: f32 = d.radius / 300.0
-    let color: q.Vec3 = d.color.scale(2.4 * 630.0 * x * x * x)
+    let color: q.Vec3 = d.color.scale(3.2 * 630.0 * x * x * x)
     let now: f32 = std.f32.max(d.radius, 1.0)
-    Light { org: d.org, radius: 8.0, color, range: d.radius * 1.5, kind: LIGHT_MOVING, falloff: pack_falloff(d.radius * 0.25, 0.5, false, 1.0), pad: std.f32.pow(was / now, 3.0) }
+    Light { org: d.org, radius: 8.0, color, range: d.radius * 1.5, kind: LIGHT_MOVING, falloff: pack_falloff(d.radius * 0.25, 0.25, false, 1.0), pad: std.f32.pow(was / now, 3.0) }
 }
 
 /// Brightness of this frame (light styles) and the moving lights. Sets the light fields of `fr.d`.
@@ -159,7 +171,7 @@ pub fn Lights.update(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) n
         }
     }
     l.was = now
-    let part: u64 = gpu.Vk.frame_index().to_u64() * (l.lamps.len() + MAX_MOVING)
+    let part: u64 = gpu.Vk.frame_index().to_u64() * l.room
     if l.buf != 0 && l.list.len() > 0 { let _ = put_lights(l.buf, part, l.list) }
     fr.d.lights = gpu.Vk.buf_addr(l.buf) + part * 64
     fr.d.light_cells = gpu.Vk.buf_addr(l.cells)

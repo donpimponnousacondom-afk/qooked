@@ -19,6 +19,7 @@ void main() {
   vec4 A = vec4(0), B = vec4(0);
   vec2 change = vec2(0);
   bounce_lift = pc.lift;
+  lava_heat = LAVA_HEAT;
   if (!g.sky) {
     vec3 p = geo_pos(g);
     // The gun may stick in a wall: its rays start half way to the eye.
