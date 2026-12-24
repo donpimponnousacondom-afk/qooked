@@ -1,0 +1,22 @@
+30 god
+40 impulse 9
+50 impulse 8
+60 +forward
+70 +attack
+130 viewangles 10 120 0
+170 -attack
+175 impulse 7
+180 +attack
+260 viewangles 0 200 0
+330 impulse 6
+400 impulse 2
+440 viewangles -5 300 0
+460 impulse 5
+560 +jump
+600 impulse 8
+640 -attack
+650 +left
+700 -left
+710 +attack
+800 noclip
+900 -attack

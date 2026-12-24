@@ -64,11 +64,58 @@ test "rays hit built, updated and compacted structures" {
         // Mistakes.
         assert Vk.blas_build(one, [soft], 0) == 1
         assert Vk.blas_new([Geom { stride: 8 }], 0) == 0
+        assert Vk.blas_build(blas, [Geom { vertex_addr: Vk.buf_addr(verts), vertices: 3, triangles: 1 }], 1) == 1
         assert Vk.tlas_build(3, []) == 1
         Vk.blas_free(blas)
         Vk.blas_free(one)
         Vk.tlas_free(top)
-        finish(3)
+        finish(4)
+    }
+}
+
+test "a structure as large as a map builds and shrinks" {
+    provide { Vk, std.sys.Host } {
+        start(0)
+        // 200 x 250 squares over the unit square, 100,000 triangles.
+        let pos: Vec<f32> = []
+        let ix: Vec<u32> = []
+        for y in 0..251u32 {
+            for x in 0..201u32 {
+                pos.push(x.to_f32() / 200.0)
+                pos.push(y.to_f32() / 250.0)
+                pos.push(0.0)
+                if x < 200 && y < 250 {
+                    let i = y * 201 + x
+                    for k in [i, i + 1, i + 202, i, i + 202, i + 201] { ix.push(k) }
+                }
+            }
+        }
+        let verts = Vk.buf_new(pos.len() * 4, GPU)
+        let index = Vk.buf_new(ix.len() * 4, GPU)
+        assert Vk.buf_put_f32(verts, 0, pos) == 0 && Vk.buf_put_u32(index, 0, ix) == 0
+        let g = Geom { vertex_addr: Vk.buf_addr(verts), index_addr: Vk.buf_addr(index), vertices: 50451, triangles: 100000 }
+        // Built at once, one after the other in the same stream.
+        let all: Vec<u32> = []
+        for _i in 0..3 {
+            let b = Vk.blas_new([g], BLAS_COMPACT)
+            assert Vk.blas_build(b, [g], 0) == 0
+            all.push(b)
+        }
+        let before = Stats {}
+        Vk.stats(mut before)
+        assert Vk.blas_compact() == 0
+        let after = Stats {}
+        Vk.stats(mut after)
+        // lavapipe has nothing to gain, graphics cards get about half.
+        assert after.memory <= before.memory
+        let top = Vk.tlas_new(3)
+        assert Vk.tlas_build(top, [moved(Vk.blas_addr(all[0]), 0.0, 1, 1), moved(Vk.blas_addr(all[1]), 1.0, 2, 2), moved(Vk.blas_addr(all[2]), 2.0, 3, 4)]) == 0
+        let pipe = Vk.compute_new(shader("trace.comp")?)
+        for i in 0..3u32 {
+            let t = trace(pipe, top, 1 << i, 1)
+            for k in 0..16 { assert (t[k * 3] - 10.0 + i.to_f32()).abs() < 0.001 && t[k * 3 + 1] == (i + 1).to_f32() }
+        }
+        finish(0)
     }
 }
 

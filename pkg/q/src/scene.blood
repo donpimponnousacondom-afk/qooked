@@ -45,6 +45,9 @@ pub struct DrawEnt {
     pub effects: u32 = 0
     /// Lightning beams and other things that shine by themselves.
     pub glow: f32 = 0.0
+    /// The model's own y and z axes are stretched by this. Only the weapon has it, at wide fields of view (cl_gun_fovscale) and
+    /// while the view is zoomed, so that it keeps its shape.
+    pub side_scale: f32 = 1.0
     /// It jumped here (teleport, first frame): draw no motion blur and no history for it.
     pub jumped: bool = false
 }
@@ -91,6 +94,9 @@ pub struct Scene {
     pub ents: Vec<DrawEnt> = []
     /// The weapon in the player's hands. It is drawn with its own narrow depth range.
     pub gun: Option<DrawEnt> = .None
+    /// The player's own body while the camera looks out of its head. Never draw it for the eye: it is there for shadows,
+    /// reflections and bounced light.
+    pub body: Option<DrawEnt> = .None
     pub lights: Vec<DynLight> = []
     pub parts: Vec<Particle> = []
     /// Brightness of every light style now. 1.0 is style "m", the normal one.
@@ -99,10 +105,16 @@ pub struct Scene {
     pub contents: i32 = CONTENTS_EMPTY
     /// v_blend: red, green, blue, amount. Damage, bonus, powerups.
     pub blend: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// The tint of water, slime or lava at the eye, in the same form. It is not part of `blend`.
+    pub tint: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     /// Damage just now, 0..1, for effects that should kick.
     pub hurt: f32 = 0.0
     /// Fog that the map or the `fog` command asks for: density, red, green, blue.
     pub fog: [f32; 4] = [0.0, 0.3, 0.3, 0.3]
+    /// How much of the fog covers the sky, 0..1.
+    pub skyfog: f32 = 0.5
+    /// Opacity of water, slime, lava and teleporters, 0..1, from the map or the r_*alpha settings.
+    pub liquid_alpha: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
     /// The name of the sky box the map asks for, or nothing.
     pub sky: str = ""
     /// Intermission or a menu over the game: the camera does not follow the player.

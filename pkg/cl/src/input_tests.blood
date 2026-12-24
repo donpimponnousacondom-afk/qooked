@@ -1,0 +1,166 @@
+// Movement against numbers from the C source (cl_input.c compiled alone).
+namespace cl
+
+struct Pad { cx: q.Ctx, c: Client }
+
+fn pad() -> Pad {
+    let p = Pad { cx: q.Ctx.new(), c: Client.new() }
+    p.c.cls.signon = 4
+    p.cx.frametime = 1.0 / 72.0
+    p
+}
+fn key(mut p: Pad, line: str) { assert input_command(mut p.cx, mut p.c, q.tokenize(line)) }
+fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.0001 }
+/// One frame, then what C says: forward, side, up, pitch, yaw.
+fn expect(mut p: Pad, want: [f32; 5]) {
+    build_move(mut p.cx, mut p.c)
+    let m: q.UserCmd = p.c.st.cmd
+    assert m.forwardmove == want[0]
+    assert m.sidemove == want[1]
+    assert m.upmove == want[2]
+    assert near(p.c.st.viewangles.x, want[3])
+    assert near(p.c.st.viewangles.y, want[4])
+    // It is sent.
+    let _ = take_buttons(mut p.c)
+}
+
+test "keys move the player as in C" {
+    let p: Pad = pad()
+    key(mut p, "+forward 119")
+    expect(mut p, [200.0, 0.0, 0.0, 0.0, 0.0])
+    expect(mut p, [400.0, 0.0, 0.0, 0.0, 0.0])
+    key(mut p, "+right 100")
+    key(mut p, "+lookup 3")
+    key(mut p, "-forward 119")
+    expect(mut p, [0.0, 0.0, 0.0, -1.5625, 358.544312])
+    key(mut p, "+speed 9")
+    key(mut p, "+moveleft 5")
+    key(mut p, "-moveleft 5")
+    key(mut p, "+moveup 6")
+    expect(mut p, [0.0, -87.5, 100.0, -3.64583325, 356.599731])
+    key(mut p, "+strafe 8")
+    expect(mut p, [0.0, 350.0, 200.0, -5.72916651, 356.599731])
+}
+
+test "two keys hold one button" {
+    let b = Button {}
+    assert b.press("10")
+    assert b.press("11")
+    assert b.press("11")
+    assert !b.press("12")
+    b.release("10")
+    assert (b.state & 1) == 1
+    b.release("99")
+    b.release("11")
+    assert b.take() == 0.25
+    assert b.take() == 0.0
+    // Typed at the console: stays down until it is typed again.
+    assert b.press("")
+    assert b.take() == 0.5
+    assert b.take() == 1.0
+    b.release("")
+    assert b.take() == 0.0
+}
+
+test "a short press still fires, once" {
+    let p: Pad = pad()
+    key(mut p, "+attack 200")
+    key(mut p, "-attack 200")
+    key(mut p, "+jump 32")
+    key(mut p, "impulse 7")
+    assert take_buttons(mut p.c) == (3, 7)
+    assert take_buttons(mut p.c) == (2, 0)
+    release_buttons(mut p.c)
+    assert take_buttons(mut p.c) == (0, 0)
+}
+
+test "the mouse turns and stops at the limits" {
+    let p: Pad = pad()
+    p.c.st.viewangles.y = 90.0
+    mouse_move(mut p.cx, mut p.c, 100.0, 50.0)
+    build_move(mut p.cx, mut p.c)
+    assert std.f32.abs(p.c.st.viewangles.y - (90.0 - 100.0 * 3.0 * 0.022)) < 0.01
+    assert near(p.c.st.viewangles.x, 3.3)
+    mouse_move(mut p.cx, mut p.c, 0.0, -100000.0)
+    build_move(mut p.cx, mut p.c)
+    assert p.c.st.viewangles.x == -90.0
+    // Nothing moves in a pause, and nothing is saved up.
+    p.c.st.paused = true
+    mouse_move(mut p.cx, mut p.c, 0.0, 500.0)
+    build_move(mut p.cx, mut p.c)
+    p.c.st.paused = false
+    build_move(mut p.cx, mut p.c)
+    assert p.c.st.viewangles.x == -90.0
+    p.cx.cv.set(.Lookstrafe, "1")
+    mouse_move(mut p.cx, mut p.c, 10.0, 0.0)
+    build_move(mut p.cx, mut p.c)
+    assert near(p.c.st.cmd.sidemove, 24.0)
+}
+
+test "pictures that come faster than moves lose nothing" {
+    let p: Pad = pad()
+    p.cx.frametime = 1.0 / 288.0
+    p.cx.cv.set(.ClAlwaysrun, "0")
+    p.cx.cv.set(.Lookstrafe, "1")
+    key(mut p, "+forward 119")
+    build_move(mut p.cx, mut p.c)
+    assert p.c.st.cmd.forwardmove == 100.0
+    // Down for a picture and a half of three: half the speed. The mouse adds up.
+    key(mut p, "-forward 119")
+    for _ in 0..2 {
+        mouse_move(mut p.cx, mut p.c, 10.0, 0.0)
+        build_move(mut p.cx, mut p.c)
+    }
+    assert near(p.c.st.cmd.forwardmove, 100.0 / 3.0)
+    assert near(p.c.st.cmd.sidemove, 2.0 * 10.0 * 3.0 * 0.8)
+    let _ = take_buttons(mut p.c)
+    build_move(mut p.cx, mut p.c)
+    assert p.c.st.cmd.forwardmove == 0.0 && p.c.st.cmd.sidemove == 0.0
+}
+
+test "m_filter spreads a jerk over two frames" {
+    let p: Pad = pad()
+    p.cx.cv.set(.MFilter, "1")
+    p.cx.cv.set(.Sensitivity, "1")
+    p.cx.cv.set(.MPitch, "1")
+    mouse_move(mut p.cx, mut p.c, 0.0, 10.0)
+    build_move(mut p.cx, mut p.c)
+    assert p.c.st.viewangles.x == 5.0
+    build_move(mut p.cx, mut p.c)
+    assert p.c.st.viewangles.x == 10.0
+    build_move(mut p.cx, mut p.c)
+    assert p.c.st.viewangles.x == 10.0
+}
+
+test "sticks have a round dead zone and a curve" {
+    assert stick_curve(0.1, 0.1, 0.175, 0.02, 2.0) == (0.0, 0.0)
+    let (x, y) = stick_curve(0.0, 1.0, 0.175, 0.02, 2.0)
+    assert x == 0.0 && y == 1.0
+    let (hx, hy) = stick_curve(0.5, 0.0, 0.175, 0.02, 2.0)
+    assert near(hx, 0.162999) && hy == 0.0
+    let p: Pad = pad()
+    sticks(mut p.c, 0.0, -1.0, 1.0, 0.0)
+    build_move(mut p.cx, mut p.c)
+    // Always run is on: top speed. A full turn of the stick is 240 degrees per second.
+    assert near(p.c.st.cmd.forwardmove, 320.0)
+    assert std.f32.abs(p.c.st.viewangles.y + 240.0 / 72.0) < 0.01
+}
+
+test "zoom slows the mouse, in and out" {
+    let p: Pad = pad()
+    assert zoom_ratio(p.cx, p.c) == 1.0
+    key(mut p, "+zoom 5")
+    let view = q.View { fov_x: 90.0, fov_y: 60.0 }
+    for _ in 0..30 { view = camera(p.cx, mut p.c, q.View { fov_x: 90.0, fov_y: 60.0 }, q.CONTENTS_EMPTY) }
+    assert std.f32.abs(view.fov_x - 30.0) < 0.01
+    assert zoom_ratio(p.cx, p.c) < 0.27
+    key(mut p, "-zoom 5")
+    for _ in 0..30 { view = camera(p.cx, mut p.c, q.View { fov_x: 90.0, fov_y: 60.0 }, q.CONTENTS_EMPTY) }
+    assert view.fov_x == 90.0 && view.fov_y == 60.0
+    assert zoom_ratio(p.cx, p.c) == 1.0
+}
+
+test "unknown commands are not ours" {
+    let p: Pad = pad()
+    for line in ["+nothing 3", "map start", "", "+", "-"] { assert !input_command(mut p.cx, mut p.c, q.tokenize(line)) }
+}

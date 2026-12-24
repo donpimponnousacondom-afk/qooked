@@ -1,0 +1,53 @@
+// The view against QuakeSpasm itself: camera, light styles and number of particles of every frame, as tools/parity traces them.
+// The hashes are of our own lines, after every frame of theirs was found equal, bit for bit, in the "C" lines of the reference (its
+// fields vieworg, viewangles, number of particles and the hash of the light styles). To look for a difference, write the lines with
+// QOOKED_VIEW_TRACES=out and compare them with those.
+namespace cl
+
+fn view_line(c: Client, s: q.Scene, frame: u64) -> str {
+    let o: q.Vec3 = c.v.org
+    let a: q.Vec3 = c.v.angles
+    let h: u64 = FNV_START
+    for v in s.styles { h = fnv_u(h, (v * 264.0 + 0.5).to_u32()) }
+    "$frame ${hex(std.f64.to_bits(c.st.time), 16)} ${c.cls.signon} ${hexf(o.x)} ${hexf(o.y)} ${hexf(o.z)} ${hexf(a.x)} ${hexf(a.y)} ${hexf(a.z)} ${c.v.parts.list.len()} ${hex(h, 16)}\n"
+}
+
+fn view_trace(mut g: Rig, demo: str) -> str fails { q.Stop } {
+    g.cx.rng.seed = 1
+    // What the reference has without settings.
+    g.cx.cv.set(.VGunkick, "1")
+    g.cx.cv.set(.RLerplightstyles, "0")
+    command(mut g, "playdemo $demo")?
+    let s: q.Scene = q.Scene {}
+    let out: str = ""
+    let n: u64 = 0
+    while true {
+        g.cx.frametime = 1.0 / 72.0
+        g.cx.realtime += g.cx.frametime
+        g.cx.framecount += 1
+        let _ = g.cx.rng.next()
+        let over: bool = false
+        try { read_from_server(mut g.cx, mut g.c)? } catch { q.Stop.EndGame(_) => { over = true }, _ => ? }
+        g.c.sounds.clear()
+        if over { return out }
+        build_scene(mut g.cx, mut g.c, q.View { fov_x: 90.0, fov_y: 59.0 }, mut s)
+        out.push(view_line(g.c, s, n))
+        n += 1
+    }
+    out
+}
+
+fn view_as_in_quakespasm(map: str, demo: str, file: str, want: u64) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, q.Stop } {
+    let g: Rig = rig(map, "demo3.dem")?
+    g.cx.files.add_file("$demo.dem", std.sys.Fs.read(file)?)
+    let t: str = view_trace(mut g, demo)?
+    if std.sys.Env.var("QOOKED_VIEW_TRACES") is .Some(dir) { std.sys.write_text("$dir/$demo.view", t)? }
+    assert hex(fnv(FNV_START, t), 16) == hex(want, 16)
+}
+
+test "the view of play15" { provide { std.sys.Host } { view_as_in_quakespasm("lq_e0m1", "play15", "pkg/cl/testdata/play15.dem", 0x5aa6c80fb221afff)? } }
+test "the view of play666" { provide { std.sys.Host } { view_as_in_quakespasm("lq_e1m1", "play666", "pkg/cl/testdata/play666.dem", 0x5bbd4b612b8b58ce)? } }
+test "the view of play999" { provide { std.sys.Host } { view_as_in_quakespasm("lq_e1m1", "play999", "pkg/cl/testdata/play999.dem", 0x459576a994da3acf)? } }
+test "the view of demo1" { provide { std.sys.Host } { view_as_in_quakespasm("lq_e1m4", "demo1", "data/demo1.dem", 0xe35344604fb626f5)? } }
+test "the view of demo2" { provide { std.sys.Host } { view_as_in_quakespasm("lq_e2m5", "demo2", "data/demo2.dem", 0x08c95c922f088a98)? } }
+test "the view of demo3" { provide { std.sys.Host } { view_as_in_quakespasm("lqdm3", "demo3", "data/demo3.dem", 0xa376b3b07666dd9c)? } }

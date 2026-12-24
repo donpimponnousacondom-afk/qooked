@@ -1,0 +1,157 @@
+// The inverse MDCT of Vorbis, through a complex Fourier transform of a quarter of its size.
+namespace snd
+
+/// For one block size `n`: `n / 2` frequencies in, the middle `n / 2` of the `n` samples out. The rest
+/// of the block is a mirror image of those.
+pub struct Mdct {
+    pub n: u64
+    /// Turns by 2 pi (k + 1/8) / n.
+    priv tc: Vec<f32>
+    priv ts: Vec<f32>
+    /// Turns by 2 pi k / (n / 4).
+    priv wc: Vec<f32>
+    priv ws: Vec<f32>
+    priv ar: Vec<f32>
+    priv ai: Vec<f32>
+    priv br: Vec<f32>
+    priv bi: Vec<f32>
+}
+
+/// `n` is a power of 2 from 64 to 8192.
+pub fn Mdct.new(n: u64) -> Mdct {
+    let q: u64 = n / 4
+    let m: Mdct = Mdct {
+        n
+        tc: Vec.with_capacity(q), ts: Vec.with_capacity(q)
+        wc: Vec.with_capacity(q), ws: Vec.with_capacity(q)
+        ar: Vec.filled(q, 0.0), ai: Vec.filled(q, 0.0)
+        br: Vec.filled(q, 0.0), bi: Vec.filled(q, 0.0)
+    }
+    for k in 0..q {
+        let a: f64 = std.f64.PI * 2.0 * (k.to_f64() + 0.125) / n.to_f64()
+        m.tc.push(std.f64.cos(a).to_f32())
+        m.ts.push(std.f64.sin(a).to_f32())
+        let b: f64 = std.f64.PI * 2.0 * k.to_f64() / q.to_f64()
+        m.wc.push(std.f64.cos(b).to_f32())
+        m.ws.push(std.f64.sin(b).to_f32())
+    }
+    m
+}
+
+pub fn Mdct.run(mut m: Mdct, x: [f32], mut mid: [f32]) {
+    let half: u64 = m.n / 2
+    let q: u64 = m.n / 4
+    turn_in(x[0..half], m.tc, m.ts, mut m.ar, mut m.ai, q)
+    let left: u64 = q
+    let step: u64 = 1
+    let flip: bool = false
+    while left > 1 {
+        let radix: u64 = if left % 4 == 0 { 4 } else { 2 }
+        if radix == 4 {
+            if flip { pass4(m.br, m.bi, mut m.ar, mut m.ai, m.wc, m.ws, left, step) }
+            else { pass4(m.ar, m.ai, mut m.br, mut m.bi, m.wc, m.ws, left, step) }
+        } else {
+            if flip { pass2(m.br, m.bi, mut m.ar, mut m.ai, m.wc, m.ws, left, step) }
+            else { pass2(m.ar, m.ai, mut m.br, mut m.bi, m.wc, m.ws, left, step) }
+        }
+        left /= radix
+        step *= radix
+        flip = !flip
+    }
+    if flip { turn_out(m.br, m.bi, m.tc, m.ts, mut mid[0..half], q) }
+    else { turn_out(m.ar, m.ai, m.tc, m.ts, mut mid[0..half], q) }
+}
+
+priv fn turn_in(x: [f32], tc: [f32], ts: [f32], mut re: [f32], mut im: [f32], q: u64) {
+    let top: u64 = q * 2 - 1
+    for k in 0..q {
+        let a: f32 = x[top - 2 * k]
+        let b: f32 = x[2 * k]
+        re[k] = a * tc[k] - b * ts[k]
+        im[k] = a * ts[k] + b * tc[k]
+    }
+}
+
+priv fn turn_out(re: [f32], im: [f32], tc: [f32], ts: [f32], mut mid: [f32], q: u64) {
+    let top: u64 = q * 2 - 1
+    for k in 0..q {
+        mid[2 * k] = re[k] * tc[k] - im[k] * ts[k]
+        mid[top - 2 * k] = 0.0 - (re[k] * ts[k] + im[k] * tc[k])
+    }
+}
+
+/// One pass of Stockham's transform: `left` points in groups of `step`, results in order.
+priv fn pass2(xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32], wc: [f32], ws: [f32], left: u64, step: u64) {
+    let m: u64 = left / 2
+    for p in 0..m {
+        let c: f32 = wc[p * step]
+        let s: f32 = ws[p * step]
+        let ar: [f32] = xr[step * p..step * p + step]
+        let ai: [f32] = xi[step * p..step * p + step]
+        let br: [f32] = xr[step * (p + m)..step * (p + m) + step]
+        let bi: [f32] = xi[step * (p + m)..step * (p + m) + step]
+        let o0: u64 = step * 2 * p
+        let o1: u64 = o0 + step
+        for i in 0..step {
+            let dr: f32 = ar[i] - br[i]
+            let di: f32 = ai[i] - bi[i]
+            yr[o0 + i] = ar[i] + br[i]
+            yi[o0 + i] = ai[i] + bi[i]
+            yr[o1 + i] = dr * c - di * s
+            yi[o1 + i] = dr * s + di * c
+        }
+    }
+}
+
+priv fn pass4(xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32], wc: [f32], ws: [f32], left: u64, step: u64) {
+    let m: u64 = left / 4
+    for p in 0..m {
+        let c1: f32 = wc[p * step]
+        let s1: f32 = ws[p * step]
+        let c2: f32 = wc[p * step * 2]
+        let s2: f32 = ws[p * step * 2]
+        let c3: f32 = wc[p * step * 3]
+        let s3: f32 = ws[p * step * 3]
+        let i0: u64 = step * p
+        let i1: u64 = i0 + step * m
+        let i2: u64 = i1 + step * m
+        let i3: u64 = i2 + step * m
+        let ar: [f32] = xr[i0..i0 + step]
+        let ai: [f32] = xi[i0..i0 + step]
+        let br: [f32] = xr[i1..i1 + step]
+        let bi: [f32] = xi[i1..i1 + step]
+        let cr: [f32] = xr[i2..i2 + step]
+        let ci: [f32] = xi[i2..i2 + step]
+        let dr: [f32] = xr[i3..i3 + step]
+        let di: [f32] = xi[i3..i3 + step]
+        let o0: u64 = step * 4 * p
+        let o1: u64 = o0 + step
+        let o2: u64 = o1 + step
+        let o3: u64 = o2 + step
+        for i in 0..step {
+            let sr: f32 = ar[i] + cr[i]
+            let si: f32 = ai[i] + ci[i]
+            let er: f32 = ar[i] - cr[i]
+            let ei: f32 = ai[i] - ci[i]
+            let tr: f32 = br[i] + dr[i]
+            let ti: f32 = bi[i] + di[i]
+            // i times (b - d)
+            let jr: f32 = di[i] - bi[i]
+            let ji: f32 = br[i] - dr[i]
+            yr[o0 + i] = sr + tr
+            yi[o0 + i] = si + ti
+            let ur: f32 = er + jr
+            let ui: f32 = ei + ji
+            yr[o1 + i] = ur * c1 - ui * s1
+            yi[o1 + i] = ur * s1 + ui * c1
+            let vr: f32 = sr - tr
+            let vi: f32 = si - ti
+            yr[o2 + i] = vr * c2 - vi * s2
+            yi[o2 + i] = vr * s2 + vi * c2
+            let wr: f32 = er - jr
+            let wi: f32 = ei - ji
+            yr[o3 + i] = wr * c3 - wi * s3
+            yi[o3 + i] = wr * s3 + wi * c3
+        }
+    }
+}
