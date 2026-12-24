@@ -82,8 +82,9 @@ LOOK = ["model", "frame", "skin", "effects", "colormap"]
 AHEAD = 0.25
 
 
-def compare(server, client, lag=2.0):
-    """`lag`: how much later than the server a client may know scores and names, in seconds of the game."""
+def compare(server, client, lag=2.0, who=""):
+    """`lag`: how much later than the server a client may know scores and names, in seconds of the game.
+    `who`: compare only the scores of names that begin like this; an attacker changes his own several times in a frame."""
     out = Result()
     at = 0
     for mine in client:
@@ -152,6 +153,8 @@ def compare(server, client, lag=2.0):
             there = truth.told.get(slot, [])
             here = mine.told.get(slot, [])
             for i, (t, text) in enumerate(here):
+                if not text.split(" ")[-1].startswith(who):
+                    continue
                 until = here[i + 1][0] if i + 1 < len(here) else mine.own[-1][0]
                 for when in {t, until - 1e-3}:
                     if when < t:
