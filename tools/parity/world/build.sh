@@ -3,7 +3,7 @@
 # usage: build.sh <QuakeSpasm's Quake folder> <build folder> [speed] <map without .bsp> ...
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-src=$1 out=$2
+src=$(cd "$1" && pwd) out=$2
 shift 2
 mkdir -p "$out"
 # Copies, so that quakedef.h comes from here and not from beside them.
