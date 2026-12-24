@@ -26,6 +26,8 @@ priv struct Film {
     out: str = "out/film"
     wav: str = ""
     seed: i32 = 1
+    /// With `every`: draw only so many pictures before each one that is kept. 0: draw all.
+    sparse: u64 = 0
     ui: bool = true
     plain: bool = false
     validate: bool = false
@@ -41,6 +43,7 @@ film (--map M | --demo D) [--script FILE] [--size 1280x720] [--fps 60] [--frames
   --set "cvar v"   may be repeated
   --warm N         pictures drawn before --from and thrown away, 24
   --every N        keep only each Nth picture
+  --sparse N       draw only N pictures before each one that is kept: quick, but sparks and smoke are thinner
   --no-ui          no status bar, console, crosshair
   --plain          LibreQuake's own game program, without the chainsaw
   --seed N         for the random numbers of the game, 1
@@ -72,6 +75,7 @@ priv fn options(args: Vec<str>) -> Film fails { FilmError } {
         else if a == "--to" { o.to = q.atoi(v).to_u64() }
         else if a == "--warm" { o.warm = q.atoi(v).to_u64() }
         else if a == "--every" { o.every = std.num.max(1, q.atoi(v)).to_u64() }
+        else if a == "--sparse" { o.sparse = q.atoi(v).to_u64() }
         else if a == "--out" { o.out = v }
         else if a == "--wav" { o.wav = v }
         else if a == "--seed" { o.seed = q.atoi(v) }
@@ -191,7 +195,8 @@ priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clo
         }
         if g.cl.cls.playing { played = true }
         if !o.demo.is_empty() && played && !g.cl.cls.playing { break }
-        if n + o.warm >= o.from {
+        let ahead: u64 = if n < o.from { o.from - n } else { (o.every - (n - o.from) % o.every) % o.every }
+        if n + o.warm >= o.from && (o.sparse == 0 || ahead <= o.sparse) {
             if drawn == 0 { g.scene.cut = true }
             let quads: Vec<q.Quad> = if o.ui { g.quads.clone() } else { [] }
             let st: u32 = r.frame(mut g.cx, g.cl.models, g.scene, quads, g.ui.pics, o.w, o.h)?
