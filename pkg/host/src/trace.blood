@@ -109,7 +109,7 @@ fn Game.trace_state(mut g: Game) {
         for f in 0..g.sv.vm.stride { cells = hash_cell(cells, g.sv.vm, g.trace.field_kind[f], g.sv.vm.cells[e * g.sv.vm.stride + f]) }
     }
     g.trace.line = "S ${g.cx.framecount} ${bits64(g.sv.time)} ${g.sv.vm.num_edicts} ${hex(globals, 16)} ${hex(cells, 16)}"
-    if g.trace.detailed { detail_server(mut g.trace, g.sv, g.cx.framecount) }
+    if g.trace.detailed { g.trace.detail.push(parity.detail_server(g.cx.framecount, g.sv.vm, parity.Kinds.of(g.sv.vm), g.sv.time)) }
 }
 
 /// A packet from the server to the first client.
@@ -145,52 +145,6 @@ fn Game.trace_client(mut g: Game, p: q.Packet) {
     g.trace.clc.push("$frame ")
     for b in p.data { g.trace.clc.push(hex(b.to_u64(), 2)) }
     g.trace.clc.push("\n")
-}
-
-priv fn quoted(s: str) -> str {
-    let out: str = "\""
-    for c in s.chars() {
-        if c == 10 { out.push("\\n") }
-        else if c == 34 || c == 92 { out.push("\\"); let _ = out.push_scalar(c) }
-        else if c < 32 || c > 126 { out.push("\\x${hex(c.to_u64(), 2)}") }
-        else { let _ = out.push_scalar(c) }
-    }
-    out.push("\"")
-    out
-}
-
-priv fn print_def(mut out: str, vm: progs.Vm, owner: str, d: progs.Def, cells: [u32], base: u64) {
-    if d.name.is_empty() || d.kind == progs.EV_VOID || d.kind > progs.EV_POINTER { return }
-    let len: u64 = d.name.len()
-    if len > 2 && (d.name.ends_with("_x") || d.name.ends_with("_y") || d.name.ends_with("_z")) { return }
-    let at: u64 = base + d.ofs.to_u64()
-    let n: u64 = if d.kind == progs.EV_VECTOR { 3 } else { 1 }
-    let some: bool = false
-    for i in at..at + n { if cells[i] != 0 { some = true } }
-    if !some { return }
-    let v: u32 = cells[at]
-    let text: str = if d.kind == progs.EV_STRING { quoted(vm.text(v.to_i32())) }
-        else if d.kind == progs.EV_ENTITY { "entity $v" }
-        else if d.kind == progs.EV_FUNCTION { if v.to_u64() < vm.funcs.len() { "function ${vm.funcs[v].name}" } else { "function ?" } }
-        else if d.kind == progs.EV_FLOAT { hex(v.to_u64(), 8) }
-        else if d.kind == progs.EV_VECTOR { "${hex(v.to_u64(), 8)} ${hex(cells[at + 1].to_u64(), 8)} ${hex(cells[at + 2].to_u64(), 8)}" }
-        else { "int ${v.to_i32()}" }
-    if text == "\"\"" { return }
-    out.push("$owner.${d.name} = $text\n")
-}
-
-priv fn detail_server(mut t: Trace, sv: sv.Server, frame: u64) {
-    t.detail.push("== server $frame time ${bits64(sv.time)} edicts ${sv.vm.num_edicts}\n")
-    for i in 1..sv.vm.defs.len() {
-        let ofs: u32 = sv.vm.defs[i].ofs
-        if ofs >= progs.RESERVED_OFS && ofs < sv.vm.num_globals && t.global_kind[ofs] != K_SKIP {
-            print_def(mut t.detail, sv.vm, "g", sv.vm.defs[i], sv.vm.globals, 0)
-        }
-    }
-    for e in 0..sv.vm.num_edicts {
-        if sv.vm.free[e] { continue }
-        for i in 1..sv.vm.fields.len() { print_def(mut t.detail, sv.vm, "e$e", sv.vm.fields[i], sv.vm.cells, (e * sv.vm.stride).to_u64()) }
-    }
 }
 
 // The client.
@@ -279,7 +233,7 @@ fn Game.trace_view(mut g: Game) {
     let ph: u64 = 0
     for p in g.cl.v.parts.list { ph = std.u64.wrapping_add(ph, hash_part(p)) }
     let bh: u64 = FNV_START
-    for i in 0..4u64 { bh = fnv_f(bh, if g.scene.tint[3] > 0.0 { g.scene.tint[i] } else { g.scene.blend[i] }) }
+    for v in cl.whole_blend(g.cx, g.cl) { bh = fnv_f(bh, v) }
     let th: u64 = FNV_START
     for s in g.cl.st.stats { th = fnv_u(th, s.to_u32()) }
     th = fnv_u(fnv_u(th, g.cl.st.items.to_u32()), g.cl.st.intermission.to_u32())

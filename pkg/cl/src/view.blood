@@ -373,3 +373,11 @@ priv fn camera(cx: q.Ctx, mut c: Client, view: q.View, contents: i32) -> q.View 
     }
     out
 }
+
+/// v_blend, with the tint of water in it, as V_UpdateBlend leaves it at the end of a frame.
+pub fn whole_blend(cx: q.Ctx, c: Client) -> [f32; 4] {
+    let b: [f32; 4] = [0.0; 4]
+    let own: [f32; 4] = [cx.cv.f(.GlCshiftContents), cx.cv.f(.GlCshiftDamage), cx.cv.f(.GlCshiftBonus), cx.cv.f(.GlCshiftPowerup)]
+    for i in 0..4u64 { if i == CSHIFT_CONTENTS || c.st.intermission == 0 { lay_over(mut b, c.st.cshifts[i], cx.cv.f(.GlCshiftpercent), own[i]) } }
+    blend_done(b)
+}
