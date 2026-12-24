@@ -167,7 +167,10 @@ test "multiplayer: setup, join, search and new game" {
         keys(mut cx, mut u, c, [q.K_ENTER])
         assert u.wants_servers && u.menu.page == .Search
         assert page_text(mut cx, mut u, c).contains("Searching...")
+        // The host clears the wish at once and searches on.
         u.wants_servers = false
+        assert !page_text(mut cx, mut u, c).contains("No Quake")
+        cx.realtime += 2.6
         assert page_text(mut cx, mut u, c).contains("No Quake servers found")
         cx.realtime += 3.1
         let _ = page_text(mut cx, mut u, c)
