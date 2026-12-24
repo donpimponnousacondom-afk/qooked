@@ -247,6 +247,32 @@ vec4 glass(Front s, Around r, vec3 behind) {
   return vec4(c, 0.15);
 }
 
+// Hot air above lava bends the light: where to look instead of straight on.
+vec2 shimmer(ivec2 px, vec2 uv, float viewz) {
+  float heat = 0.0, z = 0.0;
+  ivec2 top = (ivec2(F.size) + 7) / 8 - 1;
+  // Lava below this place of the picture, up to a third of its height.
+  for (int i = 0; i < 7; i++) {
+    ivec2 t = ivec2(px.x / 8, px.y / 8 + (i * top.y) / 20);
+    if (t.y > top.y) break;
+    vec4 q = FETCH(pc.place, t);
+    if (q.w <= 0.0 || FETCH(pc.light, t).a >= 0.0) continue;
+    float f = q.w * (1.0 - float(i) / 7.0);
+    heat += f;
+    z += q.x * f;
+  }
+  if (heat <= 0.0) return uv;
+  z /= heat;
+  if (viewz < z * 0.75) return uv;
+  float unit = 1.0 / (2.0 * F.tan_y * z);
+  vec2 wide = vec2(F.tan_x / F.tan_y, 1.0), q = uv * wide / (unit * 11.0) + vec2(0.0, F.time * 2.6);
+  vec2 off = vec2(value_noise(q) + value_noise(q * 2.1 + 9.0) * 0.5, value_noise(q + 37.0)) - vec2(0.75, 0.5);
+  vec2 to = uv + off * (2.2 * unit * min(heat * 0.6, 1.0)) / wide;
+  uint flags;
+  // Never pull the gun or something near into it.
+  return solid_z(to, flags) < z * 0.75 || (flags & GB_GUN) != 0 ? uv : clamp(to, vec2(0.001), vec2(0.999));
+}
+
 void main() {
   ivec2 px = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(px, ivec2(F.size)))) return;
@@ -255,6 +281,11 @@ void main() {
   vec3 ray = view_ray(uv);
   float viewz = FETCH(F.img.gb_viewz, px).r;
   float front = F.img.fr_viewz != 0 ? FETCH(F.img.fr_viewz, px).r : SKY_Z;
+  uint flags = uint(FETCH(F.img.gb_surface, px).a * 255.0 + 0.5);
+  if (front >= viewz && (flags & GB_GUN) == 0) {
+    vec2 to = shimmer(px, uv, viewz);
+    if (to != uv) { c.rgb = solid_at(to); c.a = max(c.a, 0.2); }
+  }
   if (front < viewz) {
     Front s;
     s.kind = uint(FETCH(F.img.fr_surface, px).g * 255.0 + 0.5);
@@ -267,7 +298,7 @@ void main() {
     s.pixel = front * 2.0 * F.tan_y / float(F.size.y);
     s.uv = uv;
     Around r = around(px, s.p, s.ng, to_linear(s.color.rgb));
-    if (s.kind == KIND_TELEPORT) c = vec4(portal(s.p, s.ng, s.v, r.average, F.time, r.shore, s.pixel), 0.5);
+    if (s.kind == KIND_TELEPORT || (s.kind == KIND_WATER && r.open < 0.0)) c = vec4(portal(s.p, s.ng, s.v, r.average, F.time, r.shore, s.pixel), 0.5);
     else if (s.kind == KIND_WATER || s.kind == KIND_SLIME) c = water(s, r);
     else c = glass(s, r, c.rgb);
     viewz = front;

@@ -41,7 +41,7 @@ void main() {
   ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(tile * 8, ivec2(F.size)))) return;
   ivec2 px = ivec2(-1);
-  float viewz = SKY_Z, heat = 0.0;
+  float viewz = SKY_Z, heat = 0.0, lava = 0.0;
   for (int i = 0; i < 16; i++) {
     // From the middle outwards is not needed: any pixel of the tile will do, as long as its place is kept.
     ivec2 at = min(tile * 8 + ivec2(i & 3, i >> 2) * 2 + 1, ivec2(F.size) - 1);
@@ -50,10 +50,11 @@ void main() {
       if (z < FETCH(F.img.gb_viewz, at).r) { px = at; viewz = z; }
     }
     uint flags = uint(FETCH(F.img.gb_surface, at).a * 255.0 + 0.5);
-    if ((flags & GB_LIQUID) != 0 && FETCH(F.img.gb_viewz, at).r < 3000.0) heat += 1.0 / 16.0;
+    float z = FETCH(F.img.gb_viewz, at).r;
+    if ((flags & (GB_LIQUID | GB_GLOWS)) == (GB_LIQUID | GB_GLOWS) && z < 3000.0) { heat += 1.0 / 16.0; lava += z / 16.0; }
   }
   if (px.x < 0) {
-    imageStore(img2d[pc.place], tile, vec4(0, 0, 0, heat));
+    imageStore(img2d[pc.place], tile, vec4(lava / max(heat, 1e-3), 0, 0, heat));
     imageStore(img2d[pc.light], tile, vec4(0, 0, 0, -1));
     return;
   }
@@ -65,11 +66,14 @@ void main() {
   vec4 color = FETCH(F.img.fr_color, px);
   vec3 average = to_linear(color.rgb), light = vec3(0.1);
   float shore = 64.0, open = 128.0;
+  bool portal = false;
   if ((F.flags & FRAME_RAYS) != 0) {
     Hit h = trace(F.eye, dir, viewz * len * 0.998 - 0.5, viewz * len * 1.002 + 0.5, MASK_LIQUID | MASK_WORLD);
     if (h.hit) {
       HitInfo s = hit_info(h, F.eye, dir);
       average = F.materials.at[s.material].average;
+      // `*soul_drain` is a way out of a level, not water. Its material glows.
+      portal = s.kind == KIND_WATER && F.materials.at[s.material].average_glow > 0.0;
       if (max3(average) <= 0.0) average = to_linear(color.rgb);
     }
     // Rays along the surface: how far the walls are, and how bright.
@@ -89,6 +93,6 @@ void main() {
     light = seen / 8.0;
   }
   imageStore(img2d[pc.light], tile, vec4(min(light + lamps(p, n), vec3(100.0)), shore));
-  imageStore(img2d[pc.body], tile, vec4(average, open));
-  imageStore(img2d[pc.place], tile, vec4(p, heat));
+  imageStore(img2d[pc.body], tile, vec4(average, portal ? -1.0 : open));
+  imageStore(img2d[pc.place], tile, vec4(p, 0));
 }
