@@ -113,3 +113,12 @@ GAMES |= {f"foes-{k}": Game("q", "qqc", slots=8, seconds=20, hostile=k, cvars=c)
           [("garbage", ""), ("player", "")]}
 GAMES["foes-crowd"] = Game("q", "qq", slots=8, seconds=22, late=10, hostile="crowd")
 GAMES["foes-coop"] = Game("q", "qqc", slots=8, map="start", seconds=20, hostile="player garbage", cvars="coop 1;deathmatch 0", bots=False)
+# The chainsaw of Qooked: who is killed by it, who hears it and where, and that it falls silent.
+SAWED = "bot. (was cut down to size by|was sent home in several parcels by|went to pieces over|asked bot. for|is now bot.'s)"
+GAMES |= both("saw", players="qqcq", map="lqdm1", saw=True, seconds=25, expect=expect(c0=[SAWED], c2=[SAWED]))
+GAMES["saw-loss"] = Game("q", "qqq", map="lqdm1", saw=True, seconds=25, lag=6, relay="--delay 20 --loss 10", expect=expect(c0=[SAWED]))
+# Questions of other machines: test (players), test2 (rules), slist. QuakeSpasm's slist needs a network, there is none in a sandbox.
+ASKED = [r"^bot0\n  frags: +-?\d+  colors:0 0  time:0\n +127\.0\.0\.1:\d+", r"^sv_gravity +800", r"^fraglimit +7", r"^sv_maxspeed +320"]
+GAMES |= both("ask", players="qc", slots=5, spread=1, bots=False, cvars="hostname Queried;fraglimit 7",
+              extra={0: [(4, "test @"), (7, "test2 @"), (10, "port PORT"), (10.1, "slist")], 1: [(4, "test @"), (7, "test2 @")]},
+              seconds=14, expect=expect(c0=ASKED + [r"^Queried +lqdm1 +2/ 5"], c1=ASKED))

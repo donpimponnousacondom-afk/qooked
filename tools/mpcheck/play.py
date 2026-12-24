@@ -5,6 +5,7 @@ import argparse
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,11 +21,20 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 PROGRAMS = {"q": os.environ.get("MP", ROOT + "/build/mpcheck/mp"), "c": os.environ.get("MPREF", ROOT + "/build/mpcheck/mpref")}
 
 
-def bot(seed, begin, end, fight=True):
+def bot(seed, begin, end, fight=True, saw=False):
     """A player who runs around, shoots at whoever he sees and talks."""
     r = random.Random(seed)
     t = begin
     lines = [(t, "+forward"), (t, "aim 1" if fight else "aim 0")]
+    if saw:
+        lines += [(t + 0.5, "impulse 1"), (t + 1, "+attack")]
+        for _ in range(int(end - begin) // 2):
+            u = r.uniform(begin + 2, end)
+            lines += [(u, r.choice(["impulse 1", "impulse 2", "-attack", "-attack"])), (u + 1, "impulse 1"), (u + 1.1, "+attack")]
+        for _ in range(int(end - begin) // 5):
+            u = r.uniform(begin, end)
+            lines += [(u, "+moveleft"), (u + 0.6, "-moveleft"), (u + 0.8, "+jump"), (u + 1, "-jump")]
+        return sorted(lines)
     held = {"+forward"}
     n = 0
     while t < end:
@@ -55,7 +65,7 @@ class Game:
     """`server`: q or c. `players`: one letter for each, q or c. `extra`: {who: [(seconds, command)]}, who is "server" or a number; @ is the address."""
 
     def __init__(self, server, players, map="lqdm1", protocol=999, seconds=12, listen=False, cvars="", extra=None, speed=1.0, fps=72,
-                 late=0.0, lag=2.0, bots=True, slots=None, smooth=False, relay=None, spread=0.05, expect=None, args=None, check=True, hostile=None, direct=()):
+                 late=0.0, lag=2.0, bots=True, slots=None, smooth=False, relay=None, spread=0.05, expect=None, args=None, check=True, hostile=None, direct=(), saw=False):
         self.__dict__.update(locals())
         self.extra = extra or {}
         self.args = args or {}
@@ -70,6 +80,14 @@ def play(name, g, keep):
     os.makedirs(folder, exist_ok=True)
     port = next(PORTS)
     data = os.environ["DATA"]
+    if g.saw:       # our game program, in a folder beside id1; QuakeSpasm can play it too
+        base = f"{folder}/base"
+        os.makedirs(base, exist_ok=True)
+        if not os.path.exists(base + "/id1"):
+            os.symlink(data + "/id1", base + "/id1")
+        shutil.rmtree(base + "/qooked", ignore_errors=True)
+        shutil.copytree(ROOT + "/assets/qooked", base + "/qooked", ignore=shutil.ignore_patterns("shaders"))
+        data = base
     started = []
 
     def start(who, kind, words, script):
@@ -81,6 +99,8 @@ def play(name, g, keep):
                 "-savedir", path + ".save"]
         if "-fps" not in words:
             line += ["-fps", str(g.fps)]
+        if g.saw:
+            line += ["-game", "qooked"]
         line += words
         p = subprocess.Popen(line, stdin=subprocess.DEVNULL, stdout=open(path + ".log", "wb"), stderr=subprocess.STDOUT)
         started.append((who, p, time.time()))
@@ -122,8 +142,8 @@ def play(name, g, keep):
         wait = g.late * i + g.spread * i
         script = [(0.0, f"name bot{i}"), (0.0, f"color {i % 14} {(i // 2) % 14}"), (0.05, f"connect 127.0.0.1:{to}")]
         if g.bots:
-            script += bot(f"{name}{i}", 1.5 * g.speed, g.seconds)
-        script += [(t, c.replace("@", f"127.0.0.1:{to}")) for t, c in g.extra.get(i, [])]
+            script += bot(f"{name}{i}", 1.5 * g.speed, g.seconds, saw=g.saw)
+        script += [(t, c.replace("@", f"127.0.0.1:{to}").replace("PORT", str(to))) for t, c in g.extra.get(i, [])]
         time.sleep(max(0, begun + wait - time.time()))
         smooth = ["-smooth"] if g.smooth else []
         start(f"client{i}", kind, ["-time", str(g.seconds + 2 * g.speed - wait * g.speed), "-seed", str(i + 1)] + smooth + g.args.get(i, []), script)
@@ -174,7 +194,8 @@ def judge(name, g, folder, problems):
         spoken.append(chat)
         deaths = len(re.findall(r"^bot\d+ (?!entered|left|renamed)", logs[who], re.M))
         kills = max(kills, deaths)
-        lines.append(f"    {who} {kind}: {got.messages} messages, {got.others} views of players, worst place {got.worst_place:.3f}, maps {got.maps}")
+        lines.append(f"    {who} {kind}: {got.messages} messages, {got.others} views of players, worst place {got.worst_place:.3f}, maps {got.maps}"
+                     + (f", {got.saws} sounds of saws" if g.saw else ""))
         if g.smooth and mine and mine[-1].own:
             for ent, (n, share, mean, worst) in sorted(check.smoothness(frames, mine[-1].own[-1][1][0]).items(), key=str):
                 lines.append(f"      shown {ent}: {n} moving frames, {100 * share:.2f} % jump, mean miss {mean:.2f}, worst {worst:.1f}")
