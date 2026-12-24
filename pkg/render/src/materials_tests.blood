@@ -151,7 +151,7 @@ test "animation shows the pictures the C code shows" {
                     moving += 1
                     seen.insert(got)
                     if frame == 1 && b.textures[i].anim_alt is .Some(_) { both += 1 }
-                    assert b.textures[(got - first).to_u64()].name == picture_at(b, b.textures[i].name, frame, time) ?? ""
+                    assert b.textures[(got - first).to_u64()].name == (picture_at(b, b.textures[i].name, frame, time) ?? "")
                 }
             }
         }
