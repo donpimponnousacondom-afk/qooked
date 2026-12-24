@@ -20,6 +20,7 @@ void main() {
   vec3 C = vec3(0);
   vec2 change = vec2(0);
   bounce_lift = pc.lift;
+  lava_heat = LAVA_HEAT;
   if (!g.sky) {
     vec3 p = geo_pos(g);
     // The same rays also say what a rough surface mirrors. Smooth ones have rays of their own (indirect_spec.comp).

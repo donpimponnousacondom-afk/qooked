@@ -68,7 +68,7 @@ void main() {
   float z = max(dot(p.pos - F.eye, F.fwd), 0.01);
   // What flies right past the eye would cover half of the picture: smaller and fainter there.
   if (p.kind == SAW_DROP || p.kind == SAW_CHIP) {
-    size = min(size, 0.016 * z);
+    size = min(size, 0.024 * z);
     hide *= smoothstep(4.0, 14.0, z);
     streak *= smoothstep(4.0, 26.0, z);
   } else if (p.kind == SAW_SPARK) {

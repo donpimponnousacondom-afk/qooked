@@ -6,6 +6,8 @@ layout(local_size_x = 8, local_size_y = 8) in;
 PUSH(uint light; uint dst; uvec3 dim; float haze; float base;)
 #include "view.glsl"
 #include "fog.glsl"
+// Haze hangs in rooms: 900 units of it are all there is, or a lamp in the open would paint the night sky.
+float haze_way(float d) { return 900.0 * (1.0 - exp(-d / 900.0)); }
 void main() {
   uvec2 c = gl_GlobalInvocationID.xy;
   if (any(greaterThanEqual(c, pc.dim.xy))) return;
@@ -24,9 +26,12 @@ void main() {
     vec3 l = vec3(0);
     for (int k = 0; k < 4; k++) l += textureLod(S3D(pc.light, LINEAR_CLAMP), vec3(uv + o * vec2((k & 1) * 2 - 1, (k >> 1) * 2 - 1), w), 0.0).rgb * 0.25;
     // The map's fog is as thick as Quakespasm draws it: exp(-(distance * density)^2) is left at a distance, so its thickness per
-    // unit grows with the distance. Haze and murk are the same everywhere.
-    float a = F.fog.a * F.fog.a * (d1 * d1 - d0 * d0), b = pc.haze * (d1 - d0), m = murk * (d1 - d0);
-    if (b + m > 0.0) sum += left * exp(-0.5 * a) * (1.0 - exp(-b - m)) * (b * l + m * (tint * l + glow)) / (b + m);
+    // unit grows with the distance. Murk is the same everywhere.
+    float a = F.fog.a * F.fog.a * (d1 * d1 - d0 * d0), b = pc.haze * (haze_way(d1) - haze_way(d0)), m = murk * (d1 - d0);
+    // Quake's walls are painted so dark that even thin haze outshines them, and a dim room would drown in grey. So haze shows where light is
+    // strong, as a halo or a shaft, and leaves the dark alone.
+    vec3 shaft = l * (luminance(l) / (luminance(l) + 0.35));
+    if (b + m > 0.0) sum += left * exp(-0.5 * a) * (1.0 - exp(-b - m)) * (b * shaft + m * (tint * l + glow)) / (b + m);
     // Quakespasm mixes the colours of the screen: a fifth of white fog over black is a fifth of a display value, a thirtieth of the
     // light. Mappers chose their numbers by that look, so the light that the fog adds grows in the same way.
     float bent = F.fog.a * d1, share1 = pow(1.0 - exp(-bent * bent), 2.2);
