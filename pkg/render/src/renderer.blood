@@ -96,6 +96,7 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
             r.lights.load_map(mut cx, mut r.fr, models, world)?
             r.sky.lit_by(r.lights.map.dome, r.lights.lamps)
             r.sky.load_map(mut cx, mut r.fr, models, world, sc)?
+            r.compose.load_map(models, world)
             r.map_serial = sc.map_serial
             r.has_map = true
             r.fr.cut = true
