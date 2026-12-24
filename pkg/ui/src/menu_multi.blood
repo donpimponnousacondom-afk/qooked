@@ -66,8 +66,8 @@ priv fn setup_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
     if move_cursor(mut u, k, 5, false) { return }
     let dir: i32 = if k == q.K_LEFTARROW { -1 } else if k == q.K_RIGHTARROW || is_enter(k) { 1 } else { 0 }
     if dir == 0 { return }
+    if n >= 2 && !(n == 4 && is_enter(k)) { local_sound(mut u, "misc/menu3.wav") }
     if n == 2 || n == 3 {
-        local_sound(mut u, "misc/menu3.wav")
         if n == 2 { u.menu.top_color = (u.menu.top_color + dir + 14) % 14 } else { u.menu.bottom_color = (u.menu.bottom_color + dir + 14) % 14 }
     }
     if n != 4 || !is_enter(k) { return }
@@ -123,6 +123,13 @@ priv fn setup_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
 
 const JOIN_Y: [f32; 3] = [72.0, 92.0, 124.0]
 
+/// M_Menu_LanConfig_f
+priv fn open_join(mut u: Ui) {
+    u.menu.reason = ""
+    u.menu.port = "26000"
+    show(mut u, .Join)
+}
+
 priv fn join_char(mut u: Ui, ch: i32) {
     if at(u) == 0 && ch >= '0' && ch <= '9' { type_into(mut u.menu.port, ch, 5) }
     if at(u) == 2 { type_into(mut u.menu.address, ch, 40) }
@@ -130,11 +137,12 @@ priv fn join_char(mut u: Ui, ch: i32) {
 
 /// "connect" for an address; without a port of its own it gets the one of the page.
 priv fn connect_to(mut cx: q.Ctx, mut u: Ui, address: str) {
-    let port: str = u.menu.port.clone()
+    let port: i32 = q.atoi(u.menu.port)
+    let from_page: Page = u.menu.page
     menu_close(mut u)
-    u.menu.joining = true
+    u.menu.joining = from_page
     let where_to: str = address.clone()
-    if port != "26000" && !port.is_empty() && !address.contains(":") { where_to.push(":$port") }
+    if port != 26000 && port > 0 && port <= 65535 && !address.contains(":") { where_to.push(":$port") }
     cx.cmd.add("connect \"$where_to\"\n")
 }
 
@@ -200,6 +208,7 @@ priv fn search_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
     m_box(mut cx, mut u, mut out, k, 108.0, 32.0, 12, 1)
     m_print(mut out, k, 116.0, 40.0, "Searching...")
     if !u.servers.is_empty() {
+        u.menu.reason = ""
         show(mut u, .Servers)
         put_at(mut u, 0)
         return
@@ -207,7 +216,7 @@ priv fn search_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
     if cx.realtime - u.menu.search_start < SEARCH_SECONDS { return }
     u.wants_servers = false
     m_white(mut out, k, 72.0, 64.0, "No Quake servers found")
-    if cx.realtime - u.menu.search_start >= SEARCH_SECONDS + 3.0 { show(mut u, .Join) }
+    if cx.realtime - u.menu.search_start >= SEARCH_SECONDS + 3.0 { open_join(mut u) }
 }
 
 /// The first `n` letters, filled up with blanks ("%-15.15s").
@@ -233,12 +242,14 @@ priv fn servers_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) 
         hot(mut u, k, 0.0, y, 320.0, 8.0, i)
     }
     m_char(mut out, k, 0.0, 32.0 + 8.0 * (n - top).to_f32(), arrow(cx))
-    if n < count { m_mid(mut out, k, 180.0, u.servers[n.to_u64()][3], true) }
+    // Why the last try failed, or where this server is.
+    if !u.menu.reason.is_empty() { m_mid(mut out, k, 180.0, u.menu.reason, true) }
+    else if n < count { m_mid(mut out, k, 180.0, u.servers[n.to_u64()][3], true) }
     m_mid(mut out, k, 190.0, "Enter: join   Space: search again", false)
 }
 
 priv fn servers_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
-    if k == q.K_ESCAPE { u.menu.reason = ""; show(mut u, .Join); return }
+    if k == q.K_ESCAPE { open_join(mut u); return }
     if k == q.K_SPACE { start_search(mut cx, mut u); return }
     let count: i32 = u.servers.len().to_i32()
     if count == 0 || move_cursor(mut u, k, count, true) || !is_enter(k) { return }
@@ -286,7 +297,7 @@ priv fn number_at_end(map: str) -> i32 {
 priv fn episode_title(name: str) -> str {
     match name {
         "start" => "Welcome"
-        "end" => "Final Level"
+        "end" | "hipend" => "Final Level"
         "e1" => "Doomed Dimension"
         "e2" => "Realm of Black Magic"
         "e3" => "Netherworld"
@@ -402,7 +413,7 @@ priv fn new_game_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
     }
     let dir: i32 = if k == q.K_LEFTARROW { -1 } else if k == q.K_RIGHTARROW || is_enter(k) { 1 } else { 0 }
     if dir == 0 { return }
-    local_sound(mut u, "misc/menu3.wav")
+    local_sound(mut u, if is_enter(k) { "misc/menu2.wav" } else { "misc/menu3.wav" })
     new_game_change(mut cx, mut u, dir)
 }
 
@@ -423,7 +434,7 @@ priv fn new_game_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas)
         6 if u.sbar.rogue => "Three Team CTF"
         _ => "Off"
     }
-    let skill: str = match cx.cv.i(.Skill) { 0 => "Easy", 1 => "Normal", 2 => "Hard", _ => "Nightmare" }
+    let skill: str = match cx.cv.i(.Skill) { 0 => "Easy difficulty", 1 => "Normal difficulty", 2 => "Hard difficulty", _ => "Nightmare difficulty" }
     let map: str = chosen_map(u)
     let e: u64 = u.menu.episode.to_u64()
     let episode: str = if e < u.menu.episodes.len() { episode_title(u.menu.episodes[e].name) } else { "Welcome" }

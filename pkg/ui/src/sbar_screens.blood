@@ -42,7 +42,7 @@ priv fn draw_corners(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad
         if i % 2 == 0 || !has(c, bit >> 1) { small_num(mut out, r, -wide - 26.0, y + 4.0, stat(c, q.STAT_SHELLS + (i / 2).to_i32())) }
         y -= 18.0
     }
-    if !u.sbar.hipnotic && has(c, IT_CHAINSAW) { sb_pic(u, mut out, r, -24.0, y, one(u.sbar.saw, flash(c, 7, IT_CHAINSAW)), 1.0) }
+    if has_saw(u, c) { sb_pic(u, mut out, r, -24.0, y, one(u.sbar.saw, flash(c, 7, IT_CHAINSAW)), 1.0) }
 }
 
 /// Sbar_SoloScoreboard
