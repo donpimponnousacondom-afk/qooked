@@ -2,19 +2,22 @@
 #extension GL_GOOGLE_include_directive : require
 // One step of the blur that takes the rest of the noise: 3 x 3 pixels, `step` apart, only on the same surface and only as far as the noise
 // there explains a difference (after Schied et al. 2017, "Spatiotemporal Variance-Guided Filtering"). The last step multiplies with
-// the exact sums.
+// the exact sums and adds the light that no lamp explains.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint src; uint src_variance; uint dst; uint dst_variance; uint step; uint last;)
+PUSH(uint src; uint src_variance; uint dst; uint dst_variance; uint step; uint last; uint rest;)
 #include "view.glsl"
 #include "direct.glsl"
+#include "lights.glsl"
 
 float gray(vec4 s) { return (s.r + s.g + s.b) * 0.3 + s.a * 0.1; }
 
-void finish(ivec2 px, vec4 share) {
+// a of direct_diff: the part of it that comes from all sides, so that corners darken it.
+void finish(ivec2 px, vec4 share, vec3 pos, vec3 ng) {
   if (pc.last == 0) return;
   vec4 d = FETCH(F.img.direct_diff, px), s = FETCH(F.img.direct_spec, px);
-  imageStore(img2d[F.img.direct_diff], px, vec4(d.rgb * share.rgb, 1));
+  vec3 lamps = d.rgb * share.rgb, rest = pc.rest != 0 ? light_rest(pos, ng) : vec3(0);
+  imageStore(img2d[F.img.direct_diff], px, vec4(lamps + rest, luminance(rest) / max(luminance(lamps + rest), 1e-9)));
   imageStore(img2d[F.img.direct_spec], px, vec4(s.rgb * share.a, 1));
 }
 
@@ -58,5 +61,5 @@ void main() {
     imageStore(img2d[pc.dst], px, sum);
     imageStore(img2d[pc.dst_variance], px, vec4(vsum / (wsum * wsum)));
   }
-  finish(px, sum);
+  finish(px, sum, pos, ng);
 }
