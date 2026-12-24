@@ -242,6 +242,7 @@ priv fn servers_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) 
         hot(mut u, k, 0.0, y, 320.0, 8.0, i)
     }
     m_char(mut out, k, 0.0, 32.0 + 8.0 * (n - top).to_f32(), arrow(cx))
+    shade_strip(u, mut out, k, 176.0, 24.0)
     // Why the last try failed, or where this server is.
     if !u.menu.reason.is_empty() { m_mid(mut out, k, 180.0, u.menu.reason, true) }
     else if n < count { m_mid(mut out, k, 180.0, u.servers[n.to_u64()][3], true) }

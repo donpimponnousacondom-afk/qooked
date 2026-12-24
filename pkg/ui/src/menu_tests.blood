@@ -398,6 +398,11 @@ test "pictures of every page" {
             assert out.len() > 3
             save_shot(render(cx, u, out), name)?
         }
+        u.servers = [["Qooked", "lq_e1m1", "2/8", "192.168.1.5:26000"], ["Another one with a long name", "start", "1/4", "10.0.0.9:26000"]]
+        show(mut u, .Servers)
+        u.menu.reason = "Server is full."
+        frames(mut cx, mut u, c, mut out, 1)
+        save_shot(render(cx, u, out), "menu_servers")?
         // The smallest and the narrowest window still show the page.
         for (w, h, tag) in [(640.0f32, 480.0f32, "small"), (3440.0, 1440.0, "wide")] {
             resize(mut cx, mut u, w, h)
