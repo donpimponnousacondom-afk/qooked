@@ -194,27 +194,13 @@ pub fn serve(mut g: host.Game, mut s: Setup) -> Left needs { std.sys.Fs } {
 /// Writes a file into the folder of the game. False if that failed; the console says so.
 pub fn write(mut g: host.Game, path: str, data: Vec<u8>) -> bool needs { std.sys.Fs } { write_to(mut g, "${g.cx.files.save_dir}/$path", data) }
 pub fn write_to(mut g: host.Game, to: str, data: Vec<u8>) -> bool needs { std.sys.Fs } {
-    let ok: bool = try {
-        std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
-        // First beside it: a full disk, a crash or a power cut must not cost an old saved game.
-        std.sys.Fs.write("$to.new", data)?
-        settle("$to.new")
-        std.sys.Fs.rename("$to.new", to)?
-        true
-    } catch { std.sys.IoError { .. } => false }
+    std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".") ?? ()
+    // First beside it: a full disk, a crash or a power cut must not cost an old saved game. The name there belongs to this process alone,
+    // because a second Qooked may save into the same slot. `write_durable` also waits until the file is on the disk, or some file systems
+    // keep the new name after a power cut and lose what is in the file. Where the system cannot wait, it goes without.
+    let ok: bool = (try std.sys.Fs.write_durable(to, data, .Stable)).is_ok() || (try std.sys.Fs.write_atomic(to, data)).is_ok()
     if !ok { g.cx.print("ERROR: couldn't write $to\n") }
     ok
-}
-
-/// Waits until a file is on the disk. Without it some file systems keep the new name after a power cut and lose what is in the file.
-/// Where the system cannot do it, everything goes on without.
-priv fn settle(path: str) needs { std.sys.Fs } {
-    try {
-        let fd: std.os.Fd = std.sys.Fs.open(path, .Append)?
-        let done = try std.sys.Fs.sync(fd, .Stable)
-        std.sys.Fs.close(move fd)?
-        done?
-    } catch { std.sys.IoError { .. } => {} }
 }
 
 /// A file that grows while the game runs.
