@@ -45,6 +45,35 @@ test "settings that have not been read are not written back" {
     }
 }
 
+test "a wait in the files of settings: what has not been read yet is not overwritten" {
+    provide { std.sys.Host } {
+        for (first, mine) in [("", "sensitivity 7\nwait\nfov 100\n"), ("wait\n", "sensitivity 7\nfov 100"), ("", "sensitivity 7\nfov 100 // mine")] {
+            let waits: bool = first.contains("wait") || mine.contains("wait")
+            let files: q.Files = q.Files.new()
+            files.add_file("quake.rc", q.to_bytes("exec first.cfg\nexec config.cfg\nstuffcmds\n"))
+            files.add_file("first.cfg", q.to_bytes(first))
+            files.add_file("config.cfg", q.to_bytes(mine))
+            // The window closes after the first frame, or after the second.
+            for n in [1u64, 2] {
+                let g: Game = Game.new(files.clone(), [])
+                settle(mut g, n)
+                g.shutdown()
+                let saved: Map<str, Vec<u8>> = all_written(mut g)
+                assert saved.contains("config.cfg") == (n == 2 || !waits)
+                if saved.lookup("config.cfg") is .Some(d) { assert q.from_bytes(d).contains("sensitivity \"7\"") && q.from_bytes(d).contains("fov \"100\"") }
+            }
+            // +quit on the command line, and a key that quits while the rest waits: both come after the files.
+            for by_key in [false, true] {
+                let g: Game = Game.new(files.clone(), if by_key { [] } else { ["+quit"] })
+                settle(mut g, 1)
+                if by_key { g.cx.cmd.add("quit now\n") }
+                settle(mut g, 1)
+                assert g.quit && q.from_bytes(all_written(mut g).lookup("config.cfg") ?? []).contains("fov \"100\"")
+            }
+        }
+    }
+}
+
 test "a recording is kept when the program ends or another game is loaded" {
     provide { std.sys.Host } {
         for by_quit in [true, false] {
