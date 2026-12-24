@@ -195,8 +195,16 @@ fn Rig.fight_boss(mut r: Rig) -> str needs { std.sys.Stdio } {
 /// Whether the text of the end of an episode is on the screen.
 fn Rig.finale(r: Rig) -> bool { r.g.cl.st.intermission == 2 }
 
-/// From the moment the exit was touched to the next map: camera, scores, text.
-fn Rig.leave(mut r: Rig, from: str, to: str, mut v: Visit) -> bool needs { std.sys.Stdio } {
+/// Where the exits of this map lead.
+fn Rig.exits(r: Rig) -> Vec<str> {
+    let field: u32 = r.g.sv.vm.field("map") ?? 0
+    let out: Vec<str> = []
+    for e in r.all("trigger_changelevel") { out.push(r.g.sv.vm.s(e, field).clone()) }
+    out
+}
+
+/// From the moment the exit was touched to the next map: camera, scores, text. `others`: where it may lead as well.
+fn Rig.leave(mut r: Rig, from: str, to: str, others: Vec<str>, mut v: Visit) -> bool needs { std.sys.Stdio } {
     let before: str = r.carried.clone()
     let waited: u64 = 0
     while waited < 3000 {
@@ -222,7 +230,7 @@ fn Rig.leave(mut r: Rig, from: str, to: str, mut v: Visit) -> bool needs { std.s
     // On the way out a box or a shot may have changed the numbers in the last moment.
     if to != "start" && v.how != "on the way" && now != before { r.fault("carried $before out of $from and $now into ${r.g.sv.name}") }
     if to == "start" && r.g.sv.vm.gf(progs.G_SERVERFLAGS) != 0.0 && now != FRESH { r.fault("came to the start with $now") }
-    if r.g.sv.name != to { r.fault("exit of $from leads to ${r.g.sv.name}, the map says $to") }
+    if r.g.sv.name != to && !others.contains(r.g.sv.name) { r.fault("exit of $from leads to ${r.g.sv.name}, the map says $to") }
     r.g.sv.name == to
 }
 
@@ -231,19 +239,20 @@ fn Rig.count(r: Rig, mut v: Visit) {
     v.monsters = "${r.tally[2]}/${r.tally[3]}"
 }
 
-/// Everything about one map, then out through the exit to `to`.
-pub fn Rig.visit(mut r: Rig, map: str, to: str) -> Visit needs { std.sys.Stdio } {
+/// Everything about one map (nothing but the exit without `tour`), then out through the exit to `to`.
+pub fn Rig.visit(mut r: Rig, map: str, to: str, tour: bool) -> Visit needs { std.sys.Stdio } {
     let v = Visit { map: map.clone(), exit: to.clone() }
     let from: f64 = r.played
     if r.all("monster_boss").len() > 0 { v.note = r.fight_boss() }
     // The rune first: some exits are so near that the tour falls into them.
     for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }
-    if map != "start" { r.tour() }
-    // The way through the map may lead into the exit.
+    let exits: Vec<str> = r.exits()
+    if tour { r.tour() }
+    // The way through the map may lead into an exit, not always into this one.
     if !r.playing() || r.g.sv.name != map || r.g.cl.st.intermission != 0 {
         v.how = "on the way"
         r.count(mut v)
-        if !r.leave(map, to, mut v) && v.next == "-" { v.note = "LOST during the tour: ${r.why}" }
+        if !r.leave(map, to, exits, mut v) && v.next == "-" { v.note = "LOST during the tour: ${r.why}" }
         v.seconds = r.played - from
         return v
     }
@@ -255,7 +264,7 @@ pub fn Rig.visit(mut r: Rig, map: str, to: str) -> Visit needs { std.sys.Stdio }
         v.how = r.touch(e)
         let gone: bool = false
         for _ in 0..30 { if !r.playing() || r.g.sv.name != map || r.g.cl.st.intermission != 0 { gone = true; break }; r.steps(1) }
-        if gone { left = r.leave(map, to, mut v); break }
+        if gone { left = r.leave(map, to, [], mut v); break }
     }
     if !left && v.next == "-" { r.fault("no way from $map to $to") }
     v.seconds = r.played - from
@@ -297,7 +306,7 @@ pub fn one_map(mut r: Rig, map: str, to: str) -> Vec<Visit> needs { std.sys.Stdi
     r.steps(1)
     r.say("map $map")
     if !r.arrive(map) { r.fault("$map does not start"); return [] }
-    [r.visit(map, to)]
+    [r.visit(map, to, true)]
 }
 
 /// The whole game on one skill: a table row for each map.
@@ -317,7 +326,7 @@ pub fn campaign(mut r: Rig, skill: i32) -> Vec<Visit> needs { std.sys.Stdio } {
         let i: u64 = 0
         while true {
             let to: str = if i < 10 && EPISODES[ep][i] != "" { EPISODES[ep][i].clone() } else { "start" }
-            let v: Visit = r.visit(here, to)
+            let v: Visit = r.visit(here, to, here != "start")
             let worked: bool = v.next == to
             note(mut rows, v)
             if !worked {
@@ -339,7 +348,7 @@ pub fn campaign(mut r: Rig, skill: i32) -> Vec<Visit> needs { std.sys.Stdio } {
         if shut != runes || last != (runes == 15) { r.fault("runes $runes, but episodes $shut are shut and the last gate is ${if last { "open" } else { "shut" }}") }
         std.sys.Stdio.eprintln("skill $skill: episode $ep done, runes $flags, episodes shut $shut, last gate open $last")
     }
-    note(mut rows, r.visit("start", "lq_end"))
+    note(mut rows, r.visit("start", "lq_end", false))
     if r.arrive("lq_end") { note(mut rows, r.the_end()) } else { r.fault("lq_end does not start") }
     r.say("map start")
     if !r.arrive("start") { r.fault("no way back from the end") }
@@ -347,7 +356,14 @@ pub fn campaign(mut r: Rig, skill: i32) -> Vec<Visit> needs { std.sys.Stdio } {
     for pair in ASIDE {
         r.say("map ${pair[0]}")
         if !r.arrive(pair[0]) { r.fault("${pair[0]} does not start"); continue }
-        note(mut rows, r.visit(pair[0], pair[1]))
+        let v: Visit = r.visit(pair[0], pair[1], true)
+        let missed: bool = v.how == "on the way" && v.next != pair[1]
+        note(mut rows, v)
+        if missed {
+            // The tour fell into the other exit: this time straight to the secret one.
+            r.say("map ${pair[0]}")
+            if r.arrive(pair[0]) { note(mut rows, r.visit(pair[0], pair[1], false)) }
+        }
         let _ = r.arrive(pair[1])
     }
     rows

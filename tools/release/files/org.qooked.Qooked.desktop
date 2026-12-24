@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Qooked
+GenericName=First-person shooter
+Comment=Quake (1996) with ray traced light and a chainsaw
+Exec=qooked
+Icon=org.qooked.Qooked
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=quake;shooter;fps;
+StartupWMClass=org.qooked.Qooked
+PrefersNonDefaultGPU=true

@@ -198,7 +198,7 @@ priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
     d.g.shutdown()
     // A measurement leaves the settings of the player alone.
     if d.bench.on { d.g.wants.clear() }
-    net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
+    net.farewell(mut d.g.net, mut d.sock, d.g.cx.realtime)
     d.sock.close()
     if report.len() > 0 {
         let file: str = if d.bench.all { REPORT } else { "bench.txt" }
@@ -387,6 +387,8 @@ priv fn Desk.start_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod }
     let i: plat.HostInfo = plat.Host.info()
     d.hdr = wants_hdr(d.g.cx.cv, i)
     if d.o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
+    // The shaders as this driver translated them: the first start takes seconds, the next ones do not.
+    gpu.Vk.cache_file(if d.share.is_empty() { "" } else { "${d.share}/shaders.bin" })
     let cfg: render.Config = render.Config {
         hooks: plat.Host.vk_hooks(), width: d.w, height: d.h, vsync: vsync_of(d.vsync), hdr: if d.hdr { 1 } else { 0 }, validate: if d.o.validate { 1 } else { 0 }
         device: d.o.gpu.to_i32() - 1

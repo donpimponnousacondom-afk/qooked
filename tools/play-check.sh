@@ -1,7 +1,7 @@
 #!/bin/bash
 # Plays Qooked the way a person does, with real keys on a private X display, and says what went wrong.
 #
-#   tools/shaders.sh; blood build --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|restart|fresh]...
+#   tools/shaders.sh; blood build --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|restart|window|fresh]...
 #
 # Side by side, by default the first three:
 #   play   the menu, a new game, walking, shooting, the chainsaw, saving, loading, the console, another map, window sizes,
@@ -11,8 +11,11 @@
 #   bare   without display, sound, Vulkan and game data, and the words for wrong options
 #   menus  key bindings, video settings, slots, the next level, a demo, quitting by menu
 #   restart  a new renderer in the middle of a game
+#   window a window that is dragged, hidden and brought back, rays off and on, and quitting in the middle of loading
 #   fresh  a player who never saw it, from the title on foot to the first shot in the first level
 # Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe. Pictures and logs stay in OUT_DIR: look at them.
+# It goes on after a failed step and counts what went wrong, so a value may well come from a command that failed.
+# shellcheck disable=SC2155,SC2164,SC2206
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -51,11 +54,11 @@ start() { # ARGS...: the game, its terminal goes to $log
   timeout 500 "$bin" "$@" > "$log" 2>&1 < /dev/null & run=$!
   pids+=($run)
 }
-await() { # TEXT SECONDS: until a new line of the log has it
+await() { # TEXT SECONDS: until a new line of the log has it, which is then in $said
   local end=$((SECONDS + ${2:-20})) line
   while [ $SECONDS -lt $end ]; do
     line=$(tail -n +$((seen + 1)) "$log" | grep -nE -m1 -- "$1" | cut -d: -f1)
-    if [ -n "$line" ]; then seen=$((seen + line)); return 0; fi
+    if [ -n "$line" ]; then seen=$((seen + line)); said=$(sed -n "${seen}p" "$log"); return 0; fi
     kill -0 "$run" 2>/dev/null || { wrong "the game ended while waiting for: $1"; return 1; }
     sleep 0.1
   done
@@ -83,9 +86,9 @@ window() {
   wrong "no window"
   return 1
 }
-finish() { # CODE: waits for the end of the game
+finish() { # CODE [SECONDS]: waits for the end of the game
   local n code
-  for ((n = 0; n < 200; n++)); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
+  for ((n = 0; n < ${2:-20} * 10; n++)); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
   kill -0 "$run" 2>/dev/null && { wrong "it does not end"; kill "$run"; }
   wait "$run"; code=$?
   [ $code = "$1" ] && ok "exit code $code" || wrong "exit code $code instead of $1"
@@ -116,18 +119,14 @@ for block in re.findall(r'\{(.*?)\n\}', text, re.S):
     if d.get('classname') == 'player': print(d.get(sys.argv[2], '')); break
 P
 }
-save() { # F6 until the file is there: a game that has just begun cannot be saved yet
-  local n end=$((SECONDS + ${1:-20})) file
-  # The game data binds F6 to a name of its own.
-  file=$(newest); [ -n "$file" ] && mv "$file" "$file.old"
+save() { # F6 until it is done: a game that has just begun cannot be saved yet
+  local end=$((SECONDS + ${1:-20}))
   while [ $SECONDS -lt $end ]; do
+    # One at a time: each waits for a picture, and on a slow machine the keys of the next step would come after them all.
     xd key F6
-    for n in 1 2 3 4 5 6 7 8 9 10; do
-      # The last thing in it is the last edict.
-      file=$(newest)
-      if [ -s "$file" ] && [ "$(tail -c 2 "$file")" = "}" ]; then return 0; fi
-      sleep 0.1
-    done
+    await 'Saving game to .*quick|^Can.t save' $((end - SECONDS)) || return 1
+    case $said in Saving*) await '^done'; return ;; esac
+    sleep 0.3
   done
   wrong "F6 saved nothing"
   return 1
@@ -289,16 +288,52 @@ restart() { # the renderer closes and starts again in the middle of a game, as a
   finish 0
   quiet
 }
-go() { # KEY AXIS TARGET: holds the key until the player has passed TARGET on that axis (1, 2 or 3)
-  local n was now
-  was=$(saved origin | cut -d' ' -f"$2")
-  for n in $(seq 40); do
-    # Slower near the end, not to run past it.
-    xd keydown "$1"; sleep "$(python3 -I -c 'import sys; print(0.6 if abs(float(sys.argv[1]) - float(sys.argv[2])) > 120 else 0.15)' "$was" "$3")"; xd keyup "$1"
-    save 10 || return 1
-    now=$(saved origin | cut -d' ' -f"$2")
-    python3 -I -c 'import sys; a, b, t = map(float, sys.argv[1:]); sys.exit(0 if (a < t) != (b < t) or abs(b - t) < 12 else 1)' "$was" "$now" "$3" && return 0
-    was=$now
+window_() { # what a window manager does to a swapchain, and ends at bad moments
+  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  rm -rf "$here/data"; mkdir -p "$(game)"
+  printf 'r_quality "0"\nvid_vsync "0"\nvid_width "320"\nvid_height "200"\n' > "$(game)/config.cfg"
+  desk 487
+  start window --validate +map "$map"
+  window || return
+  await 'Using protocol' 60 || return
+  save 240 || return; snap 01_before
+  local n
+  for n in $(seq 25); do timeout 5 xdotool windowsize "$win" $((300 + n * 13 % 170)) $((180 + n * 29 % 150)); sleep 0.04; done   # as if dragged
+  save 60; snap 02_dragged
+  for n in 1 2 3; do xd windowminimize "$win"; sleep 1.5; xd windowmap "$win"; xd windowactivate "$win"; sleep 0.5; done
+  save 60; snap 03_back
+  line 'r_rt 0'; save 120; snap 04_no_rays
+  line 'r_rt 1; r_renderscale 0.6'; save 120; snap 05_rays
+  enter 'map lq_e1m3'; sleep 0.3; kill -TERM "$run"   # in the middle of loading
+  finish 0 90
+  quiet
+  for n in 0.2 0.8 1.5 3; do                         # and of the start
+    start "early_$n" --validate +map "$map"
+    sleep "$n"; kill -TERM "$run"
+    finish 0 90
+    quiet
+  done
+  start at_once --validate +map "$map" +quit
+  finish 0 90
+  quiet
+}
+go() { # MORE LESS AXIS LOW HIGH: with the two keys, until the player stands between LOW and HIGH on that axis (1, 2 or 3)
+  local at last='' way seconds
+  for _ in $(seq 60); do
+    save 30 || return 1
+    at=$(saved origin | cut -d' ' -f"$3")
+    # Short steps near the end. After each of them the player slides on, so only a place that stays the same counts.
+    read -r way seconds < <(python3 -I -c '
+import sys
+at, low, high = map(float, sys.argv[1:])
+away = max(low - at, at - high, 0)
+print("there" if away == 0 else "more" if at < low else "less", 0.6 if away > 150 else 0.1 if away > 60 else 0.03)' "$at" "$4" "$5")
+    case $way in
+      there) [ "$at" = "$last" ] && return 0 ;;
+      more) xd keydown "$1" sleep "$seconds" keyup "$1" ;;
+      less) xd keydown "$2" sleep "$seconds" keyup "$2" ;;
+    esac
+    last=$at
   done
   wrong "did not get there: $(saved origin)"
   return 1
@@ -314,9 +349,8 @@ fresh() { # somebody who has never seen it: from the title to the first shot in 
   drawn 01_title || return
   keys Escape; sleep 1; keys Return Return; await 'Using protocol 999' 40 || return
   save 60 || return; snap 02_start
-  go w 1 -780 || return; snap 03_episodes            # through the gate of normal skill, which leads to the other hall
-  go a 1 295 || return; saved origin; less 325 "$(saved origin | cut -d' ' -f1)" && go d 1 310   # sideways to the gate of the first episode
-  snap 04_gate
+  go w s 1 -500 500 || return; snap 03_episodes      # through the gate of normal skill, which leads to the other hall
+  go a d 1 288 320 || return; snap 04_gate           # sideways to the gate of the first episode, 78 units wide
   xd keydown w; await 'Using protocol' 90; xd keyup w
   save 60 || return; snap 05_first_level
   local shells=$(saved ammo_shells)
@@ -355,7 +389,7 @@ bare() {
 
 runs=() all=0
 for part in "${parts[@]}"; do
-  ( here=$out/$part; mkdir -p "$here"; rm -f "$here"/*.png "$here"/*.txt "$here"/sound.raw; pids=(); trap stop EXIT; "$part"; exit $bad ) > "$out/$part.log" 2>&1 & runs+=($!)
+  ( here=$out/$part; mkdir -p "$here"; rm -f "$here"/*.png "$here"/*.txt "$here"/sound.raw; pids=(); trap stop EXIT; [ "$part" = window ] && part=window_; "$part"; exit $bad ) > "$out/$part.log" 2>&1 & runs+=($!)
   pids+=($!)
 done
 for r in "${runs[@]}"; do wait "$r" || all=1; done
