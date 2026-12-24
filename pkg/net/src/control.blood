@@ -237,7 +237,7 @@ priv fn Net.ask_rule(mut n: Net, after: str) {
 }
 priv fn Net.query_start(mut n: Net, now: f64, host: str) -> bool {
     let want: str = host.trim().clone()
-    for f in n.found { if q.same_nocase(f.name, want) { want = f.address.clone(); break } }
+    for f in n.found { if q.same_nocase(f.name.trim(), want) { want = f.address.clone(); break } }
     let .Some(a) = n.host_address(want) else {
         n.text.push("Could not resolve $want\n")
         return false
