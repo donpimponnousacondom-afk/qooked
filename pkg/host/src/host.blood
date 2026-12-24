@@ -85,6 +85,9 @@ pub fn Game.new(move files: q.Files, args: Vec<str>) -> Game {
     g.sv = sv.Server.new()
     g.cl = cl.Client.new()
     g.ui = ui.Ui.new(mut g.cx)
+    // Settings that other packages ask for by name: .ent files beside maps, and a game that starts without the chainsaw.
+    g.cx.cv.add("external_ents", "1", true, false)
+    g.cx.cv.add("saw_away", "0", false, false)
     g.options()
     g.cx.print("\n========= Qooked Initialized =========\n\n")
     // A dedicated server has no use for keys and settings of a player. It starts the map `start` if the command line names none.

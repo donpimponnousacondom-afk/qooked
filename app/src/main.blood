@@ -173,6 +173,10 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
             if !f.has("progs.dat") || !f.has("gfx.wad") {
                 fail Ended { code: refuse(o, "The game data in ${found.base} is not complete: progs.dat or gfx.wad is missing.", EXIT_NO_DATA) }
             }
+            let gone: Vec<str> = qooked.bench.missing(f, o.demos)
+            if gone.len() > 0 {
+                fail Ended { code: refuse(o, "There is no demo ${gone[0]}. There are: ${std.text.join(f.list("", ".dem"), ", ")}", EXIT_USAGE) }
+            }
             Ready { o: o.clone(), setup: move setup, share, files: move f }
         }
     }

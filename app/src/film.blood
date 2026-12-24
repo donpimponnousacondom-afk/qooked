@@ -143,7 +143,7 @@ priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clo
     let base: str = base_folder(o)
     let games: Vec<str> = if o.game.is_empty() { [] } else { [o.game.clone()] }
     let own: str = if o.plain { "" } else { "assets/qooked" }
-    let files: q.Files = qooked.gamedir.load(qooked.gamedir.Setup { base, own, games, music: true })?
+    let files: q.Files = qooked.gamedir.load(qooked.gamedir.Setup { base, own, games, save: "", music: true })?
     if o.plain { qooked.gamedir.add_shaders(mut files, "assets/qooked")? }
     // Nothing is saved: a film leaves no config behind.
     files.save_dir = o.out.clone()

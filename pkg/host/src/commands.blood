@@ -43,6 +43,7 @@ pub fn Game.execute(mut g: Game, line: str) fails { q.Stop } {
     if moved { return }
     let demo: bool = g.demo_command(name, a)?
     if demo { return }
+    if g.sound_command(name, a) { return }
     if g.cx.cmd.alias(name) is .Some(text) { g.cx.cmd.insert(text); return }
     if g.cvar_line(a) { return }
     // The first frame runs config files, and those of LibreQuake are full of settings of other engines.
@@ -150,17 +151,6 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
                 cl.stop_pitch_drift(mut g.cl)
             } else { g.cx.print("viewangles pitch yaw roll\n") }
         }
-        "play" => for i in 1..std.num.max(a.len(), 1) { g.cl.sounds.push(q.SndCmd.Local { name: with_extension(a.at(i), ".wav") }) }
-        "playvol" => {
-            let i: u64 = 1
-            while i + 1 < a.len() {
-                let volume: f32 = q.atof(a.at(i + 1)).to_f32()
-                g.cl.sounds.push(q.SndCmd.Start { ent: g.cl.st.viewentity, channel: 0, name: with_extension(a.at(i), ".wav"), org: g.cl.eye, volume, atten: 1.0 })
-                i += 2
-            }
-        }
-        "stopsound" => g.cl.sounds.push(q.SndCmd.StopAll)
-
         "maxplayers" => g.maxplayers(a)
         "listen" => {
             if a.len() == 2 { g.net.listen(q.atoi(a.at(1)) != 0, g.sv.maxclients, g.cx.cv.text(.Hostname)) }
@@ -196,6 +186,14 @@ priv fn Game.demo_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         if g.ui.dest == .Console { g.ui.dest = .Game }
     }
     done
+}
+
+/// play, music, soundlist and the like. Without a sound card they do nothing.
+priv fn Game.sound_command(mut g: Game, name: str, a: q.Args) -> bool {
+    if !g.audible { return snd.command_names().contains(name) }
+    let own: q.Args = a.clone()
+    own.argv[0] = name.clone()
+    g.mixer.command(mut g.cx, own)
 }
 
 /// Cmd_ForwardToServer
