@@ -13,7 +13,7 @@
 
 ## Start
 
-You need a 64-bit PC with Linux and a graphics card with a driver for Vulkan 1.3. For the full picture the card has to know ray queries: NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer ones do. On others Qooked uses the light that is stored in the maps. [Hardware](hardware.md) has a list of cards. For Windows 11 there is an [alpha](#the-alpha-for-windows).
+You need a 64-bit PC with Linux and a graphics card that knows Vulkan 1.3, with a driver from 2023 or later. For the full picture the card has to know ray queries: NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer ones do. On others Qooked uses the light that is stored in the maps. [Hardware](hardware.md) has a list of cards. For Windows 11 there is an [alpha](#the-alpha-for-windows).
 
 Take one of the two archives from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases), unpack it and start the program:
 
