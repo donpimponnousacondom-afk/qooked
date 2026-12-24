@@ -22,20 +22,6 @@ const X_BAD_TEXT: u32 = 11
 const X_NULL_ENTER: u32 = 12
 const X_BUILTIN_ENTER: u32 = 13
 
-/// What `interp` shares with `Vm.run`.
-@derive(Copy)
-struct Regs {
-    pc: u32
-    count: u32
-    start: u32
-    depth: u32
-    used: u32
-    xf: u32
-    argc: u32
-    /// Number of a builtin, a bad opcode, a bad text.
-    arg: u32 = 0
-}
-
 const ONE: u32 = 0x3f80_0000
 
 @inline(always)
@@ -68,13 +54,13 @@ priv fn compare_text(s: [u8], a: u32, b: u32) -> i64 {
     0
 }
 
-/// Gives `interp_with` slices of fixed lengths, so that the compiler sees that no 16-bit operand can miss the globals.
-@inline(never)
+/// Gives `interp_with` slices of fixed lengths, so that the compiler sees that no 16-bit operand can miss the globals, and a
+/// copy of the registers that can live in those of the processor.
+@inline(always)
 priv fn interp(
     mut r: Regs, exit_depth: u32, soft: u32, st: [Stmt], fns: [FnRec], mut prof: [u32], mut frames: [Frame], mut locals: [u32],
     mut g: [u32], mut cells: [u32], strings: [u8], stride: u64, loading: bool
 ) -> u32 {
-    // A copy of its own can live in machine registers.
     let l: Regs = r
     let code: u32 = interp_with(mut l, exit_depth, soft, st, fns, mut prof, mut frames[0..64], mut locals[0..2048], mut g[0..65538], mut cells, strings, stride, loading)
     r = l
@@ -513,76 +499,91 @@ priv fn fused_op(s: Stmt, n: Stmt) -> u16 {
 /// PR_ExecuteProgram, first part: starts a function. Programs nest: a builtin may start another one while the first waits, up to
 /// the limits of C. The result is the depth to hand to `run`. If the function cannot start, `run` says why.
 pub fn Vm.enter(mut vm: Vm, func: u32) -> u32 {
-    let exit_depth: u32 = vm.code.depth
+    let old: Regs = vm.code.regs
+    vm.code.waiting.push(old)
     vm.trace = false
-    let p: Prog = Prog { exit_depth, pc: 0 }
-    if func == 0 || func.to_u64() >= vm.code.fns.len() || exit_depth >= MAX_STACK_DEPTH {
-        p.fault = if exit_depth >= MAX_STACK_DEPTH { X_STACK } else { X_NULL_ENTER }
+    let r: Regs = Regs { exit_depth: old.depth, depth: old.depth, used: old.used, xf: old.xf, argc: old.argc }
+    if func == 0 || func.to_u64() >= vm.code.fns.len() {
+        r.fault = X_NULL_ENTER
     } else if vm.code.fns[func].first < 0 {
-        p.fault = X_BUILTIN_ENTER
+        r.fault = X_BUILTIN_ENTER
     } else {
         let f: FnRec = vm.code.fns[func]
-        let r: Regs = Regs { pc: 0, count: 0, start: 0, depth: exit_depth, used: vm.code.used, xf: vm.xfunction, argc: vm.argc }
-        p.fault = enter_function(mut r, f, func, vm.xstatement, mut vm.code.frames, mut vm.code.locals, mut vm.globals)
-        vm.code.depth = r.depth
-        vm.code.used = r.used
-        vm.xfunction = r.xf
-        if p.fault == X_DONE { p.pc = f.first.to_u32() }
+        r.fault = enter_function(mut r, f, func, vm.xstatement, mut vm.code.frames, mut vm.code.locals, mut vm.globals)
+        if r.fault == X_DONE { r.pc = f.first.to_u32() }
     }
-    vm.code.waiting.push(p)
-    exit_depth
+    vm.code.regs = r
+    vm.xfunction = r.xf
+    old.depth
 }
 
 /// Runs until the function that got `depth` from `enter` returns, or a builtin is called.
 pub fn Vm.run(mut vm: Vm, depth: u32) -> Step {
-    if vm.code.waiting.len() == 0 { return .Fault("PR_ExecuteProgram: nothing to run") }
-    let top: u64 = vm.code.waiting.len() - 1
-    let p: Prog = vm.code.waiting[top]
-    if p.exit_depth != depth { return .Fault("PR_ExecuteProgram: another program is running") }
-    if p.fault != X_DONE { return .Fault(vm.fault_text(p.fault, 0)) }
-    let n: u32 = vm.code.st.len().to_u32()
-    let soft: u32 = if n < RUNAWAY { RUNAWAY - n } else { 0 }
-    let stride: u64 = vm.stride.to_u64()
-    let loading: bool = vm.loading
-    let r: Regs = Regs { pc: p.pc, count: p.count, start: p.start, depth: vm.code.depth, used: vm.code.used, xf: vm.xfunction, argc: vm.argc }
+    let r: Regs = vm.code.regs
+    if r.exit_depth != depth || r.fault != X_DONE || vm.trace || r.count >= vm.code.soft { return vm.run_exact(depth) }
+    let code: u32 = interp(mut r, depth, vm.code.soft, vm.code.st, vm.code.fns, mut vm.code.prof, mut vm.code.frames, mut vm.code.locals,
+        mut vm.globals, mut vm.cells, vm.strings, vm.stride.to_u64(), vm.loading)
+    if code == X_BUILTIN {
+        vm.xfunction = r.xf
+        vm.argc = r.argc
+        vm.xstatement = r.pc.to_i32()
+        r.pc += 1
+        vm.code.regs = r
+        return .Builtin(r.arg)
+    }
+    vm.code.regs = r
+    if code == X_YIELD { return vm.run_exact(depth) }
+    vm.finish(code)
+}
+
+/// The rest of `run`: everything that is rare or slow. Runs the plain copy of the program from one breakpoint to the next.
+@cold
+priv fn Vm.run_exact(mut vm: Vm, depth: u32) -> Step {
+    let r: Regs = vm.code.regs
+    if r.exit_depth == NOTHING { return .Fault("PR_ExecuteProgram: nothing to run") }
+    if r.exit_depth != depth { return .Fault("PR_ExecuteProgram: another program is running") }
+    if r.fault != X_DONE { return .Fault(vm.fault_text(r.fault, r.arg)) }
     let code: u32 = X_YIELD
-    while code == X_YIELD {
-        if !vm.trace && r.count < soft {
-            code = interp(mut r, depth, soft, vm.code.st, vm.code.fns, mut vm.code.prof, mut vm.code.frames, mut vm.code.locals,
-                mut vm.globals, mut vm.cells, vm.strings, stride, loading)
-            continue
-        }
+    while code == X_YIELD && r.count < RUNAWAY {
         let left: u32 = RUNAWAY - r.count
-        if left == 0 { break }
         if vm.trace {
             left = 1
             trace_statement(mut vm, r.pc)
+        } else if r.count < vm.code.soft {
+            // The builtin that has just run switched tracing off.
+            vm.code.regs = r
+            return vm.run(depth)
         }
         let stop: u64 = r.pc.to_u64() + left.to_u64()
         let old: Stmt = Stmt { op: 0, a: 0, b: 0, c: 0 }
-        if stop < n.to_u64() {
+        let patch: bool = stop < vm.code.raw.len()
+        if patch {
             old = vm.code.raw[stop]
             vm.code.raw[stop] = Stmt { op: OP_BREAK, a: 0, b: 0, c: 0 }
         }
         code = interp(mut r, depth, 0, vm.code.raw, vm.code.fns, mut vm.code.prof, mut vm.code.frames, mut vm.code.locals,
-            mut vm.globals, mut vm.cells, vm.strings, stride, loading)
-        if stop < n.to_u64() { vm.code.raw[stop] = old }
+            mut vm.globals, mut vm.cells, vm.strings, vm.stride.to_u64(), vm.loading)
+        if patch { vm.code.raw[stop] = old }
     }
-    vm.code.depth = r.depth
-    vm.code.used = r.used
+    vm.code.regs = r
+    vm.finish(code)
+}
+
+/// The end of `run`, for good or for a while.
+priv fn Vm.finish(mut vm: Vm, code: u32) -> Step {
+    let r: Regs = vm.code.regs
     vm.xfunction = r.xf
     vm.argc = r.argc
-    vm.xstatement = r.pc.to_i32()
     if code == X_DONE {
         // `leave_function` gave back the statement that waits below this program.
         vm.xstatement = r.pc.to_i32() - 1
-        vm.code.waiting.truncate(top)
+        vm.code.regs = try { vm.code.waiting.pop()? } catch { std.NotFound { .. } => Regs {} }
         return .Done
     }
-    vm.code.waiting[top].pc = r.pc + 1
-    vm.code.waiting[top].count = r.count
-    vm.code.waiting[top].start = r.start
+    vm.xstatement = r.pc.to_i32()
+    vm.code.regs.pc = r.pc + 1
     if code == X_BUILTIN { return .Builtin(r.arg) }
+    vm.code.regs.fault = code
     .Fault(vm.fault_text(code, r.arg))
 }
 
@@ -606,8 +607,7 @@ priv fn Vm.fault_text(vm: Vm, code: u32, arg: u32) -> str {
 
 /// Drops every running program (after a fault, or when a builtin failed).
 pub fn Vm.unwind(mut vm: Vm) {
-    vm.code.depth = 0
-    vm.code.used = 0
+    vm.code.regs = Regs {}
     vm.code.waiting.clear()
     vm.xfunction = 0
     vm.xstatement = 0

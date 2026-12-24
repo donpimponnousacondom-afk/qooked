@@ -61,6 +61,7 @@ pub fn load(data: [u8]) -> Vm fails { BadProgs } {
     vm.code.locals = Vec.filled(LOCALSTACK_SIZE.to_u64(), 0)
     vm.code.raw = read_statements(data, statements)
     vm.code.st = fuse(vm.code.raw)
+    vm.code.soft = if statements.n < RUNAWAY.to_u64() { RUNAWAY - statements.n.to_u32() } else { 0 }
     index_names(mut vm)
     vm.opt = find_opt_fields(vm)
     vm.effects_mask = supported_effects(vm)
