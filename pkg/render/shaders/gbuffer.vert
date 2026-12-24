@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 // Corners of maps, doors, models and the gun, for gbuffer.frag and front.frag. No vertex buffers: everything is read by address.
 #include "common.glsl"
+#include "saw_flags.glsl"
 PUSH(uint inst;)
 layout(location = 0) out vec3 out_pos;       // in the world
 layout(location = 1) out vec3 out_prev;      // where it was in the last frame
@@ -28,5 +29,6 @@ void main() {
   out_local = v.pos;
   gl_Position = F.view_proj * vec4(p, 1.0);
   // The gun lies in the nearest twentieth of the depth range, in front of all walls.
-  if ((flags & INST_GUN) != 0) gl_Position.z = 0.95 * gl_Position.w + 0.05 * gl_Position.z;
+  // The end of a chainsaw's bar goes into what it cuts.
+  if ((flags & INST_GUN) != 0 && ((flags & INST_SINK) == 0 || v.pos.x < SAW_SINK_X)) gl_Position.z = 0.95 * gl_Position.w + 0.05 * gl_Position.z;
 }

@@ -250,6 +250,7 @@ priv fn scene_gun(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
     if fov > 90.0 && cx.cv.on(.ClGunFovscale) { d.side_scale = std.f64.tan(fov.to_f64() * std.f64.PI / 360.0).to_f32() }
     d.side_scale *= zoom_ratio(cx, c)
     d.effects = view_ent(c).effects.to_u32()
+    if c.v.saw.held { hold_saw(mut c, mut d) }
     out.gun = .Some(d)
 }
 
@@ -281,6 +282,7 @@ pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene)
         out.parts.clear()
         out.gun = .None
         out.body = .None
+        out.saws.clear()
         out.blend = [0.0; 4]
         out.tint = [0.0; 4]
         out.hurt = 0.0
@@ -300,6 +302,7 @@ pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene)
         c.p.fog = .None
     }
     update_looks(mut c)
+    saw_step(cx, mut c)
 
     if c.st.intermission != 0 { intermission_view(cx, mut c) }
     else if !c.st.paused || !c.v.have_view { player_view(mut cx, mut c) }
@@ -326,7 +329,9 @@ pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene)
     update_blend(cx, mut c, contents, mut out)
     scene_ents(cx, mut c, mut out)
     scene_gun(cx, mut c, mut out)
+    show_saws(mut c, cx.cv.on(.ChaseActive) && c.st.intermission == 0, mut out)
     scene_lights(cx, mut c, mut out.lights)
+    saw_lights(cx, c, out.saws, mut out.lights)
     scene_styles(cx, c, mut out.styles)
     run_particles(cx, mut c, mut out.parts)
     out.fog = fog_now(c)

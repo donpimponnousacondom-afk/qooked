@@ -74,6 +74,12 @@ uint32_t gk_pipe_count(void) {
     return n;
 }
 
+VkPipeline gk_pipe_any(uint32_t h) {
+    if (h && h <= npipes && pipes[h - 1].live) return pipes[h - 1].h;
+    gk_fail("there is no pipeline %u", h);
+    return VK_NULL_HANDLE;
+}
+
 VkPipeline gk_pipe(uint32_t h, bool raster) {
     if (!h || h > npipes || !pipes[h - 1].live) { gk_fail("there is no pipeline %u", h); return VK_NULL_HANDLE; }
     if (pipes[h - 1].raster != raster) { gk_fail(raster ? "pipeline %u is for dispatch, not for draw" : "pipeline %u is for draw, not for dispatch", h); return VK_NULL_HANDLE; }
@@ -96,10 +102,12 @@ static bool module(const uint32_t *code, size_t n, VkShaderModule *out) {
     return gk_ok(vk.CreateShaderModule(g.dev, &mi, NULL, out), "vkCreateShaderModule");
 }
 
+static VkPipelineCreateFlags extra_flags(void) { return g.stats ? VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR : 0; }
+
 uint32_t qvk_compute_new(const uint32_t *code, size_t n) {
     VkShaderModule m;
     if (!module(code, n, &m)) return 0;
-    VkComputePipelineCreateInfo ci = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = g.layout,
+    VkComputePipelineCreateInfo ci = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = g.layout, .flags = extra_flags(),
         .stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main" } };
     VkPipeline p = VK_NULL_HANDLE;
     bool ok = gk_ok(vk.CreateComputePipelines(g.dev, g.cache, 1, &ci, NULL, &p), "vkCreateComputePipelines");
@@ -145,7 +153,7 @@ uint32_t gk_raster(const RasterDesc *d, const VkFormat *cf, const uint32_t *vs, 
     VkDynamicState dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
     VkPipelineDynamicStateCreateInfo dy = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2, .pDynamicStates = dyn };
     VkPipelineRenderingCreateInfo ri = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = d->colors, .pColorAttachmentFormats = cf, .depthAttachmentFormat = gk_format(d->depth_format) };
-    VkGraphicsPipelineCreateInfo ci = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 2, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
+    VkGraphicsPipelineCreateInfo ci = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .flags = extra_flags(), .stageCount = 2, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
                                         .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds, .pColorBlendState = &bs, .pDynamicState = &dy, .layout = g.layout };
     VkPipeline p = VK_NULL_HANDLE;
     bool ok = gk_ok(vk.CreateGraphicsPipelines(g.dev, g.cache, 1, &ci, NULL, &p), "vkCreateGraphicsPipelines");

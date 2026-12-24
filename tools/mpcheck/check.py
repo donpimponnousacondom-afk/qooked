@@ -174,7 +174,7 @@ def compare(server, client, lag=2.0, who=""):
 
 
 SAW = 128
-LOOPS = ("weapons/saw_idle.wav", "weapons/saw_rev.wav", "weapons/saw_wet.wav")
+LOOPS = tuple(f"weapons/saw_{x}.wav" for x in ("idle", "rev", "load", "back", "wet"))
 
 
 def saws(out, truth, mine):

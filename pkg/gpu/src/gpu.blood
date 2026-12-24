@@ -8,7 +8,7 @@
 //   dispatch whose result is read, call `barrier()`.
 // - Shaders reach buffers by address (`buffer_reference`, `scalar`) and images through set 0:
 //     binding 0  sampled images, index = image handle (declare it as texture2D[], texture2DArray[], texture3D[], textureCube[])
-//     binding 1  storage images, index = image handle, declared without a format
+//     binding 1  storage images, index = image handle, declared without a format and `writeonly`
 //     binding 2  samplers, index = SAMPLER_*
 //     binding 3  acceleration structures, index = tlas handle
 //   Push constants: up to 128 bytes, given as `[u32]`.
@@ -20,6 +20,7 @@ namespace gpu
 pub const GPU: u32 = 0
 /// The CPU writes it directly, the GPU reads it. Do not write a part that a frame in flight still reads: use one part for each
 /// `frame_index()`, or a GPU buffer.
+/// Up to 8 MB lie in the memory of the card if it lets the CPU write there, so shaders may read them for every pixel.
 pub const UPLOAD: u32 = 1
 /// The GPU writes it (`buf_copy`, shaders), the CPU reads it.
 pub const READBACK: u32 = 2
@@ -153,6 +154,8 @@ pub struct Config {
     pub frames: u32 = 2
     /// 1: a barrier before every dispatch. If that cures a fault, a `barrier()` is missing; the validation layer cannot tell.
     pub careful: u32 = 0
+    /// 1: compile and record, run nothing. For a driver that pretends to have a card; `pipe_stats` works with it.
+    pub dry: u32 = 0
 }
 
 /// What was started.
@@ -356,6 +359,9 @@ pub extern service Vk {
     fn compute_new(spirv: [u32]) -> u32 = "qvk_compute_new"
     fn raster_new(desc: RasterDesc, vs: [u32], fs: [u32]) -> u32 = "qvk_raster_new"
     fn pipe_free(pipe: u32) = "qvk_pipe_free"
+    /// With `Config.dry`: what the driver tells about its machine code, a line for each stage, `name;number=value;...`.
+    /// Returns the length of the text.
+    fn pipe_stats(pipe: u32, mut out: [u8]) -> u32 = "qvk_pipe_stats"
 
     // Frames
     /// FRAME_*. Only after FRAME_OK there must be a `frame_end`.

@@ -44,7 +44,7 @@ test "Blood and C agree on every field" {
         let q = Geom {}
         let t = Instance {}
         Kit.fill(mut c, mut i, mut s, mut d, mut r, mut p, mut q, mut t)
-        assert c.hooks == 1 && c.width == 2 && c.height == 3 && c.vsync == 4 && c.hdr == 5 && c.validate == 6 && c.device == -7 && c.frames == 8 && c.careful == 9
+        assert c.hooks == 1 && c.width == 2 && c.height == 3 && c.vsync == 4 && c.hdr == 5 && c.validate == 6 && c.device == -7 && c.frames == 8 && c.careful == 9 && c.dry == 10
         assert i.name[0] == 1 && i.driver[0] == 2 && i.vendor == 3 && i.device_type == 4 && i.driver_version == 5 && i.api_version == 6
         assert i.ray_query == 7 && i.position_fetch == 8 && i.swap_w == 9 && i.swap_h == 10 && i.swap_hdr == 11 && i.hdr_offered == 12
         assert i.max_nits == 13.0 && i.memory_mb == 14 && i.validation == 15 && i.bc == 16 && i.subgroup == 17 && i.timestamps == 18 && i.devices == 19
