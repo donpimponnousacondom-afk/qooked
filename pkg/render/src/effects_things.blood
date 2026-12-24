@@ -67,7 +67,7 @@ pub fn Effects.add_things(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: 
         match models.list[d.model].what {
             .Sprite { at } => {
                 let name: str = models.sprites[at].name
-                if name.ends_with("s_explod.spr") { e.keep_boom(sc.time, d) } else { e.add_sprite(mut cx, fr, models.sprites[at], d, sc.time, mut mats)? }
+                if name.ends_with("s_explod.spr") { e.keep_boom(sc.time, d) } else { e.add_sprite(mut cx, fr, models.sprites[at], d, mut mats)? }
             }
             .Alias { at } => {
                 if is_bolt(models.list[d.model].name) {
@@ -81,7 +81,7 @@ pub fn Effects.add_things(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: 
                     }
                 } else {
                     if models.alias[at].flags & model.MF_ROCKET != 0 { e.add_rocket(d, sc.time) }
-                    if d.effects & 2 != 0 { e.add_flash(models.alias[at], d, sc.time, false) }
+                    e.add_flash(models.alias[at], d, sc.time, false, d.effects & 2 != 0)
                     if d.effects & 8 != 0 && fr.d.img.gb_surface != 0 { e.add_aura(d, sc) }
                 }
             }
@@ -311,21 +311,20 @@ priv fn gun_muzzle(gun: q.DrawEnt, models: model.Models) -> q.Vec3 {
     gun.org
 }
 
-/// Shows the flash of a shot for a moment, however long the flag stays.
-priv fn Effects.add_flash(mut e: Effects, a: model.Alias, d: q.DrawEnt, time: f64, mine: bool) {
+/// Shows the flash of a shot. `fires`: the flag is up in this frame. It may be up for one frame only, or for as long as a gun shoots.
+priv fn Effects.add_flash(mut e: Effects, a: model.Alias, d: q.DrawEnt, time: f64, mine: bool, fires: bool) {
     let id: u32 = if mine { 0xffff_fff0 } else { d.id }
-    let known: Option<u64> = .None
-    for i in 0..e.flashes.len() { if e.flashes[i].id == id { known = .Some(i) } }
-    let at: u64 = known ?? e.flashes.len()
+    let at: u64 = e.flashes.len()
+    for i in 0..e.flashes.len() { if e.flashes[i].id == id { at = i } }
     if at == e.flashes.len() {
+        if !fires { return }
         e.flashes.push(FxFlash { id, born: time, seen: time, seed: fx_mix(d.id, (time * 100.0).to_u64().to_u32()), at: farthest(a, if mine { 0 } else { d.pose_b }) })
     }
-    // Guns that shoot without a pause flash again and again.
-    if time - e.flashes[at].born >= 0.1 {
+    if fires && time - e.flashes[at].born >= 0.1 {
         e.flashes[at].born = time
         e.flashes[at].seed = fx_mix(e.flashes[at].seed, 1)
     }
-    e.flashes[at].seen = time
+    if fires { e.flashes[at].seen = time }
     let f: FxFlash = e.flashes[at]
     let k: f32 = 1.0 - (time - f.born).to_f32() / FLASH_LASTS
     if k <= 0.0 { return }
@@ -340,59 +339,64 @@ priv fn Effects.add_flash(mut e: Effects, a: model.Alias, d: q.DrawEnt, time: f6
     if !blue { e.items.push(FxItem { pos: muzzle, dir: ax.forward.scale(size * 2.0), size: size * 0.42, color, glow: 20.0 * k, kind: FX_JET, seed: f.seed }) }
 }
 
-/// The player's own shot shows only as a light that sits before the eye (CL_RelinkEntities), and powerups as one in the belly.
+/// The gun in the hands: its flash, and the light of powerups. The player's own body tells, or where there is none (pictures without a
+/// game) the lights that it would carry: a shot before the eye, a powerup in the belly.
 priv fn Effects.add_gun(mut e: Effects, gun: q.DrawEnt, models: model.Models, sc: q.Scene, surfaces: bool) {
     if gun.model.to_u64() >= models.list.len() { return }
     let .Alias { at } = models.list[gun.model].what else { return }
     let ahead: q.Vec3 = q.angle_vectors(sc.view.angles).forward
+    let fires: bool = false
+    let power: bool = false
+    let own: u32 = NONE
+    if sc.body is .Some(body) {
+        own = body.id
+        fires = body.effects & 2 != 0
+        power = body.effects & 8 != 0
+    }
+    let color: q.Vec3 = q.v3(0.3, 0.42, 1.0)
     for l in sc.lights {
+        if own != NONE {
+            if l.id == own { color = l.color }
+            continue
+        }
         let to: q.Vec3 = l.org.sub(sc.view.org)
         if to.length() > 48.0 || l.radius < 150.0 || l.radius > 260.0 { continue }
         if to.dot(ahead) > 9.0 {
-            if !models.alias[at].name.ends_with("v_axe.mdl") { e.add_flash(models.alias[at], gun, sc.time, true) }
-        } else if surfaces {
-            e.items.push(FxItem { pos: sc.view.org.ma(30.0, ahead), size: 60.0, color: power_color(l.color, sc.blend), glow: 1.4, kind: FX_AURA, a: 1 })
+            fires = true
+        } else {
+            power = true
+            color = l.color
         }
     }
-}
-
-/// Quad damage is blue, the pentagram red. The light tells if it has a colour, otherwise the tint of the picture.
-priv fn power_color(light: q.Vec3, blend: [f32; 4]) -> q.Vec3 {
-    if light.z > light.x * 1.2 { return q.v3(0.10, 0.28, 1.0) }
-    if light.x > light.z * 1.2 { return q.v3(1.0, 0.13, 0.05) }
-    if blend[3] > 0.02 && blend[0] > blend[2] { q.v3(1.0, 0.13, 0.05) } else { q.v3(0.10, 0.28, 1.0) }
+    let name: str = models.alias[at].name
+    e.add_flash(models.alias[at], gun, sc.time, true, fires && !name.ends_with("v_axe.mdl") && !name.ends_with("v_saw.mdl"))
+    if power && surfaces { e.items.push(FxItem { pos: sc.view.org.ma(30.0, ahead), size: 60.0, color: color.mul(color), glow: 1.4, kind: FX_AURA, a: 1 }) }
 }
 
 priv fn Effects.add_aura(mut e: Effects, d: q.DrawEnt, sc: q.Scene) {
-    let light: q.Vec3 = q.v3(1.0, 1.0, 1.0)
+    let light: q.Vec3 = q.v3(0.3, 0.42, 1.0)
     for l in sc.lights { if l.id == d.id { light = l.color } }
-    e.items.push(FxItem { pos: d.org.add(q.v3(0.0, 0.0, 4.0)), size: 44.0, color: power_color(light, [0.0; 4]), glow: 1.8, kind: FX_AURA, seed: d.id })
+    e.items.push(FxItem { pos: d.org.add(q.v3(0.0, 0.0, 4.0)), size: 44.0, color: light.mul(light), glow: 1.8, kind: FX_AURA, seed: d.id })
 }
 
 // --- Sprites ---------------------------------------------------------------------------------------------------------------------
 
 /// R_GetSpriteFrame and R_DrawSpriteModel
-priv fn Effects.add_sprite(mut e: Effects, mut cx: q.Ctx, fr: Frame, s: model.Sprite, d: q.DrawEnt, time: f64, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+priv fn Effects.add_sprite(mut e: Effects, mut cx: q.Ctx, fr: Frame, s: model.Sprite, d: q.DrawEnt, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
     if s.name.ends_with("s_bubble.spr") {
         e.items.push(FxItem { pos: d.org, size: if d.pose_a == 0 { 3.2 } else { 2.2 }, kind: FX_BUBBLE, seed: fx_mix(d.id, 3), b: e.still_light(d.org) })
         return
     }
-    if s.frames.is_empty() { return }
-    let eye: q.Axes = q.Axes { forward: fr.d.fwd, right: fr.d.right, up: fr.d.up }
-    let frame: u64 = if d.pose_a.to_u64() < s.frames.len() { d.pose_a.to_u64() } else { 0 }
-    let pics: u64 = s.frames[frame].pics.len()
-    let pic: u64 = 0
-    let turned: q.Axes = q.angle_vectors(d.angles)
-    if s.frames[frame].angled {
-        // Eight pictures, from the front on, against the clock.
-        let way: f32 = std.f32.atan2(fr.d.fwd.dot(turned.right), fr.d.fwd.dot(turned.forward)) * 1.273_239_5
-        pic = ((way + 0.5 + 4.0).to_i32() & 7).to_u64()
-    } else if pics > 1 {
-        let whole: f32 = s.frames[frame].ends[pics - 1]
-        let at: f32 = (time % whole.to_f64()).to_f32()
-        while pic + 1 < pics && s.frames[frame].ends[pic] <= at { pic += 1 }
+    // `pose_a` counts the pictures of all frames and groups; the client has chosen the side or the moment.
+    let frame: u64 = 0
+    let pic: u64 = d.pose_a.to_u64()
+    while frame < s.frames.len() && pic >= s.frames[frame].pics.len() {
+        pic -= s.frames[frame].pics.len()
+        frame += 1
     }
-    if pic >= pics { return }
+    if frame >= s.frames.len() { return }
+    let eye: q.Axes = q.Axes { forward: fr.d.fwd, right: fr.d.right, up: fr.d.up }
+    let turned: q.Axes = q.angle_vectors(d.angles)
     let z: q.Vec3 = q.v3(0.0, 0.0, 1.0)
     let right: q.Vec3 = eye.right
     let up: q.Vec3 = eye.up
