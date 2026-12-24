@@ -216,3 +216,29 @@ test "scripts and messages are read, broken files refused" {
         assert(missing == 77)
     }
 }
+
+test "call lines are written as in C" {
+    provide { std.sys.Host } {
+        try {
+            let n: u64 = 0
+            for l in read_lines("$PLAYS/fight/calls.txt.gz")? {
+                let w = l.split(" ")
+                let frame = std.num.parse_u64(w[1]) ?? 0
+                if w[0] == "X" {
+                    let mine = call_line(frame, w[2], num(w[3]).to_u32(), num(w[4]).to_u32(), hexf(w[5]), hex(w[6]))
+                    std.test.assert_msg(mine == l, "\n$mine\n$l")
+                } else if w[0] == "V" {
+                    let f = num(w[23])
+                    let r = Move {
+                        fraction: hexf(w[16]), endpos: vec_at(w, 17), normal: vec_at(w, 20), allsolid: f & 1 != 0, startsolid: f & 2 != 0,
+                        inopen: f & 4 != 0, inwater: f & 8 != 0, entity: num(w[24]),
+                    }
+                    let mine = move_line(frame, vec_at(w, 2), vec_at(w, 5), vec_at(w, 8), vec_at(w, 11), num(w[14]), num(w[15]), r)
+                    std.test.assert_msg(mine == l, "\n$mine\n$l")
+                }
+                n += 1
+            }
+            assert(n > 1000)
+        } catch { BadGolden { why } => std.test.assert_msg(false, why) }
+    }
+}
