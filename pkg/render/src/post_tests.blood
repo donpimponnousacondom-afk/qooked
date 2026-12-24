@@ -194,25 +194,38 @@ test "post: a still picture of 60 percent comes close to 64 samples per pixel" {
     }
 }
 
-test "post: things that move" {
+/// The mean difference to the supersampled truth while a disc crosses a resting picture, and while the whole picture slides.
+fn post_moving(scale: u32) -> (f32, f32) needs { gpu.Vk, Pod, std.sys.Fs, std.sys.Env } fails { RenderError } {
+    let s: PostStage = post_stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
+    let p: Post = Post.new(mut s.cx, mut s.sh)?
+    p.resize(mut s.cx, mut s.fr)?
+    post_plain(mut s.cx)
+    let a: PostAct = PostAct { frames: 30, disc: 9.3 }
+    post_play(mut s, mut p, a, q.Scene {})?
+    let d: (f32, f32) = post_differ(post_light_of(s.fr.d.img.history, 640, 360), post_truth(mut s, a)?)
+    post_save("disc_$scale", p.picture(s.fr)?)
+    let b: PostAct = PostAct { frames: 30, pan: 3.7 }
+    post_play(mut s, mut p, b, q.Scene {})?
+    let e: (f32, f32) = post_differ(post_light_of(s.fr.d.img.history, 640, 360), post_truth(mut s, b)?)
+    post_save("pan_$scale", p.picture(s.fr)?)
+    post_stage_end()
+    dbg("$scale percent: disc ${d.0} pan ${e.0}")
+    (d.0, e.0)
+}
+
+test "post: things that move stay close to the truth" {
     provide { gpu.Vk, Pod, std.sys.Host } {
-        for scale in [100u32, 60] {
-            let s: PostStage = post_stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
-            let p: Post = Post.new(mut s.cx, mut s.sh)?
-            p.resize(mut s.cx, mut s.fr)?
-            post_plain(mut s.cx)
-            let a: PostAct = PostAct { frames: 30, disc: 9.3 }
-            post_play(mut s, mut p, a, q.Scene {})?
-            let d: (f32, f32) = post_differ(post_light_of(s.fr.d.img.history, 640, 360), post_truth(mut s, a)?)
-            dbg((scale, "disc", d.0, d.1))
-            post_save("disc_$scale", p.picture(s.fr)?)
-            let b: PostAct = PostAct { frames: 30, pan: 3.7 }
-            post_play(mut s, mut p, b, q.Scene {})?
-            let e: (f32, f32) = post_differ(post_light_of(s.fr.d.img.history, 640, 360), post_truth(mut s, b)?)
-            dbg((scale, "pan", e.0, e.1))
-            post_save("pan_$scale", p.picture(s.fr)?)
-            post_stage_end()
-        }
+        let d: (f32, f32) = post_moving(100)?
+        assert d.0 < 0.009
+        assert d.1 < 0.018
+    }
+}
+
+test "post: things that move stay close to the truth at 60 percent" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let d: (f32, f32) = post_moving(60)?
+        assert d.0 < 0.020
+        assert d.1 < 0.023
     }
 }
 
