@@ -185,7 +185,9 @@ fn Game.load_answer(mut g: Game) fails { q.Stop } {
     g.disconnect()
     g.shutdown_server(false)
     g.ui.loading = true
+    let before: u32 = g.cx.rng.seed
     sv.load_game(mut g.cx, mut g.sv, q.from_bytes(data))?
+    if g.sv.active { g.trace_spawn(before) }
     if !g.sv.active {
         g.ui.loading = false
         g.cx.print("Couldn't load map\n")

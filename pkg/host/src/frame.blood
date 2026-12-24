@@ -139,7 +139,9 @@ priv fn Game.server_frame(mut g: Game) fails { q.Stop } {
     if !g.sv.active { return }
     g.trace_state()
     sv.send_client_messages(mut g.cx, mut g.sv)?
+    g.trace.sending = true
     g.flush_server()
+    g.trace.sending = false
     g.trace_sent()
     g.net.set_info(g.sv.name, g.guests.len().to_u32())
 }
