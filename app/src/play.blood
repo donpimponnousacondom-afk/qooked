@@ -393,6 +393,8 @@ priv fn Desk.start_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod }
     let i: plat.HostInfo = plat.Host.info()
     d.hdr = wants_hdr(d.g.cx.cv, i)
     if d.o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
+    // The shaders as this driver translated them: the first start takes seconds, the next ones do not.
+    gpu.Vk.cache_file(if d.setup.share.is_empty() { "" } else { "${d.setup.share}/shaders.bin" })
     let cfg: render.Config = render.Config {
         hooks: plat.Host.vk_hooks(), width: d.w, height: d.h, vsync: vsync_of(d.vsync), hdr: if d.hdr { 1 } else { 0 }, validate: if d.o.validate { 1 } else { 0 }
         device: d.o.gpu.to_i32() - 1
