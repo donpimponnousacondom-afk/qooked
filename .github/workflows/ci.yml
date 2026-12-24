@@ -1,9 +1,10 @@
 # What every push and every pull request must pass. The jobs run side by side, so the slowest decides how long it takes.
-# The same commands work on your computer, see docs/porting.md. Linux only for now, Windows is on the roadmap.
+# The same commands work on your computer, see docs/development.md. This is all for Linux; Windows is on the roadmap, and
+# windows.yml builds trial versions for it.
 name: CI
 on:
   push:
-    branches: [main, quake-port, project/ci]
+    branches: [main, quake-port]
   pull_request:
   workflow_call: # a release runs the same tests first
 permissions:
