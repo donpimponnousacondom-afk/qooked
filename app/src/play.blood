@@ -94,7 +94,7 @@ pub fn no_window(why: str) -> str {
     let out: str = "Qooked could not open its window.\n$why"
     let small: str = std.text.ascii_lower_str(why)
     if small.contains("vulkan") {
-        out.push("\n\nQooked draws with Vulkan 1.3. Install the Vulkan driver of your graphics card (package mesa-vulkan-drivers, vulkan-radeon,\nvulkan-intel or nvidia-utils); the program vulkaninfo tells whether it works.")
+        out.push("\n\nQooked draws with Vulkan 1.3. Install the driver of your graphics card\n(package mesa-vulkan-drivers, vulkan-radeon, vulkan-intel or nvidia-utils).\nThe program vulkaninfo tells whether it works.")
     } else {
         out.push("\n\nIt needs a desktop, Wayland or X11. Without one only a server runs:  qooked -dedicated 8 +map start")
     }
