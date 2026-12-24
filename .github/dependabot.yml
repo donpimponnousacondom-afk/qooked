@@ -1,0 +1,13 @@
+# Keeps the pinned actions up to date: once a week one pull request with all new versions.
+# Blood, SDL3, the Vulkan tools and LibreQuake are pinned in tools/ and stay as they are until a person changes them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/*"]
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci

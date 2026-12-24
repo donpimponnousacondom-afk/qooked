@@ -1,0 +1,221 @@
+# Makes a release: a tag such as v0.1.0 builds the archives, tries them and leaves a draft for a person to publish.
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# Started by hand (Actions, Release, Run workflow) it is a rehearsal: everything but the draft and its signature. The archives
+# are then kept for a few days with the run. Linux only for now, Windows is on the roadmap.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+    branches: [project/ci]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tests:
+    name: Tests
+    uses: ./.github/workflows/ci.yml
+
+  program:
+    name: Build on Debian 11
+    runs-on: ubuntu-24.04
+    # A program starts only where the C library is at least as new as here: this one has glibc 2.31, from 2020.
+    container: debian:11-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd
+    timeout-minutes: 30
+    env:
+      # Any 64-bit PC. Built for CPUs with AVX2 the game logic is 1 to 4 % faster, a few microseconds of a frame.
+      BLOOD_CPU: x86-64
+      # Nothing here comes out of a cache, and nothing that was compiled before is used (anomalyco/blood#2519).
+      BLOOD_QUERY_V2_COLD: 1
+    steps:
+      # The image has no git yet, so this takes the files from GitHub's API: there is no .git folder.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Do the tag, the program and the changelog name the same version?
+        if: github.ref_type == 'tag'
+        env: { TAG: "${{ github.ref_name }}" }
+        run: |
+          grep -F "VERSION: str = \"${TAG#v}\"" pkg/ui/src/screen.blood || { echo "::error::pkg/ui/src/screen.blood has another VERSION than ${TAG#v}"; exit 1; }
+          tools/release/notes.sh "${TAG#v}"
+      - name: Install the C compiler and what SDL3 is built against
+        run: tools/ci/debian-11.sh
+      - name: Install Blood
+        run: |
+          tools/ci/blood.sh /opt/blood
+          echo /opt/blood >> "$GITHUB_PATH"
+      - name: Build SDL3
+        run: CC=clang-19 tools/deps/sdl3.sh /var/tmp/sdl3
+      - name: Fetch the Vulkan headers
+        run: tools/deps/vulkan.sh headers
+      - name: Build the game
+        run: blood build qooked.main --release -o dist/qooked
+      # They try the archives further down and are not part of them.
+      - name: Gather what tries it
+        run: |
+          blood build qooked.headless.main --release -o dist/try/headless
+          cp tools/release/try.sh dist/try/
+      - name: What the game needs from a computer
+        run: |
+          tools/ci/check-linux-binary.sh dist/qooked 2.31
+          # Without SDL3, which picks AVX code by itself where there is a CPU for it.
+          NO_AVX=1 tools/ci/check-linux-binary.sh dist/try/headless 2.31
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: program, path: dist, if-no-files-found: error, retention-days: 7 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: licences, path: pkg/plat/.deps/sdl3/licenses, include-hidden-files: true, if-no-files-found: error, retention-days: 7 }
+
+  pack:
+    name: Pack
+    needs: program
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Version
+        id: version
+        env: { REF: "${{ github.ref_name }}", KIND: "${{ github.ref_type }}" }
+        run: |
+          if [ "$KIND" = tag ]; then version=${REF#v}; else version=0.0.0-rehearsal.${GITHUB_SHA::7}; fi
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: program, path: dist }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: licences, path: pkg/plat/.deps/sdl3/licenses }
+      - name: Get Blood, for its licences
+        run: tools/ci/blood.sh /tmp/blood
+      - name: Compile the shaders
+        run: tools/shaders.sh
+      - name: Get LibreQuake
+        run: tools/get-data.sh /tmp/librequake
+      # They are an extra in the menu and the game runs without them, so a server that does not answer twice stops no release.
+      - name: Get the photographs of skies
+        run: tools/get-skies.sh || { sleep 30; tools/get-skies.sh; } || echo "::warning::Not all photographs of skies are in the archives"
+      - name: Pack
+        env: { VERSION: "${{ steps.version.outputs.version }}" }
+        run: |
+          BLOOD=/tmp/blood tools/release/package.sh "$VERSION" dist/qooked out /tmp/librequake/id1
+          cd out
+          sha256sum -- *.tar.gz | tee SHA256SUMS
+          for f in *.tar.gz; do echo "== $f"; tar -tzvf "$f" | awk '{ print $3, $6 }' | grep -vE 'id1/(maps|docs/branding)/|\.spv$'; done
+      - name: Release notes
+        env: { VERSION: "${{ steps.version.outputs.version }}" }
+        run: tools/release/notes.sh "$VERSION" | tee out/NOTES.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: release, path: out, compression-level: 0, if-no-files-found: error, retention-days: 7 }
+
+  try:
+    name: Try on ${{ matrix.system }}, ${{ matrix.data }}
+    needs: pack
+    runs-on: ubuntu-24.04
+    # Bare systems: whatever the archive needs and does not say shows here.
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Ubuntu 24.04
+            image: ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+            data: LibreQuake inside
+            archive: -librequake
+            window: true
+          # Without a window: this system's driver for the CPU never finishes one of our shaders, LLVM 15 hangs in it. The drivers of
+          # real cards compile without LLVM.
+          - system: Ubuntu 22.04
+            image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+            data: LibreQuake fetched
+            archive: ""
+            window: false
+    env:
+      ARCHIVE: ${{ matrix.archive }}
+      PLAYER: /home/player
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: release, path: release }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: program, path: program }
+      - name: Install what get-data.sh asks for
+        run: |
+          apt-get -q update
+          DEBIAN_FRONTEND=noninteractive apt-get -qy --no-install-recommends install ca-certificates curl unzip desktop-file-utils
+      - name: Unpack
+        run: |
+          (cd release && sha256sum -c SHA256SUMS)
+          mkdir game
+          tar -xzf release/qooked-*-linux-x86_64"$ARCHIVE".tar.gz -C game --strip-components=1
+          chmod +x program/try/*
+          ls -l game
+          game/qooked --version
+      - name: Start it without any data
+        if: matrix.archive == ''
+        run: |
+          code=0
+          HOME=$PLAYER game/qooked || code=$?
+          [ "$code" = 3 ]
+      - name: Fetch the data as README.txt says
+        if: matrix.archive == ''
+        run: HOME=$PLAYER game/get-data.sh
+      - name: Add it to the menu
+        run: |
+          HOME=$PLAYER game/add-to-menu.sh
+          entry=$PLAYER/.local/share/applications/org.qooked.Qooked.desktop
+          cat "$entry"
+          desktop-file-validate "$entry"
+      - name: Play the demos without a window
+        run: |
+          base=game
+          [ -d game/id1 ] || base=$PLAYER/.local/share/qooked
+          for demo in demo1 demo2 demo3; do program/try/headless -basedir "$base" --demo $demo --frames 100000 --quiet; done
+      - name: Run a server
+        run: |
+          { sleep 5; echo status; sleep 1; echo quit; } | HOME=$PLAYER timeout 60 game/qooked -dedicated 2 +map lq_e1m1 | tee server.log
+          grep -E '^map: +lq_e1m1' server.log
+      # What a desktop has: a Vulkan driver, here one for the CPU, and an X server.
+      - name: Install a graphics driver and an X server
+        if: matrix.window
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get -qy --no-install-recommends install mesa-vulkan-drivers libvulkan1 xvfb imagemagick \
+            libx11-6 libxext6 libxcursor1 libxi6 libxfixes3 libxrandr2 libxss1 libxkbcommon0
+          dpkg-query -W mesa-vulkan-drivers
+      - name: Play in a window
+        if: matrix.window
+        run: HOME=$PLAYER program/try/try.sh game pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.window && always()
+        with: { name: window, path: pictures, if-no-files-found: ignore, retention-days: 7 }
+
+  draft:
+    name: Draft the release
+    needs: [tests, pack, try]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # the draft
+      id-token: write # the signature
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: release, path: release }
+      # Public proof that these files were built by this workflow from this tag. A rehearsal leaves it out, because the public log keeps
+      # every entry for ever.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-checksums: release/SHA256SUMS }
+      - name: Make the draft
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ github.ref_name }}", REPO: "${{ github.repository }}" }
+        run: |
+          cd release
+          early=()
+          case $TAG in *-*) early=(--prerelease) ;; esac
+          gh release create "$TAG" --repo "$REPO" --verify-tag --draft "${early[@]}" --title "Qooked ${TAG#v}" --notes-file NOTES.md ./*.tar.gz SHA256SUMS

@@ -41,7 +41,7 @@ echo "built $out/vmref_gcc"
 
 w=$out/bench progs=$root/data/progs.dat
 rm -rf "$w"; mkdir -p "$w/app/src" "$w/pkg"
-cp -r "$root"/pkg/{q,progs} "$w/pkg/"; rm -f "$w"/pkg/*/src/*_tests.blood
+cp -R "$root"/pkg/{q,progs} "$w/pkg/"; rm -f "$w"/pkg/*/src/*_tests.blood
 cp "$here/bench.blood" "$w/app/src/main.blood"
 echo 'Workspace { members: ["pkg/*", "app"] }' > "$w/workspace.blood"
 echo 'Package { name: "vmbench", src: "src", entry: "vmbench.main", deps: [Dep { name: "q" }, Dep { name: "progs" }] }' > "$w/app/package.blood"

@@ -39,6 +39,24 @@ test "a recording after a level change holds only the new level" {
     }
 }
 
+test "a demo that goes on in another map leaves the sounds of the old one behind" {
+    provide { std.sys.Host } {
+        let g: Rig = two_maps()?
+        command(mut g, "playdemo multi")?
+        g.c.sounds.clear()
+        let stops: Vec<str> = []
+        for _ in 0..20000 {
+            g.cx.frametime = 1.0 / 72.0
+            g.cx.realtime += g.cx.frametime
+            g.cx.framecount += 1
+            if (try read_from_server(mut g.cx, mut g.c)).is_err() { break }
+            for s in g.c.sounds { if s is .StopAll && g.c.cls.playing { stops.push(g.c.st.mapname.clone()) } }
+            g.c.sounds.clear()
+        }
+        assert stops == ["lq_e1m1", "lq_e1m2"]
+    }
+}
+
 test "the name of a demo gets .dem unless it has it" {
     assert with_dem("run") == "run.dem"
     assert with_dem("run.dem") == "run.dem"

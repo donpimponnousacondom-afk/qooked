@@ -255,6 +255,49 @@ test "the pipeline cache survives in a file" {
     }
 }
 
+/// Without the validation layer, helper threads translate the shaders. Every pipeline has its number at once and does its work.
+fn cache_by_itself(path: str) needs { Vk, std.sys.Fs } fails { std.sys.IoError } {
+    let add: Vec<u32> = shader("add.comp")?
+    for round in 0..3 {
+        Vk.cache_file(path)
+        let info = Info {}
+        assert Vk.init(Config { hooks: 0, width: 320, height: 200 }, mut info) == 0 && info.validation == 0
+        let pipes: Vec<u32> = []
+        for _ in 0..40 { pipes.push(Vk.compute_new(add)) }
+        // One is not wanted any more, one more comes, and in the last round nobody waits for them.
+        Vk.pipe_free(pipes[3])
+        pipes[3] = Vk.compute_new(add)
+        for p in pipes { assert p != 0 }
+        assert Vk.compute_new([1, 2, 3]) == 0
+        if round < 2 {
+            let a: u32 = Vk.buf_new(256, UPLOAD)
+            let b: u32 = Vk.buf_new(256, READBACK)
+            let five: [u32; 64] = [5; 64]
+            assert Vk.buf_put_u32(a, 0, five) == 0
+            let out: [u32; 64] = [0; 64]
+            for i in 0..pipes.len() {
+                let from: u64 = Vk.buf_addr(a)
+                let to: u64 = Vk.buf_addr(b)
+                Vk.dispatch(pipes[i], 4, 1, 1, [lo(from), hi(from), lo(to), hi(to), 64, i.to_u32()])
+                Vk.barrier()
+                assert Vk.wait_idle() == 0 && Vk.buf_get_u32(b, 0, mut out) == 0
+                assert out[0] == 5 * i.to_u32() && out[63] == 5 * i.to_u32() + 63
+            }
+        }
+        Vk.quit()
+        assert std.sys.Fs.read(path)?.len() >= 32
+    }
+    Vk.cache_file("")
+}
+
+test "helper threads make the pipelines, and the cache keeps them by itself" {
+    provide { Vk, std.sys.Host } {
+        let path = "/var/tmp/qooked-gpu-cache-${std.sys.Clock.now()}.bin"
+        cache_by_itself(path)?
+        std.sys.Fs.remove(path)?
+    }
+}
+
 // Without this one, silence would prove nothing. The layer checks copies, passes and builds for missing barriers, but not what
 // shaders do through the bindless set or through addresses: a forgotten `barrier()` between two dispatches stays unnoticed.
 test "the validation layer speaks when something is wrong" {
