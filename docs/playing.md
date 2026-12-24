@@ -144,7 +144,7 @@ Cheats do not work in deathmatch.
 
 Everything here can be typed in the console, for example `fov 100`. Without a value the console tells you the current one. Most settings are also in the menu under Options. Qooked keeps them in `~/.local/share/qooked/id1/config.cfg`. Put your own lines into a file `autoexec.cfg` beside it: it runs after `config.cfg` at every start.
 
-LibreQuake's `default.cfg` sets a few of them itself before that (your name to "LQ Player", for example).
+LibreQuake sets some of them itself before that. With its data you begin with 3 for `scr_menuscale`, `scr_conscale`, `scr_sbarscale` and `scr_crosshairscale`, 1 for `scr_sbaralpha` and `r_viewmodel_quake`, 0.2 for `r_waterwarp`, and with the name "LQ Player". If the menu looks small on a large screen, choose Options, Video, Menu size, "automatic".
 
 ### Picture
 
@@ -359,7 +359,7 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 | `config.cfg`, `autoexec.cfg` | settings and keys, and your own additions |
 | `NAME.sav`, `NAME.dem` | saved games and demos |
 | `qooked0000.png` and so on | pictures of the screen |
-| `qconsole.log` | the text of the console, if you started with `-condebug` |
+| `condump.txt`, `qconsole.log` | the text of the console: what `condump` wrote, or all of it if you started with `-condebug` |
 | `bench.txt`, `measure/` | the last report of `--bench`, and what `--measure` found |
 
 Two files lie one folder higher, because all games share them: `history.txt`, what you typed in the console, and `shaders.bin`, which makes the next start faster. You may delete both.
