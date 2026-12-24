@@ -1,0 +1,81 @@
+// `give` for clients (Host_Give_f): weapons by number, ammunition, health, armour. With the items of the two mission packs.
+namespace sv
+
+fn give(cx: q.Ctx, mut sv: Server, c: u32, a: q.Args) {
+    if is_deathmatch(sv) { return }
+    let e: u32 = sv.clients[c].edict
+    let what: str = a.at(1)
+    let v: i32 = q.atoi(a.at(2))
+    let kind: u8 = if what.len() > 0 { what.byte(0) } else { 0 }
+    let second: u8 = if what.len() > 1 { what.byte(1) } else { 0 }
+    let hip: bool = is_hipnotic(cx)
+    let rogue: bool = is_rogue(cx)
+    let amount: f32 = v.to_f32()
+    // Rogue keeps two kinds of ammunition: the normal one belongs to weapons up to the lightning gun.
+    let normal: bool = sv.vm.f(e, progs.E_WEAPON) <= q.IT_LIGHTNING.to_f32()
+    if kind >= '0' && kind <= '9' {
+        let item: i32 = if hip && kind == '6' { if second == 'a' { q.HIT_PROXIMITY_GUN } else { q.IT_GRENADE_LAUNCHER } }
+            else if hip && kind == '9' { q.HIT_LASER_CANNON }
+            else if hip && kind == '0' { q.HIT_MJOLNIR }
+            else if kind >= '2' { q.IT_SHOTGUN << (kind - '2').to_i32() }
+            else { 0 }
+        let items: i32 = sv.vm.f(e, progs.E_ITEMS).to_i32() | item
+        sv.vm.set_f(e, progs.E_ITEMS, items.to_f32())
+    } else {
+        match kind {
+            's' => {
+                if rogue && sv.vm.opt.ammo_shells1 is .Some(f) { sv.vm.set_f(e, f, amount) }
+                sv.vm.set_f(e, progs.E_AMMO_SHELLS, amount)
+            }
+            'n' => give_ammo(mut sv, e, progs.E_AMMO_NAILS, amount, rogue, sv.vm.opt.ammo_nails1, normal)
+            'l' => { if rogue { give_ammo(mut sv, e, progs.E_AMMO_NAILS, amount, true, sv.vm.opt.ammo_lava_nails, !normal) } }
+            'r' => give_ammo(mut sv, e, progs.E_AMMO_ROCKETS, amount, rogue, sv.vm.opt.ammo_rockets1, normal)
+            'm' => { if rogue { give_ammo(mut sv, e, progs.E_AMMO_ROCKETS, amount, true, sv.vm.opt.ammo_multi_rockets, !normal) } }
+            'c' => give_ammo(mut sv, e, progs.E_AMMO_CELLS, amount, rogue, sv.vm.opt.ammo_cells1, normal)
+            'p' => { if rogue { give_ammo(mut sv, e, progs.E_AMMO_CELLS, amount, true, sv.vm.opt.ammo_plasma, !normal) } }
+            'h' => sv.vm.set_f(e, progs.E_HEALTH, amount)
+            'a' => give_armor(mut sv, e, v)
+            _ => {}
+        }
+    }
+    show_ammo(mut sv, e, hip, rogue)
+}
+
+/// `own`: the program keeps this kind in a field of its own, and `shown` says whether the weapon in hand uses it.
+fn give_ammo(mut sv: Server, e: u32, field: u32, amount: f32, own: bool, at: Option<u32>, shown: bool) {
+    if !own {
+        sv.vm.set_f(e, field, amount)
+        return
+    }
+    if at is .Some(f) {
+        sv.vm.set_f(e, f, amount)
+        if shown { sv.vm.set_f(e, field, amount) }
+    }
+}
+
+fn give_armor(mut sv: Server, e: u32, v: i32) {
+    if v < 0 { return }
+    let kind: f32 = if v > 150 { 0.8 } else if v > 100 { 0.6 } else { 0.3 }
+    let item: i32 = if v > 150 { q.IT_ARMOR3 } else if v > 100 { q.IT_ARMOR2 } else { q.IT_ARMOR1 }
+    sv.vm.set_f(e, progs.E_ARMORTYPE, kind)
+    sv.vm.set_f(e, progs.E_ARMORVALUE, v.to_f32())
+    let items: f32 = sv.vm.f(e, progs.E_ITEMS)
+    let old: i32 = items.to_i32() & (q.IT_ARMOR1 | q.IT_ARMOR2 | q.IT_ARMOR3)
+    sv.vm.set_f(e, progs.E_ITEMS, items - old.to_f32() + item.to_f32())
+}
+
+/// The number in the status bar follows the ammunition of the weapon in hand.
+fn show_ammo(mut sv: Server, e: u32, hip: bool, rogue: bool) {
+    let weapon: i32 = sv.vm.f(e, progs.E_WEAPON).to_i32()
+    let from: Option<u32> = match weapon {
+        q.IT_SHOTGUN | q.IT_SUPER_SHOTGUN => .Some(progs.E_AMMO_SHELLS)
+        q.IT_NAILGUN | q.IT_SUPER_NAILGUN | q.RIT_LAVA_SUPER_NAILGUN => .Some(progs.E_AMMO_NAILS)
+        q.IT_GRENADE_LAUNCHER | q.IT_ROCKET_LAUNCHER | q.RIT_MULTI_GRENADE | q.RIT_MULTI_ROCKET => .Some(progs.E_AMMO_ROCKETS)
+        q.IT_LIGHTNING | q.HIT_LASER_CANNON | q.HIT_MJOLNIR => .Some(progs.E_AMMO_CELLS)
+        // The same number as the axe, and as the proximity gun.
+        q.RIT_LAVA_NAILGUN => if rogue { .Some(progs.E_AMMO_NAILS) } else { .None }
+        q.RIT_PLASMA_GUN => if rogue { .Some(progs.E_AMMO_CELLS) } else if hip { .Some(progs.E_AMMO_ROCKETS) } else { .None }
+        _ => .None
+    }
+    if from is .Some(f) { sv.vm.set_f(e, progs.E_CURRENTAMMO, sv.vm.f(e, f)) }
+}
