@@ -77,6 +77,8 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
         q.SVC_NOP => {}
         q.SVC_TIME => {
             let t: f64 = r.float().to_f64()
+            // Everything counts from this, also in whole numbers.
+            if !(t >= 0.0 && t < 1.0e8) { fail bad(c, "svc_time: the time is broken") }
             c.st.mtime[1] = c.st.mtime[0]
             c.st.mtime[0] = t
         }

@@ -149,8 +149,10 @@ test "no cut file can stop the program" {
 test "no flipped byte can stop the program" {
     provide { std.sys.Host } {
         let seed: u32 = 0x1234_5678
-        for name in ["maps/b_rock1.bsp", "maps/lq_e1m6.bsp", "progs/flame.mdl", "progs/s_explod.spr"] {
-            let d: Vec<u8> = std.sys.Fs.read("data/$name")?
+        for name in ["maps/b_rock1.bsp", "maps/lq_e1m6.bsp", "maps/b_rock1.bsp BSP2", "maps/b_rock1.bsp 2PSB", "progs/flame.mdl", "progs/s_explod.spr"] {
+            let words: Vec<str> = name.split(" ")
+            let d: Vec<u8> = std.sys.Fs.read("data/${words[0]}")?
+            if words.len() > 1 { d = widened(d, words[1] == "BSP2") }
             let is_map: bool = name.starts_with("maps")
             let taken: u64 = 0
             for _ in 0u32..1500 {

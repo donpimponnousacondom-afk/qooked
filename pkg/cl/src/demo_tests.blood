@@ -1,0 +1,212 @@
+// Recording, and messages that were damaged on the way.
+namespace cl
+
+struct DemoMsg { angles: q.Vec3, data: Vec<u8> }
+
+/// Splits a demo into its first line and its messages.
+fn split_demo(b: [u8]) -> (str, Vec<DemoMsg>) {
+    let at: u64 = 0
+    while b[at] != '\n' { at += 1 }
+    let line: str = q.from_bytes(b[0..at])
+    at += 1
+    let out: Vec<DemoMsg> = []
+    while at < b.len() {
+        let n: u64 = std.bytes.load_u32_le(b, at).to_u64()
+        let data: Vec<u8> = []
+        data.push_bytes(b[at + 16..at + 16 + n])
+        out.push(DemoMsg { angles: q.v3(float_at(b, at + 4), float_at(b, at + 8), float_at(b, at + 12)), data })
+        at += 16 + n
+    }
+    (line, out)
+}
+
+fn play_rig(demo: str, map: str) -> Rig needs { std.sys.Fs } fails { std.sys.IoError } {
+    let g: Rig = rig(map, "demo3.dem")?
+    g.cx.files.add_file("$demo.dem", std.sys.Fs.read("pkg/cl/testdata/$demo.dem")?)
+    g
+}
+
+/// Gives the client the messages of a demo as if a server had sent them.
+fn feed(mut g: Rig, list: Vec<DemoMsg>, from: u64, to: u64) {
+    for i in from..to {
+        g.c.st.viewangles = list[i].angles
+        g.c.cls.inbox.push(q.Packet { reliable: false, data: list[i].data.clone() })
+        let _ = frame(mut g)
+    }
+}
+
+test "what is played and recorded again has the same bytes" {
+    provide { std.sys.Host } {
+        let g: Rig = play_rig("play666", "lq_e1m1")?
+        let .Some(orig) = g.cx.files.load("play666.dem") else { assert false; return }
+        let (line, list): (str, Vec<DemoMsg>) = split_demo(orig)
+        assert list.len() > 1100
+        begin(mut g.cx, mut g.c, 1)
+        start_recording(mut g.cx, mut g.c, "again", q.atoi(line))
+        // The last message is the goodbye that "stop" writes itself.
+        feed(mut g, list, 0, list.len() - 1)
+        assert g.c.cls.signon == 4
+        g.c.st.viewangles = list[list.len() - 1].angles
+        command(mut g, "stop")?
+        let .Some(done) = take_recording(mut g.c) else { assert false; return }
+        let (name, bytes): (str, Vec<u8>) = done
+        assert name == "again.dem"
+        assert bytes.len() == orig.len()
+        assert bytes == orig
+        assert take_recording(mut g.c).is_none()
+    }
+}
+
+test "a recording that starts in the middle of a game plays" {
+    provide { std.sys.Host } {
+        for demo in ["play15", "play999"] {
+            let g: Rig = play_rig(demo, if demo == "play15" { "lq_e0m1" } else { "lq_e1m1" })?
+            let .Some(orig) = g.cx.files.load("$demo.dem") else { assert false; return }
+            let (line, list): (str, Vec<DemoMsg>) = split_demo(orig)
+            begin(mut g.cx, mut g.c, 1)
+            command(mut g, "record early")?
+            assert !g.c.cls.recording
+            feed(mut g, list, 0, 500)
+            command(mut g, "record middle")?
+            assert g.c.cls.recording
+            feed(mut g, list, 500, list.len() - 1)
+            command(mut g, "stop")?
+            let stats: [i32; 32] = g.c.st.stats
+            let time: f64 = g.c.st.mtime[0]
+            let me: q.Vec3 = g.c.ents[g.c.st.viewentity.to_u64()].msg_origins[0]
+            let styles: Vec<str> = g.c.st.lightstyles.clone()
+            let .Some(done) = take_recording(mut g.c) else { assert false; return }
+            let (name, bytes): (str, Vec<u8>) = done
+            g.cx.files.add_file(name, bytes)
+            command(mut g, "playdemo middle")?
+            let s: Seen = watch(mut g)
+            assert s.why == "end: Server disconnected\n"
+            assert g.c.st.mtime[0] == time
+            assert g.c.ents[g.c.st.viewentity.to_u64()].msg_origins[0].same(me)
+            for i in 0..32 { assert g.c.st.stats[i] == stats[i] }
+            assert g.c.st.lightstyles == styles
+        }
+    }
+}
+
+test "timedemo reads a message each frame and tells the speed" {
+    provide { std.sys.Host } {
+        let g: Rig = play_rig("play15", "lq_e0m1")?
+        command(mut g, "timedemo play15")?
+        let _ = g.cx.take_out()
+        let s: Seen = watch(mut g)
+        assert s.why == "end: Server disconnected\n"
+        disconnect(mut g.cx, mut g.c)
+        let said: str = g.cx.take_out()
+        assert said.contains(" frames ")
+        assert said.contains(" 72.0 fps")
+        assert !g.c.cls.timedemo
+        assert g.c.cls.state == .Disconnected
+    }
+}
+
+/// Plays bytes as a demo, a message each frame, as long as it goes. Whatever is in them, only a `q.Stop` may end it.
+fn survive(mut g: Rig, move bytes: Vec<u8>) -> str fails { q.Stop } {
+    g.c.p.demo = bytes
+    g.c.p.demo_at = 3
+    g.c.cls.timedemo = true
+    g.c.cls.playing = true
+    g.c.cls.state = .Connected
+    clear_signons(mut g.c)
+    let scene: q.Scene = q.Scene {}
+    for i in 0..4000 {
+        let why: str = frame(mut g)
+        if !why.is_empty() { return why }
+        // Half of the frames are looked at too, by the view.
+        if i % 2 == 0 { build_scene(mut g.cx, mut g.c, q.View { w: 320.0, h: 200.0 }, mut scene) }
+    }
+    "it never ended"
+}
+
+test "demos with wrong bytes never trap" {
+    provide { std.sys.Host } {
+        for (demo, map) in [("play15", "lq_e0m1"), ("play666", "lq_e1m1"), ("play999", "lq_e1m1")] {
+            let g: Rig = play_rig(demo, map)?
+            let .Some(orig) = g.cx.files.load("$demo.dem") else { assert false; return }
+            let dice: q.Rand = q.Rand { seed: 4242 }
+            let errors: u64 = 0
+            for round in 0..60 {
+                let b: Vec<u8> = orig.clone()
+                // Early rounds hurt one byte of the first messages, later ones up to 40 bytes anywhere.
+                for k in 0..1 + round * 2 / 3 {
+                    let big: u64 = dice.next().to_u64() * 32768 + dice.next().to_u64()
+                    let at: u64 = 3 + big % (if round < 20 { 20000 } else { b.len() - 3 })
+                    b[at] = dice.next().to_u8()
+                }
+                let why: str = survive(mut g, b)?
+                if why.starts_with("error") { errors += 1; assert why.contains("last messages") || why.contains("not found") || why.contains("Demo message") }
+                g.cx.out = ""
+                g.cx.cmd.text = ""
+            }
+            std.sys.Stdio.eprintln("$demo: $errors of 60 rounds ended with an error")
+            assert errors > 5
+        }
+    }
+}
+
+test "demos that are cut off end the game" {
+    provide { std.sys.Host } {
+        let g: Rig = play_rig("play999", "lq_e1m1")?
+        let .Some(orig) = g.cx.files.load("play999.dem") else { assert false; return }
+        for cut in [3u64, 4, 10, 18, 19, 100, 5000, 20000, 60001] {
+            let b: Vec<u8> = []
+            b.push_bytes(orig.view_of()[0..cut])
+            let why: str = survive(mut g, b)?
+            assert why.starts_with("end: The demo")
+        }
+    }
+}
+
+test "messages that are cut off or nonsense never trap" {
+    provide { std.sys.Host } {
+        for (demo, map) in [("play15", "lq_e0m1"), ("play666", "lq_e1m1"), ("play999", "lq_e1m1")] {
+            let g: Rig = play_rig(demo, map)?
+            let .Some(orig) = g.cx.files.load("$demo.dem") else { assert false; return }
+            let (line, list): (str, Vec<DemoMsg>) = split_demo(orig)
+            begin(mut g.cx, mut g.c, 1)
+            feed(mut g, list, 0, 300)
+            assert g.c.cls.signon == 4
+            let tried: u64 = 0
+            let scene: q.Scene = q.Scene {}
+            // Every length of some ordinary messages.
+            for i in [200u64, 210, 240, 299] {
+                for n in 0..list[i].data.len() {
+                    let b: Vec<u8> = []
+                    b.push_bytes(list[i].data.view_of()[0..n])
+                    let _ = outcome(mut g, b)
+                    tried += 1
+                }
+            }
+            // Random bytes behind every message number, in every kind of coordinates.
+            let dice: q.Rand = q.Rand { seed: 99 }
+            for round in 0..20000 {
+                let b: Vec<u8> = [(round % 60).to_u8()]
+                if round % 3 == 0 { b[0] = 128 + (dice.next() & 127).to_u8() }
+                for k in 0..dice.next() % 60 { b.push(dice.next().to_u8()) }
+                if g.c.st.protocol == 999 { g.c.st.protocolflags = [0u32, 2, 4, 8, 16, 128, 130][round % 7] }
+                let _ = outcome(mut g, b)
+                if round % 5 == 0 { build_scene(mut g.cx, mut g.c, q.View { w: 320.0, h: 200.0 }, mut scene) }
+                if g.c.ents.len() > 3000 || g.c.st.scores.len() == 0 {
+                    // A number far out made thousands of entities, or a serverinfo forgot everything.
+                    begin(mut g.cx, mut g.c, 1)
+                    feed(mut g, list, 0, 10)
+                }
+                tried += 1
+                g.cx.out = ""
+                g.cx.cmd.text = ""
+            }
+            assert tried > 20000
+        }
+    }
+}
+
+/// One message and the frame after it.
+fn outcome(mut g: Rig, move data: Vec<u8>) -> bool {
+    g.c.cls.inbox.push(q.Packet { reliable: false, data: data })
+    frame(mut g).is_empty()
+}

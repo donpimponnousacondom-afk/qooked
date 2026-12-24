@@ -225,6 +225,7 @@ test "a scene with everything in it" {
         game_files(mut cx, "sound")?
         cx.files.add_file("music/track04.ogg", std.sys.Fs.read("$MUSIC_DIR/track04.ogg")?)
         let m = Mixer.new(48000)
+        let start_ns: u64 = std.perf.now_ns()
         let loops: Vec<str> = []
         let shots: Vec<str> = []
         for n in cx.files.list("sound/", ".wav") {
@@ -234,6 +235,7 @@ test "a scene with everything in it" {
             if m.sfx[i].loopstart >= 0 && loops.len() < 8 { loops.push(bare) }
             else if n.contains("/weapons/") || n.contains("/soldier/") || n.contains("/ogre/") || n.contains("/items/") { shots.push(bare) }
         }
+        let loaded: u64 = std.perf.now_ns() - start_ns
         assert loops.len() == 8 && shots.len() > 30
         let cmds: Vec<q.SndCmd> = [.Music { track: 4, looping: true }]
         for i in 0..40 {
@@ -246,6 +248,7 @@ test "a scene with everything in it" {
         let spent: u64 = 0
         let worst: u64 = 0
         let update: u64 = 0
+        let first: u64 = 0
         let sum: [f64; 2] = [0.0, 0.0]
         let top: f32 = 0.0
         for f in 0..3600 {
@@ -270,7 +273,7 @@ test "a scene with everything in it" {
             let t2: u64 = std.perf.now_ns()
             update += t1 - t0
             spent += t2 - t1
-            if f > 0 { worst = std.num.max(worst, t2 - t0) }
+            if f == 0 { first = t1 - t0 } else { worst = std.num.max(worst, t2 - t0) }
             cmds.clear()
             for i in 0..out.len() {
                 top = std.f32.max(top, std.f32.abs(out[i]))
@@ -283,7 +286,7 @@ test "a scene with everything in it" {
         assert sum[0] > 100.0 && sum[0] < sum[1] * 4.0 && sum[1] < sum[0] * 4.0
         if std.sys.Env.var("QOOKED_SND_OUT") is .Some(dir) {
             std.sys.Fs.write("$dir/scene.f32", raw)?
-            std.sys.Stdio.eprintln("frame ${update / 3600} ns, mix of 800 samples ${spent / 3600} ns, both at most $worst ns, peak $top")
+            std.sys.Stdio.eprintln("frame ${update / 3600} ns, mix of 800 samples ${spent / 3600} ns, both at most $worst ns, peak $top; first frame with the music $first ns; all sounds loaded in $loaded ns")
         }
     }
 }

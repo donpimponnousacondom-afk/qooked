@@ -117,8 +117,7 @@ pub fn Ogg.next_packet(mut o: Ogg, mut pkt: Vec<u8>) -> bool {
         pkt.push_bytes(o.data.view_of()[o.body..o.body + len])
         o.body += len
         if len == 255 { open = true; continue }
-        let ends_page: bool = true
-        for i in o.seg..o.segs { if o.data[o.table + i] < 255 { ends_page = false; break } }
+        let ends_page: bool = for i in o.seg..o.segs { if o.data[o.table + i] < 255 { break false } } else { true }
         o.granule = if ends_page { o.page_granule } else { 0 - 1 }
         o.last = ends_page && o.page_last
         for _ in 0..8 { pkt.push(0) }

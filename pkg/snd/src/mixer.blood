@@ -87,6 +87,7 @@ pub struct Mixer {
     /// Fades of sounds that were cut off, and of music that was changed.
     priv sfx_tail: Tail
     priv music_tail: Tail
+    priv reverb: Reverb
     priv water: Water = Water {}
     priv limiter: Limiter = Limiter {}
     pub music: Music
@@ -104,13 +105,17 @@ pub fn Mixer.new(rate: u32) -> Mixer {
         sfx_tail: Tail.new(r)
         music_tail: Tail.new(r)
         limiter: Limiter.new(r)
+        reverb: Reverb.new(r)
         water: Water.new(r)
         music: Music.new(r)
     }
 }
 
 /// S_StopAllSounds, for a new map: forgets the static sounds and everything that plays. The music goes on.
-pub fn Mixer.new_map(mut m: Mixer) { m.stop_all() }
+pub fn Mixer.new_map(mut m: Mixer) {
+    m.stop_all()
+    m.reverb.clear()
+}
 
 /// S_StopAllSounds.
 pub fn Mixer.stop_all(mut m: Mixer) {
@@ -345,6 +350,7 @@ pub fn Mixer.frame(mut m: Mixer, mut cx: q.Ctx, cmds: [q.SndCmd], at: Listener, 
         m.set_goal(mut c, false)
         m.chans[i] = c
     }
+    m.reverb.update(cx.cv.f(.SndReverb), at.ambient[1])
     m.water.update(at.underwater, cx.cv.f(.SndWaterfx), dt)
     m.music.update(mut cx, mut m.kernels)
     if cx.cv.on(.SndShow) { cx.print("----(${m.active()})----\n") }
