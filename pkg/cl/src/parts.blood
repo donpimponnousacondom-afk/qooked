@@ -1,0 +1,382 @@
+// Particles (r_part.c): the numbers, colours, speeds and life times of 1996, plus a kind for each, so that the renderer can draw fire,
+// sparks, blood and smoke differently. Random numbers come from a generator of their own: the server's must not be disturbed.
+namespace cl
+
+pub const MAX_PARTS: u64 = 16384
+
+/// ptype_t: how it moves and changes colour.
+@derive(Copy, Eq, Show)
+pub enum PartMove { Static, Grav, Fire, Explode, Explode2, Blob, Blob2 }
+
+/// particle_t
+@derive(Copy)
+pub struct Part {
+    pub org: q.Vec3
+    pub vel: q.Vec3 = q.Vec3 {}
+    pub ramp: f32 = 0.0
+    pub born: f32 = 0.0
+    pub die: f32
+    pub color: i32
+    pub how: PartMove = .Static
+    pub kind: q.PartKind = .Dot
+    pub seed: u32 = 0
+}
+
+pub struct Particles {
+    pub list: Vec<Part> = []
+    pub rng: q.Rand = q.Rand { seed: 77 }
+    pub count: u32 = 0
+    pub tracers: i32 = 0
+    /// Speeds of the cloud around EF_BRIGHTFIELD, made on first use.
+    pub spin: Vec<q.Vec3> = []
+    /// Client time of the last step.
+    pub time: f64 = 0.0
+}
+
+const RAMP1: [i32; 8] = [0x6f, 0x6d, 0x6b, 0x69, 0x67, 0x65, 0x63, 0x61]
+const RAMP2: [i32; 8] = [0x6f, 0x6e, 0x6d, 0x6c, 0x6b, 0x6a, 0x68, 0x66]
+const RAMP3: [i32; 8] = [0x6d, 0x6b, 6, 5, 4, 3, 0, 0]
+
+/// R_ClearParticles. CL_ClearState calls it, so this is also where the view learns that a new map begins.
+pub fn clear_particles(mut c: Client) {
+    c.v.fresh = true
+    c.v.parts.time = 0.0
+    c.v.flashes.clear()
+    c.v.parts.list.clear()
+    if c.v.parts.list.cap() < MAX_PARTS { c.v.parts.list.reserve(MAX_PARTS) }
+}
+
+/// Adds one if there is room.
+priv fn Particles.add(mut p: Particles, part: Part) -> bool {
+    if p.list.len() >= MAX_PARTS { return false }
+    let one: Part = part
+    p.count = p.count.wrapping_add(1)
+    one.seed = p.count.wrapping_mul(2654435761)
+    one.born = p.time.to_f32()
+    p.list.push(one)
+    true
+}
+
+/// `rand() % n - sub` for each axis.
+priv fn Particles.spread(mut p: Particles, n: i32, sub: i32) -> q.Vec3 {
+    let x: i32 = p.rng.next() % n - sub
+    let y: i32 = p.rng.next() % n - sub
+    let z: i32 = p.rng.next() % n - sub
+    q.v3(x.to_f32(), y.to_f32(), z.to_f32())
+}
+
+/// The place and speed of a piece of an explosion. C rolls them in turns, axis by axis.
+priv fn Particles.burst(mut p: Particles, org: q.Vec3) -> (q.Vec3, q.Vec3) {
+    let o: q.Vec3 = org
+    let v = q.Vec3 {}
+    for j in 0..3u64 {
+        let a: i32 = p.rng.next() % 32 - 16
+        let b: i32 = p.rng.next() % 512 - 256
+        o.set(j, org.at(j) + a.to_f32())
+        v.set(j, b.to_f32())
+    }
+    (o, v)
+}
+
+priv fn scaled(cx: q.Ctx, n: i32) -> i32 {
+    let k: f32 = std.f32.clamp(cx.cv.f(.RParticleScale), 0.0, 16.0)
+    if k == 1.0 { n } else { (n.to_f32() * k).to_i32() }
+}
+
+/// What a svc_particle is, by its colour: the game code has no other word for it.
+priv fn effect_kind(color: i32) -> q.PartKind {
+    match (color & 255) >> 3 {
+        0 | 1 => .Spark
+        2 | 3 => .Slime
+        8 | 9 => .Blood
+        28 | 29 => .Fire
+        _ => .Dot
+    }
+}
+
+/// R_RunParticleEffect: svc_particle. Count 1024 is an explosion.
+pub fn particle_effect(mut cx: q.Ctx, mut c: Client, org: q.Vec3, dir: q.Vec3, color: i32, count: i32) {
+    if count == 1024 {
+        particle_explosion(mut cx, mut c, org)
+        return
+    }
+    let now: f64 = c.st.time
+    c.v.parts.time = std.f64.max(c.v.parts.time, now)
+    let kind: q.PartKind = effect_kind(color)
+    for _ in 0..scaled(cx, count) {
+        let wait: i32 = c.v.parts.rng.next() % 5
+        let shade: i32 = c.v.parts.rng.next() & 7
+        let off: q.Vec3 = c.v.parts.spread(16, 8)
+        let ok: bool = c.v.parts.add(Part {
+            org: org.add(off), vel: dir.scale(15.0), die: (now + 0.1 * wait.to_f64()).to_f32()
+            color: (color & 0xf8) + shade, how: .Grav, kind
+        })
+        if !ok { return }
+    }
+}
+
+/// R_ParticleExplosion
+pub fn particle_explosion(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {
+    let now: f64 = c.st.time
+    c.v.parts.time = std.f64.max(c.v.parts.time, now)
+    for i in 0..scaled(cx, 1024) {
+        let ramp: i32 = c.v.parts.rng.next() & 3
+        let (at, vel) = c.v.parts.burst(org)
+        let how: PartMove = if (i & 1) != 0 { .Explode } else { .Explode2 }
+        let ok: bool = c.v.parts.add(Part {
+            org: at, vel, ramp: ramp.to_f32(), die: (now + 5.0).to_f32(), color: RAMP1[0], how, kind: .Fire
+        })
+        if !ok { return }
+    }
+}
+
+/// R_ParticleExplosion2: an explosion in a range of colours.
+pub fn particle_explosion2(mut cx: q.Ctx, mut c: Client, org: q.Vec3, first: i32, length: i32) {
+    let now: f64 = c.st.time
+    c.v.parts.time = std.f64.max(c.v.parts.time, now)
+    let span: i32 = std.num.max(length, 1)
+    for i in 0..scaled(cx, 512) {
+        let (at, vel) = c.v.parts.burst(org)
+        let ok: bool = c.v.parts.add(Part {
+            org: at, vel, die: (now + 0.3).to_f32(), color: (first + i % span) & 255, how: .Blob, kind: .Magic
+        })
+        if !ok { return }
+    }
+}
+
+/// R_BlobExplosion: a spawn bursts.
+pub fn blob_explosion(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {
+    let now: f64 = c.st.time
+    c.v.parts.time = std.f64.max(c.v.parts.time, now)
+    for i in 0..scaled(cx, 1024) {
+        let wait: i32 = c.v.parts.rng.next() & 8
+        let shade: i32 = c.v.parts.rng.next() % 6
+        let (at, vel) = c.v.parts.burst(org)
+        let odd: bool = (i & 1) != 0
+        let ok: bool = c.v.parts.add(Part {
+            org: at, vel, die: (now + 1.0 + wait.to_f64() * 0.05).to_f32()
+            color: (if odd { 66 } else { 150 }) + shade, how: if odd { .Blob } else { .Blob2 }, kind: .Slime
+        })
+        if !ok { break }
+    }
+    add_flash(mut c, org, 300.0, 0.4, q.v3(0.55, 0.35, 1.0))
+}
+
+/// R_LavaSplash: Chthon rises or sinks.
+pub fn lava_splash(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {
+    let now: f64 = c.st.time
+    c.v.parts.time = std.f64.max(c.v.parts.time, now)
+    add_flash(mut c, org.add(q.v3(0.0, 0.0, 48.0)), 500.0, 1.5, q.v3(1.0, 0.45, 0.12))
+    for i in -16i32..16 {
+        for j in -16i32..16 {
+            let wait: i32 = c.v.parts.rng.next() & 31
+            let shade: i32 = c.v.parts.rng.next() & 7
+            let x: i32 = j * 8 + (c.v.parts.rng.next() & 7)
+            let y: i32 = i * 8 + (c.v.parts.rng.next() & 7)
+            let z: i32 = c.v.parts.rng.next() & 63
+            let dir: q.Vec3 = q.v3(x.to_f32(), y.to_f32(), 256.0)
+            let at: q.Vec3 = q.v3(org.x + dir.x, org.y + dir.y, org.z + z.to_f32())
+            let _ = dir.normalize()
+            let speed: i32 = 50 + (c.v.parts.rng.next() & 63)
+            let ok: bool = c.v.parts.add(Part {
+                org: at, vel: dir.scale(speed.to_f32()), die: (now + 2.0 + wait.to_f64() * 0.02).to_f32()
+                color: 224 + shade, how: .Grav, kind: .Fire
+            })
+            if !ok { return }
+        }
+    }
+}
+
+/// R_TeleportSplash
+pub fn teleport_splash(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {
+    let now: f64 = c.st.time
+    c.v.parts.time = std.f64.max(c.v.parts.time, now)
+    add_flash(mut c, org, 260.0, 0.35, q.v3(0.75, 0.7, 1.0))
+    for a in 0i32..8 {
+        for b in 0i32..8 {
+            for d in 0i32..14 {
+                let i: i32 = a * 4 - 16
+                let j: i32 = b * 4 - 16
+                let k: i32 = d * 4 - 24
+                let wait: i32 = c.v.parts.rng.next() & 7
+                let shade: i32 = c.v.parts.rng.next() & 7
+                let x: i32 = i + (c.v.parts.rng.next() & 3)
+                let y: i32 = j + (c.v.parts.rng.next() & 3)
+                let z: i32 = k + (c.v.parts.rng.next() & 3)
+                let dir: q.Vec3 = q.v3((j * 8).to_f32(), (i * 8).to_f32(), (k * 8).to_f32())
+                let _ = dir.normalize()
+                let speed: i32 = 50 + (c.v.parts.rng.next() & 63)
+                let ok: bool = c.v.parts.add(Part {
+                    org: org.add(q.v3(x.to_f32(), y.to_f32(), z.to_f32())), vel: dir.scale(speed.to_f32())
+                    die: (now + 0.2 + wait.to_f64() * 0.02).to_f32(), color: 7 + shade, how: .Grav, kind: .Magic
+                })
+                if !ok { return }
+            }
+        }
+    }
+}
+
+/// R_RocketTrail: kind 0 rocket, 1 smoke, 2 blood, 3 tracer, 4 slight blood, 5 tracer 2, 6 voor. 128 more: three times as dense.
+pub fn rocket_trail(mut cx: q.Ctx, mut c: Client, start: q.Vec3, end: q.Vec3, kind: i32) {
+    let now: f64 = c.st.time
+    c.v.parts.time = std.f64.max(c.v.parts.time, now)
+    let dir: q.Vec3 = end.sub(start)
+    let len: f32 = dir.normalize()
+    let what: i32 = kind & 127
+    let step: f32 = if kind >= 128 { 1.0 } else { 3.0 }
+    let density: f32 = std.f32.clamp(cx.cv.f(.RParticleScale), 0.0, 16.0)
+    if density == 0.0 { return }
+    step /= density
+    let at: q.Vec3 = start
+    while len > 0.0 {
+        len -= step
+        let p = Part { org: at, die: (now + 2.0).to_f32(), color: 0 }
+        match what {
+            0 | 1 => {
+                let ramp: i32 = (c.v.parts.rng.next() & 3) + (if what == 1 { 2 } else { 0 })
+                let off: q.Vec3 = c.v.parts.spread(6, 3)
+                p.ramp = ramp.to_f32()
+                p.color = RAMP3[ramp.to_u64()]
+                p.how = .Fire
+                p.kind = if ramp < 2 { .Fire } else { .Smoke }
+                p.org = at.add(off)
+            }
+            2 | 4 => {
+                let shade: i32 = c.v.parts.rng.next() & 3
+                let off: q.Vec3 = c.v.parts.spread(6, 3)
+                p.color = 67 + shade
+                p.how = .Grav
+                p.kind = .Blood
+                p.org = at.add(off)
+                if what == 4 { len -= step }
+            }
+            3 | 5 => {
+                p.die = (now + 0.5).to_f32()
+                p.color = (if what == 3 { 52 } else { 230 }) + ((c.v.parts.tracers & 4) << 1)
+                p.kind = .Trail
+                c.v.parts.tracers = (c.v.parts.tracers + 1) & 0xffff
+                let side: f32 = if (c.v.parts.tracers & 1) != 0 { 30.0 } else { -30.0 }
+                p.vel = q.v3(side * dir.y, 0.0 - side * dir.x, 0.0)
+            }
+            6 => {
+                let shade: i32 = c.v.parts.rng.next() & 3
+                let off: q.Vec3 = c.v.parts.spread(16, 8)
+                p.color = 9 * 16 + 8 + shade
+                p.die = (now + 0.3).to_f32()
+                p.kind = .Magic
+                p.org = at.add(off)
+            }
+            _ => {}
+        }
+        let ok: bool = c.v.parts.add(p)
+        if !ok { return }
+        // C moves by one unit for each particle, not by the step.
+        at = at.add(dir)
+    }
+}
+
+/// R_EntityParticles: the cloud around EF_BRIGHTFIELD.
+pub fn entity_particles(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {
+    let now: f64 = c.st.time
+    c.v.parts.time = std.f64.max(c.v.parts.time, now)
+    if c.v.parts.spin.is_empty() {
+        for _ in 0..NORMALS.len() {
+            let x: i32 = c.v.parts.rng.next() & 255
+            let y: i32 = c.v.parts.rng.next() & 255
+            let z: i32 = c.v.parts.rng.next() & 255
+            c.v.parts.spin.push(q.v3(x.to_f32() * 0.01, y.to_f32() * 0.01, z.to_f32() * 0.01))
+        }
+    }
+    for i in 0..NORMALS.len() {
+        let spin: q.Vec3 = c.v.parts.spin[i]
+        let yaw: f64 = (now * spin.x.to_f64()).to_f32().to_f64()
+        let pitch: f64 = (now * spin.y.to_f64()).to_f32().to_f64()
+        let cp: f64 = std.f64.cos(pitch)
+        let ahead: q.Vec3 = q.v3((cp * std.f64.cos(yaw)).to_f32(), (cp * std.f64.sin(yaw)).to_f32(), (0.0 - std.f64.sin(pitch)).to_f32())
+        let n: [f32; 3] = NORMALS[i]
+        let at: q.Vec3 = org.ma(64.0, q.v3(n[0], n[1], n[2])).ma(16.0, ahead)
+        let ok: bool = c.v.parts.add(Part { org: at, die: (now + 0.01).to_f32(), color: 0x6f, how: .Explode, kind: .Magic })
+        if !ok { return }
+    }
+}
+
+/// CL_RunParticles for one step. Returns how many live; they are at the front.
+priv fn step_parts(mut ps: [Part], time: f64, dt: f32, gravity: f32) -> u64 {
+    let time1: f32 = dt * 5.0
+    let time2: f32 = dt * 10.0
+    let time3: f32 = dt * 15.0
+    let grav: f32 = dt * gravity * 0.05
+    let dvel: f32 = dt * 4.0
+    let live: u64 = 0
+    for i in 0..ps.len() {
+        let p: Part = ps[i]
+        if p.die.to_f64() < time { continue }
+        p.org = p.org.ma(dt, p.vel)
+        match p.how {
+            .Static => {}
+            .Grav => { p.vel.z -= grav }
+            .Fire => {
+                p.ramp += time1
+                if p.ramp >= 6.0 { p.die = -1.0 } else { p.color = RAMP3[p.ramp.to_u64() & 7] }
+                if p.ramp >= 2.0 { p.kind = .Smoke }
+                p.vel.z += grav
+            }
+            .Explode => {
+                p.ramp += time2
+                if p.ramp >= 8.0 { p.die = -1.0 } else { p.color = RAMP1[p.ramp.to_u64() & 7] }
+                p.vel = p.vel.ma(dvel, p.vel)
+                p.vel.z -= grav
+            }
+            .Explode2 => {
+                p.ramp += time3
+                if p.ramp >= 8.0 { p.die = -1.0 } else { p.color = RAMP2[p.ramp.to_u64() & 7] }
+                p.vel = p.vel.ma(0.0 - dt, p.vel)
+                p.vel.z -= grav
+            }
+            .Blob => {
+                p.vel = p.vel.ma(dvel, p.vel)
+                p.vel.z -= grav
+            }
+            .Blob2 => {
+                p.vel.x -= p.vel.x * dvel
+                p.vel.y -= p.vel.y * dvel
+                p.vel.z -= grav
+            }
+        }
+        ps[live] = p
+        live += 1
+    }
+    live
+}
+
+/// How much of its life is left, 1..0: by its time or by its ramp, whichever ends first.
+priv fn life_of(p: Part, time: f32) -> f32 {
+    let whole: f32 = p.die - p.born
+    let by_time: f32 = if whole > 0.0 { std.f32.clamp((p.die - time) / whole, 0.0, 1.0) } else { 0.0 }
+    let end: f32 = match p.how { .Fire => 6.0, .Explode => 8.0, .Explode2 => 8.0, _ => 0.0 }
+    if end == 0.0 { return by_time }
+    let by_ramp: f32 = std.f32.clamp(1.0 - p.ramp / end, 0.0, 1.0)
+    if p.die < 0.0 { by_ramp } else { std.f32.min(by_time, by_ramp) }
+}
+
+/// CL_RunParticles and R_DrawParticles: moves them to the client's time and hands them to the renderer.
+priv fn run_particles(cx: q.Ctx, mut c: Client, mut out: Vec<q.Particle>) {
+    let time: f64 = c.st.time
+    let dt: f32 = std.f64.clamp(time - c.v.part_step, 0.0, 1.0).to_f32()
+    c.v.part_step = time
+    c.v.parts.time = time
+    let live: u64 = step_parts(mut c.v.parts.list, time, dt, cx.cv.f(.SvGravity))
+    c.v.parts.list.truncate(live)
+    out.clear()
+    if !cx.cv.on(.RDrawparticles) { return }
+    if out.cap() < live { out.reserve(MAX_PARTS) }
+    let now: f32 = time.to_f32()
+    for p in c.v.parts.list {
+        let life: f32 = life_of(p, now)
+        out.push(q.Particle {
+            org: p.org, vel: p.vel, color: (p.color & 255).to_u32(), kind: p.kind, life, seed: p.seed
+            // Smoke spreads while it fades.
+            size: if p.kind == .Smoke { 2.0 - life } else { 1.0 }
+        })
+    }
+}

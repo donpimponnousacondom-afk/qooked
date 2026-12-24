@@ -1,0 +1,435 @@
+// The whole server with real maps: players join, walk, talk, leave.
+namespace sv
+
+fn why(s: q.Stop) -> str { match s { .Error(w) => w.clone(), .EndGame(w) => w.clone(), .Quit => "quit" } }
+
+/// One frame of 1/64 s with all clients.
+fn tick(mut cx: q.Ctx, mut sv: Server, mut who: Vec<FakeClient>) fails { q.Stop, BadMessage } {
+    cx.realtime += 0.015625
+    cx.frametime = 0.015625
+    for f in mut who { carry(mut sv, mut f)? }
+    frame(mut cx, mut sv)?
+}
+
+fn join(mut cx: q.Ctx, mut sv: Server, name: str, local: bool) -> FakeClient fails { q.Stop } {
+    let got: Option<u32> = connect_client(mut cx, mut sv, 7, if local { "LOCAL" } else { "10.0.0.2:26000" }, local)?
+    fake(got ?? 99, name)
+}
+
+fn play(mut cx: q.Ctx, mut sv: Server, mut who: Vec<FakeClient>, frames: u32) fails { q.Stop, BadMessage } {
+    for _ in 0..frames { tick(mut cx, mut sv, mut who)? }
+}
+
+test "a player joins, walks and is seen where he is, in all protocols" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        for protocol in ["15", "666", "999"] {
+            cx.cv.set(.SvProtocol, protocol)
+            let sv = Server.new()
+            spawn_server(mut cx, mut sv, "start")?
+            assert sv.active
+            assert sv.vm.num_edicts > 50
+            let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", true)?]
+            play(mut cx, mut sv, mut who, 12)?
+            assert who[0].signons == [1, 2, 3]
+            assert sv.clients[0].spawned
+            assert who[0].protocol == q.atoi(protocol)
+            assert who[0].models[1] == "maps/start.bsp"
+            assert who[0].models.len() == sv.model_precache.len()
+            assert who[0].sounds.len() == sv.sound_precache.len()
+            assert who[0].view == 1
+            assert who[0].names[0] == "ranger"
+            assert who[0].stats[0] == 100
+            assert who[0].baselines.len() > 40
+            assert who[0].styles[0] == "m"
+
+            let start = sv.vm.v(1, progs.E_ORIGIN)
+            who[0].cmd.viewangles = sv.vm.v(1, progs.E_ANGLES)
+            who[0].cmd.forwardmove = 400.0
+            let far: f32 = 0.0
+            for i in 0..200u32 {
+                // Turns slowly, jumps now and then.
+                who[0].cmd.viewangles.y += 0.7
+                who[0].buttons = if i % 50 < 5 { 2 } else { 0 }
+                tick(mut cx, mut sv, mut who)?
+                let d: f32 = sv.vm.v(1, progs.E_ORIGIN).sub(start).length()
+                if d > far { far = d }
+            }
+            assert far > 100.0
+            who[0].cmd.forwardmove = 0.0
+            carry(mut sv, mut who[0])?
+            // The client knows the player's place as exactly as the protocol allows.
+            let e = who[0].ents[1]
+            let real = sv.vm.v(1, progs.E_ORIGIN)
+            let room: f32 = if protocol == "999" { 0.11 } else { 0.17 }
+            assert e.origin.sub(real).length() < room
+            assert e.modelindex == sv.vm.f(1, progs.E_MODELINDEX).to_i32()
+            assert who[0].seen[0] == 1
+            assert std.f32.abs(who[0].time - sv.time.to_f32()) < 0.001
+        }
+    }
+}
+
+test "a saved game comes back as it was" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start", "lq_e0m1"])?
+        for map in ["start", "lq_e0m1"] {
+            let sv = Server.new()
+            spawn_server(mut cx, mut sv, map)?
+            let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", true)?]
+            play(mut cx, mut sv, mut who, 12)?
+            who[0].cmd.forwardmove = 200.0
+            play(mut cx, mut sv, mut who, 100)?
+            let _ = client_command(mut cx, mut sv, 0, "give h 77")?
+            let text: str = save_game(mut cx, mut sv) ?? "none"
+            assert text.starts_with("5\n")
+            let lines: Vec<str> = text.lines()
+            assert lines[1].len() == 39
+            assert lines[1].contains("kills:")
+            assert lines[19] == map
+            assert save_comment(text).is_some()
+
+            // Into a fresh server
+            let other = Server.new()
+            load_game(mut cx, mut other, text)?
+            assert other.active && other.paused && other.loadgame
+            assert other.vm.num_edicts == sv.vm.num_edicts
+            assert other.name == map
+            // Saved again without a frame in between, the text is the same.
+            let again: str = save_game(mut cx, mut other) ?? "none"
+            assert again == text
+
+            let back: Vec<FakeClient> = [join(mut cx, mut other, "ranger", true)?]
+            let org = other.vm.v(1, progs.E_ORIGIN)
+            for _ in 0..20 {
+                tick(mut cx, mut other, mut back)?
+                if other.paused { assert other.vm.v(1, progs.E_ORIGIN) == org }
+            }
+            assert other.clients[0].spawned
+            assert !other.paused
+            assert back[0].stats[0] == 77
+            assert other.vm.v(1, progs.E_ORIGIN).sub(org).length() < 60.0
+            // Into the server that runs already
+            load_game(mut cx, mut sv, text)?
+            let third: str = save_game(mut cx, mut sv) ?? "none"
+            assert third == text
+        }
+    }
+}
+
+test "a broken saved game ends with a reason" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        let sv = Server.new()
+        spawn_server(mut cx, mut sv, "start")?
+        let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", true)?]
+        play(mut cx, mut sv, mut who, 12)?
+        let text: str = save_game(mut cx, mut sv) ?? "none"
+
+        let bad: Vec<str> = [
+            ""
+            "6\n"
+            "hello"
+            "5\nx\n"
+            text.replace("\nstart\n", "\nnowhere\n")
+            text.replace("\"modelindex\" \"1.000000\"", "\"modelindex\" \"99999\"")
+            text.replace("\"classname\" \"player\"", "\"owner\" \"70000\"")
+            text.replace("\"classname\" \"player\"", "\"think\" \"no_such_function\"")
+        ]
+        // Cut off at many places
+        let n: u64 = 0
+        while n < text.len() {
+            bad.push(text[0..n].clone())
+            n += 1 + text.len() / 40
+        }
+        let failed: u32 = 0
+        for t in bad {
+            let s = Server.new()
+            let got = try load_game(mut cx, mut s, t)
+            if got is .Err(e) {
+                assert why(e).len() > 5
+                failed += 1
+            }
+        }
+        // Only a text that ends between two entities may pass.
+        assert failed + 1 >= bad.len().to_u32()
+
+        // The data that newer engines add in a comment
+        let more = "$text/*\n// QuakeSpasm extended savegame\nsv.lightstyles 64 \"a\"\n*/\n"
+        load_game(mut cx, mut sv, more)?
+        assert save_game(mut cx, mut sv) == .Some(text)
+    }
+}
+
+test "two players see each other, talk, change names, get kicked" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        let sv = Server.new()
+        sv.maxclients = 4
+        cx.cv.set(.Coop, "1")
+        spawn_server(mut cx, mut sv, "start")?
+        let who: Vec<FakeClient> = [join(mut cx, mut sv, "\u{d2}anger", true)?]
+        who.push(join(mut cx, mut sv, "a name that is far too long", false)?)
+        who[1].colors = "4 14"
+        play(mut cx, mut sv, mut who, 60)?
+        assert sv.clients[0].spawned && sv.clients[1].spawned
+        for i in 0..2u64 {
+            assert who[i].names[0] == "\u{d2}anger"
+            assert who[i].names[1] == "a name that is "
+            assert who[i].tints[1] == 4 * 16 + 13
+            assert who[i].view == i.to_i32() + 1
+            assert who[i].seen.contains(1) && who[i].seen.contains(2)
+        }
+        assert sv.vm.s(1, progs.E_NETNAME) == "\u{d2}anger"
+        // Packets to the far client stay within the MTU, but for the signon.
+        who[1].biggest = 0
+        who[0].printed = ""
+        who[1].say("say \"hello there\"")
+        who[1].say("tell \u{d2}anger psst")
+        who[1].say("status")
+        who[1].say("ping")
+        play(mut cx, mut sv, mut who, 5)?
+        assert who[0].printed.contains("\u{1}a name that is : hello there\n")
+        assert who[0].printed.contains("a name that is : \u{d2}anger psst\n")
+        assert who[1].printed.contains("players: 2 active (4 max)\n")
+        assert who[1].printed.contains("Client ping times:\n")
+        assert who[1].biggest <= 1400
+
+        // A cvar that matters to players
+        cx.cv.set(.SvGravity, "700")
+        who[0].say("pause")
+        play(mut cx, mut sv, mut who, 3)?
+        assert who[1].printed.contains("\"sv_gravity\" changed to \"700\"\n")
+        assert who[1].printed.contains("\u{d2}anger paused the game\n")
+        assert who[1].paused == 1
+        let t: f64 = sv.time
+        play(mut cx, mut sv, mut who, 3)?
+        assert sv.time == t
+        who[0].say("pause")
+
+        who[0].say("kick # 2 too loud")
+        play(mut cx, mut sv, mut who, 2)?
+        carry(mut sv, mut who[1])?
+        assert who[1].printed.contains("Kicked by \u{d2}anger: too loud\n")
+        assert who[1].disconnected
+        assert sv.clients[1].closing && !sv.clients[1].active
+        play(mut cx, mut sv, mut who, 2)?
+        assert who[0].names[1] == ""
+        // The slot is free when the host has closed the connection.
+        assert join(mut cx, mut sv, "x", false)?.slot == 2
+        sv.clients[1].conn = 0
+        assert join(mut cx, mut sv, "x", false)?.slot == 1
+    }
+}
+
+test "cheats work alone and not in deathmatch" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        for deathmatch in ["0", "1"] {
+            let on: bool = deathmatch == "0"
+            cx.cv.set(.Deathmatch, deathmatch)
+            let sv = Server.new()
+            spawn_server(mut cx, mut sv, "start")?
+            let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", true)?]
+            play(mut cx, mut sv, mut who, 12)?
+            assert who[0].gametype == if on { 0 } else { 1 }
+            for line in ["god", "notarget", "noclip", "give 7", "give r 50", "give a 160", "setpos 1 2 3"] { who[0].say(line) }
+            tick(mut cx, mut sv, mut who)?
+            tick(mut cx, mut sv, mut who)?
+            let flags: i32 = sv.vm.f(1, progs.E_FLAGS).to_i32()
+            let items: i32 = sv.vm.f(1, progs.E_ITEMS).to_i32()
+            assert (flags & q.FL_GODMODE != 0) == on
+            assert (flags & q.FL_NOTARGET != 0) == on
+            assert (sv.vm.f(1, progs.E_MOVETYPE) == 8.0) == on
+            assert (items & q.IT_ROCKET_LAUNCHER != 0) == on
+            assert (items & q.IT_ARMOR3 != 0) == on
+            assert (sv.vm.v(1, progs.E_ORIGIN) == q.v3(1.0, 2.0, 3.0)) == on
+            assert who[0].printed.contains("godmode ON\n") == on
+            who[0].say("kill")
+            play(mut cx, mut sv, mut who, 3)?
+            // He comes back at once, two frags poorer.
+            if !on { assert who[0].frags[0] == -2 }
+        }
+    }
+}
+
+test "hostile messages" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        let sv = Server.new()
+        sv.maxclients = 2
+        spawn_server(mut cx, mut sv, "start")?
+        let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", true)?]
+        play(mut cx, mut sv, mut who, 12)?
+        let rng = q.Rand { seed: 1996 }
+        let dropped: u32 = 0
+        for round in 0..400u32 {
+            let c: u32 = connect_client(mut cx, mut sv, 9, "10.0.0.9:1", false)? ?? 99
+            assert c == 1
+            for _ in 0..4 {
+                // Bytes at random, half of them after a plausible start
+                let data: Vec<u8> = []
+                if round % 2 == 0 { data.push((rng.next() % 5).to_u8()) }
+                if round % 8 == 1 { data.push_bytes("\u{4}spawn") }
+                if round % 8 == 3 { data.push_bytes("\u{4}begin\0") }
+                for _ in 0..rng.next() % 60 { data.push((rng.next() & 255).to_u8()) }
+                sv.clients[c].inbox.push(q.Packet { reliable: true, data })
+                sv.clients[c].can_send = true
+                sv.clients[c].outbox = []
+                tick(mut cx, mut sv, mut who)?
+            }
+            if sv.clients[c].active { drop_client(mut cx, mut sv, c, true)? } else { dropped += 1 }
+            sv.clients[c].conn = 0
+        }
+        assert dropped > 100
+        // What a client may not run
+        for line in ["quit", "map start", "changelevel start", "sv_gravity 0", "exec x", "", "   ", "\"", "say", "tell", "kick", "kick # 0", "kick # 999999999999", "name", "color", "give", "setpos a b c", "sayx", "spawn", "prespawn", "color -1 -1"] {
+            let _ = client_command(mut cx, mut sv, 0, line)?
+        }
+        let long: str = std.text.repeat("\u{ff}\"", 3000)
+        let _ = client_command(mut cx, mut sv, 0, "say $long")?
+        let _ = client_command(mut cx, mut sv, 0, "name $long")?
+        assert cx.cv.f(.SvGravity) == 800.0
+        play(mut cx, mut sv, mut who, 5)?
+        assert sv.clients[0].active
+    }
+}
+
+test "a change of map takes players along, a restart too, and shutdown says goodbye" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start", "lq_e0m1"])?
+        let sv = Server.new()
+        sv.maxclients = 2
+        sv.main.dedicated = true
+        cx.cv.set(.Coop, "1")
+        assert console_command(mut cx, mut sv, "map start.bsp")?
+        let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", true)?, join(mut cx, mut sv, "grunt", false)?]
+        play(mut cx, mut sv, mut who, 60)?
+        let _ = client_command(mut cx, mut sv, 0, "give s 91")?
+        cx.take_out()
+        assert console_command(mut cx, mut sv, "changelevel lq_e0m1")?
+        assert sv.name == "lq_e0m1"
+        play(mut cx, mut sv, mut who, 60)?
+        for f in who {
+            assert f.stuffed.contains("reconnect\n")
+            assert f.models[1] == "maps/lq_e0m1.bsp"
+            assert f.signons == [1, 2, 3]
+        }
+        assert sv.clients[0].spawned && sv.clients[1].spawned
+        assert sv.vm.f(1, progs.E_AMMO_SHELLS) == 91.0
+        assert console_command(mut cx, mut sv, "restart")?
+        play(mut cx, mut sv, mut who, 60)?
+        assert sv.vm.f(1, progs.E_AMMO_SHELLS) == 91.0
+        assert console_command(mut cx, mut sv, "status")?
+        assert console_command(mut cx, mut sv, "say hi")?
+        let printed: str = cx.take_out()
+        assert printed.contains("map:     lq_e0m1\n")
+        assert printed.contains("#1  ranger ")
+        assert printed.contains("<Qooked> hi\n")
+        let got = try changelevel(mut cx, mut sv, "nowhere")
+        assert got.is_err()
+        shutdown(mut cx, mut sv, false)
+        assert !sv.active
+        for i in 0..2u64 {
+            carry(mut sv, mut who[i])?
+            assert who[i].disconnected
+            assert sv.clients[i].closing
+        }
+        frame(mut cx, mut sv)?
+        assert save_game(mut cx, mut sv).is_none()
+        assert cx.take_out().contains("Not playing a local game.\n")
+        // A map that is not there
+        spawn_server(mut cx, mut sv, "nowhere")?
+        assert !sv.active
+        assert cx.take_out().contains("Couldn't spawn server maps/nowhere.bsp\n")
+    }
+}
+
+test "the world waits while a menu covers a single player game" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        let sv = Server.new()
+        spawn_server(mut cx, mut sv, "start")?
+        let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", true)?]
+        play(mut cx, mut sv, mut who, 12)?
+        sv.main.frozen = true
+        let t: f64 = sv.time
+        play(mut cx, mut sv, mut who, 3)?
+        assert sv.time == t
+        sv.main.frozen = false
+        play(mut cx, mut sv, mut who, 3)?
+        assert sv.time > t
+    }
+}
+
+test "big maps: many models, a signon of several buffers, a far client" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["lq_e1m5", "lq_e2m5"])?
+        for map in ["lq_e1m5", "lq_e2m5"] {
+            for protocol in ["15", "999"] {
+                cx.cv.set(.SvProtocol, protocol)
+                let sv = Server.new()
+                sv.maxclients = 2
+                cx.cv.set(.Coop, "1")
+                spawn_server(mut cx, mut sv, map)?
+                assert sv.active
+                assert sv.model_precache.len() > 256
+                if protocol == "999" { assert sv.signon.len() > 0 }
+                let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", true)?, join(mut cx, mut sv, "far", false)?]
+                play(mut cx, mut sv, mut who, 40)?
+                for i in 0..2u64 {
+                    assert who[i].signons == [1, 2, 3]
+                    assert who[i].models.len() == if protocol == "15" { 256 } else { sv.model_precache.len() }
+                    assert who[i].statics > 0
+                    assert who[i].seen.len() > 5
+                }
+                let known: u64 = 0
+                for e in 1..sv.vm.num_edicts { if sv.ents[e].baseline.modelindex != 0 { known += 1 } }
+                assert who[0].baselines.len() == who[1].baselines.len()
+                assert known > 100
+            }
+        }
+    }
+}
+
+test "what a client sees is what is there" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["lq_e1m1"])?
+        let sv = Server.new()
+        spawn_server(mut cx, mut sv, "lq_e1m1")?
+        let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", true)?]
+        play(mut cx, mut sv, mut who, 12)?
+        who[0].say("god")
+        who[0].cmd.forwardmove = 400.0
+        who[0].buttons = 1
+        for i in 0..300u32 {
+            who[0].cmd.viewangles.y = i.to_i32().to_f32() * 1.9
+            tick(mut cx, mut sv, mut who)?
+            if i % 10 != 0 { continue }
+            let before: Vec<i32> = who[0].seen.clone()
+            carry(mut sv, mut who[0])?
+            assert who[0].seen.len() > 0
+            for e in who[0].seen {
+                let n: u32 = e.to_u32()
+                let s = who[0].ents[n]
+                assert s.modelindex == sv.vm.f(n, progs.E_MODELINDEX).to_i32()
+                assert s.frame == sv.vm.f(n, progs.E_FRAME).to_i32()
+                assert s.origin.sub(sv.vm.v(n, progs.E_ORIGIN)).length() < 0.18
+                assert n == 1 || visible_to(mut sv, 1, n) || sv.ents[n].num_leafs == 32
+            }
+            assert before.len() < 1000
+        }
+        assert who[0].sounds_heard.len() > 3
+        assert who[0].stats[6] < 25
+    }
+}

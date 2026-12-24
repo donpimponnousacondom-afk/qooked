@@ -1,0 +1,154 @@
+// Commands for scripts and settings (cmd.c, the commands of cvar.c).
+namespace host
+
+/// Cmd_StuffCmds_f: "+map start +skill 2" becomes "map start; skill 2". A word with "-" ends a command.
+fn command_line(args: Vec<str>) -> str {
+    let out: str = ""
+    let on: bool = false
+    for a in args {
+        if a.starts_with("+") {
+            on = true
+            if out.len() > 0 { out.push("; ") }
+            out.push(a[1..])
+        } else if a.starts_with("-") && !(a.len() > 1 && a.byte(1) >= '0' && a.byte(1) <= '9') { on = false }
+        else if on {
+            out.push(" ")
+            if a.contains(" ") { out.push("\"$a\"") } else { out.push(a) }
+        }
+    }
+    out
+}
+
+/// Cmd_Exec_f
+fn Game.exec(mut g: Game, a: q.Args) {
+    if a.len() != 2 { g.cx.print("exec <filename> : execute a script file\n"); return }
+    let name: str = a.at(1)
+    let text: Option<str> = g.cx.files.load_text(name)
+    if text.is_none() && !name.contains(".") {
+        name = "$name.cfg"
+        text = g.cx.files.load_text(name)
+    }
+    let .Some(found) = text else { g.cx.print("couldn't exec $name\n"); return }
+    g.cx.print("execing $name\n")
+    g.cx.cmd.insert(found)
+}
+
+fn Game.echo(mut g: Game, a: q.Args) {
+    for i in 1..std.num.max(a.len(), 1) { g.cx.print("${a.at(i)} ") }
+    g.cx.print("\n")
+}
+
+fn Game.alias(mut g: Game, a: q.Args) {
+    if a.len() == 1 {
+        for x in g.cx.cmd.aliases { g.cx.out.push("   ${x.name}: ${x.text}") }
+        let n: u64 = g.cx.cmd.aliases.len()
+        if n > 0 { g.cx.print("$n alias command(s)\n") } else { g.cx.print("no alias commands found\n") }
+        return
+    }
+    if a.len() == 2 {
+        if g.cx.cmd.alias(a.at(1)) is .Some(text) { g.cx.print("   ${a.at(1)}: $text") }
+        return
+    }
+    if a.at(1).len() >= 32 { g.cx.print("Alias name is too long\n"); return }
+    let text: str = ""
+    for i in 2..a.len() {
+        text.push(a.argv[i])
+        if i + 1 != a.len() { text.push(" ") }
+    }
+    text.push("\n")
+    g.cx.cmd.set_alias(a.at(1), text)
+}
+fn Game.unalias(mut g: Game, a: q.Args) {
+    if a.len() != 2 { g.cx.print("unalias <name> : delete alias\n"); return }
+    for i in 0..g.cx.cmd.aliases.len() {
+        if q.same_nocase(g.cx.cmd.aliases[i].name, a.at(1)) {
+            let _ = g.cx.cmd.aliases.try_remove(i)
+            return
+        }
+    }
+    g.cx.print("No alias named ${a.at(1)}\n")
+}
+
+fn Game.cmdlist(mut g: Game, a: q.Args) {
+    let n: u64 = 0
+    for c in COMMANDS { if c.starts_with(a.at(1)) { g.cx.print("   $c\n"); n += 1 } }
+    g.cx.print("$n commands\n")
+}
+fn Game.find(mut g: Game, a: q.Args) {
+    if a.len() != 2 { g.cx.print("find <text> : commands, aliases and cvars with this text in their name\n"); return }
+    let what: str = std.text.ascii_lower_str(a.at(1))
+    let n: u64 = 0
+    for c in COMMANDS { if c.contains(what) { g.cx.print("command $c\n"); n += 1 } }
+    for x in g.cx.cmd.aliases { if std.text.ascii_lower_str(x.name).contains(what) { g.cx.out.push("alias ${x.name}: ${x.text}"); n += 1 } }
+    for v in g.cx.cv.list { if std.text.ascii_lower_str(v.name).contains(what) { g.cx.out.push("cvar ${v.name} \"${v.text}\"\n"); n += 1 } }
+    g.cx.print("$n found\n")
+}
+
+/// Cvar_Command: a setting alone prints it, with a word it changes. False if there is no such setting.
+fn Game.cvar_line(mut g: Game, a: q.Args) -> bool {
+    let .Some(i) = g.cx.cv.find(a.at(0)) else { return false }
+    if a.len() == 1 { g.cx.print("\"${g.cx.cv.list[i].name}\" is \"${g.cx.cv.list[i].text}\"\n") } else { g.cx.cv.set_at(i, a.at(1)) }
+    true
+}
+
+fn Game.cvarlist(mut g: Game, a: q.Args) {
+    let part: str = a.at(1)
+    let n: u64 = 0
+    for v in g.cx.cv.list {
+        if !v.name.starts_with(part) { continue }
+        g.cx.out.push("${if v.save { "*" } else { " " }}${if v.notify { "s" } else { " " }} ${v.name} \"${v.text}\"\n")
+        n += 1
+    }
+    if part.len() > 0 { g.cx.print("$n cvars beginning with \"$part\"\n") } else { g.cx.print("$n cvars\n") }
+}
+
+/// The setting that a command names, or a line that says there is none.
+priv fn Game.setting(mut g: Game, name: str) -> Option<u64> {
+    let at: Option<u64> = g.cx.cv.find(name)
+    if at.is_none() { g.cx.print("variable \"$name\" not found\n") }
+    at
+}
+fn Game.toggle(mut g: Game, a: q.Args) {
+    if a.len() != 2 { g.cx.print("toggle <cvar> : toggle cvar\n"); return }
+    let .Some(i) = g.setting(a.at(1)) else { return }
+    if g.cx.cv.list[i].value != 0.0 { g.cx.cv.set_at(i, "0") } else { g.cx.cv.set_at(i, "1") }
+}
+fn Game.inc(mut g: Game, a: q.Args) {
+    if a.len() != 2 && a.len() != 3 { g.cx.print("inc <cvar> [amount] : increment cvar\n"); return }
+    let .Some(i) = g.setting(a.at(1)) else { return }
+    let by: f32 = if a.len() == 3 { q.atof(a.at(2)).to_f32() } else { 1.0 }
+    let sum: f32 = g.cx.cv.list[i].value + by
+    g.cx.cv.set_at(i, q.fmt_short(sum.to_f64()))
+}
+fn Game.cycle(mut g: Game, a: q.Args) {
+    if a.len() < 3 { g.cx.print("cycle <cvar> <value list>: cycle cvar through a list of values\n"); return }
+    let .Some(at) = g.setting(a.at(1)) else { return }
+    let next: u64 = 2
+    for i in 2..a.len() {
+        let v: f64 = q.atof(a.argv[i])
+        let same: bool = if v == 0.0 { a.argv[i] == g.cx.cv.list[at].text } else { v.to_f32() == g.cx.cv.list[at].value }
+        if same { if i + 1 < a.len() { next = i + 1 }; break }
+    }
+    g.cx.cv.set_at(at, a.argv[next])
+}
+fn Game.reset(mut g: Game, a: q.Args) {
+    if a.len() != 2 { g.cx.print("reset <cvar> : reset cvar to default\n"); return }
+    let .Some(i) = g.setting(a.at(1)) else { return }
+    let text: str = g.cx.cv.list[i].reset.clone()
+    g.cx.cv.set_at(i, text)
+}
+fn Game.reset_all(mut g: Game, saved_only: bool) {
+    for i in 0..g.cx.cv.list.len() {
+        if saved_only && !g.cx.cv.list[i].save { continue }
+        let text: str = g.cx.cv.list[i].reset.clone()
+        g.cx.cv.set_at(i, text)
+    }
+}
+/// set, seta: also makes new settings. `seta` keeps them in config.cfg.
+fn Game.set(mut g: Game, a: q.Args, keep: bool) {
+    if a.len() < 3 { g.cx.print("${a.at(0)} <cvar> <value>\n"); return }
+    if g.cx.cv.find(a.at(1)).is_none() { g.cx.cv.add(a.at(1), a.at(2), keep, false) }
+    let .Some(i) = g.cx.cv.find(a.at(1)) else { return }
+    g.cx.cv.set_at(i, a.at(2))
+    if keep { g.cx.cv.list[i].save = true }
+}

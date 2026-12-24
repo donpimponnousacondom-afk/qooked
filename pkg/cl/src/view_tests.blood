@@ -1,0 +1,511 @@
+// Camera and particles against numbers from the C source, and scenes from a real demo.
+namespace cl
+
+test "bob and roll are those of C" {
+    let cx: q.Ctx = q.Ctx.new()
+    let a: q.Vec3 = q.v3(10.0, 30.0, 0.0)
+    let times: [f64; 4] = [0.1, 0.35, 7.77, 123.456]
+    let speeds: [q.Vec3; 4] = [q.v3(320.0, 0.0, 0.0), q.v3(-100.0, 250.0, 30.0), q.v3(20.0, -15.0, 0.0), q.v3(0.0, -400.0, 100.0)]
+    let bobs: [f32; 4] = [4.0, -0.269258171, 0.0418429561, -3.18897772]
+    let rolls: [f32; 4] = [1.60000002, -2.0, 0.229903817, 2.0]
+    for i in 0..4u64 {
+        assert std.f32.abs(calc_bob(cx, times[i], speeds[i]) - bobs[i]) < 0.00001
+        assert std.f32.abs(calc_roll(cx, a, speeds[i]) - rolls[i]) < 0.00001
+    }
+    cx.cv.set(.ClBobcycle, "0")
+    assert calc_bob(cx, 1.0, speeds[0]) == 0.0
+}
+
+/// What ref.c prints for a set of particles: number, sums of place, speed and colour.
+struct Sum { n: u64, org: [f64; 3], vel: [f64; 3], color: i32, seed: u32 }
+
+fn sum_of(c: Client) -> Sum {
+    let s = Sum { n: c.v.parts.list.len(), org: [0.0; 3], vel: [0.0; 3], color: 0, seed: c.v.parts.rng.seed }
+    for p in c.v.parts.list {
+        for i in 0..3u64 {
+            s.org[i] += p.org.at(i).to_f64()
+            s.vel[i] += p.vel.at(i).to_f64()
+        }
+        s.color += p.color
+    }
+    s
+}
+
+fn alike(a: Sum, b: Sum) -> bool {
+    let ok: bool = a.n == b.n && a.color == b.color && a.seed == b.seed
+    for i in 0..3u64 { if std.f64.abs(a.org[i] - b.org[i]) > 0.02 || std.f64.abs(a.vel[i] - b.vel[i]) > 0.02 { ok = false } }
+    ok
+}
+
+fn born(mut c: Client) {
+    clear_particles(mut c)
+    c.v.parts.rng.seed = 77
+    c.st.time = 10.0
+    c.v.part_step = 10.0
+}
+
+fn eight_steps(cx: q.Ctx, mut c: Client, mut out: Vec<q.Particle>) {
+    for _ in 0..8 {
+        c.st.time += 1.0 / 72.0
+        run_particles(cx, mut c, mut out)
+    }
+}
+
+test "particles are born and fly as in C" {
+    let cx: q.Ctx = q.Ctx.new()
+    let c: Client = Client.new()
+    let out: Vec<q.Particle> = []
+    let org: q.Vec3 = q.v3(100.0, -50.0, 20.0)
+
+    born(mut c)
+    particle_explosion(mut cx, mut c, org)
+    assert alike(sum_of(c), Sum { n: 1024, org: [101516.0, -51695.0, 19981.0], vel: [-14677.0, 3628.0, 1972.0], color: 113664, seed: 4177183821 })
+    eight_steps(cx, mut c, mut out)
+    assert alike(sum_of(c), Sum { n: 1024, org: [99756.2969, -51254.9376, 20035.5569], vel: [-17652.4784, 4475.2308, -1478.3282], color: 109878, seed: 4177183821 })
+    assert out.len() == 1024 && out[0].kind == .Fire && out[0].life < 1.0
+
+    born(mut c)
+    blob_explosion(mut cx, mut c, org)
+    eight_steps(cx, mut c, mut out)
+    assert alike(sum_of(c), Sum { n: 1024, org: [102304.8886, -51670.6123, 19247.6972], vel: [6182.7373, 3735.1849, -8324.2947], color: 113097, seed: 1152442445 })
+
+    born(mut c)
+    particle_effect(mut cx, mut c, org, q.v3(1.0, 2.0, 3.0), 73, 20)
+    assert alike(sum_of(c), Sum { n: 20, org: [1992.0, -1029.0, 395.0], vel: [300.0, 600.0, 900.0], color: 1526, seed: 3108776169 })
+    eight_steps(cx, mut c, mut out)
+    assert alike(sum_of(c), Sum { n: 10, org: [1025.6669, -485.6666, 225.8395], vel: [150.0, 300.0, 405.5554], color: 756, seed: 3108776169 })
+    assert out[0].kind == .Blood
+
+    born(mut c)
+    lava_splash(mut cx, mut c, org)
+    eight_steps(cx, mut c, mut out)
+    assert alike(sum_of(c), Sum { n: 1024, org: [101767.5983, -51800.0586, 60457.125], vel: [-300.6148, -36.5277, 73221.1183], color: 232969, seed: 3842287693 })
+
+    born(mut c)
+    teleport_splash(mut cx, mut c, org)
+    assert alike(sum_of(c), Sum { n: 896, org: [89080.0, -45315.0, 21016.0], vel: [-6630.6124, -6280.2378, 4683.3731], color: 9424, seed: 312611661 })
+    eight_steps(cx, mut c, mut out)
+    assert alike(sum_of(c), Sum { n: 896, org: [88343.2661, -46012.8041, 21342.794], vel: [-6630.6124, -6280.2378, 701.1414], color: 9424, seed: 312611661 })
+}
+
+test "trails are those of C" {
+    let cx: q.Ctx = q.Ctx.new()
+    let c: Client = Client.new()
+    let out: Vec<q.Particle> = []
+    let want: [Sum; 7] = [
+        Sum { n: 23, org: [2497.8365, -1064.5818, 500.1782], vel: [0.0, 0.0, 102.2222], color: 1245, seed: 4257780913 }
+        Sum { n: 23, org: [2497.8365, -1064.5818, 500.1782], vel: [0.0, 0.0, 102.2222], color: 97, seed: 4257780913 }
+        Sum { n: 23, org: [2497.8365, -1064.5818, 490.24], vel: [0.0, 0.0, -102.2222], color: 1582, seed: 4257780913 }
+        Sum { n: 23, org: [2522.2912, -1042.4913, 515.2091], vel: [13.0931, -26.1861, 0.0], color: 1284, seed: 77 }
+        Sum { n: 12, org: [1248.6095, -582.1952, 240.8098], vel: [0.0, 0.0, -53.3333], color: 824, seed: 659699613 }
+        Sum { n: 23, org: [2519.3817, -1036.6722, 515.2091], vel: [-13.0931, 26.1861, 0.0], color: 5378, seed: 77 }
+        Sum { n: 23, org: [2526.8365, -1069.5818, 484.2091], vel: [0.0, 0.0, 0.0], color: 3537, seed: 4257780913 }
+    ]
+    // C counts its tracers through both trails that use them; the reference ran trail 3, then 5.
+    for k in 0..7u64 {
+        born(mut c)
+        rocket_trail(mut cx, mut c, q.v3(100.0, -50.0, 20.0), q.v3(160.0, -20.0, 35.0), k.to_i32())
+        eight_steps(cx, mut c, mut out)
+        assert alike(sum_of(c), want[k])
+    }
+}
+
+test "a full pool moves without a single allocation" {
+    let cx: q.Ctx = q.Ctx.new()
+    let c: Client = Client.new()
+    let out: Vec<q.Particle> = []
+    born(mut c)
+    cx.cv.set(.RParticleScale, "16")
+    particle_explosion(mut cx, mut c, q.Vec3 {})
+    assert c.v.parts.list.len() == MAX_PARTS
+    particle_explosion(mut cx, mut c, q.Vec3 {})
+    assert c.v.parts.list.len() == MAX_PARTS
+    c.st.time += 0.01
+    run_particles(cx, mut c, mut out)
+    let before: u64 = std.perf.heap_allocs()
+    for _ in 0..10 {
+        c.st.time += 0.01
+        run_particles(cx, mut c, mut out)
+    }
+    assert std.perf.heap_allocs() == before
+    assert out.len() == MAX_PARTS
+    for _ in 0..10 {
+        c.st.time += 1.0
+        run_particles(cx, mut c, mut out)
+    }
+    assert out.is_empty()
+}
+
+test "light styles step or glide" {
+    let s: str = "mamz"
+    assert style_value(s, 0, 0.5, 0, 0) == 12.0
+    assert style_value(s, 1, 0.5, 0, 2) == 6.0
+    // A hard jump stays one, unless everything is smoothed.
+    assert style_value(s, 1, 0.5, 0, 1) == 0.0
+    assert style_value("mn", 1, 0.5, 0, 1) == 12.5
+    assert style_value(s, 9, 0.0, 2, 1) == 25.0
+    assert style_value("ac", 0, 0.0, 1, 1) == 1.0
+}
+
+test "worldspawn sets fog, sky and liquids" {
+    let cx: q.Ctx = q.Ctx.new()
+    let m = MapLook {}
+    let text: str = "{\n\"classname\" \"worldspawn\"\n\"_fog\" \"0.05 0.2 0.3 0.4\"\n\"sky\" \"dusk_\"\n\"skyfog\" \"0.1\"\n\"wateralpha\" \"0.6\"\n}\n{\"fog\" \"9 9 9 9\"}"
+    read_worldspawn(cx, mut m, text)
+    assert m.fog == [0.05, 0.2, 0.3, 0.4]
+    assert m.sky == "dusk_"
+    assert m.skyfog == 0.1
+    assert m.alpha[0] == 0.6
+    for bad in ["", "{", "{ \"fog\"", "}", "{ \"fog\" \"\" }", "nonsense"] { read_worldspawn(cx, mut m, bad) }
+    assert m.fog == [0.0, 0.3, 0.3, 0.3]
+    let c: Client = Client.new()
+    c.v.map.alpha = [0.6, 0.0, 1.0, 0.0]
+    c.v.map.alpha_cv = alpha_settings(cx)
+    assert liquid_alpha(cx, mut c) == [0.6, 0.6, 1.0, 0.6]
+    cx.cv.set(.RWateralpha, "0.3")
+    assert liquid_alpha(cx, mut c)[0] == 0.3
+}
+
+test "fog fades" {
+    let cx: q.Ctx = q.Ctx.new()
+    let c: Client = Client.new()
+    assert input_command(mut cx, mut c, q.tokenize("fog 0.1 1 0 0"))
+    fog_update(mut c, 0.3, 0.0, 0.0, 1.0, 2.0)
+    assert fog_now(c)[0] == 0.1
+    c.st.time = 1.0
+    assert std.f32.abs(fog_now(c)[0] - 0.2) < 0.0001
+    c.st.time = 5.0
+    assert fog_now(c) == [0.3, 0.0, 0.0, 1.0]
+}
+
+test "damage tilts, tints and fades" {
+    let cx: q.Ctx = q.Ctx.new()
+    let c: Client = Client.new()
+    let out = q.Scene {}
+    cx.frametime = 0.1
+    c.st.stats[0] = 100
+    damage(mut cx, mut c, 0, 40, q.v3(0.0, -100.0, 0.0))
+    assert c.v.dmg_roll == 12.0
+    assert c.st.cshifts[CSHIFT_DAMAGE].percent == 60.0
+    view_roll(cx, mut c, q.Vec3 {})
+    assert c.v.angles.z == 12.0
+    update_blend(cx, mut c, q.CONTENTS_EMPTY, mut out)
+    assert out.blend[0] == 1.0 && std.f32.abs(out.blend[3] - 60.0 / 255.0) < 0.0001
+    assert out.hurt > 0.0
+    for _ in 0..10 {
+        view_roll(cx, mut c, q.Vec3 {})
+        update_blend(cx, mut c, q.CONTENTS_LAVA, mut out)
+    }
+    assert out.blend[3] == 0.0 && out.hurt == 0.0 && out.tint[3] > 0.5
+}
+
+/// Checks that hold for every frame of every game.
+fn check_scene(g: Rig, s: q.Scene) {
+    assert s.world == g.c.st.worldmodel
+    assert finite(s.view.org) && finite(s.view.angles)
+    assert s.styles.len() == 64
+    let last: u32 = 0
+    for d in s.ents {
+        assert d.id > last
+        last = d.id
+        assert finite(d.org) && finite(d.angles)
+        assert d.lerp >= 0.0 && d.lerp <= 1.0 && d.alpha > 0.0 && d.scale > 0.0
+        assert d.model.to_u64() < g.c.models.list.len()
+        match g.c.models.list[d.model.to_u64()].what {
+            .Alias { at } => {
+                assert d.pose_a < g.c.models.alias[at.to_u64()].numposes && d.pose_b < g.c.models.alias[at.to_u64()].numposes
+                assert d.skin == 0 || d.skin.to_u64() < g.c.models.alias[at.to_u64()].skins.len()
+            }
+            .Brush { .. } => { assert d.frame < 2 }
+            _ => {}
+        }
+    }
+    for l in s.lights { assert l.radius > 0.0 && finite(l.org) }
+    for p in s.parts { assert p.life >= 0.0 && p.life <= 1.0 && p.color < 256 }
+}
+
+struct Tour { frames: u64 = 0, cuts: u64 = 0, blends: u64 = 0, guns: u64 = 0, parts: u64 = 0, lights: u64 = 0, ents: u64 = 0, jumps: u64 = 0, same: u64 = 0, far: f32 = 0.0, why: str = "" }
+
+/// Plays a demo and builds a scene for every frame.
+fn tour(mut g: Rig, frames: u64, mut s: q.Scene) -> Tour {
+    let t = Tour {}
+    let ids: Vec<u32> = []
+    let view = q.View { fov_x: 90.0, fov_y: 59.0, w: 1280.0, h: 720.0 }
+    let eye: q.Vec3 = q.Vec3 {}
+    while t.why.is_empty() && t.frames < frames {
+        t.why = frame(mut g)
+        build_scene(mut g.cx, mut g.c, view, mut s)
+        if s.world.is_none() { continue }
+        t.frames += 1
+        check_scene(g, s)
+        if s.cut { t.cuts += 1 } else { t.far = std.f32.max(t.far, s.view.org.sub(eye).length()) }
+        eye = s.view.org
+        if s.gun.is_some() { t.guns += 1 }
+        t.parts = std.num.max(t.parts, s.parts.len())
+        t.lights = std.num.max(t.lights, s.lights.len())
+        t.ents = std.num.max(t.ents, s.ents.len())
+        for d in s.ents {
+            if d.lerp > 0.0 && d.lerp < 1.0 { t.blends += 1 }
+            if d.jumped || ids.is_empty() { t.jumps += 1 } else {
+                // What did not jump was there a frame ago.
+                assert ids.contains(d.id)
+                t.same += 1
+            }
+        }
+        ids.clear()
+        for d in s.ents { ids.push(d.id) }
+    }
+    t
+}
+
+test "scenes of demo1" {
+    provide { std.sys.Host } {
+        let g: Rig = rig("lq_e1m4", "demo1.dem")?
+        command(mut g, "playdemo demo1")?
+        let s = q.Scene {}
+        let t: Tour = tour(mut g, 1500, mut s)
+        std.sys.Stdio.eprintln("${t.frames} frames, ${t.cuts} cuts, ${t.guns} with gun, ${t.blends} blends, most ${t.parts} particles, ${t.lights} lights, ${t.ents} entities; ${t.jumps} jumped, ${t.same} stayed, fastest ${t.far}")
+        std.sys.Stdio.eprintln("eye ${s.view.org.x} ${s.view.org.y} ${s.view.org.z} angles ${s.view.angles.x} ${s.view.angles.y} ${s.view.angles.z} contents ${s.contents} fog ${s.fog[0]} sky '${s.sky}' body ${s.body.is_some()}")
+        assert t.frames == 1500
+        // The demo is a film: a camera that jumps from place to place, with intermission 3 after the first frames.
+        assert t.cuts > 5 && t.cuts < 60
+        assert t.guns > 0 && t.blends > 1000 && t.ents > 100
+        assert t.same > t.jumps * 100
+        assert s.paused && s.gun.is_none()
+
+        // The camera behind the player: outside of walls, and the player shows.
+        g.cx.cv.set(.ChaseActive, "1")
+        let t2: Tour = tour(mut g, 200, mut s)
+        assert t2.frames == 200 && t2.guns == 0
+        assert s.body.is_none()
+        let own: bool = false
+        for d in s.ents { if d.id.to_i32() == g.c.st.viewentity { own = true } }
+        assert own
+    }
+}
+
+test "scenes of demo3 to its end" {
+    provide { std.sys.Host } {
+        let g: Rig = rig("lqdm3", "demo3.dem")?
+        command(mut g, "playdemo demo3")?
+        let s = q.Scene {}
+        let t: Tour = tour(mut g, 100000, mut s)
+        std.sys.Stdio.eprintln("${t.why}${t.frames} frames, ${t.cuts} cuts, ${t.guns} with gun, ${t.blends} blends, most ${t.parts} particles, ${t.lights} lights, ${t.ents} entities; ${t.jumps} jumped, ${t.same} stayed, fastest ${t.far}")
+        assert t.frames > 1000 && t.cuts > 5
+    }
+}
+
+test "a warm frame builds its scene almost without allocations" {
+    provide { std.sys.Host } {
+        let g: Rig = rig("lq_e1m4", "demo1.dem")?
+        command(mut g, "playdemo demo1")?
+        let s = q.Scene {}
+        let _ = tour(mut g, 300, mut s)
+        let view = q.View { fov_x: 90.0, fov_y: 59.0 }
+        build_scene(mut g.cx, mut g.c, view, mut s)
+        let before: u64 = std.perf.heap_allocs()
+        for _ in 0..50 { build_scene(mut g.cx, mut g.c, view, mut s) }
+        let after: u64 = std.perf.heap_allocs()
+        assert after == before
+    }
+}
+
+/// A player in a real map, without a server: the test moves things by hand.
+fn stage() -> Rig needs { std.sys.Fs } fails { std.sys.IoError } {
+    let g: Rig = rig("lq_e1m1", "demo1.dem")?
+    let .Some(world) = g.c.models.load_world(mut g.cx, "maps/lq_e1m1.bsp") else { assert false; return g }
+    g.c.st.worldmodel = .Some(world)
+    g.c.st.mapname = "lq_e1m1"
+    g.c.st.maxclients = 1
+    g.c.st.viewentity = 1
+    g.c.st.viewheight = 22.0
+    g.c.st.onground = true
+    g.c.st.stats[0] = 100
+    g.c.st.stats[2] = 1
+    g.c.st.scores.push(Score { colors: 0x4d })
+    g.c.cls.signon = 4
+    g.cx.frametime = 1.0 / 72.0
+    let gun: u32 = g.c.models.load(mut g.cx, "progs/v_shot.mdl")
+    g.c.st.model_at = [0, gun]
+    for name in ["progs/player.mdl", "progs/ogre.mdl", "progs/missile.mdl", "progs/armor.mdl"] {
+        let m: u32 = g.c.models.load(mut g.cx, name)
+        g.c.ents.push(Ent { model: .Some(m), lerpflags: LERP_RESETMOVE | LERP_RESETANIM, colormap: if name == "progs/player.mdl" { 1 } else { 0 } })
+    }
+    // Where the map puts the player.
+    let text: str = g.c.models.bsps[0].entities.clone()
+    let at: u64 = text.find("\"info_player_start\"") ?? 0
+    let from: u64 = at
+    while from > 0 && text.byte(from) != '{' { from -= 1 }
+    let p = q.Parser.new(text[from + 1..].clone())
+    while true {
+        let .Some(k) = p.next() else { break }
+        if k == "}" { break }
+        let .Some(v) = p.next() else { break }
+        if k != "origin" { continue }
+        let n = q.Parser.new(v)
+        let x: str = n.next() ?? ""
+        let y: str = n.next() ?? ""
+        let z: str = n.next() ?? ""
+        g.c.ents[1].origin = q.v3(q.atof(x).to_f32(), q.atof(y).to_f32(), q.atof(z).to_f32())
+    }
+    assert !g.c.ents[1].origin.is_zero()
+    let me: q.Vec3 = g.c.ents[1].origin
+    g.c.ents[2].origin = me.add(q.v3(40.0, 0.0, 0.0))
+    g.c.ents[3].origin = me.add(q.v3(0.0, 40.0, 0.0))
+    g.c.ents[4].origin = me.add(q.v3(0.0, -40.0, 0.0))
+    g
+}
+
+fn tick(mut g: Rig, mut s: q.Scene) {
+    g.c.st.oldtime = g.c.st.time
+    g.c.st.time += g.cx.frametime
+    build_scene(mut g.cx, mut g.c, q.View { fov_x: 90.0, fov_y: 59.0 }, mut s)
+    check_scene(g, s)
+}
+
+test "a player at the start of a map" {
+    provide { std.sys.Host } {
+        let g: Rig = stage()?
+        let s = q.Scene {}
+        tick(mut g, mut s)
+        assert s.cut && s.map_serial == 1 && s.dt == 0.0
+        assert s.contents == q.CONTENTS_EMPTY
+        assert s.view.org.z == g.c.ents[1].origin.z + 22.0 + 0.03125
+        assert s.gun.is_some() && s.body.is_some()
+        assert s.ents.len() == 3 && s.ents[0].jumped
+        if s.body is .Some(b) { assert b.id == 1 && b.team && b.top == 4 && b.bottom == 13 }
+        tick(mut g, mut s)
+        assert !s.cut && !s.ents[0].jumped && s.ents[0].id == 2 && s.dt > 0.01
+
+        // The ogre takes a step: it glides there in a tenth of a second, and from pose to pose.
+        let from: f32 = g.c.ents[2].origin.x
+        g.c.ents[2].lerpflags |= LERP_MOVESTEP
+        g.c.ents[2].origin.x += 16.0
+        g.c.ents[2].frame = 1
+        tick(mut g, mut s)
+        assert s.ents[0].org.x == from && s.ents[0].lerp == 0.0
+        for _ in 0..4 { tick(mut g, mut s) }
+        assert s.ents[0].org.x > from + 6.0 && s.ents[0].org.x < from + 12.0
+        assert s.ents[0].lerp > 0.4 && s.ents[0].lerp < 0.7 && s.ents[0].pose_a == 0 && s.ents[0].pose_b == 1
+        for _ in 0..5 { tick(mut g, mut s) }
+        assert s.ents[0].org.x == from + 16.0 && s.ents[0].lerp == 1.0
+
+        // Out of sight and back again.
+        let ogre: Option<u32> = g.c.ents[2].model
+        g.c.ents[2].model = .None
+        tick(mut g, mut s)
+        assert s.ents.len() == 2 && s.ents[0].id == 3
+        g.c.ents[2].model = ogre
+        tick(mut g, mut s)
+        assert s.ents.len() == 3 && s.ents[0].jumped && !s.ents[1].jumped
+
+        // Broken numbers from a server.
+        g.c.ents[2].frame = 9999
+        g.c.ents[2].skinnum = -7
+        g.c.ents[3].model = .Some(99999)
+        g.c.ents[4].alpha = q.ENTALPHA_ZERO
+        g.c.st.stats[2] = 5000
+        tick(mut g, mut s)
+        assert s.ents.len() == 1 && s.gun.is_none()
+        g.c.st.viewentity = 400
+        tick(mut g, mut s)
+        assert s.cut
+    }
+}
+
+test "stairs, death, teleport, pause" {
+    provide { std.sys.Host } {
+        let g: Rig = stage()?
+        let s = q.Scene {}
+        tick(mut g, mut s)
+        let z: f32 = s.view.org.z
+        g.c.ents[1].origin.z += 16.0
+        tick(mut g, mut s)
+        // At most 12 below, then up at 80 units per second.
+        assert std.f32.abs(s.view.org.z - (z + 4.0)) < 0.01
+        tick(mut g, mut s)
+        assert std.f32.abs(s.view.org.z - (z + 4.0 + 80.0 / 72.0)) < 0.01
+        for _ in 0..20 { tick(mut g, mut s) }
+        assert std.f32.abs(s.view.org.z - (z + 16.0)) < 0.01
+
+        g.c.st.paused = true
+        g.c.ents[1].origin.x += 5.0
+        let x: f32 = s.view.org.x
+        tick(mut g, mut s)
+        assert s.view.org.x == x && s.paused
+        g.c.st.paused = false
+
+        g.c.ents[1].lerpflags |= LERP_RESETMOVE
+        tick(mut g, mut s)
+        assert s.cut
+        tick(mut g, mut s)
+        assert !s.cut
+        g.c.st.stats[0] = 0
+        tick(mut g, mut s)
+        assert s.view.angles.z == 80.0 && s.gun.is_none()
+
+        // The same map again counts as a new one.
+        clear_particles(mut g.c)
+        tick(mut g, mut s)
+        assert s.cut && s.map_serial == 2
+    }
+}
+
+test "lights have the colour of what makes them" {
+    provide { std.sys.Host } {
+        let g: Rig = stage()?
+        let s = q.Scene {}
+        tick(mut g, mut s)
+        let at: u64 = alloc_light(mut g.c, 1)
+        g.c.lights[at].radius = 200.0
+        g.c.lights[at].die = 1000.0
+        g.c.ents[1].effects = q.EF_DIMLIGHT
+        g.c.st.items = q.IT_QUAD
+        tick(mut g, mut s)
+        assert s.lights.len() == 1 && s.lights[0].id == 1 && s.lights[0].color.z > s.lights[0].color.x * 2.0
+        assert s.blend[2] == 1.0 && s.blend[3] > 0.1
+        g.c.st.items = q.IT_INVULNERABILITY
+        tick(mut g, mut s)
+        assert s.lights[0].color.x > s.lights[0].color.z * 2.0
+        let rocket: u64 = alloc_light(mut g.c, 3)
+        g.c.lights[rocket].radius = 200.0
+        g.c.lights[rocket].die = 1000.0
+        tick(mut g, mut s)
+        assert s.lights.len() == 2 && s.lights[1].color.x > s.lights[1].color.z * 2.0
+
+        // A bolt from the player: pieces that glow, and light along it.
+        let bolt: u32 = g.c.models.load(mut g.cx, "progs/bolt2.mdl")
+        let me: q.Vec3 = g.c.ents[1].origin
+        g.c.p.beams[0] = Beam { entity: 1, model: .Some(bolt), endtime: 1000.0, start: me, end: me.add(q.v3(300.0, 0.0, 0.0)) }
+        update_beams(mut g.cx, mut g.c)
+        tick(mut g, mut s)
+        assert s.ents.len() == 13 && s.lights.len() == 5
+        assert s.ents[12].id == 200009 && s.ents[12].glow == 1.0 && s.ents[12].jumped
+        g.cx.cv.set(.RDynamic, "0")
+        tick(mut g, mut s)
+        assert s.lights.is_empty()
+    }
+}
+
+test "the camera behind the player stays out of walls" {
+    provide { std.sys.Host } {
+        let g: Rig = stage()?
+        let s = q.Scene {}
+        g.cx.cv.set(.ChaseActive, "1")
+        let shorter: u64 = 0
+        for turn in 0..36 {
+            g.c.st.viewangles.y = turn.to_f32() * 10.0
+            tick(mut g, mut s)
+            assert s.contents != q.CONTENTS_SOLID
+            let away: f32 = s.view.org.sub(g.c.v.gun_org).length()
+            assert away < 102.0
+            if away < 95.0 { shorter += 1 }
+            assert s.gun.is_none() && s.body.is_none() && s.ents.len() == 4
+        }
+        assert shorter > 0
+        // Straight down from the start there is a floor.
+        let me: q.Vec3 = g.c.ents[1].origin
+        let floor: q.Vec3 = trace_line(g.c, me, me.add(q.v3(0.0, 0.0, -4000.0)))
+        assert me.z - floor.z > 1.0 && me.z - floor.z < 60.0
+    }
+}

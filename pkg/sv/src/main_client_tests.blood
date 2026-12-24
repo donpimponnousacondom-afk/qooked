@@ -1,0 +1,392 @@
+// A client for tests: it goes through the signon like the real one and understands every byte that the server sends (cl_parse.c).
+namespace sv
+
+struct FakeClient {
+    slot: u32
+    name: str
+    colors: str = "0 0"
+    protocol: i32 = 0
+    flags: u32 = 0
+    maxclients: i32 = 0
+    gametype: i32 = 0
+    level: str = ""
+    models: Vec<str> = []
+    sounds: Vec<str> = []
+    signon: i32 = 0
+    signons: Vec<i32> = []
+    view: i32 = 0
+    time: f32 = 0.0
+    baselines: Vec<q.EntityState> = []
+    /// Entities in the last datagram, by number, and which ones were there.
+    ents: Vec<q.EntityState> = []
+    seen: Vec<i32> = []
+    statics: u32 = 0
+    static_sounds: u32 = 0
+    sounds_heard: Vec<str> = []
+    names: Vec<str> = []
+    frags: Vec<i32> = []
+    tints: Vec<i32> = []
+    styles: Vec<str> = []
+    stats: Vec<i32> = []
+    items: i32 = 0
+    onground: bool = false
+    velocity: q.Vec3 = q.Vec3 {}
+    angles: q.Vec3 = q.Vec3 {}
+    printed: str = ""
+    stuffed: str = ""
+    track: i32 = -1
+    paused: i32 = 0
+    disconnected: bool = false
+    biggest: u64 = 0
+    nops: u32 = 0
+    /// What to say next.
+    out: q.Msg = q.Msg.new(8000)
+    cmd: q.UserCmd = q.UserCmd {}
+    buttons: i32 = 0
+    impulse: i32 = 0
+}
+
+struct BadMessage { why: str }
+
+fn fake(slot: u32, name: str) -> FakeClient {
+    let f = FakeClient { slot, name: name.clone() }
+    for _ in 0..16 { f.names.push(""); f.frags.push(0); f.tints.push(0) }
+    for _ in 0..64 { f.styles.push("") }
+    for _ in 0..256 { f.stats.push(0) }
+    f
+}
+
+fn FakeClient.say(mut f: FakeClient, line: str) {
+    f.out.byte(q.CLC_STRINGCMD)
+    f.out.string(line)
+}
+
+fn FakeClient.read_state(mut f: FakeClient, mut r: q.MsgReader, bits: i32) -> q.EntityState {
+    let s = q.EntityState {}
+    s.modelindex = if bits & q.B_LARGEMODEL != 0 { r.short() } else { r.byte() }
+    s.frame = if bits & q.B_LARGEFRAME != 0 { r.short() } else { r.byte() }
+    s.colormap = r.byte()
+    s.skin = r.byte()
+    s.origin.x = r.coord()
+    s.angles.x = r.angle()
+    s.origin.y = r.coord()
+    s.angles.y = r.angle()
+    s.origin.z = r.coord()
+    s.angles.z = r.angle()
+    if bits & q.B_ALPHA != 0 { s.alpha = r.byte() }
+    if bits & q.B_SCALE != 0 { s.scale = r.byte() }
+    s
+}
+
+fn FakeClient.serverinfo(mut f: FakeClient, mut r: q.MsgReader) fails { BadMessage } {
+    f.protocol = r.long()
+    f.flags = 0
+    if f.protocol == q.PROTOCOL_RMQ { f.flags = r.long().to_u32() }
+    if f.protocol != 15 && f.protocol != 666 && f.protocol != 999 { fail BadMessage { why: "protocol ${f.protocol}" } }
+    r.flags = f.flags
+    f.maxclients = r.byte()
+    f.gametype = r.byte()
+    f.level = r.string()
+    f.models = [""]
+    f.sounds = [""]
+    f.baselines = []
+    f.ents = []
+    f.statics = 0
+    f.static_sounds = 0
+    f.signon = 0
+    f.signons = []
+    while true {
+        let s: str = r.string()
+        if s == "" { break }
+        f.models.push(s)
+    }
+    while true {
+        let s: str = r.string()
+        if s == "" { break }
+        f.sounds.push(s)
+    }
+}
+
+fn FakeClient.baseline(mut f: FakeClient, e: i32, s: q.EntityState) {
+    while f.baselines.len() <= e.to_u64() { f.baselines.push(q.EntityState {}) }
+    f.baselines[e.to_u64()] = s
+}
+
+/// CL_ParseUpdate
+fn FakeClient.update(mut f: FakeClient, mut r: q.MsgReader, first: i32) fails { BadMessage } {
+    let bits: i32 = first
+    if bits & q.U_MOREBITS != 0 { bits |= r.byte() << 8 }
+    if f.protocol != 15 {
+        if bits & q.U_EXTEND1 != 0 { bits |= r.byte() << 16 }
+        if bits & q.U_EXTEND2 != 0 { bits |= r.byte() << 24 }
+    }
+    let e: i32 = if bits & q.U_LONGENTITY != 0 { r.short() } else { r.byte() }
+    if e < 1 { fail BadMessage { why: "entity $e" } }
+    if f.seen.len() > 0 && f.seen[f.seen.len() - 1] >= e { fail BadMessage { why: "entity $e after ${f.seen[f.seen.len() - 1]}" } }
+    let s: q.EntityState = if e.to_u64() < f.baselines.len() { f.baselines[e.to_u64()] } else { q.EntityState {} }
+    if bits & q.U_MODEL != 0 { s.modelindex = r.byte() }
+    if bits & q.U_FRAME != 0 { s.frame = r.byte() }
+    if bits & q.U_COLORMAP != 0 { s.colormap = r.byte() }
+    if bits & q.U_SKIN != 0 { s.skin = r.byte() }
+    if bits & q.U_EFFECTS != 0 { s.effects = r.byte() }
+    if bits & q.U_ORIGIN1 != 0 { s.origin.x = r.coord() }
+    if bits & q.U_ANGLE1 != 0 { s.angles.x = r.angle() }
+    if bits & q.U_ORIGIN2 != 0 { s.origin.y = r.coord() }
+    if bits & q.U_ANGLE2 != 0 { s.angles.y = r.angle() }
+    if bits & q.U_ORIGIN3 != 0 { s.origin.z = r.coord() }
+    if bits & q.U_ANGLE3 != 0 { s.angles.z = r.angle() }
+    if f.protocol != 15 {
+        if bits & q.U_ALPHA != 0 { s.alpha = r.byte() }
+        if bits & q.U_SCALE != 0 { s.scale = r.byte() }
+        if bits & q.U_FRAME2 != 0 { s.frame = (s.frame & 255) | (r.byte() << 8) }
+        if bits & q.U_MODEL2 != 0 { s.modelindex = (s.modelindex & 255) | (r.byte() << 8) }
+        if bits & q.U_LERPFINISH != 0 { let _ = r.byte() }
+    }
+    if s.modelindex < 0 || s.modelindex.to_u64() >= f.models.len() { fail BadMessage { why: "entity $e has model ${s.modelindex} of ${f.models.len()}" } }
+    while f.ents.len() <= e.to_u64() { f.ents.push(q.EntityState {}) }
+    f.ents[e.to_u64()] = s
+    f.seen.push(e)
+}
+
+/// CL_ParseClientdata
+fn FakeClient.clientdata(mut f: FakeClient, mut r: q.MsgReader) {
+    let bits: i32 = r.ushort()
+    if f.protocol != 15 {
+        if bits & q.SU_EXTEND1 != 0 { bits |= r.byte() << 16 }
+        if bits & q.SU_EXTEND2 != 0 { bits |= r.byte() << 24 }
+    }
+    if bits & q.SU_VIEWHEIGHT != 0 { let _ = r.char() }
+    if bits & q.SU_IDEALPITCH != 0 { let _ = r.char() }
+    for i in 0..3i32 {
+        if bits & (q.SU_PUNCH1 << i) != 0 { let _ = r.char() }
+        let v: f32 = 0.0
+        if bits & (q.SU_VELOCITY1 << i) != 0 { v = r.char().to_f32() * 16.0 }
+        f.velocity.set(i.to_u64(), v)
+    }
+    f.items = r.long()
+    f.onground = bits & q.SU_ONGROUND != 0
+    f.stats[5] = if bits & q.SU_WEAPONFRAME != 0 { r.byte() } else { 0 }
+    f.stats[4] = if bits & q.SU_ARMOR != 0 { r.byte() } else { 0 }
+    f.stats[2] = if bits & q.SU_WEAPON != 0 { r.byte() } else { 0 }
+    f.stats[0] = r.short()
+    f.stats[3] = r.byte()
+    for i in 6..10u64 { f.stats[i] = r.byte() }
+    f.stats[10] = r.byte()
+    if bits & q.SU_WEAPON2 != 0 { f.stats[2] |= r.byte() << 8 }
+    if bits & q.SU_ARMOR2 != 0 { f.stats[4] |= r.byte() << 8 }
+    if bits & q.SU_AMMO2 != 0 { f.stats[3] |= r.byte() << 8 }
+    if bits & q.SU_SHELLS2 != 0 { f.stats[6] |= r.byte() << 8 }
+    if bits & q.SU_NAILS2 != 0 { f.stats[7] |= r.byte() << 8 }
+    if bits & q.SU_ROCKETS2 != 0 { f.stats[8] |= r.byte() << 8 }
+    if bits & q.SU_CELLS2 != 0 { f.stats[9] |= r.byte() << 8 }
+    if bits & q.SU_WEAPONFRAME2 != 0 { f.stats[5] |= r.byte() << 8 }
+    if bits & q.SU_WEAPONALPHA != 0 { let _ = r.byte() }
+}
+
+fn FakeClient.sound(mut f: FakeClient, mut r: q.MsgReader) fails { BadMessage } {
+    let mask: i32 = r.byte()
+    if mask & q.SND_VOLUME != 0 { let _ = r.byte() }
+    if mask & q.SND_ATTENUATION != 0 { let _ = r.byte() }
+    if mask & q.SND_LARGEENTITY != 0 { let _ = r.short(); let _ = r.byte() } else { let _ = r.short() }
+    let n: i32 = if mask & q.SND_LARGESOUND != 0 { r.short() } else { r.byte() }
+    if n < 1 || n.to_u64() >= f.sounds.len() { fail BadMessage { why: "sound $n" } }
+    let _ = r.coord3()
+    let heard: str = f.sounds[n.to_u64()].clone()
+    f.sounds_heard.push(heard)
+}
+
+/// CL_ParseTEnt
+fn FakeClient.effect(mut f: FakeClient, mut r: q.MsgReader) fails { BadMessage } {
+    let kind: i32 = r.byte()
+    if kind == q.TE_LIGHTNING1 || kind == q.TE_LIGHTNING2 || kind == q.TE_LIGHTNING3 || kind == q.TE_BEAM {
+        let _ = r.short()
+        let _ = r.coord3()
+        let _ = r.coord3()
+    } else if kind == q.TE_EXPLOSION2 {
+        let _ = r.coord3()
+        let _ = r.short()
+    } else if kind >= 0 && kind <= 13 {
+        let _ = r.coord3()
+    } else { fail BadMessage { why: "effect $kind" } }
+}
+
+/// CL_ParseServerMessage: one packet. Fails at the first thing it does not understand.
+fn FakeClient.parse(mut f: FakeClient, move data: Vec<u8>, reliable: bool) fails { BadMessage } {
+    if data.len() > f.biggest { f.biggest = data.len() }
+    let r = q.MsgReader.new(move data, f.flags)
+    if !reliable { f.seen = [] }
+    let last: i32 = -1
+    while true {
+        if r.bad { fail BadMessage { why: "cut off after message $last" } }
+        if r.at_end() { break }
+        let c: i32 = r.byte()
+        if c & q.U_SIGNAL != 0 {
+            f.update(mut r, c & 127)?
+            last = c
+            continue
+        }
+        match c {
+            q.SVC_NOP => { f.nops += 1 }
+            q.SVC_DISCONNECT => { f.disconnected = true }
+            q.SVC_UPDATESTAT => {
+                let i: i32 = r.byte()
+                let v: i32 = r.long()
+                if i < 0 || i >= 256 { fail BadMessage { why: "stat $i" } }
+                f.stats[i.to_u64()] = v
+            }
+            q.SVC_SETVIEW => { f.view = r.short() }
+            q.SVC_SOUND => f.sound(mut r)?
+            q.SVC_TIME => { f.time = r.float() }
+            q.SVC_PRINT | q.SVC_CENTERPRINT => {
+                let s: str = r.string()
+                f.printed.push(s)
+            }
+            q.SVC_STUFFTEXT => {
+                let s: str = r.string()
+                f.stuffed.push(s)
+            }
+            q.SVC_SETANGLE => {
+                let x: f32 = r.angle()
+                let y: f32 = r.angle()
+                let z: f32 = r.angle()
+                f.angles = q.v3(x, y, z)
+            }
+            q.SVC_SERVERINFO => f.serverinfo(mut r)?
+            q.SVC_LIGHTSTYLE => {
+                let i: i32 = r.byte()
+                let s: str = r.string()
+                if i < 0 || i >= 64 { fail BadMessage { why: "style $i" } }
+                f.styles[i.to_u64()] = s
+            }
+            q.SVC_UPDATENAME => {
+                let i: i32 = r.byte()
+                let s: str = r.string()
+                f.names[i.to_u64()] = s
+            }
+            q.SVC_UPDATEFRAGS => {
+                let i: i32 = r.byte()
+                let v: i32 = r.short()
+                f.frags[i.to_u64()] = v
+            }
+            q.SVC_CLIENTDATA => f.clientdata(mut r)
+            q.SVC_UPDATECOLORS => {
+                let i: i32 = r.byte()
+                let v: i32 = r.byte()
+                f.tints[i.to_u64()] = v
+            }
+            q.SVC_PARTICLE => {
+                let _ = r.coord3()
+                for _ in 0..5 { let _ = r.char() }
+            }
+            q.SVC_DAMAGE => {
+                let _ = r.short()
+                let _ = r.coord3()
+            }
+            q.SVC_SPAWNSTATIC => {
+                let _ = f.read_state(mut r, 0)
+                f.statics += 1
+            }
+            q.SVC_SPAWNSTATIC2 => {
+                let bits: i32 = r.byte()
+                let _ = f.read_state(mut r, bits)
+                f.statics += 1
+            }
+            q.SVC_SPAWNBASELINE => {
+                let e: i32 = r.short()
+                let s = f.read_state(mut r, 0)
+                f.baseline(e, s)
+            }
+            q.SVC_SPAWNBASELINE2 => {
+                let e: i32 = r.short()
+                let bits: i32 = r.byte()
+                let s = f.read_state(mut r, bits)
+                f.baseline(e, s)
+            }
+            q.SVC_SPAWNSTATICSOUND | q.SVC_SPAWNSTATICSOUND2 => {
+                let _ = r.coord3()
+                let _ = if c == q.SVC_SPAWNSTATICSOUND2 { r.short() } else { r.byte() }
+                let _ = r.short()
+                f.static_sounds += 1
+            }
+            q.SVC_TEMP_ENTITY => f.effect(mut r)?
+            q.SVC_SETPAUSE => { f.paused = r.byte() }
+            q.SVC_SIGNONNUM => {
+                let n: i32 = r.byte()
+                f.signons.push(n)
+                f.signon = n
+                f.reply(n)
+            }
+            q.SVC_KILLEDMONSTER => { f.stats[14] += 1 }
+            q.SVC_FOUNDSECRET => { f.stats[13] += 1 }
+            q.SVC_CDTRACK => {
+                f.track = r.byte()
+                let _ = r.byte()
+            }
+            _ => fail BadMessage { why: "unknown message $c after $last" }
+        }
+        last = c
+    }
+}
+
+/// CL_SignonReply
+fn FakeClient.reply(mut f: FakeClient, n: i32) {
+    if n == 1 { f.say("prespawn") }
+    if n == 2 {
+        f.say("name \"${f.name}\"\n")
+        f.say("color ${f.colors}\n")
+        f.say("spawn ")
+    }
+    if n == 3 { f.say("begin") }
+}
+
+/// CL_SendMove
+fn FakeClient.send_move(mut f: FakeClient) -> q.Packet {
+    let m = q.Msg.new(128)
+    m.flags = f.flags
+    m.byte(q.CLC_MOVE)
+    m.float(f.time)
+    let a = f.cmd.viewangles
+    if f.protocol == 15 {
+        m.angle(a.x)
+        m.angle(a.y)
+        m.angle(a.z)
+    } else {
+        m.angle16(a.x)
+        m.angle16(a.y)
+        m.angle16(a.z)
+    }
+    m.short(f.cmd.forwardmove.to_i32())
+    m.short(f.cmd.sidemove.to_i32())
+    m.short(f.cmd.upmove.to_i32())
+    m.byte(f.buttons)
+    m.byte(f.impulse)
+    f.impulse = 0
+    q.Packet { reliable: false, data: std.mem.take(mut m.data) }
+}
+
+/// Carries packets both ways: what the host does with the loopback connection.
+fn carry(mut sv: Server, mut f: FakeClient) fails { BadMessage } {
+    let c: u32 = f.slot
+    let got: Vec<q.Packet> = std.mem.take(mut sv.clients[c].outbox)
+    for i in 0..got.len() {
+        let reliable: bool = got[i].reliable
+        let data: Vec<u8> = std.mem.take(mut got[i].data)
+        f.parse(move data, reliable)?
+    }
+    sv.clients[c].can_send = true
+    if !f.out.is_empty() {
+        sv.clients[c].inbox.push(q.Packet { reliable: true, data: f.out.data.clone() })
+        f.out.clear()
+    }
+    if f.signon >= 3 { sv.clients[c].inbox.push(f.send_move()) }
+}
+
+/// Everything in the folders of the game that a server needs: programs, models, these maps.
+fn server_files(mut cx: q.Ctx, maps: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    cx.files.add_file("progs.dat", std.sys.Fs.read("data/progs.dat")?)
+    for d in std.sys.Fs.list("data/progs")? { cx.files.add_file("progs/${d.name}", std.sys.Fs.read("data/progs/${d.name}")?) }
+    for d in std.sys.Fs.list("data/maps")? {
+        if d.name.starts_with("b_") { cx.files.add_file("maps/${d.name}", std.sys.Fs.read("data/maps/${d.name}")?) }
+    }
+    for m in maps { cx.files.add_file("maps/$m.bsp", std.sys.Fs.read("data/maps/$m.bsp")?) }
+}

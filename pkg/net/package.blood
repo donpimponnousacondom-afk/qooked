@@ -1,0 +1,7 @@
+// Connections between client and server: loopback inside the program, UDP between machines.
+Package {
+    name: "net"
+    src: "src"
+    deps: [Dep { name: "q" }]
+    test_caps: [.Net, .Clock]
+}

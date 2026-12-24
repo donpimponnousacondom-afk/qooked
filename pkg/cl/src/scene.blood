@@ -1,0 +1,330 @@
+// Everything the renderer sees of a frame (V_RenderView, the client's half of gl_rmain.c and r_alias.c).
+namespace cl
+
+/// The first frame of a map (R_NewMap): forgets the view of the last one, reads fog, sky and liquids from the map.
+priv fn new_map(cx: q.Ctx, mut c: Client) {
+    c.v.fresh = false
+    c.v.part_step = c.st.time
+    c.v.map.serial += 1
+    c.v.map.world = c.st.worldmodel
+    c.v.map.name = c.st.mapname.clone()
+    let text: Option<u32> = if c.st.worldmodel is .Some(w) { c.models.bsp_of(w) } else { .None }
+    if text is .Some(b) { read_worldspawn(cx, mut c.v.map, c.models.bsps[b.to_u64()].entities) } else { read_worldspawn(cx, mut c.v.map, "") }
+    c.v.have_view = false
+    c.v.dmg_time = 0.0
+    c.v.punch = q.Vec3 {}
+    c.v.punch_new = q.Vec3 {}
+    c.v.punch_old = q.Vec3 {}
+    // Higher than any player: the first frame must not take the start for a stair.
+    c.v.oldz = 1.0e9
+    c.v.zoom = 0.0
+    c.v.last_mode = -1
+    c.v.last_time = c.st.time
+    c.v.cut = true
+}
+
+/// R_SetupAliasFrame: the two poses and how far it is from one to the other.
+priv fn blend_poses(cx: q.Ctx, mut e: Ent, a: model.Alias, nolerp: bool, time: f64, mut d: q.DrawEnt) {
+    if a.frames.is_empty() { return }
+    let f: u64 = if e.frame < 0 || e.frame.to_u64() >= a.frames.len() { 0 } else { e.frame.to_u64() }
+    let pose: i32 = a.frames[f].firstpose.to_i32()
+    let count: u32 = a.frames[f].numposes
+    e.lerptime = 0.1
+    if count > 1 {
+        if a.frames[f].interval > 0.0 { e.lerptime = a.frames[f].interval }
+        pose += (std.f64.max(time, 0.0) / e.lerptime.to_f64()).to_i32() % count.to_i32()
+    }
+    if (e.lerpflags & LERP_RESETANIM) != 0 {
+        e.lerpstart = 0.0
+        e.previouspose = pose
+        e.currentpose = pose
+        e.lerpflags -= LERP_RESETANIM
+    } else if e.currentpose != pose {
+        if (e.lerpflags & LERP_RESETANIM2) != 0 {
+            e.lerpstart = 0.0
+            e.previouspose = pose
+            e.lerpflags -= LERP_RESETANIM2
+        } else {
+            e.lerpstart = time.to_f32()
+            e.previouspose = e.currentpose
+        }
+        e.currentpose = pose
+    }
+    let mode: i32 = cx.cv.i(.RLerpmodels)
+    // Poses of a model that was replaced can be too high for the new one.
+    let old: i32 = if e.previouspose < 0 || e.previouspose.to_u32() >= a.numposes { pose } else { e.previouspose }
+    if mode == 0 || (nolerp && mode != 2) {
+        d.pose_a = pose.to_u32()
+        d.pose_b = pose.to_u32()
+        d.lerp = 1.0
+        return
+    }
+    let whole: f32 = if (e.lerpflags & LERP_FINISH) != 0 && count == 1 { e.lerpfinish - e.lerpstart } else { e.lerptime }
+    let since: f32 = (time - e.lerpstart.to_f64()).to_f32()
+    let blend: f32 = if whole > 0.0 { std.f32.clamp(since / whole, 0.0, 1.0) } else { 1.0 }
+    if blend == 1.0 {
+        e.previouspose = e.currentpose
+        old = pose
+    }
+    d.pose_a = old.to_u32()
+    d.pose_b = pose.to_u32()
+    d.lerp = blend
+}
+
+/// R_SetupEntityTransform: monsters walk in steps ten times a second, this makes it a glide.
+priv fn move_smoothly(cx: q.Ctx, mut e: Ent, time: f64, mut d: q.DrawEnt) {
+    if (e.lerpflags & LERP_RESETMOVE) != 0 {
+        e.movelerpstart = 0.0
+        e.previousorigin = e.origin
+        e.currentorigin = e.origin
+        e.previousangles = e.angles
+        e.currentangles = e.angles
+        e.lerpflags -= LERP_RESETMOVE
+    } else if !e.origin.same(e.currentorigin) || !e.angles.same(e.currentangles) {
+        e.movelerpstart = time.to_f32()
+        e.previousorigin = e.currentorigin
+        e.currentorigin = e.origin
+        e.previousangles = e.currentangles
+        e.currentangles = e.angles
+    }
+    d.org = e.origin
+    d.angles = e.angles
+    if !cx.cv.on(.RLerpmove) || (e.lerpflags & LERP_MOVESTEP) == 0 { return }
+    let whole: f32 = if (e.lerpflags & LERP_FINISH) != 0 { e.lerpfinish - e.movelerpstart } else { 0.1 }
+    let since: f32 = (time - e.movelerpstart.to_f64()).to_f32()
+    let k: f32 = if whole > 0.0 { std.f32.clamp(since / whole, 0.0, 1.0) } else { 1.0 }
+    d.org = e.previousorigin.lerp(e.currentorigin, k)
+    d.angles = turn_angles(e.previousangles, e.currentangles, k)
+}
+
+/// R_GetSpriteFrame: pictures count through all frames and groups.
+priv fn sprite_pic(s: model.Sprite, frame: i32, time: f64) -> u32 {
+    let f: u64 = if frame < 0 || frame.to_u64() >= s.frames.len() { 0 } else { frame.to_u64() }
+    let first: u64 = 0
+    for i in 0..f { first += s.frames[i].pics.len() }
+    if f >= s.frames.len() { return 0 }
+    let n: u64 = std.num.min(s.frames[f].pics.len(), s.frames[f].ends.len())
+    if n < 2 { return first.to_u32() }
+    let whole: f64 = s.frames[f].ends[n - 1].to_f64()
+    if whole <= 0.0 { return first.to_u32() }
+    let at: f64 = time - std.f64.trunc(time / whole) * whole
+    for i in 0..n - 1 { if s.frames[f].ends[i].to_f64() > at { return (first + i).to_u32() } }
+    (first + n - 1).to_u32()
+}
+
+/// One entity as the renderer wants it. `.None`: nothing to see.
+priv fn draw_ent(cx: q.Ctx, mut e: Ent, models: model.Models, look: Look, time: f64, id: u32) -> Option<q.DrawEnt> {
+    let .Some(m) = e.model else { return .None }
+    let at: u64 = m.to_u64()
+    if at >= models.list.len() { return .None }
+    let d = q.DrawEnt { id, model: m, glow: look.glow, effects: e.effects.to_u32() }
+    d.jumped = !e.seen || (e.lerpflags & LERP_RESETMOVE) != 0
+    match models.list[at].what {
+        .Alias { at: n } => {
+            let i: u64 = n.to_u64()
+            blend_poses(cx, mut e, models.alias[i], look.nolerp, time, mut d)
+            move_smoothly(cx, mut e, time, mut d)
+            if e.skinnum > 0 && e.skinnum.to_u64() < models.alias[i].skins.len() { d.skin = e.skinnum.to_u32() }
+        }
+        .Brush { .. } => {
+            move_smoothly(cx, mut e, time, mut d)
+            // Doors and lifts are moved by the messages, not in steps.
+            d.org = e.origin
+            d.angles = e.angles
+            d.frame = if e.frame != 0 { 1 } else { 0 }
+        }
+        .Sprite { at: n } => {
+            d.org = e.origin
+            d.angles = e.angles
+            d.pose_a = sprite_pic(models.sprites[n.to_u64()], e.frame, time + e.syncbase.to_f64())
+            d.pose_b = d.pose_a
+            e.lerpflags &= 0xffff_ffff - LERP_RESETMOVE
+        }
+        .Missing => { return .None }
+    }
+    d.alpha = std.f32.clamp(q.alpha_decode(e.alpha), 0.0, 1.0)
+    if d.alpha <= 0.0 { return .None }
+    d.scale = if e.scale > 0 { q.scale_decode(e.scale) } else { 1.0 }
+    .Some(d)
+}
+
+/// The colours of the player whose number is in `colormap`; corpses keep theirs.
+priv fn paint(c: Client, colormap: i32, mut d: q.DrawEnt) {
+    if colormap < 1 || colormap > c.st.maxclients || colormap.to_u64() > c.st.scores.len() { return }
+    let colors: i32 = c.st.scores[(colormap - 1).to_u64()].colors
+    d.team = true
+    d.top = ((colors >> 4) & 15).to_u32()
+    d.bottom = (colors & 15).to_u32()
+}
+
+/// The visible entities: those of the last message, static ones, pieces of beams.
+priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
+    out.ents.clear()
+    out.body = .None
+    let time: f64 = c.st.time
+    let show: bool = cx.cv.on(.RDrawentities)
+    let chase: bool = cx.cv.on(.ChaseActive)
+    let spin: f32 = q.anglemod((100.0 * time).to_f32())
+    for i in 1..c.ents.len() {
+        let e: Ent = c.ents[i]
+        if e.model.is_none() || e.msgtime != c.st.mtime[0] {
+            if e.seen { c.ents[i].seen = false }
+            continue
+        }
+        let look: Look = look_at(c, e.model)
+        let own: bool = i.to_i64() == c.st.viewentity.to_i64()
+        let turned: bool = false
+        if e.model is .Some(m) { turned = m.to_u64() < c.models.list.len() && (c.models.list[m.to_u64()].flags & model.MF_ROTATE) != 0 }
+        if own && c.st.intermission == 0 {
+            // V_CalcRefdef turns the body with the view, R_DrawEntitiesOnList tilts it less.
+            c.ents[i].angles.x = c.st.viewangles.x * -0.3
+            c.ents[i].angles.y = c.st.viewangles.y
+        }
+        if turned { c.ents[i].angles.y = spin }
+        let one: Option<q.DrawEnt> = draw_ent(cx, mut c.ents[i], c.models, look, time, i.to_u32())
+        // V_RestoreAngles
+        if own { c.ents[i].angles = e.angles }
+        let .Some(d) = one else {
+            c.ents[i].seen = false
+            continue
+        }
+        c.ents[i].seen = true
+        if turned { d.angles.y = spin }
+        paint(c, e.colormap, mut d)
+        if !show { continue }
+        if own && !chase { out.body = .Some(d) } else { out.ents.push(d) }
+    }
+    if !show { return }
+    for i in 0..c.statics.len() {
+        let look: Look = look_at(c, c.statics[i].model)
+        let one: Option<q.DrawEnt> = draw_ent(cx, mut c.statics[i], c.models, look, time, 100000 + i.to_u32())
+        let .Some(d) = one else { continue }
+        c.statics[i].seen = true
+        out.ents.push(d)
+    }
+    for i in 0..c.p.temps.len() {
+        let look: Look = look_at(c, c.p.temps[i].model)
+        let one: Option<q.DrawEnt> = draw_ent(cx, mut c.p.temps[i], c.models, look, time, 200000 + i.to_u32())
+        let .Some(d) = one else { continue }
+        // Every frame rolls each piece of a bolt anew: there is nothing to blend it with.
+        d.jumped = true
+        out.ents.push(d)
+    }
+}
+
+/// The end of V_CalcRefdef and R_DrawViewModel: when the weapon shows, and how.
+priv fn scene_gun(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
+    out.gun = .None
+    if c.st.intermission != 0 {
+        c.viewent.model = .None
+        return
+    }
+    let weapon: i32 = c.st.stats[q.STAT_WEAPON.to_u64()]
+    let now: Option<u32> = if weapon > 0 && weapon.to_u64() < c.st.model_at.len() { .Some(c.st.model_at[weapon.to_u64()]) } else { .None }
+    if now != c.viewent.model {
+        c.viewent.model = now
+        c.viewent.seen = false
+        c.viewent.lerpflags |= LERP_RESETANIM
+    }
+    c.viewent.frame = c.st.stats[q.STAT_WEAPONFRAME.to_u64()]
+    c.viewent.origin = c.v.gun_org
+    c.viewent.angles = c.v.gun_angles
+    c.viewent.scale = q.ENTSCALE_DEFAULT
+    c.viewent.lerpflags &= 0xffff_ffff - LERP_MOVESTEP
+    if !cx.cv.on(.RDrawviewmodel) || !cx.cv.on(.RDrawentities) || cx.cv.on(.ChaseActive) { return }
+    if (c.st.items & q.IT_INVISIBILITY) != 0 || c.st.stats[q.STAT_HEALTH.to_u64()] <= 0 { return }
+    let .Some(m) = now else { return }
+    if m.to_u64() >= c.models.list.len() { return }
+    let alias: bool = match c.models.list[m.to_u64()].what { .Alias { .. } => true, _ => false }
+    if !alias { return }
+    let one: Option<q.DrawEnt> = draw_ent(cx, mut c.viewent, c.models, look_at(c, now), c.st.time, 1000000)
+    let .Some(d) = one else { return }
+    c.viewent.seen = true
+    let fov: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
+    if fov > 90.0 && cx.cv.on(.ClGunFovscale) { d.side_scale = std.f64.tan(fov.to_f64() * std.f64.PI / 360.0).to_f32() }
+    d.side_scale *= zoom_ratio(cx, c)
+    d.effects = view_ent(c).effects.to_u32()
+    out.gun = .Some(d)
+}
+
+/// CONTENTS_ at a point of the map.
+pub fn contents_at(c: Client, p: q.Vec3) -> i32 {
+    let .Some(world) = c.st.worldmodel else { return q.CONTENTS_EMPTY }
+    let .Some(b) = c.models.bsp_of(world) else { return q.CONTENTS_EMPTY }
+    let leaf: u64 = c.models.bsps[b.to_u64()].leaf_at(p).to_u64()
+    if leaf < c.models.bsps[b.to_u64()].leafs.len() { c.models.bsps[b.to_u64()].leafs[leaf].contents } else { q.CONTENTS_EMPTY }
+}
+
+/// Whether the camera is somewhere else than a moment ago: new map, teleport, intermission, chase camera on or off.
+priv fn is_cut(cx: q.Ctx, c: Client, mode: i32) -> bool {
+    if c.v.cut || mode != c.v.last_mode { return true }
+    let e: Ent = view_ent(c)
+    if e.model.is_some() && (e.lerpflags & LERP_RESETMOVE) != 0 { return true }
+    let far: f32 = 100.0 + 2.0 * c.st.velocity.length() * std.f64.max(c.st.time - c.v.last_time, 0.0).to_f32()
+    c.v.org.sub(c.v.last_org).length() > far
+}
+
+/// V_RenderView and the client's half of R_RenderView: fills the scene for a window of w by h pixels, `view` being the part of it that shows
+/// the world. Also sets `eye`, `eye_axes`, `eye_contents`. Particles move to the client's time.
+pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene) {
+    if c.cls.signon != 4 || c.st.worldmodel.is_none() {
+        out.world = .None
+        out.view = view
+        out.ents.clear()
+        out.lights.clear()
+        out.parts.clear()
+        out.gun = .None
+        out.body = .None
+        out.blend = [0.0; 4]
+        out.tint = [0.0; 4]
+        out.hurt = 0.0
+        out.cut = true
+        out.paused = true
+        c.v.cut = true
+        return
+    }
+    if c.v.map.world != c.st.worldmodel || c.v.map.name != c.st.mapname { c.v.fresh = true }
+    if c.v.fresh { new_map(cx, mut c) }
+    if c.p.sky is .Some(name) {
+        set_sky(mut c, name)
+        c.p.sky = .None
+    }
+    if c.p.fog is .Some(f) {
+        fog_update(mut c, f[0], f[1], f[2], f[3], f[4])
+        c.p.fog = .None
+    }
+    update_looks(mut c)
+
+    if c.st.intermission != 0 { intermission_view(cx, mut c) }
+    else if !c.st.paused || !c.v.have_view { player_view(mut cx, mut c) }
+    c.v.have_view = true
+    let mode: i32 = c.st.viewentity * 8 + c.st.intermission * 2 + (if cx.cv.on(.ChaseActive) { 1 } else { 0 })
+    out.cut = is_cut(cx, c, mode)
+    out.dt = std.f64.clamp(c.st.time - c.v.last_time, 0.0, 1.0).to_f32()
+    c.v.last_mode = mode
+    c.v.last_org = c.v.org
+    c.v.last_time = c.st.time
+    c.v.cut = false
+
+    let contents: i32 = contents_at(c, c.v.org)
+    c.eye = c.v.org
+    c.eye_axes = q.angle_vectors(c.v.angles)
+    c.eye_contents = contents
+
+    out.time = c.st.time
+    out.world = c.st.worldmodel
+    out.map_serial = c.v.map.serial
+    out.contents = contents
+    out.paused = c.st.intermission != 0 || c.st.paused
+    out.view = camera(cx, mut c, view, contents)
+    update_blend(cx, mut c, contents, mut out)
+    scene_ents(cx, mut c, mut out)
+    scene_gun(cx, mut c, mut out)
+    scene_lights(cx, mut c, mut out.lights)
+    scene_styles(cx, c, mut out.styles)
+    run_particles(cx, mut c, mut out.parts)
+    out.fog = fog_now(c)
+    out.skyfog = std.f32.clamp(c.v.map.skyfog, 0.0, 1.0)
+    out.liquid_alpha = liquid_alpha(cx, mut c)
+    if out.sky != c.v.map.sky { out.sky = c.v.map.sky.clone() }
+}

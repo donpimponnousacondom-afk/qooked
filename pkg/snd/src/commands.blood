@@ -1,0 +1,99 @@
+// The console commands of snd_dma.c and bgmusic.c.
+namespace snd
+
+/// Every command `Mixer.command` knows, for the host to register.
+pub fn command_names() -> Vec<str> {
+    ["play", "playvol", "stopsound", "soundlist", "soundinfo", "music", "music_pause", "music_resume", "music_loop", "music_stop"]
+}
+
+/// Runs one console command. False if it is not one of ours.
+pub fn Mixer.command(mut m: Mixer, mut cx: q.Ctx, args: q.Args) -> bool {
+    match args.at(0) {
+        "play" => m.play_cmd(mut cx, args)
+        "playvol" => m.playvol_cmd(mut cx, args)
+        "stopsound" => m.stop_all()
+        "soundlist" => m.sound_list(mut cx)
+        "soundinfo" => m.sound_info(mut cx)
+        "music" => m.music_cmd(mut cx, args)
+        "music_pause" => m.music.pause(true)
+        "music_resume" => m.music.pause(false)
+        "music_loop" => m.loop_cmd(mut cx, args)
+        "music_stop" => m.music.stop(mut m.music_tail)
+        _ => return false
+    }
+    true
+}
+
+priv fn wav_name(name: str) -> str { if name.contains(".") { name.clone() } else { "$name.wav" } }
+
+/// S_Play.
+priv fn Mixer.play_cmd(mut m: Mixer, mut cx: q.Ctx, args: q.Args) {
+    for i in 1..args.len() {
+        let ent: i32 = m.play_ent
+        m.play_ent += 1
+        let org: q.Vec3 = m.at.org
+        if m.precache(mut cx, wav_name(args.at(i))) is .Some(s) { m.start(mut cx, ent, 0, s, org, 1.0, 1.0) }
+    }
+}
+
+/// S_PlayVol.
+priv fn Mixer.playvol_cmd(mut m: Mixer, mut cx: q.Ctx, args: q.Args) {
+    let i: u64 = 1
+    while i < args.len() {
+        let ent: i32 = m.playvol_ent
+        m.playvol_ent += 1
+        let org: q.Vec3 = m.at.org
+        let vol: f32 = q.atof(args.at(i + 1)).to_f32()
+        if m.precache(mut cx, wav_name(args.at(i))) is .Some(s) { m.start(mut cx, ent, 0, s, org, vol, 1.0) }
+        i += 2
+    }
+}
+
+/// S_SoundList: bits and bytes of the files, as C counts them.
+pub fn Mixer.sound_list(m: Mixer, mut cx: q.Ctx) {
+    let total: u64 = 0
+    for s in m.sfx {
+        if !s.loaded { continue }
+        let size: u64 = s.samples * s.width.to_u64()
+        total += size
+        let mark: str = if s.loopstart >= 0 { "L" } else { " " }
+        let bits: str = q.pad_left("${s.width * 8}", 2)
+        let bytes: str = q.pad_left("$size", 6)
+        cx.print("$mark(${bits}b) $bytes : ${s.name}\n")
+    }
+    cx.print("${m.sfx.len()} sounds, $total bytes\n")
+}
+
+/// S_SoundInfo_f.
+pub fn Mixer.sound_info(m: Mixer, mut cx: q.Ctx) {
+    cx.print("32 bit float, stereo, ${m.rate} Hz\n")
+    let total: str = q.pad_left("${m.total}", 5)
+    let active: str = q.pad_left("${m.active()}", 5)
+    cx.print("$total total_channels\n$active channels to be heard\n")
+    if m.music.playing { cx.print("music: ${m.music.name}\n") }
+}
+
+/// BGM_Play_f.
+priv fn Mixer.music_cmd(mut m: Mixer, mut cx: q.Ctx, args: q.Args) {
+    if args.len() != 2 {
+        cx.print("music <musicfile>\n")
+        return
+    }
+    let file: str = args.at(1)
+    let name: str = "music/$file"
+    if !file.contains(".") {
+        name = if cx.files.has("music/$file.ogg") { "music/$file.ogg" } else { "music/$file.wav" }
+    }
+    m.play_file(mut cx, name, true)
+}
+
+/// BGM_Loop_f.
+priv fn Mixer.loop_cmd(mut m: Mixer, mut cx: q.Ctx, args: q.Args) {
+    if args.len() == 2 {
+        let how: str = std.text.ascii_lower_str(args.at(1))
+        if how == "0" || how == "off" { m.music.loop_on = false }
+        else if how == "1" || how == "on" { m.music.loop_on = true }
+        else if how == "toggle" { m.music.loop_on = !m.music.loop_on }
+    }
+    cx.print(if m.music.loop_on { "Music will be looped\n" } else { "Music will not be looped\n" })
+}

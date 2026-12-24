@@ -1,0 +1,112 @@
+// The client against QuakeSpasm itself. The demos in testdata/ were recorded and played by the reference build (tools/parity, see
+// testdata/README.md); every frame and every sound must come out the same.
+namespace cl
+
+@overflow(wrap)
+fn fnv(h: u64, b: [u8]) -> u64 {
+    let x: u64 = h
+    for v in b { x = (x ^ v.to_u64()) * 0x100000001b3 }
+    x
+}
+fn fnv_u(h: u64, v: u32) -> u64 { let b: Vec<u8> = []; b.push_u32_le(v); fnv(h, b) }
+fn fnv_f(h: u64, v: f32) -> u64 { fnv_u(h, std.f32.to_bits(v)) }
+fn fnv_v(h: u64, v: q.Vec3) -> u64 { fnv_f(fnv_f(fnv_f(h, v.x), v.y), v.z) }
+
+const FNV_START: u64 = 0xcbf29ce484222325
+
+fn hex(v: u64, digits: u64) -> str {
+    let out: str = ""
+    for i in 0..digits {
+        let d: u64 = (v >> ((digits - 1 - i) * 4)) & 15
+        out.push("0123456789abcdef"[d..d + 1])
+    }
+    out
+}
+fn hexf(v: f32) -> str { hex(std.f32.to_bits(v).to_u64(), 8) }
+
+fn hash_look(h: u64, name: str, frame: i32, skin: i32, alpha: i32, org: q.Vec3, angles: q.Vec3) -> u64 {
+    let x: u64 = fnv(fnv(h, name), [0])
+    x = fnv_u(fnv_u(fnv_u(x, frame.to_u32()), skin.to_u32()), alpha.to_u32())
+    fnv_v(fnv_v(x, org), angles)
+}
+
+/// The "C" line of tools/parity/src/parity.c without what the view adds.
+fn state_line(cx: q.Ctx, c: Client, frame: u64) -> str {
+    let seen: u64 = 0
+    let h: u64 = FNV_START
+    for i in 1..c.ents.len() {
+        let e: Ent = c.ents[i]
+        let .Some(m) = e.model else { continue }
+        if i.to_i32() == c.st.viewentity { continue }
+        seen += 1
+        h = hash_look(h, c.models.list[m].name, e.frame, e.skinnum, e.alpha, e.origin, e.angles)
+    }
+    for t in c.p.temps {
+        let .Some(m) = t.model else { continue }
+        seen += 1
+        h = hash_look(h, c.models.list[m].name, 0, 0, 0, t.origin, t.angles)
+    }
+    let shine: u64 = 0
+    let lh: u64 = FNV_START
+    for l in c.lights {
+        if l.die.to_f64() < c.st.time || l.radius == 0.0 { continue }
+        shine += 1
+        lh = fnv_v(fnv_u(lh, l.key.to_u32()), l.origin)
+        lh = fnv_f(fnv_f(fnv_f(fnv_f(lh, l.radius), l.die), l.decay), l.minlight)
+        lh = fnv_v(lh, l.color)
+    }
+    let th: u64 = FNV_START
+    for v in c.st.stats { th = fnv_u(th, v.to_u32()) }
+    th = fnv_u(fnv_u(th, c.st.items.to_u32()), c.st.intermission.to_u32())
+    th = fnv_u(fnv_u(th, if c.st.onground { 1 } else { 0 }), if c.st.inwater { 1 } else { 0 })
+    "C $frame ${hex(std.f64.to_bits(c.st.time), 16)} ${c.cls.signon} $seen:${hex(h, 16)} $shine:${hex(lh, 16)} ${hex(th, 16)} ${hex(cx.rng.seed.to_u64(), 8)}\n"
+}
+
+fn sound_line(s: q.SndCmd, frame: u64) -> str {
+    match s {
+        .Start { ent, channel, name, org, volume, atten } => "N $frame start $name $ent $channel ${hexf(volume)} ${hexf(atten)} ${hexf(org.x)} ${hexf(org.y)} ${hexf(org.z)}\n"
+        .Static { name, org, volume, atten } => "N $frame static $name 0 0 ${hexf(volume)} ${hexf(atten)} ${hexf(org.x)} ${hexf(org.y)} ${hexf(org.z)}\n"
+        _ => ""
+    }
+}
+
+/// Plays a demo as the reference program does and writes what it traces.
+fn trace_of(mut g: Rig, demo: str) -> str fails { q.Stop } {
+    g.cx.rng.seed = 1
+    command(mut g, "playdemo $demo")?
+    g.c.sounds.clear()
+    let out: str = ""
+    let n: u64 = 0
+    while true {
+        g.cx.frametime = 1.0 / 72.0
+        g.cx.realtime += g.cx.frametime
+        g.cx.framecount += 1
+        // Host_Frame throws one number away.
+        let _ = g.cx.rng.next()
+        let over: bool = false
+        try { read_from_server(mut g.cx, mut g.c)? } catch { q.Stop.EndGame(s) => { over = true }, _ => ? }
+        for s in g.c.sounds { out.push(sound_line(s, n)) }
+        g.c.sounds.clear()
+        if over { return out }
+        out.push(state_line(g.cx, g.c, n))
+        n += 1
+    }
+    out
+}
+
+/// Plays a demo and compares the hash of its trace with the one of the reference.
+fn same_as_quakespasm(map: str, demo: str, file: str, want: u64) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, q.Stop } {
+    let g: Rig = rig(map, "demo3.dem")?
+    g.cx.files.add_file("$demo.dem", std.sys.Fs.read(file)?)
+    let t: str = trace_of(mut g, demo)?
+    // The trace itself, to look for the first line that differs.
+    if std.sys.Env.var("CLIENT_TRACES") is .Some(dir) { std.sys.write_text("$dir/$demo.trace", t) catch { _ => {} } }
+    assert hex(fnv(FNV_START, t), 16) == hex(want, 16)
+}
+
+test "play15 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lq_e0m1", "play15", "pkg/cl/testdata/play15.dem", 0xf99fd7399eee82ff)? } }
+test "play666 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lq_e1m1", "play666", "pkg/cl/testdata/play666.dem", 0x57c79a28a845835c)? } }
+test "play999 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lq_e1m1", "play999", "pkg/cl/testdata/play999.dem", 0x3bd825610c89ec84)? } }
+test "demo1 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lq_e1m4", "demo1", "data/demo1.dem", 0x89815b3a3f1d8a0d)? } }
+test "demo2 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lq_e2m5", "demo2", "data/demo2.dem", 0x1cc82bf0973cd2a4)? } }
+test "demo3 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lqdm3", "demo3", "data/demo3.dem", 0x3ca4b939d97ca00e)? } }

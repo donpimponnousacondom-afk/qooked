@@ -80,6 +80,11 @@ pub enum Cv {
     JoyDeadzoneMove
     JoyInvert
     JoySwapmovelook
+    JoyOuterLook
+    JoyOuterMove
+    JoyExponent
+    JoyExponentMove
+    MFilter
     // View
     ClRollspeed
     ClRollangle
@@ -108,6 +113,22 @@ pub enum Cv {
     ChaseUp
     ChaseRight
     GlCshiftpercent
+    GlCshiftContents
+    GlCshiftDamage
+    GlCshiftBonus
+    GlCshiftPowerup
+    GlPolyblend
+    ZoomSpeed
+    ClGunFovscale
+    RViewmodelQuake
+    RLerpmove
+    RLerplightstyles
+    RFlatlightstyles
+    RParticleScale
+    RLavaalpha
+    RSlimealpha
+    RTelealpha
+    RSkyfog
     // Screen, console, menu
     Viewsize
     Fov
@@ -279,6 +300,11 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.JoyDeadzoneMove, "joy_deadzone_move", "0.175", true, false)
         cvar_def(.JoyInvert, "joy_invert", "0", true, false)
         cvar_def(.JoySwapmovelook, "joy_swapmovelook", "0", true, false)
+        cvar_def(.JoyOuterLook, "joy_outer_threshold_look", "0.02", true, false)
+        cvar_def(.JoyOuterMove, "joy_outer_threshold_move", "0.02", true, false)
+        cvar_def(.JoyExponent, "joy_exponent", "2", true, false)
+        cvar_def(.JoyExponentMove, "joy_exponent_move", "2", true, false)
+        cvar_def(.MFilter, "m_filter", "0", true, false)
         // View
         cvar_def(.ClRollspeed, "cl_rollspeed", "200", false, false)
         cvar_def(.ClRollangle, "cl_rollangle", "2.0", true, false)
@@ -307,6 +333,22 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.ChaseUp, "chase_up", "16", false, false)
         cvar_def(.ChaseRight, "chase_right", "0", false, false)
         cvar_def(.GlCshiftpercent, "gl_cshiftpercent", "100", false, false)
+        cvar_def(.GlCshiftContents, "gl_cshiftpercent_contents", "100", false, false)
+        cvar_def(.GlCshiftDamage, "gl_cshiftpercent_damage", "100", false, false)
+        cvar_def(.GlCshiftBonus, "gl_cshiftpercent_bonus", "100", false, false)
+        cvar_def(.GlCshiftPowerup, "gl_cshiftpercent_powerup", "100", false, false)
+        cvar_def(.GlPolyblend, "gl_polyblend", "1", false, false)
+        cvar_def(.ZoomSpeed, "zoom_speed", "8", true, false)
+        cvar_def(.ClGunFovscale, "cl_gun_fovscale", "1", true, false)
+        cvar_def(.RViewmodelQuake, "r_viewmodel_quake", "0", true, false)
+        cvar_def(.RLerpmove, "r_lerpmove", "1", false, false)
+        cvar_def(.RLerplightstyles, "r_lerplightstyles", "1", true, false)
+        cvar_def(.RFlatlightstyles, "r_flatlightstyles", "0", false, false)
+        cvar_def(.RParticleScale, "r_particle_scale", "1", true, false)
+        cvar_def(.RLavaalpha, "r_lavaalpha", "0", true, false)
+        cvar_def(.RSlimealpha, "r_slimealpha", "0", true, false)
+        cvar_def(.RTelealpha, "r_telealpha", "0", true, false)
+        cvar_def(.RSkyfog, "r_skyfog", "0.5", true, false)
         // Screen, console, menu
         cvar_def(.Viewsize, "viewsize", "100", true, false)
         cvar_def(.Fov, "fov", "90", true, false)

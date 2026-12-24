@@ -1,15 +1,324 @@
-// Buttons and mouse become movement (cl_input.c, the mouse part of in_sdl.c).
+// Buttons, mouse and gamepad become movement (cl_input.c, the mouse and gamepad part of in_sdl.c).
 namespace cl
 
-/// +forward, -forward, +attack, impulse, centerview, force_centerview, bf, v_cshift ...: true if it was one of them. The key
-/// number that caused it is the last argument, as Key_Event adds it.
-pub fn input_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool { false }
-/// IN_Move: raw mouse motion and gamepad sticks (-1..1 each: move x, move y, look x, look y) since the last call.
-pub fn mouse_move(mut cx: q.Ctx, mut c: Client, dx: f32, dy: f32) {}
-pub fn sticks(mut c: Client, move_x: f32, move_y: f32, look_x: f32, look_y: f32) {}
-/// CL_AdjustAngles, CL_BaseMove: once per frame before `send_cmd`. The result is `st.cmd`.
-pub fn build_move(mut cx: q.Ctx, mut c: Client) {}
-/// CL_ClearInput: all buttons up (menu opens, focus lost).
-pub fn release_buttons(mut c: Client) {}
+/// kbutton_t. Two keys can hold the same button; it is up when both are up.
+/// Bit 0 of `state`: down now. Bit 1: went down since the last look. Bit 2: went up since the last look.
+@derive(Copy)
+pub struct Button { pub down: [i32; 2] = [0, 0], pub state: u32 = 0 }
+
+const B_MLOOK: u64 = 0
+const B_KLOOK: u64 = 1
+const B_LEFT: u64 = 2
+const B_RIGHT: u64 = 3
+const B_FORWARD: u64 = 4
+const B_BACK: u64 = 5
+const B_LOOKUP: u64 = 6
+const B_LOOKDOWN: u64 = 7
+const B_MOVELEFT: u64 = 8
+const B_MOVERIGHT: u64 = 9
+const B_STRAFE: u64 = 10
+const B_SPEED: u64 = 11
+const B_USE: u64 = 12
+const B_JUMP: u64 = 13
+const B_ATTACK: u64 = 14
+const B_UP: u64 = 15
+const B_DOWN: u64 = 16
+
+pub struct Input {
+    pub buttons: [Button; 17] = [Button {}; 17]
+    pub impulse: i32 = 0
+    /// Mouse motion since the last `build_move`, and the motion before that for m_filter.
+    pub mouse_x: f32 = 0.0
+    pub mouse_y: f32 = 0.0
+    pub old_x: f32 = 0.0
+    pub old_y: f32 = 0.0
+    /// Sticks: move x, move y, look x, look y. Down is positive.
+    pub sticks: [f32; 4] = [0.0; 4]
+}
+
+priv fn button_named(name: str) -> Option<u64> {
+    match name {
+        "mlook" => .Some(B_MLOOK)
+        "klook" => .Some(B_KLOOK)
+        "left" => .Some(B_LEFT)
+        "right" => .Some(B_RIGHT)
+        "forward" => .Some(B_FORWARD)
+        "back" => .Some(B_BACK)
+        "lookup" => .Some(B_LOOKUP)
+        "lookdown" => .Some(B_LOOKDOWN)
+        "moveleft" => .Some(B_MOVELEFT)
+        "moveright" => .Some(B_MOVERIGHT)
+        "strafe" => .Some(B_STRAFE)
+        "speed" => .Some(B_SPEED)
+        "use" => .Some(B_USE)
+        "jump" => .Some(B_JUMP)
+        "attack" => .Some(B_ATTACK)
+        "moveup" => .Some(B_UP)
+        "movedown" => .Some(B_DOWN)
+        _ => .None
+    }
+}
+
+/// KeyDown. False: a third key holds the button already.
+pub fn Button.press(mut b: Button, key: str) -> bool {
+    let k: i32 = if key.is_empty() { -1 } else { q.atoi(key) }
+    if k == b.down[0] || k == b.down[1] { return true }
+    if b.down[0] == 0 { b.down[0] = k }
+    else if b.down[1] == 0 { b.down[1] = k }
+    else { return false }
+    if (b.state & 1) == 0 { b.state |= 3 }
+    true
+}
+
+/// KeyUp
+pub fn Button.release(mut b: Button, key: str) {
+    if key.is_empty() {
+        // Typed at the console, to free a button that hangs.
+        b.down = [0, 0]
+        b.state = 4
+        return
+    }
+    let k: i32 = q.atoi(key)
+    if b.down[0] == k { b.down[0] = 0 }
+    else if b.down[1] == k { b.down[1] = 0 }
+    else { return }
+    if b.down[0] != 0 || b.down[1] != 0 { return }
+    if (b.state & 1) == 0 { return }
+    b.state = (b.state & 0xffff_fffe) | 4
+}
+
+/// CL_KeyState: for how much of the frame it was down. Forgets the edges.
+pub fn Button.take(mut b: Button) -> f32 {
+    let s: u32 = b.state & 7
+    b.state &= 1
+    match s {
+        1 => 1.0
+        3 => 0.5
+        6 => 0.25
+        7 => 0.75
+        _ => 0.0
+    }
+}
+
+@inline
+priv fn held(c: Client, b: u64) -> bool { (c.v.inp.buttons[b].state & 1) != 0 }
+/// How much `b` was down, CL_KeyState.
+@inline
+priv fn amount(mut c: Client, b: u64) -> f32 { c.v.inp.buttons[b].take() }
+
+/// +forward, -forward, +attack, impulse, centerview, force_centerview, bf, v_cshift, +zoom, fog, sky ...: true if it was one of
+/// them. The key number that caused it is the last argument, as Key_Event adds it.
+pub fn input_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool {
+    let name: str = std.text.ascii_lower_str(a.at(0))
+    if name.starts_with("+") || name.starts_with("-") {
+        let down: bool = name.starts_with("+")
+        let what: str = name[1..].clone()
+        if what == "zoom" {
+            c.v.zoom_on = down
+            return true
+        }
+        let .Some(b) = button_named(what) else { return false }
+        let key: str = a.at(1)
+        if down {
+            let ok: bool = c.v.inp.buttons[b].press(key)
+            if !ok { cx.print("Three keys down for a button!\n") }
+        } else {
+            c.v.inp.buttons[b].release(key)
+            if b == B_MLOOK && !held(c, B_MLOOK) && cx.cv.on(.Lookspring) { start_pitch_drift(mut cx, mut c) }
+        }
+        return true
+    }
+    match name {
+        "impulse" => { c.v.inp.impulse = q.atoi(a.at(1)) }
+        "centerview" => { start_pitch_drift(mut cx, mut c) }
+        "force_centerview" => { c.st.viewangles.x = 0.0 }
+        "bf" => { bonus_flash(mut c) }
+        "v_cshift" => {
+            c.v.empty_shift = Shift { r: q.atoi(a.at(1)), g: q.atoi(a.at(2)), b: q.atoi(a.at(3)), percent: q.atoi(a.at(4)).to_f32() }
+        }
+        "fog" => { fog_command(mut cx, mut c, a) }
+        "sky" => { sky_command(mut cx, mut c, a) }
+        _ => { return false }
+    }
+    true
+}
+
+/// IN_MouseMotion: raw mouse motion since the last call. Call it only while the game has the mouse.
+pub fn mouse_move(mut cx: q.Ctx, mut c: Client, dx: f32, dy: f32) {
+    c.v.inp.mouse_x += dx
+    c.v.inp.mouse_y += dy
+}
+
+/// The gamepad's sticks now, -1..1 each, right and down positive. They stay where they are until the next call.
+pub fn sticks(mut c: Client, move_x: f32, move_y: f32, look_x: f32, look_y: f32) {
+    c.v.inp.sticks = [move_x, move_y, look_x, look_y]
+}
+
+/// The speed key turns running on, or off with cl_alwaysrun.
+priv fn running(cx: q.Ctx, c: Client) -> bool { held(c, B_SPEED) != cx.cv.on(.ClAlwaysrun) }
+
+priv fn clamp_pitch(cx: q.Ctx, mut c: Client) {
+    if c.st.viewangles.x > cx.cv.f(.ClMaxpitch) { c.st.viewangles.x = cx.cv.f(.ClMaxpitch) }
+    if c.st.viewangles.x < cx.cv.f(.ClMinpitch) { c.st.viewangles.x = cx.cv.f(.ClMinpitch) }
+}
+
+/// CL_AdjustAngles
+priv fn adjust_angles(mut cx: q.Ctx, mut c: Client) {
+    let speed: f32 = if running(cx, c) { (cx.frametime * cx.cv.f(.ClAnglespeedkey).to_f64()).to_f32() } else { cx.frametime.to_f32() }
+    let yaw: f32 = speed * cx.cv.f(.ClYawspeed)
+    let pitch: f32 = speed * cx.cv.f(.ClPitchspeed)
+    if !held(c, B_STRAFE) {
+        let right: f32 = amount(mut c, B_RIGHT)
+        let left: f32 = amount(mut c, B_LEFT)
+        c.st.viewangles.y -= yaw * right
+        c.st.viewangles.y += yaw * left
+        c.st.viewangles.y = q.anglemod(c.st.viewangles.y)
+    }
+    if held(c, B_KLOOK) {
+        stop_pitch_drift(mut c)
+        let forward: f32 = amount(mut c, B_FORWARD)
+        let back: f32 = amount(mut c, B_BACK)
+        c.st.viewangles.x -= pitch * forward
+        c.st.viewangles.x += pitch * back
+    }
+    let up: f32 = amount(mut c, B_LOOKUP)
+    let down: f32 = amount(mut c, B_LOOKDOWN)
+    c.st.viewangles.x -= pitch * up
+    c.st.viewangles.x += pitch * down
+    if up != 0.0 || down != 0.0 { stop_pitch_drift(mut c) }
+    clamp_pitch(cx, mut c)
+    c.st.viewangles.z = std.f32.clamp(c.st.viewangles.z, -50.0, 50.0)
+}
+
+/// CL_BaseMove without the angles.
+priv fn base_move(cx: q.Ctx, mut c: Client) -> q.UserCmd {
+    let cmd = q.UserCmd {}
+    let side: f32 = cx.cv.f(.ClSidespeed)
+    if held(c, B_STRAFE) {
+        let right: f32 = amount(mut c, B_RIGHT)
+        let left: f32 = amount(mut c, B_LEFT)
+        cmd.sidemove += side * right
+        cmd.sidemove -= side * left
+    }
+    let moveright: f32 = amount(mut c, B_MOVERIGHT)
+    let moveleft: f32 = amount(mut c, B_MOVELEFT)
+    cmd.sidemove += side * moveright
+    cmd.sidemove -= side * moveleft
+    let up: f32 = amount(mut c, B_UP)
+    let down: f32 = amount(mut c, B_DOWN)
+    cmd.upmove += cx.cv.f(.ClUpspeed) * up
+    cmd.upmove -= cx.cv.f(.ClUpspeed) * down
+    if !held(c, B_KLOOK) {
+        let forward: f32 = amount(mut c, B_FORWARD)
+        let back: f32 = amount(mut c, B_BACK)
+        cmd.forwardmove += cx.cv.f(.ClForwardspeed) * forward
+        cmd.forwardmove -= cx.cv.f(.ClBackspeed) * back
+    }
+    if running(cx, c) {
+        let k: f32 = cx.cv.f(.ClMovespeedkey)
+        cmd.forwardmove *= k
+        cmd.sidemove *= k
+        cmd.upmove *= k
+    }
+    cmd
+}
+
+/// IN_ApplyDeadzone and IN_ApplyEasing: round dead zone, round outer limit, then a power curve.
+pub fn stick_curve(x: f32, y: f32, dead: f32, outer: f32, exponent: f32) -> (f32, f32) {
+    let size: f32 = std.f32.sqrt(x * x + y * y)
+    if size <= dead || size == 0.0 { return (0.0, 0.0) }
+    let room: f32 = 1.0 - dead - outer
+    let scaled: f32 = if room > 0.0 { std.f32.min(1.0, (size - dead) / room) } else { 1.0 }
+    let k: f32 = std.f32.pow(scaled, exponent) / size
+    (x * k, y * k)
+}
+
+/// IN_JoyMove
+priv fn stick_move(mut cx: q.Ctx, mut c: Client, mut cmd: q.UserCmd) {
+    if !cx.cv.on(.JoyEnable) || c.st.paused { return }
+    let s: [f32; 4] = c.v.inp.sticks
+    if cx.cv.on(.JoySwapmovelook) { s = [s[2], s[3], s[0], s[1]] }
+    let (mx, my) = stick_curve(s[0], s[1], cx.cv.f(.JoyDeadzoneMove), cx.cv.f(.JoyOuterMove), cx.cv.f(.JoyExponentMove))
+    let (lx, ly) = stick_curve(s[2], s[3], cx.cv.f(.JoyDeadzone), cx.cv.f(.JoyOuterLook), cx.cv.f(.JoyExponent))
+    let top: f32 = cx.cv.f(.SvMaxspeed)
+    let walk: f32 = cx.cv.f(.ClForwardspeed)
+    let speed: f32 = walk
+    if held(c, B_SPEED) != (cx.cv.on(.ClAlwaysrun) || walk >= top) { speed = top }
+    else if walk >= top && cx.cv.f(.ClMovespeedkey) != 0.0 { speed = std.f32.min(top, walk / cx.cv.f(.ClMovespeedkey)) }
+    cmd.sidemove += speed * mx
+    cmd.forwardmove -= speed * my
+    if lx == 0.0 && ly == 0.0 { return }
+    let time: f32 = cx.frametime.to_f32() * zoom_ratio(cx, c)
+    c.st.viewangles.y -= lx * cx.cv.f(.JoySensitivityYaw) * time
+    let turn: f32 = ly * cx.cv.f(.JoySensitivityPitch) * time
+    if cx.cv.on(.JoyInvert) { c.st.viewangles.x -= turn } else { c.st.viewangles.x += turn }
+    stop_pitch_drift(mut c)
+    clamp_pitch(cx, mut c)
+}
+
+/// IN_MouseMove. `freelook` works like a +mlook that is always down.
+priv fn mouse_look(mut cx: q.Ctx, mut c: Client, mut cmd: q.UserCmd) {
+    let x: f32 = c.v.inp.mouse_x
+    let y: f32 = c.v.inp.mouse_y
+    c.v.inp.mouse_x = 0.0
+    c.v.inp.mouse_y = 0.0
+    let mx: f32 = x
+    let my: f32 = y
+    if cx.cv.on(.MFilter) {
+        mx = (x + c.v.inp.old_x) * 0.5
+        my = (y + c.v.inp.old_y) * 0.5
+    }
+    c.v.inp.old_x = x
+    c.v.inp.old_y = y
+    if c.st.paused { return }
+    let sens: f32 = cx.cv.f(.Sensitivity) * zoom_ratio(cx, c)
+    mx *= sens
+    my *= sens
+    let look: bool = held(c, B_MLOOK) || cx.cv.on(.Freelook)
+    let strafe: bool = held(c, B_STRAFE)
+    if strafe || (cx.cv.on(.Lookstrafe) && look) { cmd.sidemove += cx.cv.f(.MSide) * mx }
+    else { c.st.viewangles.y -= cx.cv.f(.MYaw) * mx }
+    if look && (mx != 0.0 || my != 0.0) { stop_pitch_drift(mut c) }
+    if look && !strafe {
+        c.st.viewangles.x += cx.cv.f(.MPitch) * my
+        clamp_pitch(cx, mut c)
+    } else {
+        cmd.forwardmove -= cx.cv.f(.MForward) * my
+    }
+}
+
+/// CL_BaseMove and IN_Move: once per frame before `send_cmd`. The result is `st.cmd`. Does nothing before the first frame of a map.
+pub fn build_move(mut cx: q.Ctx, mut c: Client) {
+    if c.cls.signon != 4 {
+        c.v.inp.mouse_x = 0.0
+        c.v.inp.mouse_y = 0.0
+        return
+    }
+    adjust_angles(mut cx, mut c)
+    let cmd: q.UserCmd = base_move(cx, mut c)
+    stick_move(mut cx, mut c, mut cmd)
+    mouse_look(mut cx, mut c, mut cmd)
+    cmd.viewangles = c.st.viewangles
+    c.st.cmd = cmd
+}
+
+/// All buttons up (menu opens, focus lost). A shot that was pressed and released before it was sent is lost, as wanted.
+pub fn release_buttons(mut c: Client) {
+    c.v.inp.buttons = [Button {}; 17]
+    c.v.inp.sticks = [0.0; 4]
+    c.v.inp.mouse_x = 0.0
+    c.v.inp.mouse_y = 0.0
+    c.v.zoom_on = false
+}
+
 /// The buttons and the impulse for CL_SendMove, which clears "pressed since last time".
-pub fn take_buttons(mut c: Client) -> (i32, i32) { (0, 0) }
+pub fn take_buttons(mut c: Client) -> (i32, i32) {
+    let bits: i32 = 0
+    if (c.v.inp.buttons[B_ATTACK].state & 3) != 0 { bits |= 1 }
+    c.v.inp.buttons[B_ATTACK].state &= 0xffff_fffd
+    if (c.v.inp.buttons[B_JUMP].state & 3) != 0 { bits |= 2 }
+    c.v.inp.buttons[B_JUMP].state &= 0xffff_fffd
+    let impulse: i32 = c.v.inp.impulse
+    c.v.inp.impulse = 0
+    (bits, impulse)
+}
