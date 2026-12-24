@@ -51,7 +51,8 @@ vec3 moving_change(vec3 p, vec3 n, out vec3 before) {
   before = vec3(0);
   for (uint i = F.map_lights; i < F.num_lights; i++) {
     Light l = F.lights.at[i];
-    vec3 e = light_arrives(l, p, L, d) * max(0.0, dot(n, L));
+    vec3 e = light_arrives(l, p, L, d);
+    e *= lamp_angle(l, dot(n, L));
     now += e;
     before += e * clamp(l.pad, 0.0, 4.0);
   }
