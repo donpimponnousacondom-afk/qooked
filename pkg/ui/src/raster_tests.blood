@@ -183,3 +183,52 @@ test "pictures of the console, the notify lines and centre text" {
         }
     }
 }
+
+test "icons, clock, plaques and the border of a small view" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        let out: Vec<q.Quad> = []
+        u.dest = .Game
+        frames(mut cx, mut u, c, mut out, 100)
+        cx.cv.set(.Viewsize, "60")
+        cx.cv.set(.ScrShowfps, "1")
+        cx.cv.set(.ScrClock, "1")
+        cx.cv.set(.Showturtle, "1")
+        cx.cv.set(.ScrCrosshairscale, "4")
+        u.fps = 59.6
+        c.st.time = 754.0
+        c.st.last_received_message = 0.0
+        cx.frametime = 0.2
+        frames(mut cx, mut u, c, mut out, 2)
+        let before: u64 = out.len()
+        frames(mut cx, mut u, c, mut out, 1)
+        // The turtle comes with the third slow frame.
+        assert out.len() == before + 1
+        let words: Vec<str> = read_text(out)
+        let at: u64 = words.len()
+        assert words[at - 2] == "12:34" && words[at - 1] == "60 fps"
+        save_shot(render(cx, u, out), "icons")?
+        // Nothing but the bar covers the view, and the border covers all the rest.
+        let v: q.View = view_of(cx, u, c)
+        let covered: f32 = 0.0
+        for d in out { if d.pic != q.NO_PIC && u.pics[d.pic.to_u64()].name == "backtile" { covered += d.w * d.h } }
+        let bottom: f32 = u.h - sbar_lines(cx, u, c)
+        assert covered == u.w * bottom - v.w * v.h
+
+        cx.frametime = 0.02
+        c.st.paused = true
+        cx.cv.set(.ScrSbaralpha, "1")
+        frames(mut cx, mut u, c, mut out, 1)
+        save_shot(render(cx, u, out), "pause")?
+        c.st.paused = false
+        u.loading = true
+        frames(mut cx, mut u, c, mut out, 1)
+        save_shot(render(cx, u, out), "loading")?
+        // While a map loads there is no world to look at.
+        c.cls.signon = 0
+        frames(mut cx, mut u, c, mut out, 1)
+        save_shot(render(cx, u, out), "loading_first")?
+    }
+}

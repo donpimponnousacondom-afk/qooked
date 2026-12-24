@@ -7,8 +7,9 @@ priv const SPR_HEADER: u64 = 36
 pub fn parse_sprite(name: str, d: [u8]) -> Sprite fails { BadModel } {
     if d.len() < SPR_HEADER || d[0] != 'I' || d[1] != 'D' || d[2] != 'S' || d[3] != 'P' { fail BadModel { why: "$name is not a sprite" } }
     if rd_i32(d, 4) != 1 { fail BadModel { why: "$name has wrong version number (${rd_i32(d, 4)} should be 1)" } }
-    let w: u64 = counted(rd_i32(d, 16), 16384, name, "columns")?
-    let h: u64 = counted(rd_i32(d, 20), 16384, name, "rows")?
+    // Only for the box of the model. Each picture has its own size.
+    let w: i32 = std.num.clamp(rd_i32(d, 16), 0, 16384)
+    let h: i32 = std.num.clamp(rd_i32(d, 20), 0, 16384)
     let frames: u64 = counted(rd_i32(d, 24), 65536, name, "frames")?
     let s: Sprite = Sprite { name: name.clone(), kind: rd_i32(d, 8), maxwidth: w.to_u32(), maxheight: h.to_u32(), synctype: rd_i32(d, 32) }
     let r: Reader = Reader { at: SPR_HEADER, name: name.clone() }

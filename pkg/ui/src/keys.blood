@@ -152,7 +152,7 @@ priv fn end_chat(mut u: Ui) {
 
 /// Key_Bind_f, Key_Unbind_f, Key_Unbindall_f, Key_Bindlist_f
 priv fn bind_command(mut cx: q.Ctx, mut u: Ui, a: q.Args) -> bool {
-    match a.at(0) {
+    match std.text.ascii_lower_str(a.at(0)) {
         "bind" => {
             if a.len() < 2 {
                 cx.print("bind <key> [command] : attach a command to a key\n")
@@ -198,7 +198,7 @@ priv fn bind_command(mut cx: q.Ctx, mut u: Ui, a: q.Args) -> bool {
 
 /// Key_WriteBindings: "bind" lines for config.cfg.
 pub fn bindings_config(u: Ui) -> str {
-    let out: str = "unbindall\n"
+    let out: str = if u.con.unbind_first { "unbindall\n" } else { "" }
     for i in 0..256 {
         let bound: str = binding(u, i.to_i32())
         if !bound.is_empty() { out.push("bind \"${q.keynum_to_string(i.to_i32())}\" \"$bound\"\n") }
