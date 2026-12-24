@@ -1,0 +1,207 @@
+// Reading alias models, "progs/*.mdl" (Mod_LoadAliasModel and what it calls, gl_model.c).
+namespace model
+
+priv const MDL_HEADER: u64 = 84
+priv const MAX_ALIAS_VERTS: u64 = 2400
+priv const MAX_ALIAS_TRIS: u64 = 4096
+priv const MAX_ALIAS_POSES: u64 = 1024
+priv const MAX_SKINS: u64 = 32
+
+/// Mod_SetExtraFlags: do not blend between frames, cast no shadow, shine even without its glowing colours.
+pub const MOD_NOLERP: u32 = 256
+pub const MOD_NOSHADOW: u32 = 512
+pub const MOD_FBRIGHTHACK: u32 = 1024
+
+/// Goes through a file from front to back and never past its end.
+pub struct Reader { at: u64, name: str }
+
+/// Steps over `n` bytes and says where they start.
+pub fn Reader.take(mut r: Reader, d: [u8], n: u64) -> u64 fails { BadModel } {
+    if n > d.len() || r.at > d.len() - n { fail BadModel { why: "${r.name} is cut off" } }
+    let at: u64 = r.at
+    r.at += n
+    at
+}
+pub fn Reader.int(mut r: Reader, d: [u8]) -> i32 fails { BadModel } {
+    let at: u64 = r.take(d, 4)?
+    rd_i32(d, at)
+}
+
+/// A count from a file, held to 1..max.
+priv fn counted(n: i32, max: u64, name: str, what: str) -> u64 fails { BadModel } {
+    if n < 1 || n.to_u64() > max { fail BadModel { why: "$name has $n $what" } }
+    n.to_u64()
+}
+
+/// Seconds between two pictures. A file with none or with nonsense gets the usual tenth.
+priv fn interval_of(f: f32) -> f32 { if finite(f) && f > 0.0 { f } else { 0.1 } }
+
+/// Mod_SetExtraFlags, with the lists that QuakeSpasm has as r_nolerp_list and r_noshadow_list.
+priv fn extra_flags(name: str) -> u32 {
+    let file: str = if name.starts_with("progs/") { name[6..].clone() } else { "" }
+    let out: u32 = 0
+    for n in ["flame.mdl", "flame2.mdl", "braztall.mdl", "brazshrt.mdl", "longtrch.mdl", "flame_pyre.mdl", "v_saw.mdl", "v_xfist.mdl", "h2stuff/newfire.mdl"] {
+        if file == n { out |= MOD_NOLERP }
+    }
+    for n in ["flame2.mdl", "flame.mdl", "bolt1.mdl", "bolt2.mdl", "bolt3.mdl", "laser.mdl"] { if file == n { out |= MOD_NOSHADOW } }
+    for n in ["flame2.mdl", "flame.mdl", "boss.mdl"] { if file == n { out |= MOD_FBRIGHTHACK } }
+    out
+}
+
+/// Mod_LoadAliasModel
+pub fn parse_alias(name: str, d: [u8]) -> Alias fails { BadModel } {
+    if d.len() < MDL_HEADER || d[0] != 'I' || d[1] != 'D' || d[2] != 'P' || d[3] != 'O' { fail BadModel { why: "$name is not a model" } }
+    if rd_i32(d, 4) != 6 { fail BadModel { why: "$name has wrong version number (${rd_i32(d, 4)} should be 6)" } }
+    let verts: u64 = counted(rd_i32(d, 60), MAX_ALIAS_VERTS, name, "vertices")?
+    let tris: u64 = counted(rd_i32(d, 64), MAX_ALIAS_TRIS, name, "triangles")?
+    let frames: u64 = counted(rd_i32(d, 68), MAX_ALIAS_POSES, name, "frames")?
+    let skins: u64 = counted(rd_i32(d, 48), MAX_SKINS, name, "skins")?
+    let skin_w: u64 = counted(rd_i32(d, 52), 16384, name, "columns in its skin")?
+    let skin_h: u64 = counted(rd_i32(d, 56), 16384, name, "rows in its skin")?
+    let a: Alias = Alias {
+        name: name.clone(), scale: rd_vec(d, 8), scale_origin: rd_vec(d, 20), radius: rd_f32(d, 32), eyepos: rd_vec(d, 36)
+        skin_w: skin_w.to_u32(), skin_h: skin_h.to_u32()
+        size: (rd_f32(d, 80).to_f64() * (1.0 / 11.0)).to_f32()
+        synctype: rd_i32(d, 72), flags: (std.bytes.load_u32_le(d, 76) & (0xff | MF_HOLEY)) | extra_flags(name)
+        numverts: verts.to_u32(), numposes: 0
+        mins: q.Vec3 {}, maxs: q.Vec3 {}, ymins: q.Vec3 {}, ymaxs: q.Vec3 {}, rmins: q.Vec3 {}, rmaxs: q.Vec3 {}
+    }
+    if !finite3(a.scale) || !finite3(a.scale_origin) { fail BadModel { why: "$name has a bad scale" } }
+    let r: Reader = Reader { at: MDL_HEADER, name: name.clone() }
+    for _ in 0..skins {
+        let skin: AliasSkin = read_skin(mut r, d, skin_w, skin_h)?
+        a.skins.push(skin)
+    }
+    let st: u64 = r.take(d, verts * 12)?
+    for i in 0..verts {
+        a.onseam.push(rd_i32(d, st + i * 12) != 0)
+        a.st.push([rd_i32(d, st + i * 12 + 4), rd_i32(d, st + i * 12 + 8)])
+    }
+    let tri: u64 = r.take(d, tris * 16)?
+    for i in 0..tris {
+        let at: u64 = tri + i * 16
+        let t: [u32; 3] = [std.bytes.load_u32_le(d, at + 4), std.bytes.load_u32_le(d, at + 8), std.bytes.load_u32_le(d, at + 12)]
+        if t[0] >= a.numverts || t[1] >= a.numverts || t[2] >= a.numverts { fail BadModel { why: "$name: triangle $i has a bad corner" } }
+        a.tris.push(t)
+        a.tri_front.push(rd_i32(d, at) != 0)
+    }
+    for _ in 0..frames { read_frame(mut a, mut r, d)? }
+    alias_bounds(mut a)
+    a
+}
+
+/// Mod_LoadAllSkins, one of them.
+priv fn read_skin(mut r: Reader, d: [u8], w: u64, h: u64) -> AliasSkin fails { BadModel } {
+    let kind: i32 = r.int(d)?
+    let out: AliasSkin = AliasSkin { pics: [], interval: 0.1 }
+    let count: u64 = 1
+    if kind != 0 {
+        let n: i32 = r.int(d)?
+        count = counted(n, 256, r.name, "pictures in a skin")?
+        let times: u64 = r.take(d, count * 4)?
+        out.interval = interval_of(rd_f32(d, times))
+    }
+    for _ in 0..count {
+        let at: u64 = r.take(d, w * h)?
+        let pic: Vec<u8> = Vec.with_capacity(w * h)
+        pic.push_bytes(d[at..at + w * h])
+        flood_fill(mut pic, w, h)
+        out.pics.push(pic)
+    }
+    out
+}
+
+/// Mod_FloodFillSkin: gives the background the colours next to it, so that small sizes of the skin have no halo.
+priv fn flood_fill(mut skin: [u8], w: u64, h: u64) {
+    let fill: u8 = skin[0]
+    // Colour 0 is black. 255 marks the pixels that wait in the queue.
+    if fill == 0 || fill == 255 { return }
+    let queue: Vec<u32> = [0]
+    let at: u64 = 0
+    while at < queue.len() {
+        let pos: u64 = queue[at].to_u64()
+        at += 1
+        let x: u64 = pos % w
+        let y: u64 = pos / w
+        let color: u8 = 0
+        for side in 0u64..4 {
+            let next: u64 = pos
+            if side == 0 { if x > 0 { next = pos - 1 } else { continue } }
+            if side == 1 { if x + 1 < w { next = pos + 1 } else { continue } }
+            if side == 2 { if y > 0 { next = pos - w } else { continue } }
+            if side == 3 { if y + 1 < h { next = pos + w } else { continue } }
+            if skin[next] == fill {
+                skin[next] = 255
+                queue.push(next.to_u32())
+            } else if skin[next] != 255 {
+                color = skin[next]
+            }
+        }
+        skin[pos] = color
+    }
+}
+
+/// A packed corner of a box, in the units of the model.
+priv fn unpack(a: Alias, d: [u8], at: u64) -> q.Vec3 {
+    q.v3(d[at].to_f32(), d[at + 1].to_f32(), d[at + 2].to_f32()).mul(a.scale).add(a.scale_origin)
+}
+
+/// Mod_LoadAliasFrame and Mod_LoadAliasGroup
+priv fn read_frame(mut a: Alias, mut r: Reader, d: [u8]) fails { BadModel } {
+    let kind: i32 = r.int(d)?
+    let first: u32 = a.numposes
+    if kind == 0 {
+        let at: u64 = r.at
+        read_pose(mut a, mut r, d)?
+        let bmin: q.Vec3 = unpack(a, d, at)
+        let bmax: q.Vec3 = unpack(a, d, at + 4)
+        a.frames.push(AliasFrame { name: q.fixed_name(d, at + 8, 16), firstpose: first, numposes: 1, interval: 0.1, bmin, bmax })
+        return
+    }
+    let n: i32 = r.int(d)?
+    let count: u64 = counted(n, MAX_ALIAS_POSES, a.name, "poses in a group")?
+    let box: u64 = r.take(d, 8)?
+    let times: u64 = r.take(d, count * 4)?
+    let name: str = q.fixed_name(d, r.at + 8, 16)
+    for _ in 0..count { read_pose(mut a, mut r, d)? }
+    let bmin: q.Vec3 = unpack(a, d, box)
+    let bmax: q.Vec3 = unpack(a, d, box + 4)
+    a.frames.push(AliasFrame { name, firstpose: first, numposes: count.to_u32(), interval: interval_of(rd_f32(d, times)), bmin, bmax })
+}
+
+/// The corners of one pose, with its little header of 24 bytes.
+priv fn read_pose(mut a: Alias, mut r: Reader, d: [u8]) fails { BadModel } {
+    if a.numposes.to_u64() >= MAX_ALIAS_POSES { fail BadModel { why: "${a.name} has more than $MAX_ALIAS_POSES poses" } }
+    let n: u64 = a.numverts.to_u64()
+    let head: u64 = r.take(d, 24 + n * 4)?
+    for i in 0..n {
+        let at: u64 = head + 24 + i * 4
+        a.poses.push(TriVert { x: d[at], y: d[at + 1], z: d[at + 2], normal: d[at + 3] })
+    }
+    a.numposes += 1
+}
+
+/// Mod_CalcAliasBounds
+priv fn alias_bounds(mut a: Alias) {
+    let mins: q.Vec3 = q.v3(std.f32.MAX, std.f32.MAX, std.f32.MAX)
+    let maxs: q.Vec3 = q.v3(std.f32.MIN, std.f32.MIN, std.f32.MIN)
+    let radius: f32 = 0.0
+    let yawradius: f32 = 0.0
+    for p in a.poses {
+        let v: q.Vec3 = q.v3(p.x.to_f32(), p.y.to_f32(), p.z.to_f32()).mul(a.scale).add(a.scale_origin)
+        mins = mins.min(v)
+        maxs = maxs.max(v)
+        let flat: f32 = v.x * v.x + v.y * v.y
+        if yawradius < flat { yawradius = flat }
+        let full: f32 = flat + v.z * v.z
+        if radius < full { radius = full }
+    }
+    let r: f32 = std.f64.sqrt(radius.to_f64()).to_f32()
+    let y: f32 = std.f64.sqrt(yawradius.to_f64()).to_f32()
+    a.mins = mins
+    a.maxs = maxs
+    a.ymins = q.v3(0.0 - y, 0.0 - y, mins.z)
+    a.ymaxs = q.v3(y, y, maxs.z)
+    a.rmins = q.v3(0.0 - r, 0.0 - r, 0.0 - r)
+    a.rmaxs = q.v3(r, r, r)
+}
