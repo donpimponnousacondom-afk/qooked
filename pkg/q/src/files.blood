@@ -1,0 +1,83 @@
+// The file system part of common.c: pak files and loose files, all held in memory, so that reading
+// game data needs no operating system. The host fills it at start (pkg/host).
+namespace q
+
+/// Where a file is: `len` bytes at `at` in pack number `pack`.
+@derive(Copy)
+pub struct FileAt { pub pack: u64, pub at: u64, pub len: u64 }
+
+pub struct Pack { pub name: str, pub data: Vec<u8>, pub count: u64 = 0 }
+
+pub struct Files {
+    pub packs: Vec<Pack> = []
+    priv index: Map<str, FileAt> = Map.new()
+    /// The game folder that saves, screenshots and config.cfg go to, without a slash at the end.
+    pub save_dir: str = ""
+    /// The name of that game, `id1` for the original.
+    pub game: str = "id1"
+}
+
+pub struct BadPack { pub why: str }
+
+priv fn file_key(name: str) -> str {
+    let k: str = std.text.ascii_lower_str(name)
+    if k.contains("\\") { k.replace("\\", "/") } else { k }
+}
+
+/// COM_LoadPackFile. Files of a pack that is added later win over earlier ones.
+pub fn Files.add_pack(mut f: Files, name: str, move data: Vec<u8>) fails { BadPack } {
+    if data.len() < 12 || data[0] != 'P' || data[1] != 'A' || data[2] != 'C' || data[3] != 'K' {
+        fail BadPack { why: "$name is not a pak file" }
+    }
+    let dir: u64 = std.bytes.load_u32_le(data, 4).to_u64()
+    let bytes: u64 = std.bytes.load_u32_le(data, 8).to_u64()
+    if dir + bytes > data.len() { fail BadPack { why: "$name is cut off" } }
+    let pack: u64 = f.packs.len()
+    let count: u64 = bytes / 64
+    for i in 0..count {
+        let e: u64 = dir + i * 64
+        let file: str = fixed_name(data, e, 56)
+        let at: u64 = std.bytes.load_u32_le(data, e + 56).to_u64()
+        let len: u64 = std.bytes.load_u32_le(data, e + 60).to_u64()
+        if at + len > data.len() { fail BadPack { why: "$file in $name is cut off" } }
+        f.index.insert(file_key(file), FileAt { pack, at, len })
+    }
+    f.packs.push(Pack { name: name.clone(), data: data, count })
+}
+
+/// Adds one loose file. It wins over everything added before.
+pub fn Files.add_file(mut f: Files, name: str, move data: Vec<u8>) {
+    let len: u64 = data.len()
+    f.index.insert(file_key(name), FileAt { pack: f.packs.len(), at: 0, len })
+    f.packs.push(Pack { name: name.clone(), data: data, count: 1 })
+}
+
+pub fn Files.has(f: Files, name: str) -> bool { f.index.contains(file_key(name)) }
+pub fn Files.find(f: Files, name: str) -> Option<FileAt> { f.index.lookup(file_key(name)) }
+
+/// The bytes of a file that `find` returned.
+pub fn Files.view(f: Files, at: FileAt) -> [u8] from { f } { f.packs[at.pack].data.view_of()[at.at..at.at + at.len] }
+
+/// COM_LoadFile: a copy of the whole file.
+pub fn Files.load(f: Files, name: str) -> Option<Vec<u8>> {
+    let .Some(at) = f.find(name) else { return .None }
+    let out: Vec<u8> = Vec.with_capacity(at.len)
+    out.push_bytes(f.view(at))
+    .Some(out)
+}
+
+/// COM_LoadFile for text.
+pub fn Files.load_text(f: Files, name: str) -> Option<str> {
+    let .Some(at) = f.find(name) else { return .None }
+    .Some(cstr(f.view(at), 0))
+}
+
+/// Every file name that starts with `prefix` and ends with `suffix`, sorted.
+pub fn Files.list(f: Files, prefix: str, suffix: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in f.index.keys_view() {
+        if k.starts_with(prefix) && k.ends_with(suffix) { out.push(k.clone()) }
+    }
+    out.sort()
+    out
+}

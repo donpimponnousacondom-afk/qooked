@@ -1,0 +1,134 @@
+// The MSG_ functions of common.c: what client and server send each other.
+namespace q
+
+// How a protocol writes coordinates and angles (protocol 999 announces these; 15 and 666 use 0).
+pub const PRFL_SHORTANGLE: u32 = 2
+pub const PRFL_FLOATANGLE: u32 = 4
+pub const PRFL_24BITCOORD: u32 = 8
+pub const PRFL_FLOATCOORD: u32 = 16
+pub const PRFL_INT32COORD: u32 = 128
+
+/// A message being written.
+pub struct Msg {
+    pub data: Vec<u8> = []
+    pub max: u64 = 65536
+    /// Writing past `max` sets this and drops the write, instead of the host error of the C source.
+    pub overflowed: bool = false
+    pub flags: u32 = 0
+}
+
+pub fn Msg.new(max: u64) -> Msg { Msg { data: [], max, overflowed: false, flags: 0 } }
+pub fn Msg.len(m: Msg) -> u64 { m.data.len() }
+pub fn Msg.is_empty(m: Msg) -> bool { m.data.len() == 0 }
+pub fn Msg.clear(mut m: Msg) { m.data.clear(); m.overflowed = false }
+/// Bytes that still fit.
+pub fn Msg.room(m: Msg) -> u64 { if m.data.len() >= m.max { 0 } else { m.max - m.data.len() } }
+
+priv fn Msg.fits(mut m: Msg, n: u64) -> bool {
+    if m.data.len() + n > m.max { m.overflowed = true; return false }
+    true
+}
+
+pub fn Msg.bytes(mut m: Msg, b: [u8]) { if m.fits(b.len()) { m.data.push_bytes(b) } }
+/// MSG_WriteByte: the low 8 bits.
+pub fn Msg.byte(mut m: Msg, v: i32) { if m.fits(1) { m.data.push(v.to_u8()) } }
+pub fn Msg.char(mut m: Msg, v: i32) { if m.fits(1) { m.data.push(v.to_u8()) } }
+/// MSG_WriteShort: the low 16 bits.
+pub fn Msg.short(mut m: Msg, v: i32) { if m.fits(2) { m.data.push_u16_le(v.to_u16()) } }
+pub fn Msg.long(mut m: Msg, v: i32) { if m.fits(4) { m.data.push_u32_le(v.to_u32()) } }
+pub fn Msg.float(mut m: Msg, v: f32) { if m.fits(4) { m.data.push_u32_le(std.f32.to_bits(v)) } }
+/// MSG_WriteString: the text and a NUL.
+pub fn Msg.string(mut m: Msg, s: str) {
+    let b: Vec<u8> = to_bytes(s)
+    if m.fits(b.len() + 1) { m.data.push_bytes(b); m.data.push(0) }
+}
+
+/// Q_rint: to the nearest whole number, halves away from zero.
+pub fn rint(v: f32) -> i32 { if v > 0.0 { (v.to_f64() + 0.5).to_i32() } else { (v.to_f64() - 0.5).to_i32() } }
+
+pub fn Msg.coord(mut m: Msg, v: f32) {
+    if m.flags & PRFL_FLOATCOORD != 0 { m.float(v) }
+    else if m.flags & PRFL_INT32COORD != 0 { m.long(rint(v * 16.0)) }
+    else if m.flags & PRFL_24BITCOORD != 0 { m.short(v.to_i32()); m.byte((v * 255.0).to_i32() % 255) }
+    else { m.short(rint(v * 8.0)) }
+}
+pub fn Msg.coord3(mut m: Msg, v: Vec3) { m.coord(v.x); m.coord(v.y); m.coord(v.z) }
+
+pub fn Msg.angle(mut m: Msg, v: f32) {
+    if m.flags & PRFL_FLOATANGLE != 0 { m.float(v) }
+    else if m.flags & PRFL_SHORTANGLE != 0 { m.short(rint((v.to_f64() * 65536.0 / 360.0).to_f32()) & 65535) }
+    else { m.byte(rint((v.to_f64() * 256.0 / 360.0).to_f32()) & 255) }
+}
+/// MSG_WriteAngle16, for the player's own view.
+pub fn Msg.angle16(mut m: Msg, v: f32) {
+    if m.flags & PRFL_FLOATANGLE != 0 { m.float(v) } else { m.short(rint((v.to_f64() * 65536.0 / 360.0).to_f32()) & 65535) }
+}
+
+/// A message being read. Reading past the end returns -1 (or 0.0, or "") and sets `bad`.
+pub struct MsgReader { pub data: Vec<u8> = [], pub at: u64 = 0, pub bad: bool = false, pub flags: u32 = 0 }
+
+pub fn MsgReader.new(move data: Vec<u8>, flags: u32) -> MsgReader { MsgReader { data, at: 0, bad: false, flags } }
+pub fn MsgReader.at_end(r: MsgReader) -> bool { r.at >= r.data.len() }
+
+priv fn MsgReader.has(mut r: MsgReader, n: u64) -> bool {
+    if r.at + n > r.data.len() { r.bad = true; return false }
+    true
+}
+/// -1 at the end of the message.
+pub fn MsgReader.byte(mut r: MsgReader) -> i32 {
+    if !r.has(1) { return 0 - 1 }
+    let v: u8 = r.data[r.at]
+    r.at += 1
+    v.to_i32()
+}
+pub fn MsgReader.char(mut r: MsgReader) -> i32 {
+    if !r.has(1) { return 0 - 1 }
+    let v: u8 = r.data[r.at]
+    r.at += 1
+    v.to_i8().to_i32()
+}
+pub fn MsgReader.short(mut r: MsgReader) -> i32 {
+    if !r.has(2) { return 0 - 1 }
+    let v: u32 = r.data[r.at].to_u32() | (r.data[r.at + 1].to_u32() << 8)
+    r.at += 2
+    v.to_i16().to_i32()
+}
+pub fn MsgReader.ushort(mut r: MsgReader) -> i32 { r.short() & 0xffff }
+pub fn MsgReader.long(mut r: MsgReader) -> i32 {
+    if !r.has(4) { return 0 - 1 }
+    let v: u32 = std.bytes.load_u32_le(r.data, r.at)
+    r.at += 4
+    v.to_i32()
+}
+pub fn MsgReader.float(mut r: MsgReader) -> f32 {
+    if !r.has(4) { return 0.0 }
+    let v: u32 = std.bytes.load_u32_le(r.data, r.at)
+    r.at += 4
+    std.f32.from_bits(v)
+}
+pub fn MsgReader.string(mut r: MsgReader) -> str {
+    let from: u64 = r.at
+    while r.at < r.data.len() && r.data[r.at] != 0 { r.at += 1 }
+    let s: str = from_bytes(r.data.view_of()[from..r.at])
+    if r.at < r.data.len() { r.at += 1 } else { r.bad = true }
+    s
+}
+pub fn MsgReader.coord(mut r: MsgReader) -> f32 {
+    if r.flags & PRFL_FLOATCOORD != 0 { r.float() }
+    else if r.flags & PRFL_INT32COORD != 0 { (r.long().to_f64() / 16.0).to_f32() }
+    else if r.flags & PRFL_24BITCOORD != 0 { let s: i32 = r.short(); (s.to_f64() + r.byte().to_f64() / 255.0).to_f32() }
+    else { (r.short().to_f64() * (1.0 / 8.0)).to_f32() }
+}
+pub fn MsgReader.coord3(mut r: MsgReader) -> Vec3 {
+    let x: f32 = r.coord()
+    let y: f32 = r.coord()
+    v3(x, y, r.coord())
+}
+pub fn MsgReader.angle(mut r: MsgReader) -> f32 {
+    if r.flags & PRFL_FLOATANGLE != 0 { r.float() }
+    else if r.flags & PRFL_SHORTANGLE != 0 { (r.short().to_f64() * (360.0 / 65536.0)).to_f32() }
+    else { (r.char().to_f64() * (360.0 / 256.0)).to_f32() }
+}
+pub fn MsgReader.angle16(mut r: MsgReader) -> f32 {
+    if r.flags & PRFL_FLOATANGLE != 0 { r.float() } else { (r.short().to_f64() * (360.0 / 65536.0)).to_f32() }
+}

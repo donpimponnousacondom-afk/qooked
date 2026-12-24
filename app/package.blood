@@ -1,0 +1,1 @@
+Package { name: "qooked", src: "src", entry: "qooked.main", deps: [Dep { name: "q" }] }

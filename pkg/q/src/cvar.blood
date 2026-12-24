@@ -1,0 +1,468 @@
+// cvar.c: named settings that the console, config files and QuakeC can change.
+namespace q
+
+/// Every setting the engine itself reads. Read one with `cx.cv.f(.SvGravity)`. To add one, add a
+/// variant here and its row, in the same order, in `cvar_defs`.
+@repr(u32) @derive(Copy, Eq, Show, std.EnumTag, std.Variants)
+pub enum Cv {
+    // Host and server
+    HostFramerate
+    HostTimescale
+    HostMaxfps
+    SysTicrate
+    Developer
+    Skill
+    Deathmatch
+    Coop
+    Teamplay
+    Fraglimit
+    Timelimit
+    Samelevel
+    Noexit
+    Pausable
+    Nomonsters
+    Temp1
+    Registered
+    Gamecfg
+    Scratch1
+    Scratch2
+    Scratch3
+    Scratch4
+    Savedgamecfg
+    Saved1
+    Saved2
+    Saved3
+    Saved4
+    Hostname
+    SvGravity
+    SvMaxvelocity
+    SvMaxspeed
+    SvAccelerate
+    SvFriction
+    SvStopspeed
+    Edgefriction
+    SvNostep
+    SvAim
+    SvIdealpitchscale
+    SvAltnoclip
+    SvProtocol
+    SvFreezenonclients
+    NetMessagetimeout
+    // Client
+    ClName
+    ClColor
+    ClShownet
+    ClNolerp
+    ClUpspeed
+    ClForwardspeed
+    ClBackspeed
+    ClSidespeed
+    ClMovespeedkey
+    ClYawspeed
+    ClPitchspeed
+    ClAnglespeedkey
+    ClMaxpitch
+    ClMinpitch
+    ClAlwaysrun
+    ClStartdemos
+    Freelook
+    Lookspring
+    Lookstrafe
+    Sensitivity
+    MPitch
+    MYaw
+    MForward
+    MSide
+    JoyEnable
+    JoySensitivityYaw
+    JoySensitivityPitch
+    JoyDeadzone
+    JoyDeadzoneMove
+    JoyInvert
+    JoySwapmovelook
+    // View
+    ClRollspeed
+    ClRollangle
+    ClBob
+    ClBobcycle
+    ClBobup
+    VKicktime
+    VKickroll
+    VKickpitch
+    VGunkick
+    VIdlescale
+    VIyawCycle
+    VIrollCycle
+    VIpitchCycle
+    VIyawLevel
+    VIrollLevel
+    VIpitchLevel
+    VCentermove
+    VCenterspeed
+    ScrOfsx
+    ScrOfsy
+    ScrOfsz
+    ChaseActive
+    ChaseBack
+    ChaseUp
+    ChaseRight
+    GlCshiftpercent
+    // Screen, console, menu
+    Viewsize
+    Fov
+    FovAdapt
+    ZoomFov
+    Crosshair
+    ScrConspeed
+    ScrCentertime
+    ScrPrintspeed
+    ScrConscale
+    ScrMenuscale
+    ScrSbarscale
+    ScrSbaralpha
+    ScrCrosshairscale
+    ScrShowfps
+    ScrClock
+    Showpause
+    Showturtle
+    ConNotifytime
+    // Sound
+    Volume
+    Bgmvolume
+    Nosound
+    Precache
+    AmbientLevel
+    AmbientFade
+    SndReverb
+    SndWaterfx
+    SndShow
+    // Window
+    VidWidth
+    VidHeight
+    VidFullscreen
+    VidVsync
+    VidHdr
+    // Renderer
+    RQuality
+    RScale
+    RRt
+    RSoftrt
+    RShadows
+    RContact
+    RAo
+    RGi
+    RGiScale
+    RReflections
+    RIbl
+    RPom
+    RDetail
+    RFog
+    RFogDensity
+    RTaa
+    RMotionblur
+    RBloom
+    RExposure
+    RAutoexposure
+    RTonemap
+    RSharpen
+    RGrain
+    RVignette
+    RAberration
+    RDof
+    RSaturation
+    RContrast
+    RGamma
+    RSdrWhite
+    RHdrPeak
+    RLightScale
+    REmissiveScale
+    RWateralpha
+    RWaterwarp
+    RDrawentities
+    RDrawviewmodel
+    RDrawparticles
+    RFullbright
+    RLightmap
+    RNovis
+    RLerpmodels
+    RDynamic
+    RSpeeds
+    RDebug
+    RFreeze
+}
+
+pub struct CvarDef { pub id: Cv, pub name: str, pub text: str, pub save: bool, pub notify: bool }
+
+priv fn cvar_def(id: Cv, name: str, text: str, save: bool, notify: bool) -> CvarDef {
+    CvarDef { id, name: name.clone(), text: text.clone(), save, notify }
+}
+
+/// Name, default, whether config.cfg keeps it, whether the server tells the players when it changes.
+pub fn cvar_defs() -> Vec<CvarDef> {
+    [
+        // Host and server
+        cvar_def(.HostFramerate, "host_framerate", "0", false, false)
+        cvar_def(.HostTimescale, "host_timescale", "0", false, false)
+        cvar_def(.HostMaxfps, "host_maxfps", "250", true, false)
+        cvar_def(.SysTicrate, "sys_ticrate", "0.05", false, false)
+        cvar_def(.Developer, "developer", "0", false, false)
+        cvar_def(.Skill, "skill", "1", false, false)
+        cvar_def(.Deathmatch, "deathmatch", "0", false, false)
+        cvar_def(.Coop, "coop", "0", false, false)
+        cvar_def(.Teamplay, "teamplay", "0", false, true)
+        cvar_def(.Fraglimit, "fraglimit", "0", false, true)
+        cvar_def(.Timelimit, "timelimit", "0", false, true)
+        cvar_def(.Samelevel, "samelevel", "0", false, false)
+        cvar_def(.Noexit, "noexit", "0", false, true)
+        cvar_def(.Pausable, "pausable", "1", false, false)
+        cvar_def(.Nomonsters, "nomonsters", "0", false, false)
+        cvar_def(.Temp1, "temp1", "0", false, false)
+        cvar_def(.Registered, "registered", "1", false, false)
+        cvar_def(.Gamecfg, "gamecfg", "0", false, false)
+        cvar_def(.Scratch1, "scratch1", "0", false, false)
+        cvar_def(.Scratch2, "scratch2", "0", false, false)
+        cvar_def(.Scratch3, "scratch3", "0", false, false)
+        cvar_def(.Scratch4, "scratch4", "0", false, false)
+        cvar_def(.Savedgamecfg, "savedgamecfg", "0", true, false)
+        cvar_def(.Saved1, "saved1", "0", true, false)
+        cvar_def(.Saved2, "saved2", "0", true, false)
+        cvar_def(.Saved3, "saved3", "0", true, false)
+        cvar_def(.Saved4, "saved4", "0", true, false)
+        cvar_def(.Hostname, "hostname", "Qooked", true, false)
+        cvar_def(.SvGravity, "sv_gravity", "800", false, true)
+        cvar_def(.SvMaxvelocity, "sv_maxvelocity", "2000", false, false)
+        cvar_def(.SvMaxspeed, "sv_maxspeed", "320", false, true)
+        cvar_def(.SvAccelerate, "sv_accelerate", "10", false, false)
+        cvar_def(.SvFriction, "sv_friction", "4", false, true)
+        cvar_def(.SvStopspeed, "sv_stopspeed", "100", false, false)
+        cvar_def(.Edgefriction, "edgefriction", "2", false, false)
+        cvar_def(.SvNostep, "sv_nostep", "0", false, false)
+        cvar_def(.SvAim, "sv_aim", "1", true, false)
+        cvar_def(.SvIdealpitchscale, "sv_idealpitchscale", "0.8", false, false)
+        cvar_def(.SvAltnoclip, "sv_altnoclip", "1", true, false)
+        cvar_def(.SvProtocol, "sv_protocol", "999", false, false)
+        cvar_def(.SvFreezenonclients, "sv_freezenonclients", "0", false, false)
+        cvar_def(.NetMessagetimeout, "net_messagetimeout", "300", false, false)
+        // Client
+        cvar_def(.ClName, "_cl_name", "player", true, false)
+        cvar_def(.ClColor, "_cl_color", "0", true, false)
+        cvar_def(.ClShownet, "cl_shownet", "0", false, false)
+        cvar_def(.ClNolerp, "cl_nolerp", "0", false, false)
+        cvar_def(.ClUpspeed, "cl_upspeed", "200", false, false)
+        cvar_def(.ClForwardspeed, "cl_forwardspeed", "200", true, false)
+        cvar_def(.ClBackspeed, "cl_backspeed", "200", true, false)
+        cvar_def(.ClSidespeed, "cl_sidespeed", "350", false, false)
+        cvar_def(.ClMovespeedkey, "cl_movespeedkey", "2", false, false)
+        cvar_def(.ClYawspeed, "cl_yawspeed", "140", false, false)
+        cvar_def(.ClPitchspeed, "cl_pitchspeed", "150", false, false)
+        cvar_def(.ClAnglespeedkey, "cl_anglespeedkey", "1.5", false, false)
+        cvar_def(.ClMaxpitch, "cl_maxpitch", "90", true, false)
+        cvar_def(.ClMinpitch, "cl_minpitch", "-90", true, false)
+        cvar_def(.ClAlwaysrun, "cl_alwaysrun", "1", true, false)
+        cvar_def(.ClStartdemos, "cl_startdemos", "1", true, false)
+        cvar_def(.Freelook, "freelook", "1", true, false)
+        cvar_def(.Lookspring, "lookspring", "0", true, false)
+        cvar_def(.Lookstrafe, "lookstrafe", "0", true, false)
+        cvar_def(.Sensitivity, "sensitivity", "3", true, false)
+        cvar_def(.MPitch, "m_pitch", "0.022", true, false)
+        cvar_def(.MYaw, "m_yaw", "0.022", true, false)
+        cvar_def(.MForward, "m_forward", "0", true, false)
+        cvar_def(.MSide, "m_side", "0.8", true, false)
+        cvar_def(.JoyEnable, "joy_enable", "1", true, false)
+        cvar_def(.JoySensitivityYaw, "joy_sensitivity_yaw", "240", true, false)
+        cvar_def(.JoySensitivityPitch, "joy_sensitivity_pitch", "130", true, false)
+        cvar_def(.JoyDeadzone, "joy_deadzone_look", "0.175", true, false)
+        cvar_def(.JoyDeadzoneMove, "joy_deadzone_move", "0.175", true, false)
+        cvar_def(.JoyInvert, "joy_invert", "0", true, false)
+        cvar_def(.JoySwapmovelook, "joy_swapmovelook", "0", true, false)
+        // View
+        cvar_def(.ClRollspeed, "cl_rollspeed", "200", false, false)
+        cvar_def(.ClRollangle, "cl_rollangle", "2.0", false, false)
+        cvar_def(.ClBob, "cl_bob", "0.02", false, false)
+        cvar_def(.ClBobcycle, "cl_bobcycle", "0.6", false, false)
+        cvar_def(.ClBobup, "cl_bobup", "0.5", false, false)
+        cvar_def(.VKicktime, "v_kicktime", "0.5", false, false)
+        cvar_def(.VKickroll, "v_kickroll", "0.6", false, false)
+        cvar_def(.VKickpitch, "v_kickpitch", "0.6", false, false)
+        cvar_def(.VGunkick, "v_gunkick", "2", true, false)
+        cvar_def(.VIdlescale, "v_idlescale", "0", false, false)
+        cvar_def(.VIyawCycle, "v_iyaw_cycle", "2", false, false)
+        cvar_def(.VIrollCycle, "v_iroll_cycle", "0.5", false, false)
+        cvar_def(.VIpitchCycle, "v_ipitch_cycle", "1", false, false)
+        cvar_def(.VIyawLevel, "v_iyaw_level", "0.3", false, false)
+        cvar_def(.VIrollLevel, "v_iroll_level", "0.1", false, false)
+        cvar_def(.VIpitchLevel, "v_ipitch_level", "0.3", false, false)
+        cvar_def(.VCentermove, "v_centermove", "0.15", false, false)
+        cvar_def(.VCenterspeed, "v_centerspeed", "500", false, false)
+        cvar_def(.ScrOfsx, "scr_ofsx", "0", false, false)
+        cvar_def(.ScrOfsy, "scr_ofsy", "0", false, false)
+        cvar_def(.ScrOfsz, "scr_ofsz", "0", false, false)
+        cvar_def(.ChaseActive, "chase_active", "0", false, false)
+        cvar_def(.ChaseBack, "chase_back", "100", false, false)
+        cvar_def(.ChaseUp, "chase_up", "16", false, false)
+        cvar_def(.ChaseRight, "chase_right", "0", false, false)
+        cvar_def(.GlCshiftpercent, "gl_cshiftpercent", "100", false, false)
+        // Screen, console, menu
+        cvar_def(.Viewsize, "viewsize", "100", true, false)
+        cvar_def(.Fov, "fov", "90", true, false)
+        cvar_def(.FovAdapt, "fov_adapt", "1", true, false)
+        cvar_def(.ZoomFov, "zoom_fov", "30", true, false)
+        cvar_def(.Crosshair, "crosshair", "1", true, false)
+        cvar_def(.ScrConspeed, "scr_conspeed", "500", true, false)
+        cvar_def(.ScrCentertime, "scr_centertime", "2", false, false)
+        cvar_def(.ScrPrintspeed, "scr_printspeed", "8", false, false)
+        cvar_def(.ScrConscale, "scr_conscale", "0", true, false)
+        cvar_def(.ScrMenuscale, "scr_menuscale", "0", true, false)
+        cvar_def(.ScrSbarscale, "scr_sbarscale", "0", true, false)
+        cvar_def(.ScrSbaralpha, "scr_sbaralpha", "0.75", true, false)
+        cvar_def(.ScrCrosshairscale, "scr_crosshairscale", "0", true, false)
+        cvar_def(.ScrShowfps, "scr_showfps", "0", true, false)
+        cvar_def(.ScrClock, "scr_clock", "0", true, false)
+        cvar_def(.Showpause, "showpause", "1", false, false)
+        cvar_def(.Showturtle, "showturtle", "0", false, false)
+        cvar_def(.ConNotifytime, "con_notifytime", "3", true, false)
+        // Sound
+        cvar_def(.Volume, "volume", "0.7", true, false)
+        cvar_def(.Bgmvolume, "bgmvolume", "0.7", true, false)
+        cvar_def(.Nosound, "nosound", "0", false, false)
+        cvar_def(.Precache, "precache", "1", false, false)
+        cvar_def(.AmbientLevel, "ambient_level", "0.3", false, false)
+        cvar_def(.AmbientFade, "ambient_fade", "100", false, false)
+        cvar_def(.SndReverb, "snd_reverb", "1", true, false)
+        cvar_def(.SndWaterfx, "snd_waterfx", "1", true, false)
+        cvar_def(.SndShow, "snd_show", "0", false, false)
+        // Window
+        cvar_def(.VidWidth, "vid_width", "1280", true, false)
+        cvar_def(.VidHeight, "vid_height", "720", true, false)
+        cvar_def(.VidFullscreen, "vid_fullscreen", "0", true, false)
+        cvar_def(.VidVsync, "vid_vsync", "1", true, false)
+        cvar_def(.VidHdr, "vid_hdr", "1", true, false)
+        // Renderer
+        cvar_def(.RQuality, "r_quality", "2", true, false)
+        cvar_def(.RScale, "r_scale", "0", true, false)
+        cvar_def(.RRt, "r_rt", "1", true, false)
+        cvar_def(.RSoftrt, "r_softrt", "0", false, false)
+        cvar_def(.RShadows, "r_shadows", "1", true, false)
+        cvar_def(.RContact, "r_contact", "1", true, false)
+        cvar_def(.RAo, "r_ao", "1", true, false)
+        cvar_def(.RGi, "r_gi", "1", true, false)
+        cvar_def(.RGiScale, "r_gi_scale", "1", true, false)
+        cvar_def(.RReflections, "r_reflections", "1", true, false)
+        cvar_def(.RIbl, "r_ibl", "1", true, false)
+        cvar_def(.RPom, "r_pom", "1", true, false)
+        cvar_def(.RDetail, "r_detail", "1", true, false)
+        cvar_def(.RFog, "r_fog", "1", true, false)
+        cvar_def(.RFogDensity, "r_fog_density", "1", true, false)
+        cvar_def(.RTaa, "r_taa", "1", true, false)
+        cvar_def(.RMotionblur, "r_motionblur", "0.5", true, false)
+        cvar_def(.RBloom, "r_bloom", "0.35", true, false)
+        cvar_def(.RExposure, "r_exposure", "1", true, false)
+        cvar_def(.RAutoexposure, "r_autoexposure", "1", true, false)
+        cvar_def(.RTonemap, "r_tonemap", "1", true, false)
+        cvar_def(.RSharpen, "r_sharpen", "0.4", true, false)
+        cvar_def(.RGrain, "r_grain", "0.25", true, false)
+        cvar_def(.RVignette, "r_vignette", "0.3", true, false)
+        cvar_def(.RAberration, "r_aberration", "0.15", true, false)
+        cvar_def(.RDof, "r_dof", "0", true, false)
+        cvar_def(.RSaturation, "r_saturation", "1", true, false)
+        cvar_def(.RContrast, "r_contrast", "1", true, false)
+        cvar_def(.RGamma, "gamma", "1", true, false)
+        cvar_def(.RSdrWhite, "r_sdr_white", "203", true, false)
+        cvar_def(.RHdrPeak, "r_hdr_peak", "1000", true, false)
+        cvar_def(.RLightScale, "r_light_scale", "1", true, false)
+        cvar_def(.REmissiveScale, "r_emissive_scale", "1", true, false)
+        cvar_def(.RWateralpha, "r_wateralpha", "1", true, false)
+        cvar_def(.RWaterwarp, "r_waterwarp", "1", true, false)
+        cvar_def(.RDrawentities, "r_drawentities", "1", false, false)
+        cvar_def(.RDrawviewmodel, "r_drawviewmodel", "1", false, false)
+        cvar_def(.RDrawparticles, "r_particles", "1", true, false)
+        cvar_def(.RFullbright, "r_fullbright", "0", false, false)
+        cvar_def(.RLightmap, "r_lightmap", "0", false, false)
+        cvar_def(.RNovis, "r_novis", "0", false, false)
+        cvar_def(.RLerpmodels, "r_lerpmodels", "1", false, false)
+        cvar_def(.RDynamic, "r_dynamic", "1", false, false)
+        cvar_def(.RSpeeds, "r_speeds", "0", false, false)
+        cvar_def(.RDebug, "r_debug", "0", false, false)
+        cvar_def(.RFreeze, "r_freeze", "0", false, false)
+    ]
+}
+
+pub struct Cvar {
+    pub name: str
+    pub text: str
+    pub value: f32
+    pub reset: str
+    pub save: bool
+    pub notify: bool
+}
+
+pub struct Cvars {
+    pub list: Vec<Cvar> = []
+    priv index: Map<str, u64> = Map.new()
+    /// Goes up with every change, so others can tell cheaply that something changed.
+    pub serial: u64 = 0
+    /// Cvars with `notify` that changed, for the server to announce. The server empties it.
+    pub notices: Vec<u64> = []
+}
+
+pub fn Cvars.new() -> Cvars {
+    let cv = Cvars {}
+    for d in cvar_defs() { cv.add(d.name, d.text, d.save, d.notify) }
+    cv
+}
+
+/// Cvar_RegisterVariable. Does nothing if the name exists.
+pub fn Cvars.add(mut cv: Cvars, name: str, text: str, save: bool, notify: bool) {
+    let key: str = std.text.ascii_lower_str(name)
+    if cv.index.contains(key) { return }
+    cv.index.insert(key, cv.list.len())
+    cv.list.push(Cvar { name: name.clone(), text: text.clone(), value: atof(text).to_f32(), reset: text.clone(), save, notify })
+}
+
+/// The number of a setting.
+@inline
+pub fn Cvars.f(cv: Cvars, id: Cv) -> f32 { cv.list[id.tag()].value }
+/// Whether a setting is not 0.
+@inline
+pub fn Cvars.on(cv: Cvars, id: Cv) -> bool { cv.list[id.tag()].value != 0.0 }
+pub fn Cvars.i(cv: Cvars, id: Cv) -> i32 { cv.list[id.tag()].value.to_i32() }
+pub fn Cvars.text(cv: Cvars, id: Cv) -> str { cv.list[id.tag()].text.clone() }
+
+/// Cvar_FindVar.
+pub fn Cvars.find(cv: Cvars, name: str) -> Option<u64> { cv.index.lookup(std.text.ascii_lower_str(name)) }
+
+/// Cvar_VariableValue: 0 for a name nobody knows.
+pub fn Cvars.value_of(cv: Cvars, name: str) -> f32 {
+    if cv.find(name) is .Some(i) { cv.list[i].value } else { 0.0 }
+}
+/// Cvar_VariableString: empty for a name nobody knows.
+pub fn Cvars.text_of(cv: Cvars, name: str) -> str {
+    if cv.find(name) is .Some(i) { cv.list[i].text.clone() } else { "" }
+}
+
+/// Cvar_Set by name. False if there is no such setting.
+pub fn Cvars.set_name(mut cv: Cvars, name: str, text: str) -> bool {
+    let .Some(i) = cv.find(name) else { return false }
+    cv.set_at(i, text)
+    true
+}
+pub fn Cvars.set(mut cv: Cvars, id: Cv, text: str) { cv.set_at(id.tag(), text) }
+/// Cvar_SetValue.
+pub fn Cvars.set_f(mut cv: Cvars, id: Cv, v: f32) { cv.set_at(id.tag(), fmt_short(v.to_f64())) }
+
+pub fn Cvars.set_at(mut cv: Cvars, i: u64, text: str) {
+    if cv.list[i].text == text { return }
+    cv.list[i].text = text.clone()
+    cv.list[i].value = atof(text).to_f32()
+    cv.serial += 1
+    if cv.list[i].notify { cv.notices.push(i) }
+}
+
+/// Cvar_WriteVariables: the lines for config.cfg.
+pub fn Cvars.config(cv: Cvars) -> str {
+    let out: str = ""
+    for v in cv.list {
+        if v.save { out.push("${v.name} \"${v.text}\"\n") }
+    }
+    out
+}

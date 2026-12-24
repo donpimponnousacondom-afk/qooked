@@ -1,0 +1,154 @@
+// What the client hands to the outside once a frame: a scene for the renderer, a list of 2D pieces for
+// the screen, and sounds to play. The renderer and the mixer see nothing else of the game.
+namespace q
+
+/// The camera.
+@derive(Copy)
+pub struct View {
+    pub org: Vec3 = Vec3 {}
+    pub angles: Vec3 = Vec3 {}
+    /// Degrees, across and down.
+    pub fov_x: f32 = 90.0
+    pub fov_y: f32 = 59.0
+    /// The part of the window the 3D picture fills, in pixels.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+/// Something to draw with a model.
+@derive(Copy)
+pub struct DrawEnt {
+    /// The same number for the same thing every frame, so the renderer can tell how it moved.
+    /// Entities use their number, static ones 100000 + n, beams and temporary models 200000 + n.
+    pub id: u32
+    /// Index into the model table (pkg/model).
+    pub model: u32
+    pub org: Vec3 = Vec3 {}
+    pub angles: Vec3 = Vec3 {}
+    /// Models with vertex animation: blend pose `pose_a` into `pose_b` by `lerp`. Poses count through
+    /// all frames and all frames of groups. Sprites use `pose_a` as the picture.
+    pub pose_a: u32 = 0
+    pub pose_b: u32 = 0
+    pub lerp: f32 = 1.0
+    /// Brush models: which of the two texture sequences (entity frame 0 or 1).
+    pub frame: u32 = 0
+    pub skin: u32 = 0
+    /// Player colours, 0..15 each. `.team` false leaves the skin as it is.
+    pub team: bool = false
+    pub top: u32 = 0
+    pub bottom: u32 = 0
+    pub alpha: f32 = 1.0
+    pub scale: f32 = 1.0
+    /// EF_ flags of the entity.
+    pub effects: u32 = 0
+    /// Lightning beams and other things that shine by themselves.
+    pub glow: f32 = 0.0
+    /// It jumped here (teleport, first frame): draw no motion blur and no history for it.
+    pub jumped: bool = false
+}
+
+/// A light that lives for a moment: muzzle flash, explosion, rocket, quad damage.
+@derive(Copy)
+pub struct DynLight {
+    pub id: u32 = 0
+    pub org: Vec3 = Vec3 {}
+    /// Reach in map units, as in dlight_t.
+    pub radius: f32 = 0.0
+    pub color: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+}
+
+@repr(u32) @derive(Copy, Eq, Show, std.EnumTag)
+pub enum PartKind { Dot, Fire, Blood, Spark, Smoke, Slime, Magic, Trail, Snow }
+
+@derive(Copy)
+pub struct Particle {
+    pub org: Vec3
+    pub vel: Vec3 = Vec3 {}
+    /// Palette index 0..255.
+    pub color: u32 = 0
+    pub size: f32 = 1.0
+    pub kind: PartKind = .Dot
+    /// 1 when new, 0 when it dies.
+    pub life: f32 = 1.0
+    pub seed: u32 = 0
+}
+
+/// Everything the renderer needs for one frame.
+pub struct Scene {
+    /// Client time in seconds. Water, sky and light styles move with it.
+    pub time: f64 = 0.0
+    /// Seconds since the last frame that was drawn.
+    pub dt: f32 = 0.0
+    pub view: View = View {}
+    /// The model index of the map, `.None` without a map (menu, console).
+    pub world: Option<u32> = .None
+    /// Goes up with every map that is loaded: the renderer then builds its world again.
+    pub map_serial: u64 = 0
+    /// The camera jumped (new map, teleport, end of a cut): forget everything about past frames.
+    pub cut: bool = false
+    pub ents: Vec<DrawEnt> = []
+    /// The weapon in the player's hands. It is drawn with its own narrow depth range.
+    pub gun: Option<DrawEnt> = .None
+    pub lights: Vec<DynLight> = []
+    pub parts: Vec<Particle> = []
+    /// Brightness of every light style now. 1.0 is style "m", the normal one.
+    pub styles: Vec<f32> = []
+    /// CONTENTS_ value at the eye: water, slime and lava tint and blur the picture.
+    pub contents: i32 = CONTENTS_EMPTY
+    /// v_blend: red, green, blue, amount. Damage, bonus, powerups.
+    pub blend: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    /// Damage just now, 0..1, for effects that should kick.
+    pub hurt: f32 = 0.0
+    /// Fog that the map or the `fog` command asks for: density, red, green, blue.
+    pub fog: [f32; 4] = [0.0, 0.3, 0.3, 0.3]
+    /// The name of the sky box the map asks for, or nothing.
+    pub sky: str = ""
+    /// Intermission or a menu over the game: the camera does not follow the player.
+    pub paused: bool = false
+}
+
+/// A picture for the 2D layer: 8-bit palette indices, 255 is see-through.
+pub struct Pic {
+    pub name: str
+    pub w: u32
+    pub h: u32
+    pub pixels: Vec<u8>
+}
+
+/// A piece of the 2D layer, in window pixels, top left first. `pic` counts into the picture table of
+/// pkg/ui; NO_PIC is a plain rectangle. `color` is 0xAABBGGRR and multiplies the picture.
+@repr(C) @derive(Copy)
+pub struct Quad {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub u0: f32 = 0.0
+    pub v0: f32 = 0.0
+    pub u1: f32 = 1.0
+    pub v1: f32 = 1.0
+    pub color: u32 = 0xffff_ffff
+    pub pic: u32 = 0xffff_ffff
+}
+pub const NO_PIC: u32 = 0xffff_ffff
+
+/// What the game asks of the mixer (pkg/snd), in order.
+pub enum SndCmd {
+    /// S_StartSound. `ent` 0 with `channel` 0 never replaces another sound.
+    Start { ent: i32, channel: i32, name: str, org: Vec3, volume: f32, atten: f32 }
+    /// S_StaticSound: loops at one place for the whole map.
+    Static { name: str, org: Vec3, volume: f32, atten: f32 }
+    /// S_LocalSound: menu and interface.
+    Local { name: str }
+    /// S_StopSound.
+    Stop { ent: i32, channel: i32 }
+    /// S_StopAllSounds.
+    StopAll
+    /// S_TouchSound and S_PrecacheSound.
+    Precache { name: str }
+    /// CD track or music file number, and whether it loops. Track 0 stops the music.
+    Music { track: i32, looping: bool }
+    MusicPause { on: bool }
+}

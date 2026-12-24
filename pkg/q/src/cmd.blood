@@ -1,0 +1,74 @@
+// cmd.c: the text of commands waiting to run. Who runs them is the host (pkg/host).
+namespace q
+
+pub struct Alias { pub name: str, pub text: str }
+
+pub struct CmdBuf {
+    pub text: str = ""
+    /// `wait` was read: the rest of the text runs next frame.
+    pub wait: bool = false
+    pub aliases: Vec<Alias> = []
+}
+
+/// Cbuf_AddText: runs after everything that waits already.
+pub fn CmdBuf.add(mut b: CmdBuf, text: str) { b.text.push(text) }
+
+/// Cbuf_InsertText: runs before everything that waits already.
+pub fn CmdBuf.insert(mut b: CmdBuf, text: str) {
+    let old: str = std.mem.replace(mut b.text, text.clone())
+    if !text.ends_with("\n") { b.text.push("\n") }
+    b.text.push(old)
+}
+
+/// The next command: up to a newline, or a `;` outside quotes. `.None` when the text is empty.
+pub fn CmdBuf.next_line(mut b: CmdBuf) -> Option<str> {
+    if b.text.is_empty() { return .None }
+    let quotes: u64 = 0
+    let end: u64 = 0
+    let n: u64 = b.text.len()
+    while end < n {
+        let c: u8 = b.text.byte(end)
+        if c == '"' { quotes += 1 }
+        if (c == ';' && quotes % 2 == 0) || c == '\n' { break }
+        end += 1
+    }
+    let line: str = b.text[0..end].clone()
+    let rest: str = if end + 1 < n { b.text[end + 1..n].clone() } else { "" }
+    b.text = rest
+    .Some(line)
+}
+
+/// A command split into words. `argv[0]` is the command, `args` all the text after it.
+pub struct Args { pub argv: Vec<str> = [], pub args: str = "" }
+
+/// Cmd_TokenizeString.
+pub fn tokenize(line: str) -> Args {
+    let p = Parser.new(line)
+    let out = Args {}
+    loop {
+        while p.at < p.src.len() && p.src[p.at] <= ' ' && p.src[p.at] != '\n' && p.src[p.at] != 0 { p.at += 1 }
+        if p.at >= p.src.len() || p.src[p.at] == '\n' || p.src[p.at] == 0 { break }
+        if out.argv.len() == 1 { out.args = std.text.trim_end(from_bytes(p.src.view_of()[p.at..])) }
+        let .Some(word) = p.next() else { break }
+        out.argv.push(word)
+        if out.argv.len() >= 80 { break }
+    }
+    out
+}
+
+/// The number of words, the command included.
+pub fn Args.len(a: Args) -> u64 { a.argv.len() }
+/// Cmd_Argv: empty past the end.
+pub fn Args.at(a: Args, i: u64) -> str { if i < a.argv.len() { a.argv[i].clone() } else { "" } }
+
+/// Sets or replaces an alias.
+pub fn CmdBuf.set_alias(mut b: CmdBuf, name: str, text: str) {
+    for a in mut b.aliases {
+        if a.name == name { a.text = text.clone(); return }
+    }
+    b.aliases.push(Alias { name: name.clone(), text: text.clone() })
+}
+pub fn CmdBuf.alias(b: CmdBuf, name: str) -> Option<str> {
+    for a in b.aliases { if same_nocase(a.name, name) { return .Some(a.text.clone()) } }
+    .None
+}

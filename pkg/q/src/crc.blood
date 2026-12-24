@@ -1,0 +1,14 @@
+// crc.c: the 16-bit CCITT checksum that progs.dat carries.
+namespace q
+
+@overflow(wrap)
+pub fn crc16(data: [u8]) -> u16 {
+    let crc: u32 = 0xffff
+    for b in data {
+        crc = crc ^ (b.to_u32() << 8)
+        for _ in 0u32..8 {
+            crc = if crc & 0x8000 != 0 { ((crc << 1) ^ 0x1021) & 0xffff } else { (crc << 1) & 0xffff }
+        }
+    }
+    crc.to_u16()
+}

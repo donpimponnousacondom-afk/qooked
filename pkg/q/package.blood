@@ -1,0 +1,3 @@
+// The base every other package stands on: vectors, text, messages, cvars, commands, files.
+// Pure Blood: no C, no operating system.
+Package { name: "q", src: "src" }
