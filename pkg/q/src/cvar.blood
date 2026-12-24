@@ -388,7 +388,8 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.VidHdr, "vid_hdr", "1", true, false)
         // Renderer
         cvar_def(.RQuality, "r_quality", "2", true, false)
-        cvar_def(.RScale, "r_scale", "0", true, false)
+        // Not "r_scale": that is the size of a pixel in QuakeSpasm, and the configuration of LibreQuake sets it to 1.
+        cvar_def(.RScale, "r_renderscale", "0", true, false)
         cvar_def(.RRt, "r_rt", "1", true, false)
         cvar_def(.RSoftrt, "r_softrt", "0", false, false)
         cvar_def(.RReference, "r_reference", "0", false, false)

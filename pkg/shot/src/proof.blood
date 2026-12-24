@@ -106,7 +106,7 @@ priv fn proof_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let cx: q.Ctx = q.Ctx.new()
     shot_files(mut cx, o)?
     // Only what direct light needs, and no jitter: pixels are to stay the same.
-    for s in ["r_quality 2", "r_scale 1", "r_taa 0", "r_gi 0", "r_reflections 0", "r_fog 0", "r_bloom 0"] {
+    for s in ["r_quality 2", "r_renderscale 1", "r_taa 0", "r_gi 0", "r_reflections 0", "r_fog 0", "r_bloom 0"] {
         let w: Vec<str> = s.split(" ")
         let _ = cx.cv.set_name(w[0], w[1])
     }

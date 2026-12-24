@@ -217,7 +217,7 @@ priv fn Desk.report(d: Desk) -> str needs { plat.Host } {
     let out: str = "Qooked ${ui.VERSION} benchmark\n\n"
     out.push("Graphics card  ${text_of(d.r.info.name)}, ${d.r.info.memory_mb} MB\nDriver         ${text_of(d.r.info.driver)}\n")
     out.push("Picture        ${d.w} x ${d.h}${if i.fullscreen { " fullscreen" } else { " in a window" }}, drawn at ${size[0]} x ${size[1]}\n")
-    out.push("Settings       r_quality ${d.g.cx.cv.i(.RQuality)}, r_scale ${d.g.cx.cv.text(.RScale)}, ${if d.r.fr.rays { "ray tracing" } else { "no ray tracing" }}, vsync off, ${plat.Host.drivers()}\n")
+    out.push("Settings       r_quality ${d.g.cx.cv.i(.RQuality)}, r_renderscale ${d.g.cx.cv.text(.RScale)}, ${if d.r.fr.rays { "ray tracing" } else { "no ray tracing" }}, vsync off, ${plat.Host.drivers()}\n")
     if d.o.validate { out.push("The validation layer was on: these numbers say nothing about speed.\n") }
     out.push("\n${qooked.bench.table(d.bench.done)}")
     out.push("\nThe first ${qooked.bench.WARM} pictures of each demo do not count. CPU is the time the main thread worked, without waiting for the card;\ngame is the part of it that is not the renderer.\n")
