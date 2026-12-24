@@ -10,17 +10,17 @@ void main() {
   vec4 s = FETCH(pc.surface, px);
   if (s.a <= 0.0 && s.z <= 0.0) return;
   vec4 c = FETCH(pc.color, px);
-  vec4 a = imageLoad(img2d[F.img.gb_albedo], px);
+  vec4 a = FETCH(F.img.gb_albedo, px);
   imageStore(img2d[F.img.gb_albedo], px, vec4(a.rgb * (1.0 - c.a) + c.rgb, a.a));
-  vec4 g = imageLoad(img2d[F.img.gb_surface], px);
+  vec4 g = FETCH(F.img.gb_surface, px);
   imageStore(img2d[F.img.gb_surface], px, vec4(g.r * (1.0 - s.a) + s.r, g.g * (1.0 - s.a), mix(g.b, s.r < 0.5 * s.a ? pack_f0(0.03) : pack_f0(0.002), s.a), g.a));
   vec3 t = FETCH(pc.tilt, px).xyz;
   if (dot(t, t) > 1e-5) {
-    vec4 n = imageLoad(img2d[F.img.gb_normal], px);
+    vec4 n = FETCH(F.img.gb_normal, px);
     imageStore(img2d[F.img.gb_normal], px, vec4(oct_encode(normalize(oct_decode(n.xy) + t)), n.zw));
   }
   if (s.z > 0.0) {
-    vec4 l = imageLoad(img2d[F.img.gb_glow], px);
+    vec4 l = FETCH(F.img.gb_glow, px);
     float h = s.z;
     imageStore(img2d[F.img.gb_glow], px, vec4(l.rgb + vec3(1.0, 0.30, 0.06) * vec3(h * h, h * h * h, h * h * h * h) * 7.0, l.a));
   }

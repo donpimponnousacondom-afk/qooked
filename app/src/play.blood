@@ -353,11 +353,13 @@ priv fn Desk.start_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod }
     if d.o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
     let cfg: render.Config = render.Config {
         hooks: plat.Host.vk_hooks(), width: d.w, height: d.h, vsync: vsync_of(d.vsync), hdr: if d.hdr { 1 } else { 0 }, validate: if d.o.validate { 1 } else { 0 }
+        device: d.o.gpu.to_i32() - 1
     }
     d.r = render.Renderer.new(mut d.g.cx, cfg) catch { render.RenderError { why } => fail Broken { why: no_vulkan(why) } }
     d.alive = true
     let rays: str = if d.r.info.ray_query != 0 { "with ray tracing" } else { "without ray tracing: light comes from the light maps" }
     d.g.cx.print("${text_of(d.r.info.name)}, ${text_of(d.r.info.driver)}, $rays\n")
+    if d.r.info.devices > 1 { d.g.cx.print("${d.r.info.devices} graphics cards, -gpu N picks another one\n") }
     if d.o.validate && d.r.info.validation == 0 { d.g.cx.warn("the validation layer is not there\n") }
 }
 

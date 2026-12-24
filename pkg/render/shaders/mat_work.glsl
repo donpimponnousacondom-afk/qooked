@@ -5,11 +5,10 @@
 #extension GL_EXT_scalar_block_layout : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
-#extension GL_EXT_shader_image_load_formatted : require
 #extension GL_EXT_samplerless_texture_functions : require
 
 layout(set = 0, binding = 0) uniform texture2D w_tex[];
-layout(set = 0, binding = 1) uniform image2D w_img[];
+layout(set = 0, binding = 1) writeonly uniform image2D w_img[];
 layout(set = 0, binding = 2) uniform sampler w_smp[7];
 
 const uint JOB_HOLES = 1u;   // palette index 255 is a hole

@@ -100,8 +100,8 @@ static void destroy(Img *m) {
     memset(m, 0, sizeof *m);
 }
 
-uint32_t qvk_img_new(const ImageDesc *want) {
-    if (!g.up) return gk_fail("no device");
+/* Handle, or 0. `none`: the picture behind handle 0. */
+static uint32_t make(const ImageDesc *want, bool none) {
     ImageDesc d = *want;
     if (!d.d) d.d = 1;
     if (!d.layers) d.layers = 1;
@@ -130,8 +130,8 @@ uint32_t qvk_img_new(const ImageDesc *want) {
     if (d.w > p.maxExtent.width || d.h > p.maxExtent.height || d.d > p.maxExtent.depth || d.layers > p.maxArrayLayers || d.mips > p.maxMipLevels)
         return gk_fail("img_new: %ux%ux%u with %u layers is too large for this graphics card", d.w, d.h, d.d, d.layers);
     if (!gk_grow(&fresh, &fresh_cap, nfresh + 1, sizeof *fresh)) return 0;
-    uint32_t h = new_handle();
-    if (!h) return 0;
+    uint32_t h = none ? 0 : new_handle();
+    if (!h && !none) return 0;
     Img *m = &imgs[h];
     *m = (Img){ .d = d, .f = f->f, .bytes = f->bytes, .block = f->block };
     bool ok = gk_ok(vk.CreateImage(g.dev, &ii, NULL, &m->h), "vkCreateImage");
@@ -146,10 +146,20 @@ uint32_t qvk_img_new(const ImageDesc *want) {
         return 0;
     }
     m->live = true;
-    nlive++;
+    nlive += !none;
     fresh[nfresh++] = h;
     describe(h);
     return h;
+}
+
+uint32_t qvk_img_new(const ImageDesc *want) { return g.up ? make(want, false) : gk_fail("no device"); }
+
+/* 0 stands for "no image". A shader that looks it up all the same shall find black, not a descriptor that nobody wrote: some cards
+ * hang on that. */
+bool gk_image_init(void) {
+    ImageDesc d = { 1, 1, 1, 1, 1, FMT_RGBA8, USE_SAMPLED | USE_STORAGE, 0, 0 };
+    make(&d, true);
+    return imgs[0].live;
 }
 
 uint32_t qvk_img_view(uint32_t img, uint32_t mip) {
@@ -183,7 +193,7 @@ void qvk_img_free(uint32_t h) {
 
 void gk_image_quit(void) {
     nfresh = 0;
-    for (uint32_t h = 1; h < MAX_IMAGES; h++)
+    for (uint32_t h = 0; h < MAX_IMAGES; h++)
         if (imgs[h].h) destroy(&imgs[h]);
     free(fresh);
     fresh = NULL, fresh_cap = 0;
@@ -191,12 +201,27 @@ void gk_image_quit(void) {
     first_free = nlive = 0;
 }
 
+/* A new image holds whatever was in that memory: old pictures, NaN, or a broken state of the card's compression. Shaders that
+ * mix with the past would keep it for ever, so what they can write starts as 0. */
+static void blank(VkCommandBuffer cmd, const Img *m) {
+    VkImageSubresourceRange r = { aspect(m), 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS };
+    if (m->d.format == FMT_D32F) {
+        VkClearDepthStencilValue v = { 0, 0 };
+        vk.CmdClearDepthStencilImage(cmd, m->h, VK_IMAGE_LAYOUT_GENERAL, &v, 1, &r);
+    } else {
+        VkClearColorValue v = { { 0, 0, 0, 0 } };
+        vk.CmdClearColorImage(cmd, m->h, VK_IMAGE_LAYOUT_GENERAL, &v, 1, &r);
+    }
+}
+
 void gk_layouts(VkCommandBuffer cmd) {
     VkImageMemoryBarrier2 b[32];
+    const Img *im[32];
+    bool cleared = false;
     while (nfresh) {
         uint32_t n = 0;
         while (nfresh && n < 32) {
-            const Img *m = &imgs[fresh[--nfresh]];
+            const Img *m = im[n] = &imgs[fresh[--nfresh]];
             b[n++] = (VkImageMemoryBarrier2){ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                 .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = m->h,
@@ -204,7 +229,14 @@ void gk_layouts(VkCommandBuffer cmd) {
         }
         VkDependencyInfo di = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = n, .pImageMemoryBarriers = b };
         vk.CmdPipelineBarrier2(cmd, &di);
+        for (uint32_t i = 0; i < n; i++)
+            if (im[i]->d.usage & (USE_STORAGE | USE_TARGET)) blank(cmd, im[i]), cleared = true;
     }
+    if (!cleared) return;
+    VkMemoryBarrier2 mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT, .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT };
+    VkDependencyInfo di = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb };
+    vk.CmdPipelineBarrier2(cmd, &di);
 }
 
 /* Copies go by the whole image: its mips and layers as one range, layers inside of mips. */
