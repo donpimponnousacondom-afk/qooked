@@ -163,7 +163,7 @@ priv fn trace_statement(mut vm: Vm, at: u32) {
 
 /// PR_StackTrace: the running functions, one on each line.
 pub fn Vm.stack_trace(vm: Vm) -> str {
-    let depth: u32 = vm.code.depth
+    let depth: u32 = vm.code.regs.depth
     if depth == 0 { return "<NO STACK>\n" }
     let out: str = ""
     for k in 0..depth + 1 {

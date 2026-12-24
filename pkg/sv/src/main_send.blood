@@ -154,12 +154,12 @@ fn create_baselines(mut sv: Server) fails { q.Stop } {
         let b = q.EntityState {
             origin: sv.vm.v(e, progs.E_ORIGIN)
             angles: sv.vm.v(e, progs.E_ANGLES)
-            // 16 and 8 bits, as they are sent: a skin of -2 becomes 254 and is sent again with every update.
+            // As narrow as in C (entity_state_t), so -2 is 254 and differs from the entity itself.
             frame: sv.vm.f(e, progs.E_FRAME).to_i32() & 0xffff
             skin: sv.vm.f(e, progs.E_SKIN).to_i32() & 0xff
         }
         if is_player {
-            b.colormap = e.to_i32()
+            b.colormap = e.to_i32() & 0xff
             b.modelindex = player
         } else {
             let name: str = sv.vm.s(e, progs.E_MODEL)

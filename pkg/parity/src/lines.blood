@@ -1,0 +1,140 @@
+// The lines of a trace: M (map), S (server frame), N (sound), C (client frame). See docs/parity.md.
+namespace parity
+
+priv fn hex32(mut s: str, v: u32) { std.text.push_hex_u64(mut s, v.to_u64(), 8) }
+priv fn hex_f32(mut s: str, v: f32) {
+    s.push(" ")
+    hex32(mut s, std.f32.to_bits(v))
+}
+priv fn hex_vec(mut s: str, v: q.Vec3) {
+    hex_f32(mut s, v.x)
+    hex_f32(mut s, v.y)
+    hex_f32(mut s, v.z)
+}
+priv fn hex64(v: u64) -> str { std.text.fmt_hex_u64(v, 16) }
+
+/// `length:hash` of the bytes of a message; none is `sum([])`.
+pub fn sum(data: [u8]) -> str { "${data.len()}:${hex64(hash_bytes(FNV_START, data))}" }
+
+/// After SV_SpawnServer; the seeds are `cx.rng.seed` before and after it.
+pub fn map_line(frame: u64, map: str, edicts: u32, seed_before: u32, seed_after: u32) -> str {
+    let s: str = "M $frame $map $edicts "
+    hex32(mut s, seed_before)
+    s.push(" ")
+    hex32(mut s, seed_after)
+    s
+}
+
+/// The first half of an S line. Take it after SV_Physics and before SV_SendClientMessages.
+pub fn server_state(frame: u64, vm: progs.Vm, k: Kinds, time: f64) -> str {
+    let t = hex64(std.f64.to_bits(time))
+    let g = hex64(globals_hash(vm, k))
+    let e = hex64(entities_hash(vm, k))
+    "S $frame $t ${vm.num_edicts} $g $e"
+}
+/// The rest, after SV_SendClientMessages: what was sent to client 0, and `cx.rng.seed` at the start of Host_ServerFrame and now.
+pub fn server_line(state: str, datagram: [u8], reliable: [u8], seed_before: u32, seed_after: u32) -> str {
+    let s: str = "$state ${sum(datagram)} ${sum(reliable)} "
+    hex32(mut s, seed_before)
+    s.push(" ")
+    hex32(mut s, seed_after)
+    s
+}
+
+/// `kind`: start, static, stop, local or music.
+pub fn sound_line(frame: u64, kind: str, name: str, entity: i32, channel: i32, volume: f32, attenuation: f32, at: q.Vec3) -> str {
+    let s: str = "N $frame $kind $name $entity $channel"
+    hex_f32(mut s, volume)
+    hex_f32(mut s, attenuation)
+    hex_vec(mut s, at)
+    s
+}
+
+/// A list that is counted and hashed while it is filled.
+pub struct Tally { pub count: u64 = 0, pub hash: u64 = FNV_START }
+
+/// An entity of cl_visedicts.
+pub fn Tally.entity(mut t: Tally, model: str, frame: i32, skin: i32, alpha: u8, origin: q.Vec3, angles: q.Vec3) {
+    t.count += 1
+    let h = hash_text(t.hash, model)
+    h = hash_i32(h, frame)
+    h = hash_i32(h, skin)
+    h = hash_i32(h, alpha.to_i32())
+    h = hash_vec(h, origin)
+    t.hash = hash_vec(h, angles)
+}
+/// A dynamic light that is on.
+pub fn Tally.light(mut t: Tally, key: i32, origin: q.Vec3, radius: f32, die: f32, decay: f32, minlight: f32, colour: q.Vec3) {
+    t.count += 1
+    let h = hash_i32(t.hash, key)
+    h = hash_vec(h, origin)
+    h = hash_f32(h, radius)
+    h = hash_f32(h, die)
+    h = hash_f32(h, decay)
+    h = hash_f32(h, minlight)
+    t.hash = hash_vec(h, colour)
+}
+
+/// Particles: their order does not count.
+pub struct Cloud { pub count: u64 = 0, pub hash: u64 = 0 }
+
+/// `kind` is the number of the ptype_t.
+@overflow(wrap)
+pub fn Cloud.particle(mut c: Cloud, origin: q.Vec3, colour: f32, velocity: q.Vec3, ramp: f32, die: f32, kind: i32) {
+    let h = hash_vec(FNV_START, origin)
+    h = hash_f32(h, colour)
+    h = hash_vec(h, velocity)
+    h = hash_f32(h, ramp)
+    h = hash_f32(h, die)
+    h = hash_i32(h, kind)
+    c.count += 1
+    c.hash = c.hash + h
+}
+
+/// Everything a C line needs. Fill `visible` after CL_ReadFromServer, the rest after CL_RunParticles and before CL_DecayLights.
+pub struct ClientFrame {
+    pub frame: u64
+    pub time: f64
+    pub signon: i32
+    pub vieworg: q.Vec3
+    pub viewangles: q.Vec3
+    pub visible: Tally = Tally {}
+    pub particles: Cloud = Cloud {}
+    pub dlights: Tally = Tally {}
+    /// d_lightstylevalue, 64 numbers.
+    pub styles: Vec<i32> = []
+    /// v_blend, 4 numbers.
+    pub blend: Vec<f32> = []
+    /// cl.stats, 32 numbers.
+    pub stats: Vec<i32> = []
+    pub items: i32 = 0
+    pub intermission: i32 = 0
+    pub onground: bool = false
+    pub inwater: bool = false
+    pub gun: str = "-"
+    pub gun_frame: i32 = 0
+    /// How many static entities the view reached.
+    pub statics: u64 = 0
+    pub seed: u32 = 0
+}
+
+pub fn ClientFrame.line(c: ClientFrame) -> str {
+    let styles = FNV_START
+    for v in c.styles { styles = hash_i32(styles, v) }
+    let blend = FNV_START
+    for v in c.blend { blend = hash_f32(blend, v) }
+    let stats = FNV_START
+    for v in c.stats { stats = hash_i32(stats, v) }
+    stats = hash_i32(stats, c.items)
+    stats = hash_i32(stats, c.intermission)
+    stats = hash_i32(stats, if c.onground { 1 } else { 0 })
+    stats = hash_i32(stats, if c.inwater { 1 } else { 0 })
+    let s: str = "C ${c.frame} ${hex64(std.f64.to_bits(c.time))} ${c.signon}"
+    hex_vec(mut s, c.vieworg)
+    hex_vec(mut s, c.viewangles)
+    s.push(" ${c.visible.count}:${hex64(c.visible.hash)} ${c.particles.count}:${hex64(c.particles.hash)}")
+    s.push(" ${c.dlights.count}:${hex64(c.dlights.hash)} ${hex64(styles)} ${hex64(blend)} ${hex64(stats)}")
+    s.push(" ${c.gun}:${c.gun_frame}:${c.statics} ")
+    hex32(mut s, c.seed)
+    s
+}
