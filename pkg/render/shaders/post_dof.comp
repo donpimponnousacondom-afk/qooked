@@ -1,0 +1,35 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Light depth of field for r_dof: what lies far behind or before the middle of the picture gets a little soft. A disc of 16 reads.
+#include "common.glsl"
+#include "post_state.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(PostState st; uint src; uint dst; uvec2 size; float strength;)
+#include "noise.glsl"
+#include "post_curve.glsl"
+float depth(vec2 at) { return FETCH(F.img.gb_viewz, clamp(ivec2(at / vec2(pc.size) * vec2(F.size)), ivec2(0), ivec2(F.size) - 1)).r; }
+// Radius of the blur in pixels: a lens of a few units across, never more than 0.6 % of the picture's height.
+float radius(float z) {
+  float most = 0.006 * float(pc.size.y) * min(pc.strength, 3.0);
+  return clamp(abs(1.0 / pc.st.focus - 1.0 / max(z, 1.0)) * pc.st.focus * 1.2 - 0.25, 0.0, 1.0) * most;
+}
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(pc.size)))) return;
+  vec4 mid = FETCH(pc.src, px);
+  vec2 at = vec2(px) + 0.5;
+  float z = depth(at), own = radius(z), most = 0.006 * float(pc.size.y) * min(pc.strength, 3.0);
+  vec3 sum = squeeze(mid.rgb);
+  float wsum = 1.0, turn = blue(px, 11u).x * 2.0 * PI;
+  for (int i = 0; i < 16; i++) {
+    float r = sqrt((float(i) + 0.5) / 16.0) * most, a = turn + 2.39996 * float(i);
+    vec2 q = at + r * vec2(cos(a), sin(a));
+    float zs = depth(q), theirs = radius(zs);
+    // What lies behind may only blur into this pixel as far as this pixel is blurred itself.
+    float w = clamp((zs > z ? min(theirs, own) : theirs) - r + 1.0, 0.0, 1.0);
+    if (own < 0.5 && zs >= z) w = 0.0;
+    sum += squeeze(textureLod(S2D(pc.src, LINEAR_CLAMP), q / vec2(pc.size), 0.0).rgb) * w;
+    wsum += w;
+  }
+  imageStore(img2d[pc.dst], px, vec4(unsqueeze(sum / wsum), mid.a));
+}

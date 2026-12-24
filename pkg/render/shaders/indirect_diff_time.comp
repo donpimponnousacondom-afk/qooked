@@ -1,7 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 // Joins the new rays of bounced light with those of past frames, as far as it is still the same surface in the same light.
-// M: x mean luminance of the last few frames, y mean of its square, w frames gathered.
+// M: luminance around the pixel, before any blur: x mean of the last few frames, y long mean of its square, z long mean; w frames gathered.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 PUSH(uint geo; int step_; uvec2 size; uint geo_old; uint a; uint b; uint change; uint old_a; uint old_b; uint old_m; uint to_a; uint to_b; uint to_m;
@@ -18,25 +18,35 @@ void main() {
     imageStore(img2d[pc.to_m], lo, vec4(0));
     return;
   }
-  vec4 A = FETCH(pc.a, lo), B = FETCH(pc.b, lo);
   vec3 p = geo_pos(g);
   float slack = plane_slack(g.viewz);
 
-  // Mean and spread of the rays around, and how light styles changed what they saw.
+  // Rays of the pixels around on the same surface: their light, its mean and spread, and how light styles changed what they saw. A rare ray that
+  // finds something small and bright is shared from the start; to cut it off would lose most of the light of small lamps and far lava.
+  vec4 A = vec4(0), B = vec4(0);
+  float given = 0.0;
   float mean = 0.0, square = 0.0, count = 0.0;
   vec2 change = vec2(0);
   int reach = pc.styles != 0u ? 2 : 1;
   for (int y = -reach; y <= reach; y++) for (int x = -reach; x <= reach; x++) {
-    ivec2 at = lo + ivec2(x, y) * reach;
+    ivec2 at = lo + ivec2(x, y);
     if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, ivec2(pc.size)))) continue;
     Geo q = geo_at(pc.geo, at, pc.step_);
     if (q.sky || plane_weight(g.ng, geo_pos(q) - p, slack * 2.0) <= 0.0 || dot(q.ng, g.ng) < 0.8) continue;
+    if (max(abs(x), abs(y)) < 2) {
+      float w = x == 0 && y == 0 ? 1.0 : 0.7;
+      A += w * FETCH(pc.a, at);
+      B += w * FETCH(pc.b, at);
+      given += w;
+    }
     vec2 c = FETCH(pc.change, at).xy;
     change += c;
     mean += c.x;
     square += c.x * c.x;
     count += 1.0;
   }
+  A /= max(given, 1.0);
+  B /= max(given, 1.0);
   mean /= max(count, 1.0);
   square /= max(count, 1.0);
 
@@ -79,20 +89,21 @@ void main() {
       oa.rgb *= r;
       ob.xyz *= r;
       om.x *= r;
+      om.z *= r;
       om.y *= r * r;
     }
-    // Everything else that changes (doors, explosions, monsters): do the last few frames differ from the long mean by more than noise?
-    float slow = luminance(oa.rgb), quick = mix(om.x, mean, 0.25);
-    float noise = sqrt(max(om.y - om.x * om.x, 0.0) / (7.0 * max(count, 1.0)));
+    // Everything else that changes (doors, explosions, monsters): do the last few frames differ from the long mean by more than noise? Rare
+    // bright rays are noise: forgetting the past whenever one has passed would lose their light.
+    float slow = om.z, quick = mix(om.x, mean, 0.25), k = 1.0 / (n + 1.0);
+    float all = mix(om.y, square, k), here = max(square - mean * mean, 0.0);
+    float noise = sqrt(max(all - slow * slow, 0.0) / (7.0 * max(count, 1.0))) + 0.25 * sqrt(here / max(count, 1.0));
     float off = max(0.0, abs(quick - slow) - 2.5 * noise) / max(max(quick, slow), 1e-5);
-    n *= 1.0 - smoothstep(0.15, 0.6, off);
+    n *= 1.0 - smoothstep(0.08, 0.35, off);
     fresh = 1.0 / (min(n, pc.longest) + 1.0);
-    // A single ray that brings hundreds of times the mean would stay visible for many frames.
-    float limit = 200.0 * max(slow, mean) + 1e-3, l = luminance(A.rgb);
-    if (l > limit) { A.rgb *= limit / l; B.xyz *= limit / l; }
   }
   float quick = max(fresh, 0.25);
-  imageStore(img2d[pc.to_a], lo, mix(oa, A, fresh));
-  imageStore(img2d[pc.to_b], lo, mix(ob, B, fresh));
-  imageStore(img2d[pc.to_m], lo, vec4(mix(om.x, mean, quick), mix(om.y, square, quick), 0.0, min(n, pc.longest) + 1.0));
+  rnd_seed(uvec2(lo), F.frame, 90u);
+  imageStore(img2d[pc.to_a], lo, to_half(mix(oa, A, fresh)));
+  imageStore(img2d[pc.to_b], lo, to_half(mix(ob, B, fresh)));
+  imageStore(img2d[pc.to_m], lo, vec4(mix(om.x, mean, quick), mix(om.y, square, fresh), mix(om.z, mean, fresh), min(n, pc.longest) + 1.0));
 }

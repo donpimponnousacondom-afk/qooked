@@ -26,6 +26,7 @@ pub fn Direct.new(mut cx: q.Ctx, mut sh: Shaders) -> Direct needs { gpu.Vk, Pod 
     d.light = sh.compute(cx, "direct_light.comp")?
     d.time = sh.compute(cx, "direct_time.comp")?
     d.blur = sh.compute(cx, "direct_blur.comp")?
+    d.flat = sh.compute(cx, "direct_flat.comp")?
     if cx.files.find("gfx/blue_noise.raw") is .Some(at) {
         let px: [u8] = cx.files.view(at)
         if px.len() == 128 * 128 * 4 {
@@ -62,8 +63,12 @@ pub fn Direct.run(mut d: Direct, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod }
     let w: u32 = fr.d.size[0]
     let h: u32 = fr.d.size[1]
     let rays: u32 = if fr.rays && cx.cv.on(.RShadows) && d.test_mode != 3 { std.num.max(fr.q.shadow_rays, 1) } else { 0 }
+    if !fr.rays {
+        over(fr, d.flat, w, h, [if cx.cv.on(.RContact) { 1 } else { 0 }])
+        return
+    }
     over(fr, d.light, w, h, [d.work[0], rays, d.test_mode])
-    if d.test_mode == 3 || rays == 0 && fr.rays { return }
+    if d.test_mode == 3 || rays == 0 { return }
     if d.test_mode == 1 || d.test_mode == 2 {
         gpu.Vk.img_clear(d.variance[0], [0.0, 0.0, 0.0, 0.0])
         over(fr, d.blur, w, h, [d.work[0], d.variance[0], d.work[1], d.variance[1], 0, 1])

@@ -62,7 +62,8 @@ priv fn read_script(text: str) -> Vec<Line> {
 priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Dns } fails { std.sys.IoError, q.BadPack } {
     let base: str = get(args, "-basedir", ".")
     let games: Vec<str> = if args.contains("-game") { [get(args, "-game", "")] } else { [] }
-    let files: q.Files = qooked.gamedir.load(base, games, get(args, "-savedir", ""), false)?
+    let setup: qooked.gamedir.Setup = qooked.gamedir.Setup { base: base.clone(), games, save: get(args, "-savedir", "") }
+    let files: q.Files = qooked.gamedir.load(setup)?
     let r: Run = Run { g: host.Game.new(files, args), out: std.bytes.Bytes.new(), server: false, smooth: args.contains("-smooth") }
     r.server = r.g.dedicated || args.contains("-listen")
     r.g.cl.cls.demonum = -1
@@ -103,7 +104,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         }
         let took: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e9 * speed - now
         if took > slowest { slowest = took }
-        let _ = qooked.gamedir.serve(mut r.g, base, false)
+        let _ = qooked.gamedir.serve(mut r.g, mut setup, "")
     }
     r.g.shutdown()
     net.pump(mut r.g.net, mut s, r.g.cx.realtime)

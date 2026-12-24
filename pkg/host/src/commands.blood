@@ -4,13 +4,13 @@ namespace host
 /// Commands that the engine sends on to the server (Cmd_ForwardToServer).
 priv const FORWARDED: [str; 11] = ["god", "notarget", "fly", "noclip", "setpos", "give", "kill", "say", "say_team", "tell", "ping"]
 /// All commands of this file, for `cmdlist` and `find`.
-pub const COMMANDS: [str; 76] = [
+pub const COMMANDS: [str; 77] = [
     "alias", "ban", "begin", "changelevel", "cmd", "cmdlist", "color", "connect", "cvarlist", "cycle", "demos", "disconnect", "echo",
     "edict", "edictcount", "edicts", "exec", "find", "fly", "game", "games", "give", "god", "inc", "kick", "kill", "listen", "load",
     "map", "mapname", "maps", "maxplayers", "mods", "name", "net_stats", "noclip", "notarget", "path", "pause", "ping", "play",
     "playvol", "port", "prespawn", "profile", "quit", "randmap", "reconnect", "record", "reset", "resetall", "resetcfg", "restart",
     "save", "say", "say_team", "set", "seta", "setpos", "slist", "spawn", "startdemos", "status", "stopdemo", "stopsound",
-    "stuffcmds", "tell", "toggle", "unalias", "version", "viewangles", "wait", "writeconfig", "apropos", "test", "test2",
+    "stuffcmds", "tell", "toggle", "unalias", "version", "vid_restart", "viewangles", "wait", "writeconfig", "apropos", "test", "test2",
 ]
 
 /// Cbuf_Execute: until the buffer is empty, a `wait` was read, or a saved game has to be fetched.
@@ -43,6 +43,7 @@ pub fn Game.execute(mut g: Game, line: str) fails { q.Stop } {
     if moved { return }
     let demo: bool = g.demo_command(name, a)?
     if demo { return }
+    if g.sound_command(name, a) { return }
     if g.cx.cmd.alias(name) is .Some(text) { g.cx.cmd.insert(text); return }
     if g.cvar_line(a) { return }
     // The first frame runs config files, and those of LibreQuake are full of settings of other engines.
@@ -76,6 +77,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
             let path: str = if a.len() > 1 { with_extension(a.at(1), ".cfg") } else { "config.cfg" }
             if good_path(path) { g.write(path, g.config()) }
         }
+        "vid_restart" => g.wants.push(Want.Video)
         "path" => for p in g.cx.files.packs { if p.count > 1 { g.cx.print("${p.name} (${p.count} files)\n") } }
 
         "map" => {
@@ -149,17 +151,6 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
                 cl.stop_pitch_drift(mut g.cl)
             } else { g.cx.print("viewangles pitch yaw roll\n") }
         }
-        "play" => for i in 1..std.num.max(a.len(), 1) { g.cl.sounds.push(q.SndCmd.Local { name: with_extension(a.at(i), ".wav") }) }
-        "playvol" => {
-            let i: u64 = 1
-            while i + 1 < a.len() {
-                let volume: f32 = q.atof(a.at(i + 1)).to_f32()
-                g.cl.sounds.push(q.SndCmd.Start { ent: g.cl.st.viewentity, channel: 0, name: with_extension(a.at(i), ".wav"), org: g.cl.eye, volume, atten: 1.0 })
-                i += 2
-            }
-        }
-        "stopsound" => g.cl.sounds.push(q.SndCmd.StopAll)
-
         "maxplayers" => g.maxplayers(a)
         "listen" => {
             if a.len() == 2 { g.net.listen(q.atoi(a.at(1)) != 0, g.sv.maxclients, g.cx.cv.text(.Hostname)) }
@@ -195,6 +186,14 @@ priv fn Game.demo_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         if g.ui.dest == .Console { g.ui.dest = .Game }
     }
     done
+}
+
+/// play, music, soundlist and the like. Without a sound card they do nothing.
+priv fn Game.sound_command(mut g: Game, name: str, a: q.Args) -> bool {
+    if !g.audible { return snd.command_names().contains(name) }
+    let own: q.Args = a.clone()
+    own.argv[0] = name.clone()
+    g.mixer.command(mut g.cx, own)
 }
 
 /// Cmd_ForwardToServer

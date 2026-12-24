@@ -85,10 +85,10 @@ Liquid liquid_of(uint kind, vec3 average, float alpha) {
   q.calm = 1.0; q.speed = 1.0; q.rough = 0.02; q.waves = 13;
   q.glow = vec3(0);
   if (kind == KIND_SLIME) {
-    q.absorb = q.absorb * 3.0 + 0.012;
+    q.absorb = q.absorb * 4.0 + 0.020;
     q.milk = hue * clamp(top * 3.0, 0.05, 0.25) * q.absorb;
     q.calm = 0.8; q.speed = 0.35; q.rough = 0.09; q.waves = 7;
-    q.glow = hue * 0.02;
+    q.glow = hue * 0.035;
   }
   return q;
 }
@@ -115,15 +115,17 @@ vec3 lava_glow(vec3 glow, vec3 p, vec3 n, float time, float pixel) {
   vec2 bent = vec2(fbm(q / 90.0 + drift / 90.0, 3), fbm(q / 90.0 + 31.7 - drift / 70.0, 3)) - 0.5;
   float plates = fbm((q + bent * 95.0) / 46.0 + drift / 46.0, 4);
   float crack = 1.0 - smoothstep(0.0, 0.075, abs(plates - 0.5));
-  float crust = smoothstep(0.44, 0.60, plates);
+  float crust = smoothstep(0.42, 0.56, plates);
   float pulse = 0.85 + 0.3 * value_noise(q / 120.0 + vec2(time * 0.21, -time * 0.17));
   // Too fine to see from afar: use the average.
   float far = smoothstep(4.0, 16.0, pixel);
-  float heat = mix((0.32 + 1.05 * (1.0 - crust)) + 2.6 * crack * crack, 1.25, far) * pulse;
-  // Hotter is yellower: a hot red thing also sends out green and blue.
+  float heat = mix((0.10 + 1.25 * (1.0 - crust)) + 2.8 * crack * crack, 1.1, far) * pulse;
+  // The old picture gives grain, the crust gives the shapes: flatten the picture where it is hot, or both fight.
   float l = max3(glow);
-  vec3 hot = vec3(1.0, 0.36, 0.07) * l;
-  return glow * heat + hot * (max(heat - 1.4, 0.0) * 0.55);
+  vec3 soft = glow * pow(max(l, 0.05) / 4.0, -0.4 * (1.0 - far));
+  // Hotter is yellower: a hot red thing also sends out green and blue.
+  vec3 hot = vec3(1.0, 0.36, 0.07) * max3(soft);
+  return soft * heat + hot * (max(heat - 1.3, 0.0) * 0.5);
 }
 
 // --- Teleporters -------------------------------------------------------------------------------------------------------------
@@ -144,7 +146,7 @@ vec3 portal(vec3 p, vec3 n, vec3 v, vec3 average, float time, float rim, float p
     float fade = exp(-0.28 * float(i));
     if (i < 3) {
       float cloud = fbm(s / (34.0 + 9.0 * float(i)) + vec2(time * 0.09, -time * 0.13) * float(i + 1), 3);
-      sum += mix(cold, warm, smoothstep(0.35, 0.7, fbm(s / 70.0 - time * 0.05, 2))) * (pow(cloud, 5.0) * 1.1 * fade);
+      sum += mix(cold, warm, smoothstep(0.35, 0.7, fbm(s / 70.0 - time * 0.05, 2))) * (pow(cloud, 5.0) * 0.32 * fade);
     }
     // One star in every other cell, on a grid of its own for each layer.
     float cell = 7.0 + 2.0 * float(i);
@@ -154,10 +156,10 @@ vec3 portal(vec3 p, vec3 n, vec3 v, vec3 average, float time, float rim, float p
     // Few large ones, many small ones.
     float own = 0.022 + 0.06 * pow(hash21(at + 47.0), 6.0), size = max(own, 0.55 * pixel / cell);
     float blink = 0.6 + 0.4 * sin(time * (1.5 + 3.0 * r2) + 40.0 * r);
-    sum += mix(vec3(1), cold * 1.6, r2) * (step(0.45, r) * exp(-dot(to, to) / (size * size)) * blink * 7.0 * fade * sq(own / size));
+    sum += mix(vec3(1), cold * 1.6, r2) * (step(0.6, r) * exp(-dot(to, to) / (size * size)) * blink * 7.0 * fade * sq(own / size));
     depth *= 1.9;
   }
   float edge = exp(-rim / 7.0) * (0.6 + 0.8 * value_noise(q / 9.0 + time * vec2(0.8, -1.1)));
-  return sum + cold * edge * 0.9;
+  return (sum + cold * edge * 0.4) * 0.75;
 }
 #endif

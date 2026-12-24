@@ -12,6 +12,8 @@ pub enum Want {
     Saves
     /// Keep a picture of the window under this name, after this frame was drawn.
     Shot { path: str }
+    /// VID_Restart: give the window the size and mode of the vid_ settings.
+    Video
     /// COM_Game_f: read the files of this game (id1 stays beneath) and answer with `change_game`.
     Game { name: str }
 }
@@ -53,6 +55,9 @@ pub struct Game {
     /// For comparing with the C reference.
     pub trace: Trace = Trace {}
 
+    /// The program outside limits the rate itself, exactly: every call of `frame` is a frame.
+    pub paced: bool = false
+
     oldrealtime: f64 = 0.0
     /// Time that the server has not simulated yet (host_netinterval of vkQuake).
     accum: f64 = 0.0
@@ -82,6 +87,9 @@ pub fn Game.new(move files: q.Files, args: Vec<str>) -> Game {
     g.sv = sv.Server.new()
     g.cl = cl.Client.new()
     g.ui = ui.Ui.new(mut g.cx)
+    // Settings that other packages ask for by name: .ent files beside maps, and a game that starts without the chainsaw.
+    g.cx.cv.add("external_ents", "1", true, false)
+    g.cx.cv.add("saw_away", "0", false, false)
     g.options()
     g.cx.print("\n========= Qooked Initialized =========\n\n")
     // A dedicated server has no use for keys and settings of a player. It starts the map `start` if the command line names none.

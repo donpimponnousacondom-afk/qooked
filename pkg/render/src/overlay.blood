@@ -1,8 +1,154 @@
 // The 2D layer: status bar, console, menus. Owner: the post job (with overlay.vert, overlay.frag).
+// All pictures lie one after the other in one buffer, as palette indices, and all pieces are drawn with one call: the shaders look
+// up piece, picture and colour themselves, so there is no atlas to pack and no border to bleed over.
 namespace render
 
-pub struct Overlay {}
+pub struct Overlay {
+    /// For `Frame.screen` 0, 1 and 2.
+    priv pipes: [u32; 3] = [0; 3]
+    /// Texels, and for each picture: first byte, width, height, 0.
+    priv texels: u32 = 0
+    priv texels_size: u64 = 0
+    priv table: u32 = 0
+    priv table_size: u64 = 0
+    priv used: u64 = 0
+    /// Pictures that are up there.
+    priv sent: u64 = 0
+    priv palette: u32 = 0
+    /// Pieces of this frame, one part for each frame in flight.
+    priv quads: u32 = 0
+    priv room: u64 = 0
+}
 
-pub fn Overlay.new(mut cx: q.Ctx, mut sh: Shaders) -> Overlay needs { gpu.Vk, Pod } fails { RenderError } { Overlay {} }
+priv const QUAD_WORDS: u64 = 10
+
+pub fn Overlay.new(mut cx: q.Ctx, mut sh: Shaders) -> Overlay needs { gpu.Vk, Pod } fails { RenderError } {
+    let o: Overlay = Overlay {}
+    // One pipeline for each kind of window; the renderer may switch while the game runs.
+    let formats: [u32; 3] = [gpu.FMT_RGBA8, gpu.FMT_RGBA16F, gpu.FMT_RGB10A2]
+    for i in 0u64..3 {
+        let d: gpu.RasterDesc = gpu.RasterDesc { colors: 1, cull: gpu.CULL_NONE }
+        d.color_formats[0] = formats[i]
+        d.blend[0] = gpu.BLEND_ALPHA
+        o.pipes[i] = sh.raster(cx, d, "overlay.vert", "overlay.frag")?
+    }
+    o.palette = overlay_buffer(1024)?
+    let _ = gpu.Vk.buf_put_u32(o.palette, 0, overlay_palette(cx))
+    o
+}
+
+/// gfx/palette.lmp as 0x00BBGGRR, or shades of grey without it.
+priv fn overlay_palette(cx: q.Ctx) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let file: Vec<u8> = cx.files.load("gfx/palette.lmp") ?? []
+    for i in 0u64..256 {
+        if file.len() >= 768 {
+            out.push(file[i * 3].to_u32() | file[i * 3 + 1].to_u32() << 8 | file[i * 3 + 2].to_u32() << 16)
+        } else {
+            out.push(i.to_u32() * 0x0001_0101)
+        }
+    }
+    out
+}
+
+priv fn overlay_buffer(size: u64) -> u32 needs { gpu.Vk } fails { RenderError } {
+    let b: u32 = gpu.Vk.buf_new(size, gpu.GPU)
+    if b == 0 { fail RenderError { why: "2D pictures: ${gpu.error_text()}" } }
+    b
+}
+
+/// Uploads the pictures that came since the last frame.
+priv fn Overlay.send_pics(mut o: Overlay, pics: Vec<q.Pic>) needs { gpu.Vk } fails { RenderError } {
+    // Fewer than before: another game with other pictures.
+    if pics.len() < o.sent {
+        o.sent = 0
+        o.used = 0
+    }
+    if pics.len() == o.sent && o.texels != 0 { return }
+    let need: u64 = o.used
+    for i in o.sent..pics.len() { need += pic_bytes(pics[i]) }
+    if need > o.texels_size || pics.len() * 16 > o.table_size || o.texels == 0 {
+        // Too small: a larger one, and everything again.
+        if o.texels != 0 { gpu.Vk.buf_free(o.texels) }
+        if o.table != 0 { gpu.Vk.buf_free(o.table) }
+        need = 0
+        for p in pics { need += pic_bytes(p) }
+        o.texels_size = std.num.max(need * 2, 1048576)
+        o.table_size = std.num.max(pics.len() * 32, 16384)
+        o.texels = 0
+        o.table = 0
+        o.texels = overlay_buffer(o.texels_size)?
+        o.table = overlay_buffer(o.table_size)?
+        o.sent = 0
+        o.used = 0
+    }
+    let texels: Vec<u8> = []
+    let rows: Vec<u32> = []
+    let start: u64 = o.used
+    for i in o.sent..pics.len() {
+        let n: u64 = pics[i].w.to_u64() * pics[i].h.to_u64()
+        let good: bool = pic_good(pics[i])
+        rows.push(o.used.to_u32())
+        rows.push(if good { pics[i].w } else { 0 })
+        rows.push(if good { pics[i].h } else { 0 })
+        rows.push(0)
+        if good { texels.push_bytes(pics[i].pixels.view_of()[0..n]) }
+        while texels.len() % 4 != 0 { texels.push(255) }
+        o.used = start + texels.len()
+    }
+    if texels.len() > 0 { let _ = gpu.Vk.buf_put_u8(o.texels, start, texels) }
+    if rows.len() > 0 { let _ = gpu.Vk.buf_put_u32(o.table, o.sent * 16, rows) }
+    o.sent = pics.len()
+}
+priv fn pic_good(p: q.Pic) -> bool { p.w > 0 && p.h > 0 && p.pixels.len() >= p.w.to_u64() * p.h.to_u64() }
+priv fn pic_bytes(p: q.Pic) -> u64 { (p.w.to_u64() * p.h.to_u64() + 3) / 4 * 4 }
+
 /// Draws the pieces onto `result`. New pictures in `pics` are uploaded on the way: entries are only ever added.
-pub fn Overlay.draw(mut o: Overlay, mut cx: q.Ctx, fr: Frame, quads: [q.Quad], pics: Vec<q.Pic>) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Overlay.draw(mut o: Overlay, mut cx: q.Ctx, fr: Frame, quads: [q.Quad], pics: Vec<q.Pic>) needs { gpu.Vk, Pod } fails { RenderError } {
+    let n: u64 = quads.len()
+    if n == 0 || fr.d.img.result == 0 { return }
+    o.send_pics(pics)?
+    if n > o.room {
+        if o.quads != 0 { gpu.Vk.buf_free(o.quads) }
+        o.room = std.num.max(n * 2, 4096)
+        o.quads = gpu.Vk.buf_new(o.room * QUAD_WORDS * 4 * 3, gpu.UPLOAD)
+        if o.quads == 0 {
+            o.room = 0
+            fail RenderError { why: "2D pieces: ${gpu.error_text()}" }
+        }
+    }
+    let words: Vec<u32> = Vec.with_capacity(n * QUAD_WORDS)
+    for k in quads {
+        // The shader must never see a picture that is not there: `discard` does not stop its reads.
+        if k.pic != q.NO_PIC && (k.pic.to_u64() >= pics.len() || !pic_good(pics[k.pic.to_u64()])) { continue }
+        words.push(bits(k.x))
+        words.push(bits(k.y))
+        words.push(bits(k.w))
+        words.push(bits(k.h))
+        words.push(bits(k.u0))
+        words.push(bits(k.v0))
+        words.push(bits(k.u1))
+        words.push(bits(k.v1))
+        words.push(k.color)
+        words.push(k.pic)
+    }
+    let shown: u64 = words.len() / QUAD_WORDS
+    if shown == 0 { return }
+    let at: u64 = gpu.Vk.frame_index().to_u64() * o.room * QUAD_WORDS * 4
+    let _ = gpu.Vk.buf_put_u32(o.quads, at, words)
+    let pass: gpu.PassDesc = gpu.PassDesc { ncolors: 1 }
+    pass.colors[0] = fr.d.img.result
+    if gpu.Vk.pass_begin(pass) != 0 { fail RenderError { why: gpu.error_text() } }
+    let qa: u64 = gpu.Vk.buf_addr(o.quads) + at
+    let ta: u64 = gpu.Vk.buf_addr(o.table)
+    let xa: u64 = gpu.Vk.buf_addr(o.texels)
+    let pa: u64 = gpu.Vk.buf_addr(o.palette)
+    let kind: u64 = if fr.screen < 3 { fr.screen.to_u64() } else { 0 }
+    let p: Vec<u32> = push(fr, [
+        gpu.lo(qa), gpu.hi(qa), gpu.lo(ta), gpu.hi(ta), gpu.lo(xa), gpu.hi(xa), gpu.lo(pa), gpu.hi(pa),
+        bits(fr.d.out_size[0].to_f32()), bits(fr.d.out_size[1].to_f32()), fr.screen, bits(paper_white(cx)), bits(gamma_of(cx)),
+    ])
+    gpu.Vk.draw(o.pipes[kind], p, (shown * 6).to_u32(), 1, 0, 0)
+    gpu.Vk.pass_end()
+    gpu.Vk.barrier()
+}

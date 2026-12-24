@@ -13,6 +13,6 @@ void main() {
   if (d.kind == KIND_FENCE && d.s.opacity < 0.5) discard;
   out_color = vec4(to_display(d.s.albedo), d.inst.alpha);
   out_normal = vec4(oct_encode(d.s.n), oct_encode(d.ng));
-  out_surface = vec4(d.s.rough, float(d.kind) / 255.0, d.s.f0 * 4.0, float(d.flags) / 255.0);
+  out_surface = vec4(d.s.rough, float(d.kind) / 255.0, pack_f0(d.s.f0), float(d.flags) / 255.0);
   out_viewz = dot(in_pos - F.eye, F.fwd);
 }

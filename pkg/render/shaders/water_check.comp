@@ -27,6 +27,9 @@ void main() {
   } else if (pc.mode == 4) {
     vec3 v = normalize(vec3(0.3, 1.0, 0.1));
     c = vec4(portal(vec3(p.x, 0, p.y), vec3(0, 1, 0), v, vec3(0.0025, 0.0024, 0.0029), pc.time, min(float(px.x), float(px.y)) * pc.scale, pc.scale), 1);
+  } else if (pc.mode == 5) {
+    // From above straight down, from below at a flat angle and straight up; how far the warp is from itself one swing later.
+    c = vec4(fresnel(1.0, WATER_IOR), fresnel(0.3, 1.0 / WATER_IOR), fresnel(1.0, 1.0 / WATER_IOR), distance(quake_warp(p, pc.time), quake_warp(p, pc.time + 6.4)));
   }
   imageStore(img2d[pc.dst], px, c);
 }

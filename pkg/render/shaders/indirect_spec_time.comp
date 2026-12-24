@@ -2,7 +2,8 @@
 #extension GL_GOOGLE_include_directive : require
 // Mirror images at full size. Each pixel takes the rays of its small neighbours, weighted by how well they fit its own lobe (stochastic
 // screen space reflections, Stachowiak 2015), so relief shows although only a quarter of the pixels sent a ray. Then it joins the past, looked up
-// where the mirrored thing was seen, not the mirror. M: x mean luminance of the last frames, y mean of its square, z frames gathered.
+// where the mirrored thing was seen, not the mirror. M: luminance of the rays
+// around, before any blur: x mean of the last few frames, y long mean of its square, z frames gathered, w long mean.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 PUSH(uint geo; int step_; uvec2 size; uint light; uint ray; uint old; uint old_m; uint to; uint to_m; uint past; float mirror_rough;)
@@ -43,7 +44,7 @@ void main() {
   ivec2 px = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(px, ivec2(F.size)))) return;
   Pixel p = read_pixel(px);
-  if (p.sky || p.rough >= pc.mirror_rough) {
+  if (p.sky || p.rough >= pc.mirror_rough * 1.1) {
     imageStore(img2d[pc.to], px, vec4(0));
     imageStore(img2d[pc.to_m], px, vec4(0));
     return;
@@ -102,20 +103,23 @@ void main() {
     if (got < 0.2) got = look_back(uv, then, p.ng, slack * 1.5, was, m) * mix(0.3, 1.0, smoothstep(0.1, 0.5, p.rough));
     n = m.z * min(1.0, sqrt(got) * 1.2);
   }
-  float quick = m1, square = m2;
+  float quick = m1, square = m2, slow = m1;
   if (n > 0.0) {
     float longest = mix(10.0, 31.0, smoothstep(0.05, 0.35, p.rough));
     n = min(n, longest);
-    // The past may differ from the rays around only by as much as they differ among each other.
-    float noise = sqrt(max(m.y - m.x * m.x, 0.0) / 7.0) + spread * 0.33;
+    // As in indirect_diff_time.comp: forget the past when the last few frames differ from it by more than noise.
+    float k = 1.0 / (n + 1.0);
     quick = mix(m.x, m1, 0.25);
-    square = mix(m.y, m2, 0.25);
-    float slow = luminance(was.rgb);
-    float off = max(0.0, abs(quick - slow) - 2.0 * noise) / max(max(quick, slow), 1e-4);
-    n *= 1.0 - smoothstep(0.1, 0.5, off);
-    now = mix(was.rgb, now, 1.0 / (n + 1.0));
-    t = mix(was.a, t, max(1.0 / (n + 1.0), 0.1));
+    float all = mix(m.y, m2, k);
+    float noise = sqrt(max(all - m.w * m.w, 0.0) / (7.0 * max(n1, 1.0))) + 0.25 * spread / sqrt(max(n1, 1.0));
+    float off = max(0.0, abs(quick - m.w) - 2.0 * noise) / max(max(quick, m.w), 1e-4);
+    n *= 1.0 - smoothstep(0.08, 0.35, off);
+    k = 1.0 / (n + 1.0);
+    square = mix(m.y, m2, k);
+    slow = mix(m.w, m1, k);
+    now = mix(was.rgb, now, k);
+    t = mix(was.a, t, max(k, 0.1));
   }
-  imageStore(img2d[pc.to], px, vec4(now, t));
-  imageStore(img2d[pc.to_m], px, vec4(quick, square, n + 1.0, 0.0));
+  imageStore(img2d[pc.to], px, to_half(vec4(now, t)));
+  imageStore(img2d[pc.to_m], px, vec4(quick, square, n + 1.0, slow));
 }

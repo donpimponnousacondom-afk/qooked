@@ -12,37 +12,37 @@ pub struct FxDemo {
 pub const FX_DEMOS: [str; 10] = ["explosion", "blood", "sparks", "lightning", "trail", "teleport", "tar", "muzzle", "marks", "fight"]
 
 @derive(Copy, Eq)
-priv enum Law { Still, Falls, Slow, Fire, Explode, Explode2, Blob, Blob2 }
+priv enum FxLaw { Still, Falls, Slow, Fire, Explode, Explode2, Blob, Blob2 }
 
 @derive(Copy)
-priv struct DemoPart { pub p: q.Particle, pub law: Law, pub born: f32, pub die: f32, pub ramp: f32 = 0.0 }
+priv struct FxDemoPart { pub p: q.Particle, pub law: FxLaw, pub born: f32, pub die: f32, pub ramp: f32 = 0.0 }
 
 priv const RAMP1: [u32; 8] = [0x6f, 0x6d, 0x6b, 0x69, 0x67, 0x65, 0x63, 0x61]
 priv const RAMP2: [u32; 8] = [0x6f, 0x6e, 0x6d, 0x6c, 0x6b, 0x6a, 0x68, 0x66]
 priv const RAMP3: [u32; 6] = [0x6d, 0x6b, 6, 5, 4, 3]
 
-priv struct Stage {
-    pub list: Vec<DemoPart> = []
+priv struct FxStage {
+    pub list: Vec<FxDemoPart> = []
     pub rng: q.Rand = q.Rand { seed: 7 }
     pub time: f32 = 0.0
 }
 
-priv fn Stage.jitter(mut s: Stage, r: f32) -> q.Vec3 {
+priv fn FxStage.jitter(mut s: FxStage, r: f32) -> q.Vec3 {
     let x: f32 = s.rng.both()
     let y: f32 = s.rng.both()
     let z: f32 = s.rng.both()
     q.v3(x * r, y * r, z * r)
 }
 
-priv fn Stage.add(mut s: Stage, org: q.Vec3, vel: q.Vec3, color: u32, kind: q.PartKind, law: Law, lasts: f32) {
+priv fn FxStage.add(mut s: FxStage, org: q.Vec3, vel: q.Vec3, color: u32, kind: q.PartKind, law: FxLaw, lasts: f32) {
     let hi: i32 = s.rng.next()
     let lo: i32 = s.rng.next()
     let seed: u32 = (hi * 32768 + lo).to_u32()
-    s.list.push(DemoPart { p: q.Particle { org, vel, color, kind, seed }, law, born: s.time, die: s.time + lasts })
+    s.list.push(FxDemoPart { p: q.Particle { org, vel, color, kind, seed }, law, born: s.time, die: s.time + lasts })
 }
 
 /// CL_RunParticles
-priv fn Stage.step(mut s: Stage, dt: f32) {
+priv fn FxStage.step(mut s: FxStage, dt: f32) {
     s.time += dt
     for d in mut s.list {
         if s.time < d.born || s.time > d.die { continue }
@@ -83,16 +83,27 @@ priv fn Stage.step(mut s: Stage, dt: f32) {
 }
 
 /// R_ParticleExplosion
-priv fn Stage.explode(mut s: Stage, org: q.Vec3) {
+priv fn FxStage.explode(mut s: FxStage, org: q.Vec3) {
     for i in 0..1024 {
         let at: q.Vec3 = org.add(s.jitter(16.0))
         let vel: q.Vec3 = s.jitter(256.0)
-        s.add(at, vel, RAMP1[0], .Fire, if i % 2 == 1 { Law.Explode } else { Law.Explode2 }, 5.0)
+        s.add(at, vel, RAMP1[0], .Fire, if i % 2 == 1 { FxLaw.Explode } else { FxLaw.Explode2 }, 5.0)
+    }
+}
+
+/// R_BlobExplosion
+priv fn FxStage.blob(mut s: FxStage, org: q.Vec3) {
+    for i in 0..1024 {
+        let at: q.Vec3 = org.add(s.jitter(16.0))
+        let vel: q.Vec3 = s.jitter(256.0)
+        let shade: u32 = (s.rng.next() % 6).to_u32()
+        let lasts: f32 = 1.0 + (s.rng.next() & 8).to_f32() * 0.05
+        if i % 2 == 1 { s.add(at, vel, 66 + shade, .Slime, .Blob, lasts) } else { s.add(at, vel, 150 + shade, .Slime, .Blob2, lasts) }
     }
 }
 
 /// R_RunParticleEffect
-priv fn Stage.burst(mut s: Stage, org: q.Vec3, dir: q.Vec3, color: u32, count: u32, kind: q.PartKind) {
+priv fn FxStage.burst(mut s: FxStage, org: q.Vec3, dir: q.Vec3, color: u32, count: u32, kind: q.PartKind) {
     for _ in 0..count {
         let lasts: f32 = 0.1 * (s.rng.next() % 5).to_f32()
         let shade: u32 = (s.rng.next() & 7).to_u32()
@@ -102,29 +113,27 @@ priv fn Stage.burst(mut s: Stage, org: q.Vec3, dir: q.Vec3, color: u32, count: u
 }
 
 /// R_TeleportSplash
-priv fn Stage.teleport(mut s: Stage, org: q.Vec3) {
-    for i in 0..16 {
-        for j in 0..16 {
+priv fn FxStage.teleport(mut s: FxStage, org: q.Vec3) {
+    for i in 0..8 {
+        for j in 0..8 {
             for k in 0..14 {
-                if (i + j + k) % 1 != 0 { continue }
+                let x: f32 = i.to_f32() * 4.0 - 16.0
+                let y: f32 = j.to_f32() * 4.0 - 16.0
+                let z: f32 = k.to_f32() * 4.0 - 24.0
+                let lasts: f32 = 0.2 + (s.rng.next() & 7).to_f32() * 0.02
                 let rx: f32 = (s.rng.next() & 3).to_f32()
                 let ry: f32 = (s.rng.next() & 3).to_f32()
                 let rz: f32 = (s.rng.next() & 3).to_f32()
-                if (i & 1) + (j & 1) + (k & 1) > 0 { continue }
-                let x: f32 = i.to_f32() * 2.0 - 16.0
-                let y: f32 = j.to_f32() * 2.0 - 16.0
-                let z: f32 = k.to_f32() * 4.0 - 24.0
-                let dir: q.Vec3 = q.v3(y * 8.0, x * 8.0, z * 8.0).unit()
                 let speed: f32 = 50.0 + (s.rng.next() & 63).to_f32()
-                let lasts: f32 = 0.2 + (s.rng.next() & 7).to_f32() * 0.02
-                s.add(org.add(q.v3(x + rx, y + ry, z + rz)), dir.scale(speed), 7 + (s.rng.next() & 7).to_u32(), .Magic, .Slow, lasts)
+                let color: u32 = 7 + (s.rng.next() & 7).to_u32()
+                s.add(org.add(q.v3(x + rx, y + ry, z + rz)), q.v3(y * 8.0, x * 8.0, z * 8.0).unit().scale(speed), color, .Magic, .Slow, lasts)
             }
         }
     }
 }
 
 /// R_RocketTrail
-priv fn Stage.trail(mut s: Stage, from: q.Vec3, to: q.Vec3, kind: u32) {
+priv fn FxStage.trail(mut s: FxStage, from: q.Vec3, to: q.Vec3, kind: u32) {
     let way: q.Vec3 = to.sub(from)
     let len: f32 = way.normalize()
     let at: f32 = 0.0
@@ -154,7 +163,7 @@ priv fn Stage.trail(mut s: Stage, from: q.Vec3, to: q.Vec3, kind: u32) {
 /// Loads the models it needs into the table.
 pub fn effects_demo(mut cx: q.Ctx, mut models: model.Models, name: str, time: f32, org: q.Vec3, dir: q.Vec3) -> FxDemo {
     let out: FxDemo = FxDemo {}
-    let s: Stage = Stage {}
+    let s: FxStage = FxStage {}
     let side: q.Vec3 = q.v3(0.0 - dir.y, dir.x, 0.0)
     let whole: bool = name == "fight"
     let steps: u32 = (time * 60.0 + 0.5).to_u32()
@@ -168,10 +177,36 @@ pub fn effects_demo(mut cx: q.Ctx, mut models: model.Models, name: str, time: f3
         if time < 0.5 { out.lights.push(q.DynLight { id: 40, org: boom, radius: 350.0 - 300.0 * time, color: q.v3(1.0, 0.62, 0.3) }) }
     }
     if name == "teleport" { s.teleport(org) }
+    if name == "tar" { s.blob(org) }
+    if name == "marks" && time < 0.6 {
+        // A rocket went off here, and shots follow. `org` has to be near a wall.
+        let m: u32 = models.load(mut cx, "progs/s_explod.spr")
+        let pose: u32 = (time * 10.0).to_u32()
+        out.ents.push(q.DrawEnt { id: 40, model: m, org, pose_a: pose, pose_b: pose })
+    }
+    if name == "lightning" || whole {
+        // As CL_UpdateTEnts does it: a model every 30 units.
+        let from: q.Vec3 = org.ma(0.0 - 150.0, side)
+        let m: u32 = models.load(mut cx, "progs/bolt2.mdl")
+        let yaw: f32 = std.f64.atan2(side.y.to_f64(), side.x.to_f64()).to_f32() * 180.0 / std.f32.PI
+        for i in 0..10u32 { out.ents.push(q.DrawEnt { id: 200000 + i, model: m, org: from.ma(i.to_f32() * 30.0, side), angles: q.v3(0.0, yaw, 0.0), glow: 1.0 }) }
+        out.lights.push(q.DynLight { id: 41, org: org.ma(150.0, side), radius: 200.0, color: q.v3(0.4, 0.6, 1.0) })
+    }
+    if name == "muzzle" {
+        let m: u32 = models.load(mut cx, "progs/soldier.mdl")
+        for i in 0..3u32 { out.ents.push(q.DrawEnt { id: 60 + i, model: m, org: org.ma(i.to_f32() * 80.0 - 80.0, side), angles: q.v3(0.0, 140.0 + 40.0 * i.to_f32(), 0.0), effects: 2 }) }
+    }
     for i in 0..=steps {
         if name == "blood" || whole {
             let at: q.Vec3 = if whole { org.ma(0.0 - 60.0, side) } else { org }
             if i % 12 == 0 && i < 40 { s.burst(at, dir.scale(0.0 - 4.0).add(q.v3(0.0, 0.0, 2.0)), 73, 40, .Blood) }
+        }
+        if name == "marks" && i >= 6 && i % 2 == 0 && i < 40 {
+            // Nails in a row, then pellets, then somebody bleeds.
+            let k: f32 = (i / 2).to_f32() - 3.0
+            let at: q.Vec3 = org.ma(k * 9.0 - 70.0, side).add(q.v3(0.0, 0.0, 30.0 + 7.0 * std.f32.sin(k)))
+            s.burst(at, q.Vec3 {}, 0, 10, .Dot)
+            if i % 12 == 0 { s.burst(org.ma(k * 8.0 - 40.0, side).add(q.v3(0.0, 0.0, 55.0)), dir.scale(6.0), 73, 30, .Blood) }
         }
         if name == "sparks" || whole {
             if i % 6 == 0 && i < 40 {
@@ -182,6 +217,12 @@ pub fn effects_demo(mut cx: q.Ctx, mut models: model.Models, name: str, time: f3
         }
         if name == "trail" {
             let a: f32 = i.to_f32() * 10.0 - 200.0
+            if i == steps {
+                let m: u32 = models.load(mut cx, "progs/missile.mdl")
+                let yaw: f32 = std.f64.atan2(side.y.to_f64(), side.x.to_f64()).to_f32() * 180.0 / std.f32.PI
+                out.ents.push(q.DrawEnt { id: 50, model: m, org: org.ma(a + 10.0, side), angles: q.v3(0.0, yaw, 0.0) })
+                out.lights.push(q.DynLight { id: 50, org: org.ma(a + 10.0, side), radius: 200.0, color: q.v3(1.0, 0.6, 0.3) })
+            }
             s.trail(org.ma(a, side), org.ma(a + 10.0, side), 0)
             s.trail(org.ma(a * 0.6, side).add(q.v3(0.0, 0.0, 40.0)), org.ma(a * 0.6 + 6.0, side).add(q.v3(0.0, 0.0, 40.0)), 1)
             s.trail(org.ma(a * 0.6, side).add(q.v3(0.0, 0.0, 0.0 - 30.0)), org.ma(a * 0.6 + 6.0, side).add(q.v3(0.0, 0.0, 0.0 - 30.0)), 5)

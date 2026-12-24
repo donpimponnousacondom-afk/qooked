@@ -1,8 +1,9 @@
 // The game without window, sound card and graphics card, for tests and for comparing with the C reference (docs/parity.md):
 //
-//   headless [-basedir DIR] [-game NAME] [--map x] [--demo x] [--frames n] [--dt s] [--seed n] [--script file] [--trace file]
+//   headless [-basedir DIR] [-game NAME] [--own DIR] [--map x] [--demo x] [--frames n] [--dt s] [--seed n] [--script file] [--trace file]
 //            [--detail a-b,c] [--detailout file] [--save-dir DIR] [--parity] [--quiet] [--sound] [+command ...]
 //
+// The game data: -basedir, then QOOKED_DATA, then the link `data`. --own puts a folder like assets/qooked over id1.
 // A script has lines "frame command". --parity starts as the C reference does: no config files, protocol 666, skill 1.
 namespace qooked.headless
 
@@ -44,14 +45,15 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Dns } fails { std.sys.IoError, q.BadPack } {
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Dns } fails { std.sys.IoError, q.BadPack } {
     let o: Options = Options { args: args.clone() }
-    let base: str = o.get("-basedir", "/var/tmp/qooked-dev/data/librequake/full")
+    let base: str = o.get("-basedir", std.sys.Env.var("QOOKED_DATA") ?? "data")
     let games: Vec<str> = []
     for i in 0..args.len() { if args[i] == "-game" && i + 1 < args.len() { games.push(args[i + 1].clone()) } }
-    let files: q.Files = qooked.gamedir.load(base, games, o.get("--save-dir", ""), o.has("--sound"))?
+    let setup: qooked.gamedir.Setup = qooked.gamedir.Setup { base: base.clone(), own: o.get("--own", ""), games, save: o.get("--save-dir", ""), music: o.has("--sound") }
+    let files: q.Files = qooked.gamedir.load(setup)?
     let g: host.Game = host.Game.new(files, args)
-    g.mods = qooked.gamedir.games(base)
+    g.mods = qooked.folders.games(base)
     g.exact = true
     g.audible = o.has("--sound")
     let dt: f64 = seconds(o.get("--dt", "1/72"))
@@ -71,8 +73,10 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let trace: str = ""
     let detail: str = ""
     let clc: str = ""
-    let wanted: str = o.get("--detail", "")
-    g.trace.on = o.has("--trace")
+    // --dump n: the state of frame n goes to the terminal.
+    let dump: str = o.get("--dump", "")
+    let wanted: str = o.get("--detail", dump)
+    g.trace.on = o.has("--trace") || dump.len() > 0
     let next: u64 = 0
     let frame: u64 = 0
     let played: bool = false
@@ -95,7 +99,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         clc.push(std.mem.take(mut g.trace.clc))
         if g.audible { g.mixer.mix(mut mix) }
         if !quiet && g.log.len() > 0 { std.sys.Stdio.write_out(plain(g.log))? }
-        let _ = qooked.gamedir.serve(mut g, base, g.audible)
+        let _ = qooked.gamedir.serve(mut g, mut setup, "")
         if g.cl.cls.playing { played = true }
         if g.halted { continue }
         frame += 1
@@ -105,12 +109,13 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let ms: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e6
     let where: q.Vec3 = g.cl.eye
     std.sys.Stdio.write_out("frames $frame ticks ${g.ticks} map ${g.sv.name} time ${g.sv.time} edicts ${g.sv.vm.num_edicts} signon ${g.cl.cls.signon} entities ${g.scene.ents.len()} eye ${where.x} ${where.y} ${where.z} errors ${g.errors} ms ${ms.to_i64()}\n")?
+    if dump.len() > 0 { std.sys.Stdio.write_out(detail)? }
     if o.has("--trace") { std.sys.write_text(o.get("--trace", ""), trace)? }
     if o.has("--detailout") { std.sys.write_text(o.get("--detailout", ""), detail)? }
     if o.has("--clc") { std.sys.write_text(o.get("--clc", ""), clc)? }
     g.shutdown()
     if wired { net.pump(mut g.net, mut wire, g.cx.realtime); wire.close() }
-    let _ = qooked.gamedir.serve(mut g, base, g.audible)
+    let _ = qooked.gamedir.serve(mut g, mut setup, "")
     if g.errors > 0 { 1 } else { 0 }
 }
 

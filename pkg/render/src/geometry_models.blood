@@ -72,13 +72,17 @@ pub fn Geometry.add_alias(mut g: Geometry, a: model.Alias) -> AliasMesh needs { 
     }
 }
 
+/// Makes sure that a model is on the GPU.
+pub fn Geometry.need_alias(mut g: Geometry, models: model.Models, alias: u32) needs { gpu.Vk } fails { RenderError } {
+    while g.alias.len() < models.alias.len() { g.alias.push(AliasMesh {}) }
+    if g.alias[alias].ready { return }
+    let made: AliasMesh = g.add_alias(models.alias[alias])?
+    g.alias[alias] = made
+}
+
 /// A monster, an item, or the gun in the hands.
 pub fn Geometry.add_model(mut g: Geometry, mut cx: q.Ctx, models: model.Models, e: q.DrawEnt, alias: u32, gun: bool, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
-    while g.alias.len() < models.alias.len() { g.alias.push(AliasMesh {}) }
-    if !g.alias[alias].ready {
-        let made: AliasMesh = g.add_alias(models.alias[alias])?
-        g.alias[alias] = made
-    }
+    g.need_alias(models, alias)?
     let m: AliasMesh = g.alias[alias]
     if m.indices == 0 || m.poses == 0 { return }
     let team: Option<[u32; 2]> = if e.team { .Some([e.top, e.bottom]) } else { .None }
