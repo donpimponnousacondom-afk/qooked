@@ -250,11 +250,12 @@ menus() { # what the first part leaves out, on a map from the command line
   keys Down Right; sleep 0.5; snap 08_vsync
   keys Escape Down Return Right; sleep 3; snap 09_quality_medium
   keys Left; keys Escape Escape Escape; sleep 1; snap 10_back_in_game
-  keys F2 Down Down Return; await 'Saving game to .*s2' && sleep 1; local at=$(saved origin)
+  # F2 and F3 are commands: until they are done, the keys behind them still go to the game.
+  keys F2; turn; keys Down Down Return; await 'Saving game to .*s2' && sleep 1; local at=$(saved origin)
   hold w 2; sleep 0.5
-  keys F2 Down Return; await 'Saving game to .*s3|Saving game to .*s1'; sleep 1
+  keys F2; turn; keys Down Return; await 'Saving game to .*s3|Saving game to .*s1'; sleep 1
   [ "$at" != "$(saved origin)" ] && ok "two slots, at $at and $(saved origin)" || wrong "both slots are at $at"
-  keys F3; sleep 1; snap 11_load_page
+  keys F3; turn; sleep 1; snap 11_load_page
   keys Home Down Down Return; await 'Loading game from .*s2'; await 'Using protocol'; sleep 1
   save; [ "$at" = "$(saved origin)" ] && ok "slot 2 brings the player back" || wrong "slot 2 leads to $(saved origin) instead of $at"
   ask 'changelevel lq_e1m2'; await 'Using protocol'; save; snap 12_next_level
@@ -284,16 +285,23 @@ restart() { # the renderer closes and starts again in the middle of a game, as a
   finish 0
   quiet
 }
-go() { # KEY AXIS TARGET: holds the key until the player has passed TARGET on that axis (1, 2 or 3)
-  local was now
-  was=$(saved origin | cut -d' ' -f"$2")
-  for _ in $(seq 40); do
-    # Slower near the end, not to run past it.
-    xd keydown "$1"; sleep "$(python3 -I -c 'import sys; print(0.6 if abs(float(sys.argv[1]) - float(sys.argv[2])) > 120 else 0.15)' "$was" "$3")"; xd keyup "$1"
+go() { # MORE LESS AXIS LOW HIGH: with the two keys, until the player stands between LOW and HIGH on that axis (1, 2 or 3)
+  local at last='' way seconds
+  for _ in $(seq 60); do
     save || return 1
-    now=$(saved origin | cut -d' ' -f"$2")
-    python3 -I -c 'import sys; a, b, t = map(float, sys.argv[1:]); sys.exit(0 if (a < t) != (b < t) or abs(b - t) < 12 else 1)' "$was" "$now" "$3" && return 0
-    was=$now
+    at=$(saved origin | cut -d' ' -f"$3")
+    # Short steps near the end. After each of them the player slides on, so only a place that stays the same counts.
+    read -r way seconds < <(python3 -I -c '
+import sys
+at, low, high = map(float, sys.argv[1:])
+away = max(low - at, at - high, 0)
+print("there" if away == 0 else "more" if at < low else "less", 0.6 if away > 150 else 0.1 if away > 60 else 0.03)' "$at" "$4" "$5")
+    case $way in
+      there) [ "$at" = "$last" ] && return 0 ;;
+      more) xd keydown "$1" sleep "$seconds" keyup "$1" ;;
+      less) xd keydown "$2" sleep "$seconds" keyup "$2" ;;
+    esac
+    last=$at
   done
   wrong "did not get there: $(saved origin)"
   return 1
@@ -308,9 +316,8 @@ fresh() { # somebody who has never seen it: from the title to the first shot in 
   drawn 01_title || return
   keys Escape; sleep 1; keys Return Return; await 'Using protocol 999' || return
   save || return; snap 02_start
-  go w 1 -780 || return; snap 03_episodes            # through the gate of normal skill, which leads to the other hall
-  go a 1 295 || return; saved origin; less 325 "$(saved origin | cut -d' ' -f1)" && go d 1 310   # sideways to the gate of the first episode
-  snap 04_gate
+  go w s 1 -500 500 || return; snap 03_episodes      # through the gate of normal skill, which leads to the other hall
+  go a d 1 288 320 || return; snap 04_gate           # sideways to the gate of the first episode, 78 units wide
   xd keydown w; await 'Using protocol' 90; xd keyup w
   save || return; snap 05_first_level
   local shells=$(saved ammo_shells)

@@ -148,13 +148,12 @@ jobs:
           git init -q build/quakespasm
           git -C build/quakespasm fetch -q --depth 1 https://github.com/sezero/quakespasm 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f
           git -C build/quakespasm checkout -q FETCH_HEAD
-      # They run in real time and need little of the processor, so many fit side by side.
       - name: Both programs as server and as players
-        run: DATA=~/.cache/qooked/librequake/full JOBS=8 KEEP=build/logs tools/mpcheck.sh
+        run: DATA=~/.cache/qooked/librequake/full tools/ci/network.sh build/network
       - name: Keep the logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: log-network, path: build/logs, retention-days: 7 }
+        with: { name: log-network, path: build/network, retention-days: 7 }
 
   keys:
     name: "Real keys in a window: ${{ matrix.parts }}"
