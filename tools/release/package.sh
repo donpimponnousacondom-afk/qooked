@@ -16,6 +16,7 @@ version=$1 program=$2 out=$3 id1=${4:-}
 blood=${BLOOD:-$(dirname "$(readlink -f "$(command -v blood)")")}
 when=${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct)}
 files=$root/tools/release/files
+sdl=$root/pkg/plat/.deps/sdl3/licenses
 id=org.qooked.Qooked
 stop() { echo "package.sh: $1" >&2; exit 1; }
 
@@ -23,6 +24,8 @@ mapfile -t shaders < <(find "$root/pkg/render/shaders" -name '*.comp' -o -name '
 for s in "${shaders[@]}"; do
   [ -s "$root/assets/qooked/shaders/${s#"$root"/pkg/render/shaders/}.spv" ] || stop "$(basename "$s") is not compiled, run tools/shaders.sh"
 done
+
+[ -s "$sdl/SDL3-PARTS.txt" ] || stop "the notices of SDL3 are missing, run tools/deps/sdl3.sh"
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -48,7 +51,9 @@ install -m 755 "$root/tools/get-data.sh" "$files/add-to-menu.sh" "$dir/"
 cp "$files/$id.desktop" "$dir/"
 cp "$root/assets/icon.svg" "$dir/$id.svg"
 cp "$root/LICENSE" "$dir/"
-cp "$root/pkg/plat/.deps/sdl3/licenses/SDL3-LICENSE.txt" "$dir/licenses/SDL3.txt"
+cp "$sdl/SDL3-LICENSE.txt" "$dir/licenses/SDL3.txt"
+cp "$sdl/SDL3-PARTS.txt" "$dir/licenses/SDL3-parts.txt"
+cp "$files"/licenses/* "$dir/licenses/"
 cp "$blood/LICENSE" "$dir/licenses/Blood.txt"
 cp "$blood/THIRD-PARTY-NOTICES.md" "$dir/licenses/Blood-third-party.md"
 cp "$blood/UNICODE-LICENSE.txt" "$dir/licenses/Blood-Unicode.txt"

@@ -40,8 +40,9 @@ Licences
   Quake, copyright (C) 1996-1997 Id Software, Inc., and of QuakeSpasm. The source of this version is at the address above, under
   the tag v@VERSION@. That includes the QuakeC of assets/qooked/progs.dat, in the folder qc.
 
-  assets/qooked/CREDITS says where the files there come from. The folder licenses holds the terms of SDL 3 (zlib licence) and of
-  Blood's standard library (MIT, with parts by others), which are both inside the program.
+  assets/qooked/CREDITS says where the files there come from. The folder licenses holds the terms of what is inside the program:
+  SDL 3 (zlib licence, with parts by others), Blood's standard library (MIT, with parts by others) and the sharpening filter of
+  AMD's FSR 1 (MIT).
 
   LibreQuake is BSD-3-Clause, its game code progs.dat and pop.lmp are GPL-2.0-or-later. Its licences and credits are in id1/docs, its
   source is at https://github.com/lavenderdotpet/LibreQuake under the tag v0.09-beta.
