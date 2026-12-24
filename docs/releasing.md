@@ -67,7 +67,7 @@ A tag is the number with a `v` in front: `v0.1.0`.
 
 Nothing that was compiled earlier is used anywhere. Every download has its checksum in the script that fetches it, and the actions of others are named by commit, not by tag.
 
-Linux on x86-64 is the only system for now. Windows is on the [roadmap](roadmap.md) and will get its own build step.
+All of this is for Linux on x86-64. Windows is on the [roadmap](roadmap.md); versions for trying it come from a workflow of their own, on the branch `project/windows`.
 
 ## When something goes wrong
 

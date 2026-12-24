@@ -62,7 +62,7 @@ These are the keys that LibreQuake sets. The original has keys of its own: Ctrl 
 - a graphics card with a driver for Vulkan 1.3
 - for the full picture: ray queries, which NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer cards have ([list of cards](docs/hardware.md))
 
-The first time you play, Qooked measures for some seconds and picks a quality that your card can keep up with. We aim at 60 frames per second at 1920 x 1080 on a GeForce RTX 3060 or Radeon RX 6700 XT; nobody has measured that yet. There is no version for Windows, it is on the [roadmap](docs/roadmap.md).
+The first time you play, Qooked measures for some seconds and picks a quality that your card can keep up with. We aim at 60 frames per second at 1920 x 1080 on a GeForce RTX 3060 or Radeon RX 6700 XT; nobody has measured that yet. Qooked is for Linux; Windows is on the [roadmap](docs/roadmap.md).
 
 ## How close it is to the original
 
