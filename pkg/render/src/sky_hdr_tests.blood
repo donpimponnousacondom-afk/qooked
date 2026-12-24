@@ -36,6 +36,14 @@ test "packed rows of a panorama are read" {
     }
 }
 
+test "half a panorama has the same light" {
+    let p: HdrPicture = half_pano(read_hdr(hdr_packed())?)
+    assert p.w == 4 && p.h == 1 && p.px.len() == 16
+    for x in 0u64..4 { assert p.px[x * 4] == 0.5 && p.px[x * 4 + 1] == x.to_f32() * 0.25 + 0.0625 && p.px[x * 4 + 3] == 1.0 }
+    let q1: HdrPicture = half_pano(half_pano(half_pano(p)))
+    assert q1.w == 1 && q1.h == 1 && q1.px[0] == 0.5 && q1.px[1] == 0.4375
+}
+
 test "plain rows of a panorama, with repeats and exposure, are read" {
     let d: Vec<u8> = []
     d.push_bytes(std.bytes.of_str("#?RGBE\nEXPOSURE=2.0\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 4\n"))
@@ -78,6 +86,7 @@ test "r_skyhdr changes the sky of a running game, and its light is as strong as 
         let first: u64 = lamp.len() - 64 * 32 * 4
         for y in 5u64..7 { for x in 20u64..22 { for k in 0u64..4 { lamp[first + (y * 64 + x) * 4 + k] = if k == 3 { 136 } else { 128 } } } }
         cx.files.add_file("gfx/env/lamp.hdr", lamp)
+        cx.files.add_file("gfx/env/wide.hdr", hdr_even(32768, 32, [128, 64, 32, 128]))
         cx.files.add_file("gfx/env/tiny.hdr", hdr_even(4, 2, [128, 64, 32, 128]))
         cx.files.add_file("gfx/env/broken.hdr", std.bytes.of_str("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 32 +X 64\nend"))
         let s: Sky = Sky.new(mut cx, mut sh)?
@@ -110,6 +119,10 @@ test "r_skyhdr changes the sky of a running game, and its light is as strong as 
         let .Some(sun) = s.sun else { fail RenderError { why: "no sun" } }
         assert sun.sun && sun.org.dot(pano_dir(20, 5, 64, 32)) > 0.98
         assert std.f32.abs((sky_lum(fr.d.sky_average) + sky_lum(sun.color) * sun.org.z) / floor - 1.0) < 0.02
+
+        // Wider than cards can hold: made smaller.
+        cx.cv.set(.RSkyhdr, "wide")
+        assert s.choose(mut cx, mut fr, "")? && s.pano != 0
 
         // What cannot be used leaves the drawn sky, and that is the same as before.
         for bad in ["tiny", "broken", "nowhere", "0", ""] {

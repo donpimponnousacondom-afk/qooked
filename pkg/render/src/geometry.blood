@@ -47,6 +47,9 @@ pub struct Geometry {
     pub clear: bool = false
     /// Visibility: the leaf the clusters were marked for, its bits, and the clusters of this frame by distance.
     pub seen_from: u32 = 0xffff_fffe
+    /// Where the eye was then, and whether that leaf touches a liquid.
+    pub seen_at: q.Vec3 = q.Vec3 {}
+    pub seen_wet: bool = false
     pub pvs: Vec<u8> = []
     pub near: Vec<Cluster> = []
     pub pipe: u32 = 0
@@ -217,7 +220,8 @@ pub fn Geometry.need_bsp(mut g: Geometry, mut cx: q.Ctx, models: model.Models, a
     while g.bsps.len() < models.bsps.len() { g.bsps.push(BspMesh {}) }
     if g.bsps[at].subs.len() > 0 { return }
     let tex: u32 = mats.add_bsp(mut cx, models.bsps[at])
-    let is_world: bool = models.bsps[at].submodels.len() > 1 || at == 0
+    // Any other file is a thing that stands somewhere, however many submodels it has.
+    let is_world: bool = if models.world is .Some(w) { models.bsp_of(w) == .Some(at) } else { false }
     let mesh: BspMesh = g.add_bsp(models.bsps[at], tex, is_world)?
     g.bsps[at] = move mesh
 }
@@ -295,17 +299,17 @@ priv const ITEM_GLOW: f32 = 0.12
 pub fn Geometry.add_brush(mut g: Geometry, models: model.Models, e: q.DrawEnt, bsp: u32, sub: u32, sc: q.Scene) needs { gpu.Vk } {
     let s: SubMesh = g.bsps[bsp].subs[sub]
     let at: u32 = g.insts.len().to_u32()
-    let i: Inst = Inst { xform: place(e.org, e.angles, 1.0, true), part: s.first, frame: if e.frame != 0 { 1 } else { 0 }, alpha: e.alpha, glow: e.glow, id: e.id }
+    let i: Inst = Inst { xform: place(e.org, e.angles, e.scale, true), part: s.first, frame: if e.frame != 0 { 1 } else { 0 }, alpha: e.alpha, glow: e.glow, id: e.id }
     g.remember(mut i, e, NONE)
     if sub == 0 && e.id != NONE && models.world is .Some(w) {
-        let light: q.Vec3 = models.bsps[models.bsp_of(w) ?? 0].light_at(e.org.add(s.mins.add(s.maxs).scale(0.5)), sc.styles)
+        let light: q.Vec3 = models.bsps[models.bsp_of(w) ?? 0].light_at(e.org.add(s.mins.add(s.maxs).scale(0.5 * e.scale)), sc.styles)
         i.light = light_of(light)
         if g.tracing { i.glow = std.num.max(i.glow, ITEM_GLOW) }
     }
     g.insts.push(i)
     let glass: bool = e.alpha < 0.999
     let (mins, maxs) = moved_box(i.xform, s.mins, s.maxs)
-    if g.bsps[bsp].clusters.len() > 0 && sub == 0 {
+    if g.bsps[bsp].clusters.len() > 0 && sub == 0 && e.id == NONE {
         g.draw_world(bsp, at)
     } else if g.cam.sees(mins, maxs) {
         let opaque: u32 = if glass { 0 } else if g.clear { s.liquid[0] } else { s.liquid[0] + s.liquid[1] }

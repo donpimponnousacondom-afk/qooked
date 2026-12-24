@@ -98,6 +98,8 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
     if sc.world is .Some(world) {
         if !r.has_map || r.map_serial != sc.map_serial {
             r.mats.clear_bsps()
+            // The pictures of the old map are gone before those of the new one come.
+            let _ = gpu.Vk.wait_idle()
             r.geo.load_map(mut cx, mut r.fr, models, world, mut r.mats)?
             r.lights.load_map(mut cx, mut r.fr, models, world)?
             r.lights.send_light_map(r.geo.lightmaps.buf)

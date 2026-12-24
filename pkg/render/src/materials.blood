@@ -1,13 +1,15 @@
 // The materials of everything that is drawn: walls, skins, sprites. Each palette picture becomes base colour, normal, roughness,
 // metal, height, cavity and glow when it is loaded, on the GPU (materials_make.blood). shaders/material.glsl reads them.
 //
-// Records 1 .. SKINS - 1 belong to brush models and go with the map, the ones from SKINS on belong to skins and sprites and stay.
+// Records 1 .. SKINS - 1 belong to brush models and go with the map, the ones from SKINS on belong to skins and sprites and stay longer.
 // Record 0 is plain grey, for what is missing.
 namespace render
 
 /// Records on the GPU, and the first one for skins.
 pub const MAX_MATERIALS: u32 = 8192
 const SKINS: u32 = 4096
+/// So many skins and sprites may go along to the next map.
+const SKINS_KEPT: u32 = 1200
 
 /// The animation of one texture: `model.Texture` without its pixels.
 @derive(Copy)
@@ -30,6 +32,8 @@ pub struct Materials {
     pub quality: u32 = 0
     /// Bytes that the materials of all brush models may take together.
     pub budget: u64 = 398_458_880
+    /// Skins and sprites may take so many bytes before they are forgotten at the next map. Those of Quake take up to 300 MB.
+    pub budget_skins: u64 = 536_870_912
     /// Bytes that brush models, and skins with sprites, take now.
     pub used: u64 = 0
     pub used_skins: u64 = 0
@@ -37,6 +41,8 @@ pub struct Materials {
     details: Vec<u32> = []
     next: u32 = 1
     next_skin: u32 = SKINS
+    /// Some skin is grey because there was no memory for it.
+    skins_failed: bool = false
     loops: Vec<MatLoop> = []
     shown: Vec<u32> = []
     tenth: i64 = std.i64.MIN
@@ -116,6 +122,28 @@ fn Materials.make(mut m: Materials, at: u32, px: [u8], w: u32, h: u32, scale: u3
     material_bytes(w, h, scale)
 }
 
+/// Draws what was ordered. What there is no memory for is grey, not black, and false comes back.
+fn Materials.run(mut m: Materials) -> bool needs { gpu.Vk } {
+    if m.maker.run() { return true }
+    for i in 1..m.list.len() {
+        if m.list[i].albedo == m.list[0].albedo || !m.maker.failed.contains(m.list[i].albedo) { continue }
+        m.drop_images(i)
+        mark(mut m.dirty, i.to_u32(), i.to_u32() + 1)
+    }
+    false
+}
+
+/// Frees the pictures of a record, which is then grey.
+fn Materials.drop_images(mut m: Materials, i: u64) needs { gpu.Vk } {
+    // Pictures that are missing share those of record 0.
+    if m.list[i].albedo != m.list[0].albedo {
+        gpu.Vk.img_free(m.list[i].albedo)
+        gpu.Vk.img_free(m.list[i].normal)
+        gpu.Vk.img_free(m.list[i].surface)
+    }
+    m.list[i] = m.list[0]
+}
+
 fn Materials.largest(m: Materials, cx: q.Ctx) -> u32 { if m.quality > 0 { m.quality } else { quality_of(cx, true).texture_scale } }
 
 /// How much to enlarge a picture: at most to 512 pixels, small ones four times.
@@ -163,6 +191,7 @@ pub fn Materials.add_bsp(mut m: Materials, mut cx: q.Ctx, b: model.Bsp) -> u32 n
         scales[big] /= 2
         total = total - bytes + material_bytes(b.textures[big].w, b.textures[big].h, scales[big])
     }
+    let short: bool = false
     for i in 0..count {
         let at: u32 = first + i.to_u32()
         let w: u32 = b.textures[i].w
@@ -180,8 +209,9 @@ pub fn Materials.add_bsp(mut m: Materials, mut cx: q.Ctx, b: model.Bsp) -> u32 n
         }
         let took: u64 = m.make(at, b.textures[i].pixels, w, h, scales[i], kinds[i], flags, false)
         m.used += took
+        if took == 0 { short = true }
     }
-    if !m.maker.run() { cx.warn("no memory for the materials of ${b.name}: ${gpu.error_text()}\n") }
+    if !m.run() || short { cx.warn("no memory for the materials of ${b.name}: ${gpu.error_text()}\n") }
     m.add_loops(first, b)
     first
 }
@@ -203,19 +233,21 @@ fn Materials.add_loops(mut m: Materials, first: u32, b: model.Bsp) {
     m.tenth = std.i64.MIN
 }
 
-/// Forgets the materials of all brush models (new map). Skins stay.
+/// Forgets the materials of all brush models (new map). Skins stay, for the next map mostly shows the same, until they are too many or
+/// memory ran out: then those of the new map are made anew.
 pub fn Materials.clear_bsps(mut m: Materials) needs { gpu.Vk } {
-    let grey: Material = m.list[0]
-    for i in 1..m.next.to_u64() {
-        // Pictures that are missing share those of record 0.
-        if m.list[i].albedo != grey.albedo {
-            gpu.Vk.img_free(m.list[i].albedo)
-            gpu.Vk.img_free(m.list[i].normal)
-            gpu.Vk.img_free(m.list[i].surface)
-        }
-        m.list[i] = grey
-    }
+    for i in 1..m.next.to_u64() { m.drop_images(i) }
     mark(mut m.dirty, 0, m.next)
+    if m.skins_failed || m.used_skins > m.budget_skins || m.next_skin > SKINS + SKINS_KEPT {
+        for i in SKINS.to_u64()..m.next_skin.to_u64() { m.drop_images(i) }
+        mark(mut m.dirty, SKINS, m.next_skin)
+        m.next_skin = SKINS
+        m.used_skins = 0
+        m.skins_failed = false
+        m.models.clear()
+        m.looks.clear()
+        m.sprites.clear()
+    }
     m.next = 1
     m.used = 0
     m.loops.clear()
