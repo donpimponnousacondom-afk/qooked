@@ -105,7 +105,7 @@ of the next frame. The order of the lines is the order of sending.
 
 ```
 == server 5 time 3ff5e93e93e93e94 edicts 56
-g.mapname = "start"                             globals with a name, in the order of the definitions
+g34.mapname = "start"                           global in cell 34; those with a name, in the order of the definitions
 e1.origin = c4900000 c4280000 41008000          entity 1, fields in the order of the definitions
 e1.enemy = entity 12
 e1.think = function player_stand1
@@ -118,7 +118,7 @@ vieworg, viewangles, blend, gun0, static0.., stat0.., items, intermission, ongro
 ```
 
 Floats and vectors are hex bits, text is quoted with `\n`, `\"`, `\\` and `\xNN`, other types are `int N`. Values that are all zero bits,
-empty texts and the parts `_x`, `_y`, `_z` of vectors are left out, as `ED_Print` does. `compare.py --detail` prints floats as decimal
+empty texts and floats whose name ends in `_x`, `_y` or `_z` (parts of vectors) are left out. `compare.py --detail` prints floats as decimal
 numbers, accepts small differences with `--eps`, and does not care about the order of particles.
 
 ## Golden files

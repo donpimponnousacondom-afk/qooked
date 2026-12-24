@@ -10,9 +10,16 @@ pub struct Builtins {
     pub model_text: Vec<i32> = []
     /// The programs are those of the 2021 release.
     pub rerelease: bool = false
-    /// Texts of the 2021 release by their key.
+    /// Texts of the 2021 release by their key. They stay when the map changes, until another game is chosen.
     pub texts: Map<str, str> = Map.new()
+    pub texts_of: str = ""
+    /// When the last warning about a long text was printed (dev_overflows.varstring).
+    pub long_text_time: f64 = 0.0
 }
+
+/// `(int)f` as the processor does it in C: what does not fit, and NaN, becomes the lowest number.
+@inline
+priv fn int_of(f: f32) -> i32 { if f >= -2147483648.0 && f < 2147483648.0 { f.to_i32() } else { std.i32.MIN } }
 
 /// pr_builtins[n]. A `match`: a call through a table of functions took 17 ns here, this takes 6.
 pub fn call_builtin(mut cx: q.Ctx, mut sv: Server, n: u32) fails { q.Stop } {
@@ -145,7 +152,8 @@ priv fn pf_setmodel(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     let maxs: q.Vec3 = q.Vec3 {}
     if i > 0 && i < sv.model_at.len() {
         let at: u64 = sv.model_at[i].to_u64()
-        if at < sv.models.list.len() {
+        // The map itself has no size here: C fills the box for physics (clipmins) only for the other brush models.
+        if at < sv.models.list.len() && name != sv.modelname {
             mins = sv.models.list[at].mins
             maxs = sv.models.list[at].maxs
         }
@@ -190,7 +198,8 @@ priv fn pf_vlen(mut sv: Server) {
 
 /// `(int)(atan2(y, x) * 180 / M_PI)`, 0 to 359
 priv fn whole_angle(y: f32, x: f32) -> f32 {
-    let a: f32 = (std.f64.atan2(y.to_f64(), x.to_f64()) * 180.0 / std.f64.PI).to_i32().to_f32()
+    let turn: f64 = std.f64.atan2(y.to_f64(), x.to_f64()) * 180.0 / std.f64.PI
+    let a: f32 = if std.f64.is_nan(turn) { std.i32.MIN.to_f32() } else { turn.to_i32().to_f32() }
     if a < 0.0 { a + 360.0 } else { a }
 }
 
@@ -213,7 +222,8 @@ priv fn pf_vectoangles(mut sv: Server) {
 
 priv fn pf_rint(mut sv: Server) {
     let f: f32 = sv.vm.gf(progs.OFS_PARM0)
-    sv.vm.set_gf(progs.OFS_RETURN, q.rint(f).to_f32())
+    let fits: bool = f > -2147483648.0 && f < 2147483648.0
+    sv.vm.set_gf(progs.OFS_RETURN, if fits { q.rint(f).to_f32() } else { std.i32.MIN.to_f32() })
 }
 
 priv fn pf_spawn(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
@@ -226,7 +236,8 @@ priv fn pf_remove(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     free_edict(mut sv, e)
 }
 
-priv fn nan3(v: q.Vec3) -> bool { std.f32.is_nan(v.x) || std.f32.is_nan(v.y) || std.f32.is_nan(v.z) }
+/// IS_NAN for a vector. In C it is true for infinite numbers too.
+priv fn nan3(v: q.Vec3) -> bool { no_number(v.x) || no_number(v.y) || no_number(v.z) }
 
 priv fn set_trace(mut sv: Server, t: Trace) {
     sv.vm.set_gf(progs.G_TRACE_ALLSOLID, if t.allsolid { 1.0 } else { 0.0 })
