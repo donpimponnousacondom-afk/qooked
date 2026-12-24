@@ -234,6 +234,8 @@ priv fn Game.dial(mut g: Game) fails { q.Stop } {
         .Open => {
             let conn: u32 = g.dialing
             g.dialing = 0
+            // `connect` alone has found one, and `reconnect` should find the same.
+            g.last_server = g.net.address(conn)
             g.established(conn)
         }
         .Closed => {

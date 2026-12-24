@@ -231,7 +231,7 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     if !g.dedicated { for c in mut g.cx.cv.list { c.text = c.reset.clone(); c.value = q.atof(c.text).to_f32() } }
     g.cx.cv.serial += 1
     g.check_registered()
-    if seats > 1 { g.cx.cv.set(.Deathmatch, "1") }
+    if seats > 1 && !g.dedicated { g.cx.cv.set(.Deathmatch, "1") }
     let fresh: ui.Ui = ui.Ui.new(mut g.cx)
     let old: ui.Ui = std.mem.replace(mut g.ui, move fresh)
     ui.keep_console(mut g.ui, old)
