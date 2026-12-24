@@ -8,8 +8,8 @@ fn give_item(cx: q.Ctx, mut sv: Server, c: u32, a: q.Args) {
     let v: i32 = q.atoi(a.at(2))
     let kind: u8 = if what.len() > 0 { what.byte(0) } else { 0 }
     let second: u8 = if what.len() > 1 { what.byte(1) } else { 0 }
-    let hip: bool = is_hipnotic(cx)
-    let rogue: bool = is_rogue(cx)
+    let hip: bool = cx.files.is_hipnotic()
+    let rogue: bool = cx.files.is_rogue()
     let amount: f32 = v.to_f32()
     // Rogue keeps two kinds of ammunition: the normal one belongs to weapons up to the lightning gun.
     let normal: bool = sv.vm.f(e, progs.E_WEAPON) <= q.IT_LIGHTNING.to_f32()

@@ -20,9 +20,22 @@ pub struct Files {
     pub save_dir: str = ""
     /// The name of that game, `id1` for the original.
     pub game: str = "id1"
+    /// The mission pack among the folders, in small letters: `hipnotic`, `quoth`, `rogue`, or nothing.
+    pub mission: str = ""
 }
 
 pub fn Files.new() -> Files { Files {} }
+
+/// What is added from now on belongs to the game `name`. A mission pack counts, however its folder is written (capital letters on the
+/// CD), and also when another game lies over it.
+pub fn Files.enter(mut f: Files, name: str) {
+    f.game = name.clone()
+    for pack in ["hipnotic", "quoth", "rogue"] { if same_nocase(name, pack) { f.mission = pack.clone() } }
+}
+/// `hipnotic` in C, which counts Quoth as well: weapons and status bar of the first mission pack.
+pub fn Files.is_hipnotic(f: Files) -> bool { f.mission == "hipnotic" || f.mission == "quoth" }
+/// `rogue` in C: those of the second one.
+pub fn Files.is_rogue(f: Files) -> bool { f.mission == "rogue" }
 
 pub struct BadPack { pub why: str }
 

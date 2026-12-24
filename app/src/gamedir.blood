@@ -48,7 +48,7 @@ priv fn add(mut f: q.Files, dir: str, name: str, music: bool) needs { std.sys.Fs
         f.add_pack("$dir/$file", std.sys.Fs.read("$dir/$file")?)?
         n += 1
     }
-    f.game = name.clone()
+    f.enter(name)
     f.save_dir = dir.clone()
 }
 
