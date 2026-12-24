@@ -1,0 +1,77 @@
+// How an episode ends: what there is to read, with the free data and with that of the original, and where deathmatch goes on. Our
+// game program plays both.
+namespace host
+
+/// The map `start` under another name, past its first frames.
+fn start_as(name: str) -> Game needs { std.sys.Fs } fails { std.sys.IoError } {
+    let g: Game = saw_game(["start"], [], "")?
+    g.cx.files.add_file("maps/$name.bsp", std.sys.Fs.read("data/maps/start.bsp")?)
+    g.cx.cv.set_rom(.Registered, "1")
+    g.cx.cmd.add("map $name\n")
+    let _ = frames(mut g, 60, false)
+    g
+}
+/// Runs a function of the game program for entity `e`.
+fn run_function(mut g: Game, name: str, e: u32) {
+    g.sv.vm.set_gu(progs.G_SELF, e)
+    let _ = try sv.execute(mut g.cx, mut g.sv, g.sv.vm.function(name) ?? 0)
+}
+/// Holds the button until there is something new to read.
+fn read_on(mut g: Game) -> str {
+    let old: str = g.cl.st.center.clone()
+    g.cx.cmd.add("+attack\n")
+    for _ in 0..300 {
+        let _ = frames(mut g, 1, false)
+        if g.cl.st.center != old { break }
+    }
+    g.cx.cmd.add("-attack\n")
+    let _ = frames(mut g, 2, false)
+    g.cl.st.center.clone()
+}
+
+test "the last map of an episode ends with its own words, and with others when all runes are there" {
+    provide { std.sys.Host } {
+        let list: [(str, str, str); 5] = [
+            ("lq_e1m7", "Congratulations! You have beaten Episode 1", "You have collected all of the runes"),
+            ("e1m7", "As the corpse of the monstrous entity\nChthon", "Now, you have all four Runes."),
+            ("e2m6", "The Rune of Black Magic throbs evilly", "Now, you have all four Runes."),
+            ("e3m6", "The charred viscera of diabolic horrors", "Now, you have all four Runes."),
+            ("e4m7", "Despite the awful might of the Elder", "Now, you have all four Runes."),
+        ]
+        for (map, first, runes) in list {
+            let g: Game = start_as(map)?
+            g.sv.vm.set_gf(progs.G_SERVERFLAGS, 15.0)
+            run_function(mut g, "execute_changelevel", 1)
+            let a: str = read_on(mut g)
+            let b: str = read_on(mut g)
+            if !a.starts_with(first) || !b.starts_with(runes) { std.sys.Stdio.eprintln("$map: \"$a\", \"$b\"") }
+            assert a.starts_with(first) && b.starts_with(runes) && g.cl.st.intermission == 2 && g.errors == 0
+        }
+    }
+}
+
+test "the death of Shub-Niggurath ends each game with its own words" {
+    provide { std.sys.Host } {
+        let list: [(str, str); 2] = [("lq_end", "Thanks for playing"), ("end", "Congratulations and well done!")]
+        for (map, words) in list {
+            let g: Game = start_as(map)?
+            let e: u32 = g.sv.vm.num_edicts - 1
+            run_function(mut g, "finale_4", e)
+            let _ = frames(mut g, 5, false)
+            assert g.cl.st.center.starts_with(words) && g.cl.st.intermission == 2 && g.errors == 0
+        }
+    }
+}
+
+test "deathmatch goes on from the start map to a map of the same game" {
+    provide { std.sys.Host } {
+        let list: [str; 2] = ["lq_e1m1", "e1m1"]
+        for first in list {
+            let g: Game = start_as("start")?
+            let way: u32 = g.sv.vm.field("map") ?? 0
+            for e in 1..g.sv.vm.num_edicts { if g.sv.vm.s(e, way) == "lq_e1m1" { g.sv.vm.set_i(e, way, g.sv.vm.new_text(first)) } }
+            run_function(mut g, "NextLevel", 1)
+            assert g.sv.vm.gs(g.sv.vm.global("nextmap") ?? 0) == first
+        }
+    }
+}
