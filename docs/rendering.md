@@ -133,6 +133,16 @@ tools/heavy blood build shot.main -o build/shot    # draws pictures without a wi
 build/shot --map lq_e1m1 --at "177 -471 217" --angles "26 269 0" --size 640x360 --frames 32 --out out/fight.png
 ```
 
+How a shader fares on a real card can be seen without one: Mesa's driver for AMD compiles for any of its chips and tells how many instructions and registers it took. No
+shader may use scratch memory or more than 132 vector registers.
+
+```sh
+blood build pipelines.main -o build/pipelines
+RADV_FORCE_FAMILY=navi22 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json build/pipelines    # also navi21, navi31, navi33, navi10, polaris10
+```
+
+Which cards the game runs on, and what it does on those that lack something: [hardware.md](hardware.md).
+
 Six views are the yardstick (field of view 90 across, time 1.0): `lq_e1m4` -2544 -3984 -114 / 0 90 0 (start, with the gun); `lq_e4m3` 968 -2568 1288 / 15 150 0 (gothic
 hall); `lq_e1m7` 544 -1072 -840 / 15 90 0 (lava); `lq_e3m1` -328 360 232 / 0 -45 0 (tech base); `lq_e3m2` -1592 -1104 616 / 0 60 0 (outdoors); `lq_e1m1` 177 -471 217 /
 26 269 0 (fight, an explosion light of radius 350 at 173 -696 107).
