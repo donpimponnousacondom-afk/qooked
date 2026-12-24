@@ -140,7 +140,7 @@ priv fn Effects.read_particles(mut e: Effects, b: model.Bsp, sc: q.Scene) {
     }
 }
 
-priv fn Effects.put_mark(mut e: Effects, kind: u32, at: q.Vec3, normal: q.Vec3, size: f32, time: f64) {
+pub fn Effects.put_mark(mut e: Effects, kind: u32, at: q.Vec3, normal: q.Vec3, size: f32, time: f64) {
     // The same place again, as under a lightning beam: only heat it up.
     for m in mut e.marks.ring {
         if m.item.kind == kind && kind != MARK_HOLE && m.item.pos.sub(at).length() < size * 0.45 && time - m.born < 20.0 {

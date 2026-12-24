@@ -52,9 +52,11 @@ def pickup():
     print("g_saw: %d vertexes, %d triangles, %.1f pixels per unit" % (len(uv), len(tris), k))
     pics = sk.paint(m, k, G_SKIN, bloody=(0.0,))
     pos = np.concatenate([p.grid.reshape(-1, 3) for p in m.patches])
+    hand = pos.astype("f4")                                 # the second frame: in the hands of other players, in the saw's own space
     pos = pos @ sp.rot([1, 0, 0], 22).T @ sp.rot([0, 1, 0], -12).T * 1.05 + np.array([-4.0, 0, 31.0])       # floats and turns like the others
     pos = pos.astype("f4")
-    write_mdl(OUT / "progs/g_saw.mdl", pics, sk.skin_coords(m, uv), tris[:, ::-1], [("saw", 0.1, [(pos, vertex_normals(pos, tris))])], flags=8)
+    write_mdl(OUT / "progs/g_saw.mdl", pics, sk.skin_coords(m, uv), tris[:, ::-1], 
+              [("saw", 0.1, [(pos, vertex_normals(pos, tris))]), ("hand", 0.1, [(hand, vertex_normals(hand, tris))])], flags=8)
     return tris, sk.skin_coords(m, uv), pics, pos
 
 

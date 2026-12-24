@@ -56,6 +56,25 @@ void main() {
     cover = max(smoothstep(-0.05, -0.55, h) * 0.95, 0.40 * dust);
     color = mix(vec3(0.50, 0.47, 0.43), vec3(0.03, 0.028, 0.026), smoothstep(0.05, -0.45, h));
     heat = p.glow * p.glow * p.glow * smoothstep(-0.25, -0.9, h) * 0.8;
+  } else if (p.kind == 51u) {                      // a saw: a groove with ragged lips, hot while it is new
+    float half_len = length(p.color);
+    vec2 u = c * p.size;                           // units: across, along
+    float wob = (fx_noise(vec3(0.0, u.y * 0.11, 0.4) + off).r - 0.5) * 0.5;
+    float x = u.x + wob, end = max(abs(u.y) - half_len + 1.0, 0.0);
+    float wide = 0.72 + 0.35 * (fx_noise(vec3(0.3, u.y * 0.35, 0.1) + off).g - 0.5);
+    float d = length(vec2(x, end)) / wide, unit = px_size * p.size;
+    float seen = clamp(1.4 / max(unit, 1e-3) - 0.4, 0.0, 1.0);
+    float groove = smoothstep(1.0, 0.45, d), lip = smoothstep(1.9, 1.15, d + (f.r - 0.5) * 0.8) * (1.0 - groove);
+    // Teeth leave lines along the way; dust or shavings lie around.
+    float comb = 0.5 + 0.5 * sin(u.y * 9.0 + 5.0 * f.g);
+    float dust = smoothstep(5.0, 0.8, length(vec2(x, end)) + (f.r - 0.5) * 4.0);
+    bool steel = p.a == 1u, wood = p.a == 2u;
+    vec3 fresh = steel ? vec3(0.72, 0.72, 0.74) : wood ? vec3(0.70, 0.55, 0.36) : vec3(0.60, 0.57, 0.53);
+    cover = max(max(groove * 0.97, lip * 0.75), dust * (steel ? 0.10 : 0.34));
+    color = mix(fresh * mix(0.8, 1.0, lip), vec3(0.035, 0.03, 0.028) * (1.0 + comb), groove);
+    rough = steel ? mix(0.35, 0.8, groove) : 0.92;
+    tilt = i_x * sign(x) * (-0.9 * smoothstep(0.1, 0.6, d) * smoothstep(1.15, 0.8, d) + 0.5 * lip) * seen;
+    heat = wood ? 0.0 : p.glow * p.glow * (steel ? 1.0 : 0.75) * smoothstep(1.0, 0.2, d) * (0.55 + 0.45 * comb);
   } else {                                         // blood: a splash with fingers, drops around it, streams on walls
     float dry = p.glow;
     float a = atan(c.y, c.x);
