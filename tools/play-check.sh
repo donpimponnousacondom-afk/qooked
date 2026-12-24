@@ -46,7 +46,9 @@ desk() { # NUMBER: a private screen with a window manager
   Xvfb ":$1" -screen 0 1024x640x24 -nolisten tcp -noreset > "$here/xvfb.log" 2>&1 < /dev/null & pids+=($!)
   for _ in $(seq 80); do timeout 2 xdotool getdisplaygeometry > /dev/null 2>&1 && break; sleep 0.1; done
   openbox > "$here/openbox.log" 2>&1 < /dev/null & pids+=($!)
-  sleep 0.5
+  # A window that is there before the window manager never gets the keyboard, and openbox may take its time.
+  for _ in $(seq 300); do timeout 2 xdotool get_desktop > /dev/null 2>&1 && return; sleep 0.1; done
+  wrong "openbox does not start"
 }
 snap() { timeout 10 ffmpeg -loglevel error -y -f x11grab -video_size 1024x640 -i "$DISPLAY" -frames:v 1 "$here/$1.png" < /dev/null; }
 seen=0
@@ -388,7 +390,9 @@ bare() {
   desk 483
   # Without a terminal the message comes in a window of its own.
   VK_DRIVER_FILES=/nonexistent start no_vulkan -width 320 -height 200
-  await 'draws with Vulkan' 20 && sleep 1; snap no_vulkan; xd key Return
+  await 'draws with Vulkan' 20 && sleep 1; snap no_vulkan
+  # The words are in the log before the window is there to take the key.
+  for _ in $(seq 30); do xd key Return; sleep 0.3; kill -0 "$run" 2>/dev/null || break; done
   finish 1
   SDL_AUDIO_DRIVER=nonsense start silent -width 320 -height 200 +r_quality 0
   window && await 'no sound card' 20 && await 'ray tracing' 30 && drawn silent && ok "plays without a sound card"
