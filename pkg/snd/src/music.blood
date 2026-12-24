@@ -1,0 +1,12 @@
+// bgmusic.c: the music files, decoded a little ahead in every frame.
+namespace snd
+
+pub struct Music {
+    pub rate: u32
+}
+pub fn Music.new(rate: u32) -> Music { Music { rate } }
+pub fn Music.pause(mut u: Music, on: bool) {}
+pub fn Music.update(mut u: Music, mut cx: q.Ctx, mut ks: Kernels) {}
+pub fn Music.paint(mut u: Music, mut out: [f32], n: u64) {}
+/// BGM_PlayCDtrack: music/trackNN.ogg or .wav. Track 0 stops the music.
+pub fn Mixer.play_track(mut m: Mixer, mut cx: q.Ctx, track: i32, looping: bool) {}
