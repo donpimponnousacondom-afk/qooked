@@ -178,6 +178,16 @@ test "missing and broken sounds are reported once and never play" {
     assert m.active() == 0
 }
 
+test "ever new names of sounds do not fill the memory" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    let known: Option<u64> = m.precache(mut cx, "a.wav")
+    for i in 0..MOST_NAMES + 100 { let _ = m.precache(mut cx, "new$i.wav") }
+    assert m.sfx.len() == MOST_NAMES
+    assert known.is_some() && m.precache(mut cx, "a.wav") == known
+    assert start(mut m, mut cx, 5, 1, "a.wav") == 4 && start(mut m, mut cx, 6, 1, "newer.wav") == 9999
+}
+
 test "static sounds loop and equal ones share a channel" {
     let cx = q.Ctx.new()
     let m = small(mut cx)

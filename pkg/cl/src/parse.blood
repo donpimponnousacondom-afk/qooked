@@ -99,7 +99,7 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
         }
         q.SVC_STUFFTEXT => {
             let s: str = r.string()
-            stuff_text(mut cx, s)
+            stuff_text(mut cx, c, s)
         }
         q.SVC_DAMAGE => {
             let armor: i32 = r.byte()
@@ -197,7 +197,8 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
             intermission(mut c, 3)
             center_print(mut cx, mut c, s)
         }
-        q.SVC_SELLSCREEN => cx.cmd.insert("help\n")
+        // Once is enough: thousands of them would leave no room for what the player types.
+        q.SVC_SELLSCREEN => { if !cx.cmd.text.starts_with("help\n") { cx.cmd.insert("help\n") } }
         q.SVC_SKYBOX => {
             let s: str = r.string()
             set_sky(mut c, s)
@@ -246,24 +247,28 @@ fn intermission(mut c: Client, kind: i32) {
     if n < c.ents.len() { c.ents[n].angles = c.ents[n].msg_angles[0] }
 }
 
-/// Text from the server for the command buffer. Lines that start with "//" are hints for other engines.
-fn stuff_text(mut cx: q.Ctx, s: str) {
+/// Text from the server for the command buffer; that of a stranger stays apart from what the player types.
+fn stuff_text(mut cx: q.Ctx, c: Client, s: str) {
+    let own: bool = c.cls.own_server && !c.cls.playing
     // SV_SendReconnect: a new signon is on its way. `reconnect` typed by hand is something else (pkg/host).
-    if s == "reconnect\n" { cx.cmd.add("reconnect_now\n"); return }
-    if !s.contains("//") {
-        cx.cmd.add(s)
-        return
-    }
+    let text: str = if s == "reconnect\n" { "reconnect_now\n" }
+        else if !s.contains("//") { s.clone() }
+        else { without_hints(s, if own { ends_line(cx.cmd.text) } else { ends_line(cx.cmd.foreign) }) }
+    if own { cx.cmd.add(text) } else { cx.cmd.add_foreign(text) }
+}
+priv fn ends_line(text: str) -> bool { text.is_empty() || text.ends_with("\n") }
+/// Lines that start with "//" are hints for other engines. `fresh`: the text begins with a new line.
+priv fn without_hints(s: str, fresh: bool) -> str {
+    let out: str = ""
     let at: u64 = 0
-    let fresh: bool = cx.cmd.text.is_empty() || cx.cmd.text.ends_with("\n")
     while at < s.len() {
         let end: u64 = at
         while end < s.len() && s.byte(end) != '\n' { end += 1 }
         if end < s.len() { end += 1 }
-        if !(fresh && s[at..end].starts_with("//")) { cx.cmd.add(s[at..end]) }
-        fresh = true
+        if !((fresh || at > 0) && s[at..end].starts_with("//")) { out.push(s[at..end]) }
         at = end
     }
+    out
 }
 
 /// SCR_CenterPrint. The console's log of these texts is the interface's work.
@@ -295,6 +300,10 @@ fn name_list(c: Client, mut r: q.MsgReader, max: i32, what: str) -> Vec<str> fai
     }
     out
 }
+
+/// Far more names of models than any game has. The table keeps each of them, and a server could think of new ones for ever.
+/// The host empties a table that is longer when the connection ends.
+pub const MOST_MODELS: u64 = 16384
 
 /// CL_ParseServerInfo: a new map.
 fn parse_serverinfo(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) fails { q.Stop } {
@@ -330,6 +339,7 @@ fn parse_serverinfo(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) fails { q.
     if c.st.model_precache.len() < 2 { fail bad(c, "The server named no map") }
     let map: str = c.st.model_precache[1].clone()
     c.st.mapname = bare_name(map)
+    if c.models.list.len() > MOST_MODELS { fail bad(c, "The server named too many models") }
     let world: Option<u32> = c.models.load_world(mut cx, map)
     let .Some(w) = world else { fail .Error("Model $map not found") }
     c.st.model_at.push(w)

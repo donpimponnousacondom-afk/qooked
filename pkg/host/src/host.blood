@@ -183,8 +183,20 @@ fn Game.save_settings(mut g: Game) { if g.settled && !g.dedicated { g.write("con
 fn Game.write(mut g: Game, path: str, text: str) { g.write_bytes(path, q.to_bytes(text)) }
 /// Settings and demos can be used again at once (exec, playdemo), so they join the files of the game too.
 fn Game.write_bytes(mut g: Game, path: str, move data: Vec<u8>) {
+    if !g.may_write(path) { return }
     if path.ends_with(".cfg") || path.ends_with(".dem") { g.cx.files.add_file(path, data.clone()) }
     g.wants.push(Want.Write { path: path.clone(), data: data })
+}
+
+/// The next piece of a recording.
+fn Game.write_piece(mut g: Game, p: cl.Piece) {
+    if g.may_write(p.name) { g.wants.push(Want.Append { path: p.name.clone(), data: p.data.clone(), first: p.first }) } else { g.pieces_failed() }
+}
+/// Every file that this package writes comes by here: nothing outside of the folder of the game, whoever asks for it.
+priv fn Game.may_write(mut g: Game, path: str) -> bool {
+    if q.good_path(path) { return true }
+    g.cx.print("ERROR: $path would lie outside of the game folder\n")
+    false
 }
 
 /// Every recording that has ended becomes a file at once, so that the next command can play it.

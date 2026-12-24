@@ -90,6 +90,16 @@ test "Tab knows a game that was saved a moment ago" {
         g.key(q.K_TAB, true)
         g.key(q.K_TAB, false)
         assert g.ui.saved == ["Boss", "other.txt"]
+        // Both are saved games on the disk, and `load` finds them by the same names.
+        let files: Vec<str> = []
+        for w in std.mem.take(mut g.wants) { if w is .Write { path, .. } { files.push(path.clone()) } }
+        assert files == ["Boss.sav", "Boss.sav", "other.txt.sav"]
+        for (name, path) in [("Boss", "Boss.sav"), ("other.txt", "other.txt.sav"), ("s0.bak", "s0.bak"), ("s0", "s0.sav")] {
+            let _ = try g.execute("load $name")
+            assert g.wants.len() == 1 && g.wants[0] is .Load { path: asked } && asked == path
+            g.wants.clear()
+            g.asked = false
+        }
     }
 }
 

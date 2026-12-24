@@ -3,6 +3,7 @@ import os
 import re
 
 from play import Game
+from stranger import Stranger
 
 
 def expect(**wanted):
@@ -123,6 +124,8 @@ GAMES |= {f"foes-{k}": Game("q", "qqc", slots=8, seconds=20, hostile=k, cvars=c)
 # With pauses: they stop the clock while some players still turn, so nobody turns here.
 GAMES["foes-crowd"] = Game("q", "qq", slots=8, seconds=22, late=10, hostile="crowd")
 GAMES["foes-coop"] = Game("q", "qqc", slots=8, map="start", seconds=20, hostile="player garbage", cvars="coop 1;deathmatch 0", bots=False)
+# A server that wants to harm the player who joins it.
+GAMES |= {f"stranger-{k}": Stranger(k) for k in ("early", "joined", "endless", "broken")}
 # The chainsaw of Qooked: who is killed by it, who hears it and where, and that it falls silent.
 SAWED = "bot. (was cut down to size by|was sent home in several parcels by|went to pieces over|asked bot. for|is now bot.'s)"
 GAMES |= both("saw", players="qqcq", map="lqdm1", saw=True, seconds=25, expect=expect(c0=[SAWED], c2=[SAWED]))

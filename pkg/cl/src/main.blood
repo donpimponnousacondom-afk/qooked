@@ -31,9 +31,13 @@ pub struct ParseState {
     pub rec_out: u64 = 0
     pub rec_at: f64 = 0.0
     pub rec_kept: bool = false
+    /// What `record NAME MAP` records as soon as the map runs: the file and the music track.
+    pub rec_next: Option<(str, i32)> = .None
     pub finished: Vec<(str, Vec<u8>)> = []
-    /// Messages before the full connection, so that a recording can start later.
+    /// Messages before the full connection, so that a recording can start later, and how much memory they take. Empty if that is more
+    /// than MAX_HEAD.
     pub head: Vec<Vec<u8>> = []
+    pub head_size: u64 = 0
     /// `cls.signon` when the last of them came.
     pub head_signon: i32 = 0
 }
@@ -72,7 +76,7 @@ pub fn clear_state(mut c: Client) {
 
 /// CL_ClearSignons: the signon starts again. Also what "reconnect" does.
 pub fn clear_signons(mut c: Client) {
-    c.p.head.clear()
+    clear_head(mut c)
     c.p.head_signon = 0
     c.cls.signon = 0
 }
@@ -87,6 +91,7 @@ pub fn begin(mut cx: q.Ctx, mut c: Client, conn: u32) {
     c.cls.demonum = 0 - 1
     c.cls.state = .Connected
     c.cls.conn = conn
+    c.cls.own_server = false
     c.cls.can_send = true
     c.cls.inbox.clear()
     c.cls.outbox.clear()
@@ -107,6 +112,8 @@ pub fn disconnect(mut cx: q.Ctx, mut c: Client) {
         c.cls.outbox.push(q.Packet { reliable: false, data: [q.CLC_DISCONNECT.to_u8()] })
     }
     c.cls.state = .Disconnected
+    c.cls.own_server = false
+    cx.cmd.forget_foreign()
     c.cls.inbox.clear()
     c.cls.playing = false
     c.cls.timedemo = false

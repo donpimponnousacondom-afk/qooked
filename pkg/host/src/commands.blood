@@ -18,7 +18,7 @@ priv fn cost(name: str) -> u64 {
     }
 }
 
-/// Cbuf_Execute: until the buffer is empty, a `wait` was read, or a saved game has to be fetched.
+/// Cbuf_Execute: until the buffer is empty, a `wait` was read, or a saved game has to be fetched. Then what strangers have sent.
 fn Game.run_commands(mut g: Game) fails { q.Stop } {
     if g.answer.is_some() { g.load_answer()? }
     let apart: bool = g.apart()
@@ -39,9 +39,10 @@ fn Game.run_commands(mut g: Game) fails { q.Stop } {
         }
         if g.cx.cmd.wait {
             if !apart { g.cx.cmd.wait = false }
-            break
+            return
         }
     }
+    if !g.asked && !g.quit { g.run_foreign()? }
 }
 
 /// Cmd_ExecuteString for text of this machine: commands of the host, the interface and the client, then aliases, then cvars.
@@ -92,8 +93,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "quit" => g.ask_quit(a.len() > 1 && a.at(1) == "now")?
         "writeconfig" => {
             if a.len() < 2 && g.dedicated { g.cx.print("writeconfig <filename> : a server has no settings of a player\n"); return true }
-            let path: str = if a.len() > 1 { with_extension(a.at(1), ".cfg") } else { "config.cfg" }
-            if good_path(path) { g.write(path, g.config()) }
+            g.write(if a.len() > 1 { with_ending(a.at(1), ".cfg") } else { "config.cfg" }, g.config())
         }
         "vid_restart" => g.wants.push(Want.Video)
         "path" => for p in g.cx.files.packs { if p.count > 1 { g.cx.print("${p.name} (${p.count} files)\n") } }
@@ -321,7 +321,7 @@ priv fn Game.maxplayers(mut g: Game, a: q.Args) {
 priv fn Game.game(mut g: Game, a: q.Args) {
     if a.len() < 2 { g.cx.print("\"game\" is \"${g.cx.files.game}\"\n"); return }
     let name: str = a.at(1)
-    if !good_path(name) || name.contains("/") { g.cx.print("gamedir should be a single directory name, not a path\n"); return }
+    if !q.good_path(name) || name.contains("/") { g.cx.print("gamedir should be a single directory name, not a path\n"); return }
     let pack: str = a.at(2)
     if pack.len() > 0 {
         if pack != "-hipnotic" && pack != "-rogue" && pack != "-quoth" { g.cx.print("invalid mission pack argument to \"game\"\n"); return }

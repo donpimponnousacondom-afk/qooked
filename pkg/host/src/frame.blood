@@ -266,7 +266,7 @@ priv fn Game.show(mut g: Game) {
         g.ui.loading = false
         g.cx.print("load failed.\n")
     }
-    if cl.next_piece(mut g.cl, g.cx.realtime) is .Some(p) { g.wants.push(Want.Append { path: p.name.clone(), data: p.data.clone(), first: p.first }) }
+    if cl.next_piece(mut g.cl, g.cx.realtime) is .Some(p) { g.write_piece(p) }
     let text: str = g.cx.take_out()
     if text.len() > 0 { g.log.push(text) }
     if g.dedicated { return }
@@ -294,7 +294,7 @@ priv fn Game.show(mut g: Game) {
     for c in more { cmds.push(c.clone()) }
     g.sounds = move cmds
     g.listen()
-    for f in ui.take_files(mut g.ui) { g.wants.push(Want.Write { path: f.name.clone(), data: f.data.clone() }) }
+    for f in ui.take_files(mut g.ui) { g.write_bytes(f.name, f.data.clone()) }
     if g.ui.wants_saves { g.ui.wants_saves = false; g.wants.push(Want.Saves) }
     if g.ui.wants_shot { g.ui.wants_shot = false; g.wants.push(Want.Shot { path: "" }) }
     if g.ui.wants_servers {

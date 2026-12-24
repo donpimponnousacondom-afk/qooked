@@ -214,9 +214,9 @@ test "settings are saved only after those of the player were read" {
         let s: Game = game_with(["start"], ["-dedicated", "2"])?
         s.mods = ["other"]
         let _ = s.frame(1.0 / 72.0)
-        s.cx.cmd.add("writeconfig; writeconfig mine; game other\n")
+        s.cx.cmd.add("writeconfig; writeconfig mine; writeconfig s0.sav; writeconfig ../out; game other\n")
         let _ = s.frame(1.0 / 72.0)
-        assert wanted(mut s) == "mine.cfg, game other"
+        assert wanted(mut s) == "mine.cfg, s0.sav.cfg, game other" && s.cx.out.contains("../out.cfg would lie outside of the game folder")
         s.shutdown()
         assert wanted(mut s) == ""
     }
