@@ -46,6 +46,15 @@ pub struct Rig {
     /// Texts of the last Host_Errors.
     pub why: str = ""
     in_wall: u64 = 0
+    /// Kinds of things that left the box of their map.
+    outside: std.Set<str> = std.Set.new()
+    /// Frames for which the engine of the saw runs although nobody holds it.
+    ghost: u64 = 0
+    /// Secrets found and there, monsters killed and there, and what the player carried, in the last frame on a map before its scores.
+    pub tally: [i32; 4] = [0; 4]
+    pub carried: str = ""
+    /// Frames with one of its loops.
+    pub sawed: u64 = 0
 }
 
 /// 0..n-1
@@ -147,7 +156,11 @@ fn Rig.check(mut r: Rig) needs { std.sys.Stdio } {
         let ang: q.Vec3 = r.g.sv.vm.v(e, progs.E_ANGLES)
         r.most.speed = std.f32.max(r.most.speed, vel.length())
         // Knockback counts before the server limits it, so speeds can be high for a frame. A comparison with NaN is false, so this finds it as well.
-        if sane(org, 60000.0) && sane(vel, 1.0e6) && sane(ang, 1.0e7) { continue }
+        // Nonsense from the console may put anything anywhere, but it has to stay a number.
+        if r.may_fail && sane(org, 3.4e38) && sane(vel, 3.4e38) { continue }
+        if sane(org, 60000.0) && sane(vel, 1.0e6) && sane(ang, 1.0e7) { r.watch_edge(e, org); continue }
+        // What fell out of the world falls for ever, as in C.
+        if e != ME && sane(org, 1.0e8) && sane(vel, 1.0e6) && sane(ang, 1.0e7) { continue }
         r.fault("entity $e (${r.g.sv.vm.s(e, progs.E_CLASSNAME)}) at ${org.x} ${org.y} ${org.z} speed ${vel.x} ${vel.y} ${vel.z} angles ${ang.x} ${ang.y} ${ang.z}")
         return
     }
@@ -163,6 +176,12 @@ fn Rig.check(mut r: Rig) needs { std.sys.Stdio } {
             if r.in_wall == 300 { r.fault("the player is in a wall at ${org.x} ${org.y} ${org.z}") }
         } else { r.in_wall = 0 }
     }
+    if r.g.audible { r.check_saw(ready) }
+    if ready && r.g.cl.st.intermission == 0 && r.g.sv.vm.f(ME, progs.E_HEALTH) > 0.0 {
+        let list: [u32; 4] = [progs.G_FOUND_SECRETS, progs.G_TOTAL_SECRETS, progs.G_KILLED_MONSTERS, progs.G_TOTAL_MONSTERS]
+        for i in 0..4u64 { r.tally[i] = r.g.sv.vm.gf(list[i]).to_i32() }
+        r.carried = r.pockets()
+    }
     r.ready = ready
     r.time = r.g.sv.time
     if r.map != r.g.sv.name { r.map = r.g.sv.name.clone() }
@@ -171,9 +190,42 @@ fn Rig.check(mut r: Rig) needs { std.sys.Stdio } {
     r.most.precache = std.num.max(r.most.precache, r.g.sv.model_precache.len() + r.g.sv.sound_precache.len())
 }
 
+/// The loops of the saw belong to a living player who holds it, and to a game that moves.
+fn Rig.check_saw(mut r: Rig, ready: bool) needs { std.sys.Stdio } {
+    let on: bool = false
+    for i in 4..12u64 {
+        let c: snd.Channel = r.g.mixer.chans[i]
+        if c.sfx < 0 || c.ent != 1 { continue }
+        let name: str = r.g.mixer.sfx[c.sfx.to_u64()].name.clone()
+        if r.g.mixer.sfx[c.sfx.to_u64()].loopstart >= 0 && name.contains("saw_") { on = true }
+    }
+    let held: bool = ready && r.g.sv.vm.f(ME, progs.E_WEAPON) == 128.0 && r.g.sv.vm.f(ME, progs.E_HEALTH) > 0.0
+    if on { r.sawed += 1 }
+    if !on || held || r.g.ui.dest != .Game || r.g.sv.paused { r.ghost = 0; return }
+    r.ghost += 1
+    if r.ghost == 30 { r.fault("the saw runs without a hand: weapon ${r.g.sv.vm.f(ME, progs.E_WEAPON)} health ${r.g.sv.vm.f(ME, progs.E_HEALTH)}") }
+}
+
+/// Notes the first thing of its kind that leaves the box of the map.
+fn Rig.watch_edge(mut r: Rig, e: u32, org: q.Vec3) needs { std.sys.Stdio } {
+    let mt: i32 = r.g.sv.vm.f(e, progs.E_MOVETYPE).to_i32()
+    if mt == q.MOVETYPE_NONE || mt == q.MOVETYPE_NOCLIP || mt == q.MOVETYPE_PUSH { return }
+    let lo: q.Vec3 = r.g.sv.models.bsps[r.g.sv.world_bsp].submodels[0].mins
+    let hi: q.Vec3 = r.g.sv.models.bsps[r.g.sv.world_bsp].submodels[0].maxs
+    let edge: f32 = 200.0
+    if org.x > lo.x - edge && org.y > lo.y - edge && org.z > lo.z - edge && org.x < hi.x + edge && org.y < hi.y + edge && org.z < hi.z + edge { return }
+    if !r.outside.insert("${r.g.sv.name} ${r.g.sv.vm.s(e, progs.E_CLASSNAME)}") { return }
+    let vel: q.Vec3 = r.g.sv.vm.v(e, progs.E_VELOCITY)
+    std.sys.Stdio.eprintln("NOTE ${r.g.sv.name} at ${r.g.sv.time}: ${r.g.sv.vm.s(e, progs.E_CLASSNAME)} $e left the map at ${org.x} ${org.y} ${org.z} speed ${vel.x} ${vel.y} ${vel.z} solid ${r.g.sv.vm.f(e, progs.E_SOLID).to_i32()} movetype ${r.g.sv.vm.f(e, progs.E_MOVETYPE).to_i32()} health ${r.g.sv.vm.f(e, progs.E_HEALTH).to_i32()}")
+}
+
 fn Rig.check_client(mut r: Rig) needs { std.sys.Stdio } {
     let eye: q.Vec3 = r.g.scene.view.org
     let ang: q.Vec3 = r.g.scene.view.angles
+    if r.may_fail {
+        if !sane(eye, 3.4e38) || !sane(ang, 3.4e38) { r.fault("the view is at ${eye.x} ${eye.y} ${eye.z} angles ${ang.x} ${ang.y} ${ang.z}") }
+        return
+    }
     if !sane(eye, 60000.0) || !sane(ang, 1.0e6) { r.fault("the view is at ${eye.x} ${eye.y} ${eye.z} angles ${ang.x} ${ang.y} ${ang.z}") }
     for d in r.g.scene.ents {
         if !sane(d.org, 60000.0) || !sane(d.angles, 1.0e7) || !(d.lerp >= 0.0 && d.lerp <= 1.0) {

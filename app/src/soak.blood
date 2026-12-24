@@ -46,6 +46,45 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let files: q.Files = game_files(word(args, "--basedir", "/var/tmp/qooked-dev/data/librequake/full"), word(args, "--assets", "assets/qooked"), args.contains("--sound"))?
     let seed: u64 = q.atoi(word(args, "--seed", "1")).to_u64()
     let faults: u64 = 0
+    if args.contains("--campaign") {
+        let skill: i32 = q.atoi(word(args, "--skill", "1"))
+        let r: Rig = new_rig(files, seed)
+        r.loud = args.contains("--loud")
+        r.g.audible = args.contains("--sound")
+        let begun: u64 = std.sys.Clock.now()
+        std.sys.Stdio.write_out("| map, skill $skill | exit | how | next | secrets | monsters | time | |\n|---|---|---|---|---|---|---|---|\n")?
+        for v in campaign(mut r, skill) { std.sys.Stdio.write_out("${v.line()}\n")? }
+        std.sys.Stdio.write_out("${(r.played / 60.0).to_i64()} minutes of game in ${(std.sys.Clock.now() - begun) / 1000000000} s, ${r.faults.len()} faults, ${r.most.line()}\n")?
+        return if r.faults.len() > 0 { 1 } else { 0 }
+    }
+    let rounds: u64 = q.atoi(word(args, "--rounds", "2000")).to_u64()
+    for what in ["--noise", "--loops", "--saves", "--demos"] {
+        if !args.contains(what) { continue }
+        let lost: str = word(args, "--without", "")
+        let r: Rig = new_rig(if lost.is_empty() { files } else { missing(files, lost) }, seed)
+        r.loud = args.contains("--loud")
+        r.g.audible = args.contains("--sound")
+        r.step(1.0 / 72.0)
+        match what {
+            "--noise" => noise(mut r, rounds)
+            "--loops" => loops(mut r)
+            "--saves" => broken_saves(mut r, word(args, "--map", "lq_e1m1"), rounds)
+            _ => broken_demos(mut r, word(args, "--demo", "demo1"), rounds)
+        }
+        faults += r.faults.len()
+        std.sys.Stdio.write_out("$what: ${r.frames} frames, ${r.faults.len()} faults, ${r.g.errors} errors, ${(std.perf.rss_bytes() ?? 0) / 1048576} MB, ${r.most.line()}\n")?
+        for name in ["culprit.sav", "culprit.dem"] {
+            if r.saved.lookup(name) is .Some(d) { std.sys.Fs.write("${word(args, "--keep", ".")}/$name", d)? }
+        }
+        return if faults > 0 { 1 } else { 0 }
+    }
+    if args.contains("--intro") {
+        let r: Rig = new_rig(files, seed)
+        r.loud = args.contains("--loud")
+        intro(mut r)?
+        std.sys.Stdio.write_out("${r.faults.len()} faults\n")?
+        return if r.faults.len() > 0 { 1 } else { 0 }
+    }
     let minutes: f64 = q.atof(word(args, "--minutes", "10"))
     let maps: Vec<str> = []
     for m in word(args, "--map", "").split(",") { if !m.is_empty() { maps.push(m.clone()) } }
@@ -60,8 +99,16 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         let r: Rig = new_rig(files, seed)
         r.loud = args.contains("--loud")
         r.g.audible = args.contains("--sound")
+        if args.contains("--record") {
+            record(mut r, m, minutes * 60.0)?
+            faults += r.faults.len()
+            continue
+        }
         let sum: u64 = endure(mut r, m, minutes, word(args, "--skill", "1"), h)?
         faults += r.faults.len()
+        if args.contains("--keep") && r.faults.len() > 0 {
+            for name in r.saved.keys_view() { std.sys.Fs.write("${word(args, "--keep", ".")}/$name", r.saved.lookup(name) ?? [])? }
+        }
         if args.contains("--same") {
             let again: Rig = new_rig(files, seed)
             again.g.audible = r.g.audible
@@ -97,14 +144,20 @@ priv fn endure(mut r: Rig, map: str, minutes: f64, skill: str, h: Habits) -> u64
     let sum: u64 = 0xcbf29ce484222325
     let mix: Vec<f32> = Vec.filled(1600, 0.0)
     let marks: str = ""
+    let away: u64 = 0
     let next_mark: f64 = until / 8.0
-    while r.played < until && r.faults.len() < 5 && !r.g.quit {
+    while r.played < until && r.faults.len() < 5 {
         p.play(mut r, h)
         let dt: f64 = h.pace.next(mut r)
         r.step(dt)
         if r.g.audible { r.g.mixer.mix(mut mix) }
         let o: q.Vec3 = r.g.scene.view.org
         for v in [std.f32.to_bits(o.x), std.f32.to_bits(o.y), std.f32.to_bits(o.z), r.g.cx.rng.seed] { sum = std.u64.wrapping_mul(sum ^ v.to_u64(), 0x100000001b3) }
+        // `quit`, by the menu or the console: the program would end here.
+        if r.g.quit { r.g.quit = false; r.say("map $map") }
+        // An exit of the map or a menu led to another one.
+        if h.maps.len() == 0 && r.g.sv.active && r.g.sv.name != map { away += 1 } else { away = 0 }
+        if away > 3000 { away = 0; r.say("changelevel $map") }
         // An error has left the game: a new one.
         if r.g.cl.cls.state != .Connected && r.once_in(50) { r.say("map $map") }
         if r.played >= next_mark {
