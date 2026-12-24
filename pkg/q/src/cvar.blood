@@ -95,7 +95,6 @@ pub enum Cv {
     VKickroll
     VKickpitch
     VGunkick
-    ClGunside
     VIdlescale
     VIyawCycle
     VIrollCycle
@@ -316,7 +315,6 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.VKickroll, "v_kickroll", "0.6", false, false)
         cvar_def(.VKickpitch, "v_kickpitch", "0.6", false, false)
         cvar_def(.VGunkick, "v_gunkick", "2", true, false)
-        cvar_def(.ClGunside, "cl_gunside", "0", true, false)
         cvar_def(.VIdlescale, "v_idlescale", "0", false, false)
         cvar_def(.VIyawCycle, "v_iyaw_cycle", "2", false, false)
         cvar_def(.VIrollCycle, "v_iroll_cycle", "0.5", false, false)

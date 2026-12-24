@@ -123,11 +123,14 @@ priv fn line_char(mut k: Console, ch: u8) {
 pub fn take_paste(mut u: Ui) -> bool { std.mem.replace(mut u.con.paste, false) }
 /// PasteToConsole: the first line of the text, at the cursor.
 pub fn paste(mut u: Ui, s: str) {
+    // It never types over what is there.
+    let over: bool = std.mem.replace(mut u.con.overwrite, false)
     for b in q.to_bytes(s) {
         if b == 10 || b == 13 || b == 8 { break }
         if b < 32 { continue }
         if u.dest == .Message { chat_char(mut u.con, b) } else { line_char(mut u.con, b) }
     }
+    u.con.overwrite = over
 }
 
 /// The history as a file (history.txt), and back again at the start.
@@ -208,11 +211,13 @@ priv fn command_before(line: Vec<u8>, at: u64) -> str {
     std.text.ascii_lower_str(words.at(0))
 }
 
+priv fn small(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+/// What all names begin with. Like the search it does not care about capitals, or Tab would delete letters that were typed.
 priv fn common_start(list: Vec<Match>) -> str {
     let best: str = list[0].name.clone()
     for m in list {
         let n: u64 = 0
-        while n < best.len() && n < m.name.len() && best.byte(n) == m.name.byte(n) { n += 1 }
+        while n < best.len() && n < m.name.len() && small(best.byte(n)) == small(m.name.byte(n)) { n += 1 }
         best = best[0..n].clone()
     }
     best
