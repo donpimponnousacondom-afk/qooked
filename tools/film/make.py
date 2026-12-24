@@ -18,6 +18,10 @@ ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 
 
+# Everything that draws leaves the computer to its owner first.
+CALM = ["nice", "-n", str(max(0, 15 - os.nice(0)))]
+
+
 def run(cmd, **kw):
     r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, cwd=ROOT, **kw)
     if r.returncode != 0:
@@ -178,7 +182,7 @@ class Film:
                     "--no-ui", "--out", folder, "--first", len(have)]
             if step > 1:
                 cmd += ["--skip", step]
-            run(["nice", "-n", "15"] + cmd)
+            run(CALM + cmd)
         n = len(list(folder.glob("*.png")))
         want = len(range(a, b, step))
         if n != want:
@@ -345,7 +349,7 @@ class Film:
                 cmd += ["--set", x]
             size = self.o.size if self.o.size != "1280x720" else "1920x1080"
             cmd += ["--fps", self.fps, "--size", size, "--from", d["picture"], "--to", d["picture"] + 1, "--warm", 32, "--quiet", "--out", out / d["name"]]
-            run(["nice", "-n", "15"] + cmd + ([] if d.get("ui") else ["--no-ui"]))
+            run(CALM + cmd + ([] if d.get("ui") else ["--no-ui"]))
             (out / d["name"] / "00000.png").rename(out / f"{d['name']}.png")
             (out / d["name"]).rmdir()
             print(out / f"{d['name']}.png", flush=True)
