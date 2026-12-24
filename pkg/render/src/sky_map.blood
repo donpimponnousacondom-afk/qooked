@@ -20,10 +20,10 @@ pub struct SkyLayer {
     pub star_light: q.Vec3 = q.Vec3 {}
 }
 
-pub fn lum(c: q.Vec3) -> f32 { 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z }
+pub fn sky_lum(c: q.Vec3) -> f32 { 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z }
 
 /// The linear colours of the palette.
-pub fn linear_palette(pal: [u8]) -> Vec<q.Vec3> {
+pub fn sky_palette(pal: [u8]) -> Vec<q.Vec3> {
     let out: Vec<q.Vec3> = Vec.with_capacity(256)
     for i in 0u64..256 {
         if i * 3 + 2 >= pal.len() { out.push(q.Vec3 {}); continue }
@@ -55,7 +55,7 @@ pub fn sky_layer(tex: model.Texture, pal: [q.Vec3], front: bool) -> SkyLayer {
     for y in 0..h {
         for x in 0..n {
             if mask[y * n + x] == 0.0 { continue }
-            let l: f32 = lum(first[y * n + x])
+            let l: f32 = sky_lum(first[y * n + x])
             if l < 0.02 { continue }
             // A star stands out from a ring around it.
             let ring: q.Vec3 = q.Vec3 {}
@@ -65,7 +65,7 @@ pub fn sky_layer(tex: model.Texture, pal: [q.Vec3], front: bool) -> SkyLayer {
                 ring = ring.ma(mask[at] / 16.0, first[at])
                 near += mask[at] / 16.0
             }
-            if l < 0.02 + 5.0 * lum(ring) { continue }
+            if l < 0.02 + 5.0 * sky_lum(ring) { continue }
             out.stars += 1
             out.star_light = out.star_light.add(first[y * n + x])
             col[y * n + x] = ring
@@ -100,7 +100,7 @@ pub fn sky_layer(tex: model.Texture, pal: [q.Vec3], front: bool) -> SkyLayer {
             }
             c = if weight > 0.0 { c.scale(1.0 / weight) } else { q.Vec3 {} }
             let a: f32 = hit / all
-            let l: f32 = lum(c)
+            let l: f32 = sky_lum(c)
             out.px.push(c.x)
             out.px.push(c.y)
             out.px.push(c.z)
@@ -116,7 +116,7 @@ pub fn sky_layer(tex: model.Texture, pal: [q.Vec3], front: bool) -> SkyLayer {
     let count: f32 = (n * h).to_f32()
     out.cover = cover / count
     if cover > 0.0 { out.average = sum.scale(1.0 / cover) }
-    let mean: f32 = lum(out.average)
+    let mean: f32 = sky_lum(out.average)
     if mean > 0.00001 {
         let m: f64 = one / part
         out.contrast = (std.f64.sqrt(std.f64.max(0.0, sq / part - m * m)) / m).to_f32()
@@ -152,7 +152,7 @@ pub fn world_key(ents: str, key: str) -> str {
 }
 
 /// The numbers in a value, as atof reads them. Words that are no numbers count as 0.
-pub fn numbers(text: str) -> Vec<f32> {
+pub fn sky_numbers(text: str) -> Vec<f32> {
     let out: Vec<f32> = []
     for part in text.split(" ") { if part.trim().len() > 0 { out.push(q.atof(part.trim()).to_f32()) } }
     out
@@ -174,7 +174,7 @@ pub fn sky_keys(ents: str) -> SkyKeys {
     let sun: f32 = q.atof(world_key(ents, "_sunlight")).to_f32()
     if sun > 0.0 {
         out.sun = true
-        let c: Vec<f32> = numbers(world_key(ents, "_sunlight_color"))
+        let c: Vec<f32> = sky_numbers(world_key(ents, "_sunlight_color"))
         let tint: q.Vec3 = q.v3(1.0, 1.0, 1.0)
         if c.len() >= 3 {
             let most: f32 = std.f32.max(c[0], std.f32.max(c[1], c[2]))
@@ -184,8 +184,8 @@ pub fn sky_keys(ents: str) -> SkyKeys {
         // The light tools halve all light at the end, 128 is paper white.
         let e: f32 = std.f32.pow(sun * 0.5 / 128.0, 2.2)
         out.sun_color = tint.scale(e)
-        let m: Vec<f32> = numbers(world_key(ents, "_sun_mangle"))
-        if m.len() == 0 { m = numbers(world_key(ents, "_sunlight_mangle")) }
+        let m: Vec<f32> = sky_numbers(world_key(ents, "_sun_mangle"))
+        if m.len() == 0 { m = sky_numbers(world_key(ents, "_sunlight_mangle")) }
         if m.len() >= 2 {
             let yaw: f32 = m[0] * std.f32.PI / 180.0
             let pitch: f32 = m[1] * std.f32.PI / 180.0

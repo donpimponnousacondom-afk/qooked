@@ -53,7 +53,7 @@ pub fn cube_average(cube: u32, mip: u32, size: u32) -> q.Vec3 needs { gpu.Vk } {
                 let w: f32 = std.f32.pow(1.0 + u * u + v * v, -1.5)
                 let i: u64 = (y * n + x) * 4
                 let c: q.Vec3 = q.v3(px[i], px[i + 1], px[i + 2])
-                assert std.f32.is_finite(lum(c)) && c.x >= 0.0 && c.y >= 0.0 && c.z >= 0.0
+                assert std.f32.is_finite(sky_lum(c)) && c.x >= 0.0 && c.y >= 0.0 && c.z >= 0.0
                 sum = sum.ma(w, c)
                 all += w
             }
@@ -63,7 +63,7 @@ pub fn cube_average(cube: u32, mip: u32, size: u32) -> q.Vec3 needs { gpu.Vk } {
 }
 
 priv fn near(a: q.Vec3, b: q.Vec3, share: f32) -> bool {
-    std.f32.abs(lum(a) - lum(b)) <= share * std.f32.max(lum(a), lum(b)) + 0.00001
+    std.f32.abs(sky_lum(a) - sky_lum(b)) <= share * std.f32.max(sky_lum(a), sky_lum(b)) + 0.00001
 }
 
 /// Writes an image of floats for a picture: its size, then the pixels.

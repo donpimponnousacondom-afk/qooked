@@ -62,7 +62,7 @@ pub fn Fog.run(mut f: Fog, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails
     let now: u32 = f.share[f.turn]
     let old: u32 = f.share[1 - f.turn]
     let use_past: u32 = if f.past && !fr.cut { 1 } else { 0 }
-    let sky: u32 = if lum(fr.d.sky_average) > 0.0 { 1 } else { 0 }
+    let sky: u32 = if sky_lum(fr.d.sky_average) > 0.0 { 1 } else { 0 }
     let x: u32 = (f.dim[0] + 7) / 8
     let y: u32 = (f.dim[1] + 7) / 8
     let p: Vec<u32> = push(fr, [f.light, now, old, f.dim[0], f.dim[1], f.dim[2], use_past, sky])
