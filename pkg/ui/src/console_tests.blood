@@ -346,6 +346,27 @@ test "the view: numbers of AdaptFovx, CalcFovy and SCR_CalcRefdef" {
         }
     }
 }
+test "the crosshair is where shots go, also above a status bar that hides a part of the view" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    u.dest = .Game
+    let out: Vec<q.Quad> = []
+    for bar in ["0.75", "1"] {
+        for size in ["100", "60"] {
+            cx.cv.set(.ScrSbaralpha, bar)
+            cx.cv.set(.Viewsize, size)
+            for on in [false, true] {
+                cx.cv.set(.Crosshair, if on { "1" } else { "0" })
+                frames(mut cx, mut u, c, mut out, 100)
+                let hit: bool = false
+                // The camera looks through the middle of the window.
+                for d in out { if d.x + d.w * 0.5 == u.w * 0.5 && d.y + d.h * 0.5 == u.h * 0.5 && d.w < 40.0 { hit = true } }
+                assert hit == on
+            }
+        }
+    }
+}
 priv fn close_to(a: f32, b: f32) -> bool { a - b < 0.001 && b - a < 0.001 }
 
 test "text stays readable from 720p to 4K, on whole pixels" {

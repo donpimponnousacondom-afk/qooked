@@ -209,7 +209,7 @@ pub fn draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
         draw_center_print(cx, u, c, mut out)
     } else {
         if !u.con.forced {
-            draw_crosshair(cx, u, c, mut out, v)
+            draw_crosshair(cx, u, c, mut out)
             draw_icons(mut cx, mut u, c, mut out, v)
             if c.st.paused && cx.cv.on(.Showpause) { plaque(mut cx, mut u, mut out, "gfx/pause.lmp") }
             draw_center_print(cx, u, c, mut out)
@@ -312,11 +312,12 @@ priv fn draw_center_print(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>) 
     draw_centered(cx, u, mut out, c.st.center, top, letters)
 }
 
-/// SCR_DrawCrosshair: a "+" in the middle of the view.
-priv fn draw_crosshair(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>, v: q.View) {
+/// SCR_DrawCrosshair: a "+" where shots go. The renderer looks through the middle of the window, also when the status bar takes a part
+/// of it away and the middle of the view lies higher.
+priv fn draw_crosshair(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
     if !cx.cv.on(.Crosshair) || c.st.intermission != 0 { return }
     let s: f32 = crosshair_scale(cx, u)
-    char_at(mut out, v.x + v.w / 2.0 - 4.0 * s, v.y + v.h / 2.0 - 4.0 * s, s, '+', WHITE)
+    char_at(mut out, u.w / 2.0 - 4.0 * s, u.h / 2.0 - 4.0 * s, s, '+', WHITE)
 }
 
 /// SCR_DrawNet, SCR_DrawTurtle: nothing comes from the server, or the computer is too slow.
