@@ -1,5 +1,23 @@
-// The whole game without window, sound card and graphics card (host.c, the other half of host_cmd.c).
+// The whole game without window, sound card and graphics card (host.c, the other half of host_cmd.c). The program around it calls
+// `Game.new` with the game files, then `frame` again and again, and carries out what waits in `wants`.
 namespace host
+
+/// Work for the program outside, because this package never touches the operating system.
+pub enum Want {
+    /// Write a file in the folder of the game, `cx.files.save_dir`: config.cfg, a saved game, a demo, console text.
+    Write { path: str, data: Vec<u8> }
+    /// Host_Loadgame_f: read this file from the same folder and answer with `loaded`. Commands wait until then.
+    Load { path: str }
+    /// The menu lists saved games: read s0.sav to s19.sav and answer with `saves`.
+    Saves
+    /// Keep a picture of the window under this name, after this frame was drawn.
+    Shot { path: str }
+    /// COM_Game_f: read the files of this game (id1 stays beneath) and answer with `change_game`.
+    Game { name: str }
+}
+
+/// The answer to `Want.Load`.
+struct Answer { path: str, data: Option<Vec<u8>> }
 
 /// All state of a running game.
 pub struct Game {
@@ -7,7 +25,148 @@ pub struct Game {
     pub sv: sv.Server = sv.Server {}
     pub cl: cl.Client = cl.Client {}
     pub ui: ui.Ui = ui.Ui {}
+    pub net: net.Net = net.Net.new()
     pub scene: q.Scene = q.Scene {}
     pub quads: Vec<q.Quad> = []
+    /// What the mixer should do because of this frame, in order.
+    pub sounds: Vec<q.SndCmd> = []
+    /// Requests of this frame. The program empties the list.
+    pub wants: Vec<Want> = []
+    /// Console text of this frame, for a terminal or a log file.
+    pub log: str = ""
     pub quit: bool = false
+    /// The command line, without the name of the program.
+    pub args: Vec<str> = []
+    /// Folders beside id1 that hold a game, for `mods` and `game`. The program fills it.
+    pub mods: Vec<str> = []
+    /// Frames that ran the server, and errors that ended a game (Host_Error).
+    pub ticks: u64 = 0
+    pub errors: u64 = 0
+
+    oldrealtime: f64 = 0.0
+    /// Time that the server has not simulated yet (host_netinterval of vkQuake).
+    accum: f64 = 0.0
+    /// Commands wait for a file.
+    asked: bool = false
+    answer: Option<Answer> = .None
+    /// A connection over the network that is not open yet, 0 for none.
+    dialing: u32 = 0
+    /// Every connection that a client of our server has.
+    guests: Vec<u32> = []
+    searching: bool = false
+    fps_time: f64 = 0.0
+    fps_frames: u32 = 0
 }
+
+/// Host_Init: everything ready, `exec quake.rc` waiting in the command buffer.
+/// Options: -game and -basedir belong to the program; -listen n, -port n, -skill n and "+command" are read here.
+pub fn Game.new(move files: q.Files, args: Vec<str>) -> Game {
+    let g = Game { args: args.clone() }
+    g.cx.files = move files
+    g.sv = sv.Server.new()
+    g.cl = cl.Client.new()
+    g.ui = ui.Ui.new(mut g.cx)
+    g.options()
+    g.cx.print("\n========= Qooked Initialized =========\n\n")
+    g.cx.cmd.insert("exec quake.rc\n")
+    g
+}
+
+priv fn Game.options(mut g: Game) {
+    let i: u64 = 0
+    while i < g.args.len() {
+        let next: str = if i + 1 < g.args.len() { g.args[i + 1].clone() } else { "" }
+        let has: bool = next.len() > 0 && !next.starts_with("+") && !next.starts_with("-")
+        match g.args[i] {
+            "-listen" => {
+                let n: i32 = if has { q.atoi(next) } else { 8 }
+                g.set_maxclients(n)
+            }
+            "-port" => { if has { g.net.set_port(q.atoi(next).to_u16()) } }
+            "-skill" => { if has { g.cx.cv.set(.Skill, next) } }
+            _ => {}
+        }
+        i += 1
+    }
+}
+
+/// MaxPlayers_f without its checks.
+fn Game.set_maxclients(mut g: Game, n: i32) {
+    let few: i32 = std.num.clamp(n, 1, 16)
+    g.sv.maxclients = few.to_u32()
+    g.net.listen(few > 1, few.to_u32(), g.cx.cv.text(.Hostname))
+    g.cx.cv.set(.Deathmatch, if few > 1 { "1" } else { "0" })
+}
+
+/// Host_WriteConfiguration
+pub fn Game.config(g: Game) -> str {
+    let out: str = ui.bindings_config(g.ui)
+    out.push(g.cx.cv.config())
+    out
+}
+
+/// Host_Shutdown: says goodbye and saves the settings. Call it when the window closes; `quit` does the same.
+pub fn Game.shutdown(mut g: Game) {
+    if g.quit { return }
+    g.disconnect()
+    g.shutdown_server(false)
+    g.write("config.cfg", g.config())
+    g.quit = true
+}
+
+fn Game.write(mut g: Game, path: str, text: str) {
+    g.wants.push(Want.Write { path: path.clone(), data: q.to_bytes(text) })
+}
+
+/// The answer to `Want.Load`: the file, or `.None` if it cannot be read.
+pub fn Game.loaded(mut g: Game, path: str, move data: Option<Vec<u8>>) {
+    if !g.asked { return }
+    g.asked = false
+    g.answer = .Some(Answer { path: path.clone(), data: move data })
+}
+
+/// The answer to `Want.Saves`: the text of each file, `.None` for a free slot.
+pub fn Game.saves(mut g: Game, texts: Vec<Option<str>>) {
+    g.ui.saves.clear()
+    for t in texts {
+        match t {
+            .Some(s) => g.ui.saves.push(sv.save_comment(s))
+            .None => g.ui.saves.push(.None)
+        }
+    }
+}
+
+/// The answer to `Want.Game`: starts over with other files (COM_Game_f).
+pub fn Game.change_game(mut g: Game, move files: q.Files) {
+    g.disconnect()
+    g.shutdown_server(true)
+    g.cx.files = move files
+    g.cl = cl.Client.new()
+    g.sv = sv.Server.new()
+    for c in mut g.cx.cv.list { c.text = c.reset.clone(); c.value = q.atof(c.text).to_f32() }
+    g.cx.cv.serial += 1
+    g.cx.cmd = q.CmdBuf {}
+    let w: f32 = g.ui.w
+    let h: f32 = g.ui.h
+    g.ui = ui.Ui.new(mut g.cx)
+    ui.resize(mut g.cx, mut g.ui, w, h)
+    g.cx.print("\"game\" is now \"${g.cx.files.game}\"\n")
+    g.cx.cmd.insert("exec quake.rc\n")
+}
+
+// Input. The program calls these before `frame`.
+
+/// Key_Event
+pub fn Game.key(mut g: Game, key: i32, down: bool) { ui.key_event(mut g.cx, mut g.ui, g.cl, key, down) }
+/// Char_Event
+pub fn Game.char(mut g: Game, ch: i32) { ui.char_event(mut g.cx, mut g.ui, ch) }
+/// Mouse movement in counts. It does nothing while a menu or the console is open.
+pub fn Game.mouse(mut g: Game, dx: f32, dy: f32) {
+    if ui.wants_mouse(g.ui) { cl.mouse_move(mut g.cx, mut g.cl, dx, dy) }
+}
+pub fn Game.sticks(mut g: Game, move_x: f32, move_y: f32, look_x: f32, look_y: f32) {
+    if ui.wants_mouse(g.ui) { cl.sticks(mut g.cl, move_x, move_y, look_x, look_y) } else { cl.sticks(mut g.cl, 0.0, 0.0, 0.0, 0.0) }
+}
+pub fn Game.resize(mut g: Game, w: f32, h: f32) { ui.resize(mut g.cx, mut g.ui, w, h) }
+/// The window lost the focus: nothing stays pressed.
+pub fn Game.release(mut g: Game) { cl.release_buttons(mut g.cl) }

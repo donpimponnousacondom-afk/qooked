@@ -1,0 +1,194 @@
+// Starting and leaving games: maps, connections, saved games (host_cmd.c, parts of cl_main.c and host.c).
+namespace host
+
+/// CL_Disconnect, and the server too if it was ours.
+fn Game.disconnect(mut g: Game) {
+    if g.ui.dest == .Message { g.ui.dest = .Game }
+    let ours: bool = g.cl.cls.state == .Connected && !g.cl.cls.playing
+    g.leave()
+    if ours { g.shutdown_server(false) }
+}
+
+/// The client's end of a connection.
+priv fn Game.leave(mut g: Game) {
+    if g.dialing != 0 {
+        g.net.close(g.cx.realtime, g.dialing)
+        g.dialing = 0
+    }
+    cl.disconnect(mut g.cx, mut g.cl)
+    g.flush_client()
+    if g.cl.cls.conn != 0 { g.net.close(g.cx.realtime, g.cl.cls.conn) }
+    g.cl.cls.conn = 0
+    g.cl.cls.state = .Disconnected
+    g.cl.cls.signon = 0
+    g.cl.cls.inbox.clear()
+    g.cl.cls.can_send = true
+}
+
+/// Host_ShutdownServer
+fn Game.shutdown_server(mut g: Game, crash: bool) {
+    if !g.sv.active { return }
+    if g.cl.cls.state == .Connected && !g.cl.cls.playing { g.leave() }
+    sv.shutdown(mut g.cx, mut g.sv, crash)
+    g.sv.active = false
+    g.flush_server()
+    for conn in g.guests { g.net.close(g.cx.realtime, conn) }
+    g.guests.clear()
+    g.net.set_info("", 0)
+}
+
+/// CL_EstablishConnection
+priv fn Game.establish(mut g: Game, host: str) fails { q.Stop } {
+    if g.cl.cls.playing { return }
+    g.disconnect()
+    let .Some(conn) = g.net.connect(g.cx.realtime, host) else { fail .Error("CL_Connect: connect failed") }
+    if g.net.status(conn) == .Open { g.established(conn) } else {
+        g.dialing = conn
+        g.cl.cls.state = .Connecting
+    }
+}
+fn Game.established(mut g: Game, conn: u32) {
+    g.cl.cls.demonum = -1
+    cl.begin(mut g.cx, mut g.cl, conn)
+    g.cl.cls.conn = conn
+    g.cl.cls.state = .Connected
+}
+
+/// Host_Reconnect_f: waits for a new signon.
+fn Game.reconnect(mut g: Game) {
+    if g.cl.cls.playing { return }
+    g.ui.loading = true
+    g.cl.cls.signon = 0
+}
+
+/// Host_Connect_f
+fn Game.connect(mut g: Game, host: str) fails { q.Stop } {
+    g.cl.cls.demonum = -1
+    if g.cl.cls.playing { g.disconnect() }
+    g.establish(host)?
+    g.reconnect()
+}
+
+/// SV_SpawnServer, and the client gets the models that the server has loaded.
+priv fn Game.spawn(mut g: Game, map: str) fails { q.Stop } {
+    sv.spawn_server(mut g.cx, mut g.sv, map)?
+    g.after_spawn()
+}
+priv fn Game.after_spawn(mut g: Game) {
+    if !g.sv.active { return }
+    // The old map leaves the client now, because its numbers point into the old table.
+    cl.clear_state(mut g.cl)
+    g.cl.models = g.sv.models.clone()
+    g.scene.world = .None
+    // SV_SendReconnect does this at once for the client in the same program.
+    if g.cl.cls.state == .Connected { g.reconnect() }
+}
+
+/// Host_Map_f
+fn Game.start_map(mut g: Game, map: str) fails { q.Stop } {
+    g.cl.cls.demonum = -1
+    g.disconnect()
+    g.shutdown_server(false)
+    g.ui.dest = .Game
+    g.ui.loading = true
+    g.sv.serverflags = 0
+    let name: str = if map.ends_with(".bsp") { map[..map.len() - 4].clone() } else { map.clone() }
+    if !g.cx.files.has("maps/$name.bsp") {
+        g.ui.loading = false
+        g.ui.dest = .Console
+        g.cx.print("Couldn't spawn server maps/$name.bsp\n")
+        return
+    }
+    g.spawn(name)?
+    if !g.sv.active {
+        g.ui.loading = false
+        g.ui.dest = .Console
+        return
+    }
+    g.connect("local")?
+}
+
+/// Host_Changelevel_f
+fn Game.changelevel(mut g: Game, map: str) fails { q.Stop } {
+    if !g.sv.active || g.cl.cls.playing {
+        g.cx.print("Only the server may changelevel\n")
+        return
+    }
+    if !g.cx.files.has("maps/$map.bsp") { fail .Error("cannot find map maps/$map.bsp") }
+    g.ui.dest = .Game
+    sv.save_spawnparms(mut g.cx, mut g.sv)?
+    g.spawn(map)?
+    if !g.sv.active { fail .Error("cannot run map $map") }
+}
+
+/// Host_Restart_f
+fn Game.restart(mut g: Game) fails { q.Stop } {
+    if g.cl.cls.playing || !g.sv.active { return }
+    let map: str = g.sv.name.clone()
+    g.spawn(map)?
+    if !g.sv.active { fail .Error("cannot restart map $map") }
+}
+
+/// COM_AddExtension
+fn with_extension(name: str, ext: str) -> str {
+    let b: Vec<u8> = std.bytes.of_str(name)
+    let i: u64 = b.len()
+    while i > 0 && b[i - 1] != '/' {
+        if b[i - 1] == '.' { return name.clone() }
+        i -= 1
+    }
+    "$name$ext"
+}
+
+/// Host_Savegame_f
+fn Game.save(mut g: Game, a: q.Args) {
+    if !g.sv.active { g.cx.print("Not playing a local game.\n"); return }
+    if g.cl.st.intermission != 0 { g.cx.print("Can't save in intermission.\n"); return }
+    if a.len() != 2 { g.cx.print("save <savename> : save a game\n"); return }
+    if !good_path(a.at(1)) { g.cx.print("Relative pathnames are not allowed.\n"); return }
+    let path: str = with_extension(a.at(1), ".sav")
+    let .Some(text) = sv.save_game(mut g.cx, mut g.sv) else { return }
+    g.cx.print("Saving game to $path...\n")
+    g.write(path, text)
+    g.cx.print("done.\n")
+}
+fn good_path(p: str) -> bool { !p.contains("..") && !p.starts_with("/") && !p.contains("\\") && !p.contains(":") && p.len() > 0 }
+
+/// Host_Loadgame_f, first half: asks for the file.
+fn Game.ask_load(mut g: Game, a: q.Args) {
+    if a.len() != 2 { g.cx.print("load <savename> : load a game\n"); return }
+    if !good_path(a.at(1)) { g.cx.print("Relative pathnames are not allowed.\n"); return }
+    if g.cx.cv.on(.Nomonsters) {
+        g.cx.warn("\"nomonsters\" disabled automatically.\n")
+        g.cx.cv.set(.Nomonsters, "0")
+    }
+    g.cl.cls.demonum = -1
+    let path: str = with_extension(a.at(1), ".sav")
+    g.cx.print("Loading game from $path...\n")
+    g.asked = true
+    g.wants.push(Want.Load { path })
+}
+
+/// The second half, when the file has arrived.
+fn Game.load_answer(mut g: Game) fails { q.Stop } {
+    let got: Option<Answer> = std.mem.take(mut g.answer)
+    let .Some(a) = got else { return }
+    let .Some(data) = a.data else {
+        g.ui.loading = false
+        g.cx.print("ERROR: couldn't open.\n")
+        return
+    }
+    g.disconnect()
+    g.shutdown_server(false)
+    g.ui.loading = true
+    sv.load_game(mut g.cx, mut g.sv, q.from_bytes(data))?
+    if !g.sv.active {
+        g.ui.loading = false
+        g.cx.print("Couldn't load map\n")
+        return
+    }
+    g.after_spawn()
+    g.ui.dest = .Game
+    g.establish("local")?
+    g.reconnect()
+}

@@ -63,6 +63,8 @@ pub struct Client {
 pub struct Server {
     pub active: bool = false
     pub paused: bool = false
+    /// The host sets it in single player while a menu or the console is open: clients are heard, the world stands still.
+    pub frozen: bool = false
     /// The first frames of a loaded game: players keep their position and parms.
     pub loadgame: bool = false
     pub time: f64 = 0.0
