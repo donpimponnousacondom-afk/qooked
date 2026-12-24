@@ -282,7 +282,7 @@ priv fn latin(s: str) -> str {
 // The window ------------------------------------------------------------------------------------------------------------------------
 
 /// Mouse and keyboard as the game needs them now, and the size and mode of the window.
-priv fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
+fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
     let i: plat.HostInfo = plat.Host.info()
     // While a demo plays nobody looks around, so the mouse stays free.
     let looks: bool = ui.wants_mouse(d.g.ui) && !d.g.cl.cls.playing
