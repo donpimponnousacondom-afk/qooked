@@ -2,7 +2,7 @@
 // device. With QOOKED_FX=<demo>:<first second>:<last>:<moments> in the environment it also leaves pictures in out/fx/ (raw f32, RGBA).
 namespace render
 
-struct Studio {
+struct FxStudio {
     cx: q.Ctx = q.Ctx.new()
     sh: Shaders = Shaders {}
     fx: Effects = Effects {}
@@ -11,36 +11,36 @@ struct Studio {
     fr: Frame = Frame {}
     data: u32 = 0
     lights: u32 = 0
-    spots: Vec<Spot> = []
+    spots: Vec<FxSpot> = []
 }
 @derive(Copy)
-struct Spot { p: q.Vec3, n: q.Vec3, grey: f32, still: f32 }
+struct FxSpot { p: q.Vec3, n: q.Vec3, grey: f32, still: f32 }
 
-const W: u32 = 400
-const H: u32 = 300
+const FXW: u32 = 400
+const FXH: u32 = 300
 
-fn load(mut cx: q.Ctx, name: str, path: str) needs { std.sys.Fs } fails { std.sys.IoError } { cx.files.add_file(name, std.sys.Fs.read(path)?) }
+fn fx_load(mut cx: q.Ctx, name: str, path: str) needs { std.sys.Fs } fails { std.sys.IoError } { cx.files.add_file(name, std.sys.Fs.read(path)?) }
 
-fn studio() -> Studio needs { gpu.Vk, Pod, std.sys.Fs } fails { std.sys.IoError, RenderError } {
-    let s: Studio = Studio {}
+fn fx_studio() -> FxStudio needs { gpu.Vk, Pod, std.sys.Fs } fails { std.sys.IoError, RenderError } {
+    let s: FxStudio = FxStudio {}
     let info: gpu.Info = gpu.Info {}
     gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer")
-    if gpu.Vk.init(gpu.Config { width: W, height: H, validate: 1 }, mut info) != 0 { fail RenderError { why: gpu.error_text() } }
+    if gpu.Vk.init(gpu.Config { width: FXW, height: FXH, validate: 1 }, mut info) != 0 { fail RenderError { why: gpu.error_text() } }
     s.sh.rays = info.ray_query != 0
-    load(mut s.cx, "gfx/palette.lmp", "data/gfx/palette.lmp")?
-    for m in ["s_explod.spr", "s_bubble.spr", "s_light.spr", "bolt.mdl", "bolt2.mdl", "bolt3.mdl", "missile.mdl", "soldier.mdl", "v_rock2.mdl", "v_shot.mdl"] { load(mut s.cx, "progs/$m", "data/progs/$m")? }
-    for f in std.sys.Fs.list("assets/qooked/shaders")? { if f.name.starts_with("fx_") { load(mut s.cx, "shaders/${f.name}", "assets/qooked/shaders/${f.name}")? } }
+    fx_load(mut s.cx, "gfx/palette.lmp", "data/gfx/palette.lmp")?
+    for m in ["s_explod.spr", "s_bubble.spr", "s_light.spr", "bolt.mdl", "bolt2.mdl", "bolt3.mdl", "missile.mdl", "soldier.mdl", "v_rock2.mdl", "v_shot.mdl"] { fx_load(mut s.cx, "progs/$m", "data/progs/$m")? }
+    for f in std.sys.Fs.list("assets/qooked/shaders")? { if f.name.starts_with("fx_") { fx_load(mut s.cx, "shaders/${f.name}", "assets/qooked/shaders/${f.name}")? } }
     s.fx = Effects.new(mut s.cx, mut s.sh)?
-    s.fr.d.size = [W, H]
-    s.fr.d.out_size = [W, H]
-    s.fr.d.img.gb_viewz = new_image(W, H, gpu.FMT_R32F, RW)?
-    s.fr.d.img.hdr = new_image(W, H, gpu.FMT_RGBA16F, RW | gpu.USE_TARGET)?
+    s.fr.d.size = [FXW, FXH]
+    s.fr.d.out_size = [FXW, FXH]
+    s.fr.d.img.gb_viewz = new_image(FXW, FXH, gpu.FMT_R32F, RW)?
+    s.fr.d.img.hdr = new_image(FXW, FXH, gpu.FMT_RGBA16F, RW | gpu.USE_TARGET)?
     s.data = gpu.Vk.buf_new(3 * 4096, gpu.UPLOAD)
     s.lights = gpu.Vk.buf_new(3 * 64 * 64, gpu.UPLOAD)
     s
 }
 
-fn camera(mut d: FrameData, eye: q.Vec3, pitch: f32) {
+fn fx_camera(mut d: FrameData, eye: q.Vec3, pitch: f32) {
     let a: q.Axes = q.angle_vectors(q.v3(pitch, 0.0, 0.0))
     d.eye = eye
     d.fwd = a.forward
@@ -48,7 +48,7 @@ fn camera(mut d: FrameData, eye: q.Vec3, pitch: f32) {
     d.up = a.up
     d.near = 1.0
     d.tan_x = 0.8
-    d.tan_y = 0.8 * H.to_f32() / W.to_f32()
+    d.tan_y = 0.8 * FXH.to_f32() / FXW.to_f32()
     let rows: [q.Vec3; 4] = [a.right.scale(1.0 / d.tan_x), a.up.scale(0.0 - 1.0 / d.tan_y), q.Vec3 {}, a.forward]
     for i in 0..4 {
         d.view_proj[i] = rows[i].x
@@ -62,14 +62,14 @@ fn camera(mut d: FrameData, eye: q.Vec3, pitch: f32) {
 }
 
 /// Floor at z 0 and a wall at x 330, lit by the moving lights and a lamp on the ceiling. The places are worked out once.
-fn room(mut s: Studio, lights: [Light]) needs { gpu.Vk } {
+fn fx_room(mut s: FxStudio, lights: [Light]) needs { gpu.Vk } {
     let d: FrameData = s.fr.d
     if s.spots.is_empty() {
         let depth: Vec<f32> = Vec.with_capacity(120000)
-        for y in 0..H {
-            for x in 0..W {
-                let u: f32 = (2.0 * (x.to_f32() + 0.5) / W.to_f32() - 1.0) * d.tan_x
-                let v: f32 = (1.0 - 2.0 * (y.to_f32() + 0.5) / H.to_f32()) * d.tan_y
+        for y in 0..FXH {
+            for x in 0..FXW {
+                let u: f32 = (2.0 * (x.to_f32() + 0.5) / FXW.to_f32() - 1.0) * d.tan_x
+                let v: f32 = (1.0 - 2.0 * (y.to_f32() + 0.5) / FXH.to_f32()) * d.tan_y
                 let ray: q.Vec3 = d.fwd.ma(u, d.right).ma(v, d.up)
                 let z: f32 = (330.0 - d.eye.x) / ray.x
                 let n: q.Vec3 = q.v3(0.0 - 1.0, 0.0, 0.0)
@@ -84,15 +84,15 @@ fn room(mut s: Studio, lights: [Light]) needs { gpu.Vk } {
                 let far: f32 = lamp.normalize()
                 let still: f32 = 0.05 + 3000.0 * std.f32.max(0.0, lamp.dot(n)) / (far * far)
                 depth.push(z)
-                s.spots.push(Spot { p, n, grey, still })
+                s.spots.push(FxSpot { p, n, grey, still })
             }
         }
         let _ = gpu.Vk.img_put_f32(d.img.gb_viewz, 0, 0, depth)
     }
     let color: Vec<f32> = Vec.with_capacity(480000)
-    let spots: [Spot] = s.spots
+    let spots: [FxSpot] = s.spots
     for i in 0..spots.len() {
-        let at: Spot = spots[i]
+        let at: FxSpot = spots[i]
         let sum: q.Vec3 = q.v3(at.still, at.still * 0.95, at.still * 0.85)
         for l in lights {
             let to: q.Vec3 = l.org.sub(at.p)
@@ -109,7 +109,7 @@ fn room(mut s: Studio, lights: [Light]) needs { gpu.Vk } {
 }
 
 /// One frame of the demo, `hdr` as numbers.
-fn moment(mut s: Studio, name: str, time: f32, ground: bool) -> Vec<f32> needs { gpu.Vk, Pod } fails { RenderError } {
+fn fx_moment(mut s: FxStudio, name: str, time: f32, ground: bool) -> Vec<f32> needs { gpu.Vk, Pod } fails { RenderError } {
     let demo: FxDemo = effects_demo(mut s.cx, mut s.models, name, time, q.v3(if name == "blood" || name == "sparks" || name == "muzzle" { 100.0 } else { 170.0 }, 0.0, 60.0), q.v3(1.0, 0.0, 0.0))
     let sc: q.Scene = q.Scene { time: 100.0 + time.to_f64(), dt: 1.0 / 60.0 }
     for p in demo.parts { sc.parts.push(p) }
@@ -120,20 +120,20 @@ fn moment(mut s: Studio, name: str, time: f32, ground: bool) -> Vec<f32> needs {
     let moving: Vec<Light> = []
     for l in sc.lights { moving.push(Light { org: l.org, color: l.color.scale(40.0), range: l.radius, kind: LIGHT_MOVING }) }
     if moving.len() > 0 { let _ = put_lights(s.lights, slot * 64, moving) }
-    camera(mut s.fr.d, q.v3(0.0, 0.0, 70.0), 6.0)
+    fx_camera(mut s.fr.d, q.v3(0.0, 0.0, 70.0), 6.0)
     s.fr.d.time = time
     s.fr.d.dt = sc.dt
     s.fr.d.frame += 1
     s.fr.d.lights = gpu.Vk.buf_addr(s.lights) + slot * 4096
     s.fr.d.num_lights = moving.len().to_u32()
-    if ground { room(mut s, moving) } else { gpu.Vk.img_clear(s.fr.d.img.hdr, [0.0, 0.0, 0.0, 0.0]) }
+    if ground { fx_room(mut s, moving) } else { gpu.Vk.img_clear(s.fr.d.img.hdr, [0.0, 0.0, 0.0, 0.0]) }
     s.fx.update(mut s.cx, mut s.fr, s.models, sc, mut s.mats)?
     s.fr.addr = gpu.Vk.buf_addr(s.data) + slot * 4096
     let _ = put_frame(s.data, slot * 4096, s.fr.d)
     s.fx.draw(mut s.cx, s.fr)?
     let _ = gpu.Vk.frame_end(0)
-    let out: Vec<f32> = Vec.with_capacity((W * H * 4).to_u64())
-    for _ in 0..W * H * 4 { out.push(0.0) }
+    let out: Vec<f32> = Vec.with_capacity((FXW * FXH * 4).to_u64())
+    for _ in 0..FXW * FXH * 4 { out.push(0.0) }
     if gpu.Vk.img_get_f32(s.fr.d.img.hdr, 0, 0, mut out) != 0 { fail RenderError { why: gpu.error_text() } }
     out
 }
@@ -150,11 +150,11 @@ fn fx_silent() needs { gpu.Vk } {
 
 test "particles of every demo give light, and are numbers" {
     provide { gpu.Vk, Pod, std.sys.Host } {
-        let s: Studio = studio()?
+        let s: FxStudio = fx_studio()?
         for name in ["explosion", "blood", "sparks", "teleport", "trail", "lightning", "muzzle"] {
             s.fx.forget()
-            let a: Vec<f32> = moment(mut s, name, 0.05, true)?
-            let b: Vec<f32> = moment(mut s, name, 0.05, true)?
+            let a: Vec<f32> = fx_moment(mut s, name, 0.05, true)?
+            let b: Vec<f32> = fx_moment(mut s, name, 0.05, true)?
             let most: f32 = 0.0
             for i in 0..a.len() {
                 assert a[i] >= 0.0 && a[i] < 60000.0
@@ -171,7 +171,7 @@ test "film strips" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let .Some(want) = std.sys.Env.var("QOOKED_FX") else { return }
         std.sys.Fs.make_dir_all("out/fx")?
-        let s: Studio = studio()?
+        let s: FxStudio = fx_studio()?
         for job in want.split(",") {
             let w: Vec<str> = job.split(":")
             let from: f32 = std.num.parse_f64(w[1])?.to_f32()
@@ -180,7 +180,7 @@ test "film strips" {
             s.fx.forget()
             for i in 0..n {
                 let t: f32 = from + (to - from) * i.to_f32() / std.num.max(n - 1, 1).to_f32()
-                let px: Vec<f32> = moment(mut s, w[0], t, true)?
+                let px: Vec<f32> = fx_moment(mut s, w[0], t, true)?
                 let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(px.len() * 4)
                 for f in px { b.push_u32_le(f.to_bits()) }
                 std.sys.Fs.write("out/fx/${w[0]}_$i.f32", std.bytes.Bytes.into_vec(b))?

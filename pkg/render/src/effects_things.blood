@@ -22,10 +22,10 @@ pub const FX_HEAT: u32 = 40
 
 /// An explosion that goes on after its sprite is gone.
 @derive(Copy)
-pub struct Boom { pub id: u32, pub org: q.Vec3, pub born: f64, pub seed: u32 }
+pub struct FxBoom { pub id: u32, pub org: q.Vec3, pub born: f64, pub seed: u32 }
 /// A shot that just went off. `at` is the muzzle in the space of the model.
 @derive(Copy)
-pub struct Flash { pub id: u32, pub born: f64, pub seen: f64, pub seed: u32, pub at: q.Vec3 }
+pub struct FxFlash { pub id: u32, pub born: f64, pub seen: f64, pub seed: u32, pub at: q.Vec3 }
 
 /// Seconds that the smoke of an explosion stays.
 pub const BOOM_LASTS: f32 = 1.5
@@ -60,7 +60,7 @@ pub fn Effects.add_things(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: 
     if sc.map_serial != e.map_serial || sc.time < e.time - 0.001 { e.forget() }
     e.map_serial = sc.map_serial
     e.time = sc.time
-    let beam: Beam = Beam {}
+    let beam: FxBeam = FxBeam {}
     for i in 0..sc.ents.len() {
         let d: q.DrawEnt = sc.ents[i]
         if d.model.to_u64() >= models.list.len() { continue }
@@ -73,7 +73,7 @@ pub fn Effects.add_things(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: 
                 if is_bolt(models.list[d.model].name) {
                     if !beam.goes_on(d) {
                         e.add_beam(beam, fr, models, sc)
-                        beam = Beam { model: d.model, id: d.id, start: d.org, last: d.org, way: model_axes(d.angles).forward, links: 1 }
+                        beam = FxBeam { model: d.model, id: d.id, start: d.org, last: d.org, way: model_axes(d.angles).forward, links: 1 }
                     } else {
                         beam.way = d.org.sub(beam.last).unit()
                         beam.last = d.org
@@ -111,14 +111,14 @@ priv fn Effects.keep_boom(mut e: Effects, time: f64, d: q.DrawEnt) {
     }
     if e.booms.len() >= 24 { let _ = try e.booms.remove(0) }
     let seed: u32 = fx_mix(d.id, d.org.x.to_bits() ^ d.org.y.to_bits())
-    e.booms.push(Boom { id: d.id, org: d.org, born: time - d.pose_a.to_f64() * 0.1, seed })
+    e.booms.push(FxBoom { id: d.id, org: d.org, born: time - d.pose_a.to_f64() * 0.1, seed })
 }
 
 priv fn Effects.add_booms(mut e: Effects, sc: q.Scene) {
     let now: f64 = sc.time
     e.booms.retain { b => now - b.born < BOOM_LASTS.to_f64() }
     for i in 0..e.booms.len() {
-        let b: Boom = e.booms[i]
+        let b: FxBoom = e.booms[i]
         let age: f32 = (now - b.born).to_f32() + 0.012
         e.items.push(FxItem { pos: b.org, size: 62.0, life: 1.0 - age / BOOM_LASTS, glow: age, kind: FX_BOOM, seed: b.seed })
         if age < 0.10 {
@@ -141,7 +141,7 @@ priv fn Effects.add_booms(mut e: Effects, sc: q.Scene) {
 
 /// A beam comes as one model after the other, 30 units apart (CL_UpdateTEnts).
 @derive(Copy)
-priv struct Beam {
+priv struct FxBeam {
     pub model: u32 = 0
     pub id: u32 = 0
     pub start: q.Vec3 = q.Vec3 {}
@@ -150,7 +150,7 @@ priv struct Beam {
     pub links: u32 = 0
 }
 
-priv fn Beam.goes_on(b: Beam, d: q.DrawEnt) -> bool {
+priv fn FxBeam.goes_on(b: FxBeam, d: q.DrawEnt) -> bool {
     if b.links == 0 || b.model != d.model { return false }
     let step: q.Vec3 = d.org.sub(b.last)
     let len: f32 = step.length()
@@ -161,7 +161,7 @@ priv fn Beam.goes_on(b: Beam, d: q.DrawEnt) -> bool {
 priv const BOLT_HALO: q.Vec3 = q.Vec3 { x: 0.16, y: 0.36, z: 1.0 }
 
 /// Where the beam really ends: the last link may reach into a wall.
-priv fn beam_end(b: Beam, models: model.Models, sc: q.Scene) -> (q.Vec3, bool) {
+priv fn beam_end(b: FxBeam, models: model.Models, sc: q.Scene) -> (q.Vec3, bool) {
     let near: f32 = 0.0
     let far: f32 = 30.0
     let open: q.Vec3 = b.last.ma(far, b.way)
@@ -179,7 +179,7 @@ priv fn is_solid(b: model.Bsp, p: q.Vec3) -> bool {
     b.leafs[b.leaf_at(p)].contents == q.CONTENTS_SOLID
 }
 
-priv fn Effects.add_beam(mut e: Effects, b: Beam, fr: Frame, models: model.Models, sc: q.Scene) {
+priv fn Effects.add_beam(mut e: Effects, b: FxBeam, fr: Frame, models: model.Models, sc: q.Scene) {
     if b.links == 0 { return }
     let (end, hits) = beam_end(b, models, sc)
     let start: q.Vec3 = b.start
@@ -318,7 +318,7 @@ priv fn Effects.add_flash(mut e: Effects, a: model.Alias, d: q.DrawEnt, time: f6
     for i in 0..e.flashes.len() { if e.flashes[i].id == id { known = .Some(i) } }
     let at: u64 = known ?? e.flashes.len()
     if at == e.flashes.len() {
-        e.flashes.push(Flash { id, born: time, seen: time, seed: fx_mix(d.id, (time * 100.0).to_u64().to_u32()), at: farthest(a, if mine { 0 } else { d.pose_b }) })
+        e.flashes.push(FxFlash { id, born: time, seen: time, seed: fx_mix(d.id, (time * 100.0).to_u64().to_u32()), at: farthest(a, if mine { 0 } else { d.pose_b }) })
     }
     // Guns that shoot without a pause flash again and again.
     if time - e.flashes[at].born >= 0.1 {
@@ -326,7 +326,7 @@ priv fn Effects.add_flash(mut e: Effects, a: model.Alias, d: q.DrawEnt, time: f6
         e.flashes[at].seed = fx_mix(e.flashes[at].seed, 1)
     }
     e.flashes[at].seen = time
-    let f: Flash = e.flashes[at]
+    let f: FxFlash = e.flashes[at]
     let k: f32 = 1.0 - (time - f.born).to_f32() / FLASH_LASTS
     if k <= 0.0 { return }
     let blue: bool = a.name.ends_with("v_light.mdl") || a.name.ends_with("shambler.mdl")
@@ -430,7 +430,7 @@ priv fn Effects.add_sprite(mut e: Effects, mut cx: q.Ctx, fr: Frame, s: model.Sp
     let half_h: f32 = (p.up - p.down) * 0.5 * d.scale
     let mid: q.Vec3 = d.org.ma((p.right + p.left) * 0.5 * d.scale, right).ma((p.up + p.down) * 0.5 * d.scale, up)
     let shines: bool = s.name.ends_with("s_light.spr")
-    let mat: u32 = mats.sprite(mut cx, name, p)?
+    let mat: u32 = mats.sprite(mut cx, name, p)
     e.items.push(FxItem {
         pos: mid, dir: right.scale(half_w), color: up.scale(half_h), size: std.f32.max(half_w, half_h), life: d.alpha
         glow: if shines { 5.0 } else { d.glow }, kind: FX_PICTURE, seed: d.id, a: mat, b: e.still_light(d.org)

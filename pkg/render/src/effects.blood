@@ -47,8 +47,8 @@ pub struct Effects {
     /// The picture before the effects, made when something bends it.
     pub copy: u32 = 0
     pub copy_size: [u32; 2] = [0; 2]
-    pub booms: Vec<Boom> = []
-    pub flashes: Vec<Flash> = []
+    pub booms: Vec<FxBoom> = []
+    pub flashes: Vec<FxFlash> = []
     pub time: f64 = 0.0
     pub map_serial: u64 = 0
     /// Light of the map around things that fly, by place, for a tenth of a second.

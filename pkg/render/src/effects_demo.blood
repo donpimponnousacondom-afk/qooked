@@ -12,37 +12,37 @@ pub struct FxDemo {
 pub const FX_DEMOS: [str; 10] = ["explosion", "blood", "sparks", "lightning", "trail", "teleport", "tar", "muzzle", "marks", "fight"]
 
 @derive(Copy, Eq)
-priv enum Law { Still, Falls, Slow, Fire, Explode, Explode2, Blob, Blob2 }
+priv enum FxLaw { Still, Falls, Slow, Fire, Explode, Explode2, Blob, Blob2 }
 
 @derive(Copy)
-priv struct DemoPart { pub p: q.Particle, pub law: Law, pub born: f32, pub die: f32, pub ramp: f32 = 0.0 }
+priv struct FxDemoPart { pub p: q.Particle, pub law: FxLaw, pub born: f32, pub die: f32, pub ramp: f32 = 0.0 }
 
 priv const RAMP1: [u32; 8] = [0x6f, 0x6d, 0x6b, 0x69, 0x67, 0x65, 0x63, 0x61]
 priv const RAMP2: [u32; 8] = [0x6f, 0x6e, 0x6d, 0x6c, 0x6b, 0x6a, 0x68, 0x66]
 priv const RAMP3: [u32; 6] = [0x6d, 0x6b, 6, 5, 4, 3]
 
-priv struct Stage {
-    pub list: Vec<DemoPart> = []
+priv struct FxStage {
+    pub list: Vec<FxDemoPart> = []
     pub rng: q.Rand = q.Rand { seed: 7 }
     pub time: f32 = 0.0
 }
 
-priv fn Stage.jitter(mut s: Stage, r: f32) -> q.Vec3 {
+priv fn FxStage.jitter(mut s: FxStage, r: f32) -> q.Vec3 {
     let x: f32 = s.rng.both()
     let y: f32 = s.rng.both()
     let z: f32 = s.rng.both()
     q.v3(x * r, y * r, z * r)
 }
 
-priv fn Stage.add(mut s: Stage, org: q.Vec3, vel: q.Vec3, color: u32, kind: q.PartKind, law: Law, lasts: f32) {
+priv fn FxStage.add(mut s: FxStage, org: q.Vec3, vel: q.Vec3, color: u32, kind: q.PartKind, law: FxLaw, lasts: f32) {
     let hi: i32 = s.rng.next()
     let lo: i32 = s.rng.next()
     let seed: u32 = (hi * 32768 + lo).to_u32()
-    s.list.push(DemoPart { p: q.Particle { org, vel, color, kind, seed }, law, born: s.time, die: s.time + lasts })
+    s.list.push(FxDemoPart { p: q.Particle { org, vel, color, kind, seed }, law, born: s.time, die: s.time + lasts })
 }
 
 /// CL_RunParticles
-priv fn Stage.step(mut s: Stage, dt: f32) {
+priv fn FxStage.step(mut s: FxStage, dt: f32) {
     s.time += dt
     for d in mut s.list {
         if s.time < d.born || s.time > d.die { continue }
@@ -83,16 +83,16 @@ priv fn Stage.step(mut s: Stage, dt: f32) {
 }
 
 /// R_ParticleExplosion
-priv fn Stage.explode(mut s: Stage, org: q.Vec3) {
+priv fn FxStage.explode(mut s: FxStage, org: q.Vec3) {
     for i in 0..1024 {
         let at: q.Vec3 = org.add(s.jitter(16.0))
         let vel: q.Vec3 = s.jitter(256.0)
-        s.add(at, vel, RAMP1[0], .Fire, if i % 2 == 1 { Law.Explode } else { Law.Explode2 }, 5.0)
+        s.add(at, vel, RAMP1[0], .Fire, if i % 2 == 1 { FxLaw.Explode } else { FxLaw.Explode2 }, 5.0)
     }
 }
 
 /// R_RunParticleEffect
-priv fn Stage.burst(mut s: Stage, org: q.Vec3, dir: q.Vec3, color: u32, count: u32, kind: q.PartKind) {
+priv fn FxStage.burst(mut s: FxStage, org: q.Vec3, dir: q.Vec3, color: u32, count: u32, kind: q.PartKind) {
     for _ in 0..count {
         let lasts: f32 = 0.1 * (s.rng.next() % 5).to_f32()
         let shade: u32 = (s.rng.next() & 7).to_u32()
@@ -102,7 +102,7 @@ priv fn Stage.burst(mut s: Stage, org: q.Vec3, dir: q.Vec3, color: u32, count: u
 }
 
 /// R_TeleportSplash
-priv fn Stage.teleport(mut s: Stage, org: q.Vec3) {
+priv fn FxStage.teleport(mut s: FxStage, org: q.Vec3) {
     for i in 0..8 {
         for j in 0..8 {
             for k in 0..14 {
@@ -122,7 +122,7 @@ priv fn Stage.teleport(mut s: Stage, org: q.Vec3) {
 }
 
 /// R_RocketTrail
-priv fn Stage.trail(mut s: Stage, from: q.Vec3, to: q.Vec3, kind: u32) {
+priv fn FxStage.trail(mut s: FxStage, from: q.Vec3, to: q.Vec3, kind: u32) {
     let way: q.Vec3 = to.sub(from)
     let len: f32 = way.normalize()
     let at: f32 = 0.0
@@ -152,7 +152,7 @@ priv fn Stage.trail(mut s: Stage, from: q.Vec3, to: q.Vec3, kind: u32) {
 /// Loads the models it needs into the table.
 pub fn effects_demo(mut cx: q.Ctx, mut models: model.Models, name: str, time: f32, org: q.Vec3, dir: q.Vec3) -> FxDemo {
     let out: FxDemo = FxDemo {}
-    let s: Stage = Stage {}
+    let s: FxStage = FxStage {}
     let side: q.Vec3 = q.v3(0.0 - dir.y, dir.x, 0.0)
     let whole: bool = name == "fight"
     let steps: u32 = (time * 60.0 + 0.5).to_u32()
