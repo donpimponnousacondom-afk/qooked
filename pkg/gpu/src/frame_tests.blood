@@ -192,7 +192,7 @@ fn cache_round(path: str) needs { Vk, std.sys.Fs } fails { std.sys.IoError } {
     assert Vk.compute_new(shader("add.comp")?) != 0
     assert Vk.cache_save(path) == 0
     finish(0)
-    assert std.sys.Fs.read(path)?.len() > 32
+    assert std.sys.Fs.read(path)?.len() >= 32
     start(0)
     assert Vk.cache_load(path) == 0
     assert Vk.compute_new(shader("add.comp")?) != 0

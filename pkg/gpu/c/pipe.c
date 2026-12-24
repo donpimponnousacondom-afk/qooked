@@ -202,7 +202,7 @@ uint32_t qvk_cache_load(const uint8_t *path, size_t n) {
     VkPhysicalDeviceProperties2 p = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
     vk.GetPhysicalDeviceProperties2(g.phys, &p);
     uint32_t head[4];
-    bool ours = size > 32 && size < most;
+    bool ours = size >= 32 && size < most;
     if (ours) {
         memcpy(head, data, 16);
         ours = head[0] == 32 && head[1] == VK_PIPELINE_CACHE_HEADER_VERSION_ONE && head[2] == p.properties.vendorID && head[3] == p.properties.deviceID && !memcmp(data + 16, g.pipe_uuid, VK_UUID_SIZE);
