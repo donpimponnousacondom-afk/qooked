@@ -1,11 +1,19 @@
-// Puts the 2D layer together (gl_screen.c, gl_draw.c, console.c, keys.c).
+// Puts the 2D layer together (gl_screen.c).
 namespace ui
 
-pub struct Console {}
-
 /// Con_Init, Key_Init, M_Init, Sbar_Init, Draw_Init: reads pictures and sets the first bindings.
-pub fn Ui.new(mut cx: q.Ctx) -> Ui { Ui {} }
-pub fn resize(mut cx: q.Ctx, mut u: Ui, w: f32, h: f32) { u.w = w; u.h = h }
+pub fn Ui.new(mut cx: q.Ctx) -> Ui {
+    let u = Ui {}
+    load_first_pics(mut cx, mut u)
+    resize(mut cx, mut u, 1280.0, 720.0)
+    sbar_init(mut cx, mut u)
+    u
+}
+pub fn resize(mut cx: q.Ctx, mut u: Ui, w: f32, h: f32) {
+    u.w = std.f32.max(w, 1.0)
+    u.h = std.f32.max(h, 1.0)
+    u.scale = menu_scale(cx, u)
+}
 /// Text for the console (the host hands over cx.take_out() every frame). Control characters 1 and 2 at the start make it bronze.
 pub fn print(mut cx: q.Ctx, mut u: Ui, s: str) {}
 /// Key_Event: a key went down or up (K_ constants of q). Bound commands go to `cx.cmd`.
@@ -28,12 +36,3 @@ pub fn ask(mut u: Ui, text: str, yes: str) {}
 pub fn wants_mouse(u: Ui) -> bool { u.dest == .Game }
 /// Typed text is wanted now.
 pub fn wants_text(u: Ui) -> bool { u.dest != .Game }
-
-/// Draw_CachePic: index into `pics`, loaded on first use. `.None` if there is no such picture.
-pub fn pic(mut cx: q.Ctx, mut u: Ui, name: str) -> Option<u32> { .None }
-/// Draw_String, Draw_Character: text at a place in 320x200 units of the current layout times `size`.
-pub fn text(mut out: Vec<q.Quad>, x: f32, y: f32, size: f32, s: str, color: u32) {}
-/// Draw_Pic at natural size times `size`.
-pub fn draw_pic(u: Ui, mut out: Vec<q.Quad>, at: u32, x: f32, y: f32, size: f32, color: u32) {}
-/// Draw_Fill with a palette colour (red, green, blue, alpha in 0xAABBGGRR).
-pub fn fill(mut out: Vec<q.Quad>, x: f32, y: f32, w: f32, h: f32, color: u32) {}
