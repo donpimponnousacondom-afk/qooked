@@ -172,8 +172,8 @@ fn Rig.press(mut r: Rig, target: str) needs { std.sys.Stdio } {
     for e in r.all("func_button") {
         if !r.playing() || r.g.sv.vm.s(e, progs.E_TARGET) != target { continue }
         let m: q.Vec3 = r.middle(e)
-        // Ten frames: the player has to fall those last units.
-        for _ in 0..36 { if r.playing() { r.put(q.v3(m.x, m.y, r.hi(e).z + 26.0)); r.steps(10) } }
+        // From above the plate that may cover it, 8 units higher: a player inside of a moving door turns it round, and then the map is out of step.
+        for _ in 0..18 { if r.playing() { r.put(q.v3(m.x, m.y, r.hi(e).z + 38.0)); r.steps(20) } }
     }
 }
 
@@ -222,7 +222,8 @@ fn Rig.leave(mut r: Rig, from: str, to: str, mut v: Visit) -> bool needs { std.s
     // On the way out a box or a shot may have changed the numbers in the last moment.
     if to != "start" && v.how != "on the way" && now != before { r.fault("carried $before out of $from and $now into ${r.g.sv.name}") }
     if to == "start" && r.g.sv.vm.gf(progs.G_SERVERFLAGS) != 0.0 && now != FRESH { r.fault("came to the start with $now") }
-    if r.g.sv.name != to { r.fault("exit of $from leads to ${r.g.sv.name}, the map says $to") }
+    // On the way the player may fall into the other exit of a map with two; then the next try goes straight to the right one.
+    if r.g.sv.name != to && !(v.how == "on the way" && r.other_exit) { r.fault("exit of $from leads to ${r.g.sv.name}, the map says $to") }
     r.g.sv.name == to
 }
 
@@ -238,7 +239,7 @@ pub fn Rig.visit(mut r: Rig, map: str, to: str) -> Visit needs { std.sys.Stdio }
     if r.all("monster_boss").len() > 0 { v.note = r.fight_boss() }
     // The rune first: some exits are so near that the tour falls into them.
     for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }
-    if map != "start" { r.tour() }
+    if map != "start" && !r.no_tour { r.tour() }
     // The way through the map may lead into the exit.
     if !r.playing() || r.g.sv.name != map || r.g.cl.st.intermission != 0 {
         v.how = "on the way"
@@ -347,7 +348,17 @@ pub fn campaign(mut r: Rig, skill: i32) -> Vec<Visit> needs { std.sys.Stdio } {
     for pair in ASIDE {
         r.say("map ${pair[0]}")
         if !r.arrive(pair[0]) { r.fault("${pair[0]} does not start"); continue }
-        note(mut rows, r.visit(pair[0], pair[1]))
+        r.other_exit = true
+        let v: Visit = r.visit(pair[0], pair[1])
+        r.other_exit = false
+        if v.how == "on the way" && v.next != pair[1] {
+            r.say("map ${pair[0]}")
+            if !r.arrive(pair[0]) { r.fault("${pair[0]} does not start again"); continue }
+            r.no_tour = true
+            v = r.visit(pair[0], pair[1])
+            r.no_tour = false
+        }
+        note(mut rows, v)
         let _ = r.arrive(pair[1])
     }
     rows

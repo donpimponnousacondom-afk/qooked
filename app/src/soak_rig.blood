@@ -24,6 +24,9 @@ pub struct Sizes {
 
 pub struct Rig {
     pub g: host.Game
+    /// For the campaign: another exit than the wanted one is no fault; straight to the exit.
+    pub other_exit: bool = false
+    pub no_tour: bool = false
     /// What the game wrote, instead of a folder on the disk.
     pub saved: Map<str, Vec<u8>> = Map.new()
     /// The generator of the test, apart from the one of the game.
