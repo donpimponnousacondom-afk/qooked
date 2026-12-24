@@ -170,6 +170,7 @@ pub enum Cv {
     RScale
     RRt
     RSoftrt
+    RReference
     RShadows
     RContact
     RAo
@@ -389,6 +390,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RScale, "r_scale", "0", true, false)
         cvar_def(.RRt, "r_rt", "1", true, false)
         cvar_def(.RSoftrt, "r_softrt", "0", false, false)
+        cvar_def(.RReference, "r_reference", "0", false, false)
         cvar_def(.RShadows, "r_shadows", "1", true, false)
         cvar_def(.RContact, "r_contact", "1", true, false)
         cvar_def(.RAo, "r_ao", "1", true, false)

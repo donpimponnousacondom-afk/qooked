@@ -1,0 +1,12 @@
+// The lights of a map from its entity text, their grid, and the moving lights of a frame. Owner: the direct job.
+namespace render
+
+pub struct Lights {
+    pub list: Vec<Light> = []
+}
+
+pub fn Lights.new(mut cx: q.Ctx, mut sh: Shaders) -> Lights needs { gpu.Vk, Pod } fails { RenderError } { Lights {} }
+/// Reads the lights, the sun and the sky light of a map and sorts them into the light grid.
+pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// Brightness of this frame (light styles) and the moving lights. Sets the light fields of `fr.d`.
+pub fn Lights.update(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {}

@@ -1,0 +1,54 @@
+// From pixels to places and back. Include it after PUSH(...): it reads F.
+#ifndef VIEW_GLSL
+#define VIEW_GLSL
+// Where the middle of a pixel lies in the picture, 0..1, without the jitter it was drawn with.
+vec2 px_uv(ivec2 px) { return (vec2(px) + 0.5 - F.jitter) / vec2(F.size); }
+// Direction through a point of the picture, scaled so that eye + dir * viewz is the surface. Not normalised.
+vec3 view_ray(vec2 uv) { return F.fwd + F.right * (F.tan_x * (2.0 * uv.x - 1.0)) - F.up * (F.tan_y * (2.0 * uv.y - 1.0)); }
+vec3 px_pos(ivec2 px, float viewz) { return F.eye + view_ray(px_uv(px)) * viewz; }
+vec3 prev_view_ray(vec2 uv) { return F.prev_fwd + F.prev_right * (F.prev_tan_x * (2.0 * uv.x - 1.0)) - F.prev_up * (F.prev_tan_y * (2.0 * uv.y - 1.0)); }
+// World to picture: xy uv, z view depth.
+vec3 project(vec3 p) {
+  vec3 d = p - F.eye;
+  float z = dot(d, F.fwd);
+  return vec3(0.5 + 0.5 * dot(d, F.right) / (F.tan_x * z), 0.5 - 0.5 * dot(d, F.up) / (F.tan_y * z), z);
+}
+vec3 prev_project(vec3 p) {
+  vec3 d = p - F.prev_eye;
+  float z = dot(d, F.prev_fwd);
+  return vec3(0.5 + 0.5 * dot(d, F.prev_right) / (F.prev_tan_x * z), 0.5 - 0.5 * dot(d, F.prev_up) / (F.prev_tan_y * z), z);
+}
+// Clip space from a place in the world.
+vec4 to_clip(vec3 p) { return F.view_proj * vec4(p, 1.0); }
+
+// Everything about the nearest solid surface at a pixel.
+struct Pixel {
+  float viewz; vec3 pos; vec3 v;        // v: towards the eye
+  vec3 n; vec3 ng;                      // with relief, of the face
+  vec3 albedo; float cavity;            // linear
+  float rough; float metal; float f0;
+  uint flags; bool sky;
+};
+Pixel read_pixel(ivec2 px) {
+  Pixel p;
+  p.viewz = FETCH(F.img.gb_viewz, px).r;
+  p.sky = p.viewz >= SKY_Z * 0.5;
+  vec3 ray = view_ray(px_uv(px));
+  p.pos = F.eye + ray * p.viewz;
+  p.v = -normalize(ray);
+  vec4 n = FETCH(F.img.gb_normal, px);
+  p.n = oct_decode(n.xy);
+  p.ng = oct_decode(n.zw);
+  vec4 a = FETCH(F.img.gb_albedo, px);
+  p.albedo = to_linear(a.rgb);
+  p.cavity = a.a;
+  vec4 s = FETCH(F.img.gb_surface, px);
+  p.rough = max(s.r, 0.03);
+  p.metal = s.g;
+  p.f0 = s.b * 0.25;
+  p.flags = uint(s.a * 255.0 + 0.5);
+  return p;
+}
+vec3 diffuse_color(Pixel p) { return p.albedo * (1.0 - p.metal); }
+vec3 specular_color(Pixel p) { return mix(vec3(p.f0), p.albedo, p.metal); }
+#endif
