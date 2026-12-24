@@ -1,0 +1,43 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The truth to test direct_light.comp against (proof.main): one ray to every lamp. Writes the same images.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint share; uint rays;)
+#include "view.glsl"
+#include "brdf.glsl"
+#include "noise.glsl"
+#include "material.glsl"
+#include "lights.glsl"
+#include "rays.glsl"
+#include "direct.glsl"
+#include "direct_rays.glsl"
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(F.size)))) return;
+  Pixel p = read_pixel(px);
+  vec4 sums = vec4(0), got = vec4(0);   // of all lamps: rgb diffuse light, a shine
+  vec3 sum_spec = vec3(0);
+  if (!p.sky) {
+    vec3 f0 = specular_color(p);
+    uvec2 list = light_list(p.pos, p.ng);
+    Relief relief = find_relief(px, p);
+    rnd_seed(uvec2(px), F.frame, 77u);
+    uint lamps = lamp_count(list);
+    for (uint i = 0; i < lamps; i++) {
+      Light l = F.lights.at[lamp_number(i, list)];
+      vec3 diff, spec, L;
+      float d;
+      lamp_on(l, p, f0, diff, spec, L, d);
+      vec4 c = vec4(diff, luminance(spec));
+      if (dot(c, vec4(1)) <= 0.0) continue;
+      sums += c;
+      sum_spec += spec;
+      got += c * arrives(l, p, L, d, rnd2()) * relief_lets(relief, p, L);
+    }
+  }
+  imageStore(img2d[F.img.direct_diff], px, vec4(sums.rgb, 0));
+  imageStore(img2d[F.img.direct_spec], px, vec4(sum_spec, 0));
+  imageStore(img2d[pc.share], px, mix(vec4(1), got / max(sums, vec4(1e-12)), greaterThan(sums, vec4(0))));
+}
