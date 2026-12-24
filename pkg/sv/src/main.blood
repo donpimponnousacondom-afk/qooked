@@ -16,9 +16,6 @@ pub struct Main {
     pub dedicated: bool = false
     /// The map was started with `nomonsters`: it can't be saved.
     pub nomonsters: bool = false
-    /// What protocol 999 announces. QuakeSpasm asks for PRFL_INT32COORD, sixteenths of a unit; floats (16) and short
-    /// angles (2) keep slow movement smooth.
-    rmq_flags: u32 = 18
     /// When each client connected, in real time.
     connected_at: Vec<f64> = []
     /// The string_t of each client's name.
