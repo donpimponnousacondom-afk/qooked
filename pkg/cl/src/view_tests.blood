@@ -159,6 +159,28 @@ test "a full pool moves without a single allocation" {
     assert out.is_empty()
 }
 
+test "sprites with eight sides show the one that faces the camera" {
+    let pic = model.SpritePic { up: 1.0, down: -1.0, left: -1.0, right: 1.0, w: 1, h: 1, pixels: [0] }
+    let sides: Vec<model.SpritePic> = []
+    let ends: Vec<f32> = []
+    for i in 0..8u64 {
+        sides.push(pic.clone())
+        ends.push((i + 1).to_f32())
+    }
+    let one: Vec<model.SpritePic> = [pic]
+    let frames: Vec<model.SpriteFrame> = [model.SpriteFrame { pics: one, ends: [0.1] }, model.SpriteFrame { pics: sides, ends, angled: true }]
+    let s = model.Sprite { name: "s", kind: 2, maxwidth: 1, maxheight: 1, synctype: 0, frames }
+    let eye: q.Axes = q.angle_vectors(q.v3(0.0, 30.0, 0.0))
+    // It looks the same way as the camera, to the right of it, at it, to the left.
+    let yaws: [f32; 4] = [30.0, -60.0, 210.0, 120.0]
+    let want: [u32; 4] = [4, 6, 0, 2]
+    for i in 0..4u64 { assert sprite_pic(s, 1, 3.5, q.v3(0.0, yaws[i], 0.0), eye) == want[i] + 1 }
+    // The same pictures as an animation.
+    s.frames[1].angled = false
+    assert sprite_pic(s, 1, 3.5, q.Vec3 {}, eye) == 4
+    assert sprite_pic(s, 99, 3.5, q.Vec3 {}, eye) == 0
+}
+
 test "light styles step or glide" {
     let s: str = "mamz"
     assert style_value(s, 0, 0.5, 0, 0) == 12.0
