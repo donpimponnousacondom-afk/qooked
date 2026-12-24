@@ -77,7 +77,8 @@ fn post_halton(at: u32, base: u32) -> f32 {
     r
 }
 
-struct PostAct { frames: u32 = 32, disc: f32 = 0.0, pan: f32 = 0.0 }
+@derive(Copy)
+struct PostAct { frames: u32 = 32, disc: f32 = 0.0, pan: f32 = 0.0, plain: bool = false }
 
 /// Plays the made-up scene of post_stage.comp for some frames and leaves the last one in the images.
 fn post_play(mut s: PostStage, mut p: Post, a: PostAct, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
@@ -104,7 +105,7 @@ fn post_play(mut s: PostStage, mut p: Post, a: PostAct, sc: q.Scene) needs { gpu
         s.fr.d.hurt = sc.hurt
         s.fr.cut = n == 0
         let _ = put_frame(s.buf, 0, s.fr.d)
-        over(s.fr, pipe, w, h, [s.fr.d.img.hdr, w, h, 1, s.fr.d.img.gb_motion, s.fr.d.img.gb_viewz, s.fr.d.img.gb_surface, bits(n.to_f32()), bits(a.disc), bits(a.pan)])
+        over(s.fr, pipe, w, h, [s.fr.d.img.hdr, w, h, 1, s.fr.d.img.gb_motion, s.fr.d.img.gb_viewz, s.fr.d.img.gb_surface, bits(n.to_f32()), bits(a.disc), bits(a.pan), if a.plain { 1u32 } else { 0u32 }])
         p.run(mut s.cx, mut s.fr, sc)?
         assert gpu.Vk.frame_end(s.fr.d.img.result) == gpu.FRAME_OK
     }
@@ -148,14 +149,14 @@ fn post_truth(mut s: PostStage, a: PostAct) -> Vec<f32> needs { gpu.Vk, Pod } fa
     let w: u32 = s.fr.d.out_size[0]
     let h: u32 = s.fr.d.out_size[1]
     let img: u32 = new_image(w, h, gpu.FMT_RGBA16F, RW)?
-    over(s.fr, pipe, w, h, [img, w, h, 8, 0, 0, 0, bits((a.frames - 1).to_f32()), bits(a.disc), bits(a.pan)])
+    over(s.fr, pipe, w, h, [img, w, h, 8, 0, 0, 0, bits((a.frames - 1).to_f32()), bits(a.disc), bits(a.pan), if a.plain { 1u32 } else { 0u32 }])
     let out: Vec<f32> = post_light_of(img, w, h)
     gpu.Vk.img_free(img)
     out
 }
 
 /// How far 40 still frames and one frame are from 64 samples per pixel, at a rendered size of `scale` percent.
-fn post_still(scale: u32) -> (f32, f32) needs { gpu.Vk, Pod, std.sys.Fs, std.sys.Env } fails { RenderError } {
+fn post_still(scale: u32) -> (f32, f32) needs { gpu.Vk, Pod, std.sys.Fs } fails { RenderError } {
     let s: PostStage = post_stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
     let p: Post = Post.new(mut s.cx, mut s.sh)?
     post_plain(mut s.cx)
@@ -195,7 +196,7 @@ test "post: a still picture of 60 percent comes close to 64 samples per pixel" {
 }
 
 /// The mean difference to the supersampled truth while a disc crosses a resting picture, and while the whole picture slides.
-fn post_moving(scale: u32) -> (f32, f32) needs { gpu.Vk, Pod, std.sys.Fs, std.sys.Env } fails { RenderError } {
+fn post_moving(scale: u32) -> (f32, f32) needs { gpu.Vk, Pod, std.sys.Fs } fails { RenderError } {
     let s: PostStage = post_stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
     let p: Post = Post.new(mut s.cx, mut s.sh)?
     p.resize(mut s.cx, mut s.fr)?
@@ -226,6 +227,52 @@ test "post: things that move stay close to the truth at 60 percent" {
         let d: (f32, f32) = post_moving(60)?
         assert d.0 < 0.020
         assert d.1 < 0.023
+    }
+}
+
+/// A dark gun before an even wall while the camera pans. Returns how much motion blur changes the gun, and how much darker it
+/// makes the wall anywhere outside of the gun, both of 255.
+fn post_gun_in_motion(scale: u32) -> (f32, u32) needs { gpu.Vk, Pod, std.sys.Fs } fails { RenderError } {
+    let s: PostStage = post_stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
+    let p: Post = Post.new(mut s.cx, mut s.sh)?
+    p.resize(mut s.cx, mut s.fr)?
+    post_plain(mut s.cx)
+    let a: PostAct = PostAct { frames: 12, pan: 14.0, plain: true }
+    post_play(mut s, mut p, a, q.Scene {})?
+    let sharp: (u32, u32, Vec<u8>) = p.picture(s.fr)?
+    let _ = s.cx.cv.set_name("r_motionblur", "1")
+    post_play(mut s, mut p, a, q.Scene {})?
+    let moved: (u32, u32, Vec<u8>) = p.picture(s.fr)?
+    post_save("gun_$scale", moved)
+    let sum: f32 = 0.0
+    let count: f32 = 0.0
+    let leak: u32 = 0
+    for y in 310..355u32 {
+        // The edge of the gun in post_stage.comp.
+        let half: u32 = 40 - (360 - y) * 3 / 10
+        for x in 330..510u32 {
+            let far: u32 = if x > 420 { x - 420 } else { 420 - x }
+            let i: u64 = (y * 640 + x).to_u64() * 4
+            if far + 4 < half {
+                let d: f32 = moved.2[i].to_f32() - sharp.2[i].to_f32()
+                sum += std.f32.abs(d)
+                count += 1.0
+            } else if far > half + 4 && sharp.2[i] > moved.2[i] {
+                leak = std.num.max(leak, sharp.2[i].to_u32() - moved.2[i].to_u32())
+            }
+        }
+    }
+    post_stage_end()
+    dbg("$scale percent: the gun changes by ${sum / count}, the wall gets darker by $leak")
+    (sum / count, leak)
+}
+
+test "post: motion blur leaves the gun sharp and the wall free of it" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let full: (f32, u32) = post_gun_in_motion(100)?
+        let less: (f32, u32) = post_gun_in_motion(60)?
+        assert full.0 < 1.0 && less.0 < 1.0
+        assert full.1 <= 2 && less.1 <= 2
     }
 }
 
