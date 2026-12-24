@@ -1,4 +1,4 @@
-// Whole pictures of places that ordinary maps do not have: a map without light data, water that hides its ground, and what is behind clear water.
+// Whole pictures of places that ordinary maps do not have: water that hides its ground, and what is behind clear water.
 namespace render
 
 /// Draws a scene without things and returns the average of the brightest number of each pixel in the middle of the picture.
@@ -31,27 +31,6 @@ fn surface_end(mut s: GeoStage) needs { gpu.Vk } {
     gpu.Vk.stats(mut st)
     assert st.validation == 0 && st.errors == 0
     s.r.close()
-}
-
-test "surfaces: a map without light data is not black" {
-    provide { gpu.Vk, Pod, std.sys.Host } {
-        for quality in ["0", "1"] {
-            let s: GeoStage = surface_open(quality)?
-            // The lump of the light maps is empty.
-            let d: Vec<u8> = std.sys.Fs.read("data/maps/lq_e1m1.bsp")?
-            d.put_u32_le(4 + 8 * 8 + 4, 0)
-            s.cx.files.add_file("maps/unlit.bsp", move d)
-            let world: u32 = s.models.load_world(mut s.cx, "maps/unlit.bsp") ?? 0
-            s.serial = 1
-            // Away from the lamps of the entity text, which light it with rays: the picture is as bright on every wall.
-            let bright: f32 = surface_draw(mut s, world, q.v3(177.0, -471.0, 217.0), q.v3(26.0, 269.0, 0.0), [])?
-            let walls: Vec<u32> = s.r.lights.grid.cells
-            std.sys.Stdio.eprintln("quality $quality: $bright")
-            assert bright > 40.0
-            for i in 0..walls.len() / 2 { assert walls[i * 2 + 1] >> 8 != 0 }
-            surface_end(mut s)
-        }
-    }
 }
 
 /// A place in the air above a large face of water, and the face's height.

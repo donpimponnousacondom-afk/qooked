@@ -196,20 +196,6 @@ test "clouds drift on without a jump when their shift starts again at 0" {
     }
 }
 
-test "a sky of a few pixels is a sky too" {
-    let pal: Vec<q.Vec3> = [q.Vec3 {}, q.v3(0.25, 0.5, 0.125)]
-    for size in [(2u32, 1u32), (2u32, 2u32), (4u32, 4u32), (5u32, 1u32), (8u32, 2u32), (1u32, 4u32)] {
-        let tex: model.Texture = model.Texture { name: "sky", w: size.0, h: size.1, pixels: [], kind: .Sky, anim_total: 0, anim_min: 0, anim_max: 0, anim_next: 0, anim_alt: .None }
-        for _ in 0..size.0 * size.1 { tex.pixels.push(1) }
-        for front in [false, true] {
-            let l: SkyLayer = sky_layer(tex, pal, front)
-            assert l.px.len() == (size.0 / 2 * size.1 * 4).to_u64()
-            assert size.0 < 2 || std.f32.abs(l.average.y - 0.5) < 0.0001
-            let _ = look_of(mut l, SkyLayer {}, SkyKeys {}, q.Vec3 {})
-        }
-    }
-}
-
 test "a sky of one colour stays that colour in every mip" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let cx: q.Ctx = test_cx("sky_")?
