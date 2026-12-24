@@ -22,31 +22,36 @@ priv fn among(list: [str], name: str) -> bool {
     false
 }
 
-/// Runs what strangers have sent, until nothing is left or a `wait` was read. The text of the player comes first.
+/// Runs what strangers have sent, until nothing is left or a `wait` was read. The text of the player comes first. A flood takes several
+/// frames: nobody may stop the picture.
 fn Game.run_foreign(mut g: Game) fails { q.Stop } {
+    let spent: u64 = 0
     while !g.cx.cmd.wait {
+        if spent >= MOST_CALLS { return }
         let .Some(line) = g.cx.cmd.next_foreign() else { return }
-        g.execute_foreign(line)?
+        spent += g.execute_foreign(line)?
     }
     // As for the player: with many pictures for each server frame it lasts until the next one of those.
     if !g.apart() { g.cx.cmd.wait = false }
 }
 
 /// Cmd_ExecuteString for text of a stranger. An alias of the player would run with the rights of the player, so none counts here.
-priv fn Game.execute_foreign(mut g: Game, line: str) fails { q.Stop } {
+/// Returns what it cost: a tune is read from its beginning each time.
+priv fn Game.execute_foreign(mut g: Game, line: str) -> u64 fails { q.Stop } {
     let a: q.Args = q.tokenize(line)
-    if a.len() == 0 { return }
+    if a.len() == 0 { return 0 }
     let name: str = std.text.ascii_lower_str(a.at(0))
     let button: bool = (name.starts_with("+") || name.starts_with("-")) && among(MAY_PRESS, name[1..])
-    if button || among(MAY_RUN, name) { g.execute(line)?; return }
+    if button || among(MAY_RUN, name) { g.execute(line)?; return if name == "music" { START_COST } else { 1 } }
     // Goes back to the server that wrote it and does nothing here. FTE, QSS and vkQuake begin with `cmd pext` and wait for the answer
     // before they send a map.
-    if name == "cmd" { g.forward(a)?; return }
+    if name == "cmd" { g.forward(a)?; return 1 }
     // Servers say this before a new map. Typed by hand, `reconnect` is something else.
-    if name == "reconnect" || name == "reconnect_now" { g.reconnect(); return }
+    if name == "reconnect" || name == "reconnect_now" { g.reconnect(); return 1 }
     if among(MAY_SET, name) && g.cx.cv.find(name) is .Some(i) {
         // `seta` keeps a setting that is not kept otherwise.
-        if !g.cx.cv.list[i].save { let _ = g.cvar_line(a); return }
+        if !g.cx.cv.list[i].save { let _ = g.cvar_line(a); return 1 }
     }
     g.cx.dprint("Not run, because a server or a demo sent it: $line\n")
+    1
 }

@@ -235,6 +235,8 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     g.shutdown_server(true)
     g.asked = false
     g.settled = false
+    // A config.cfg that goes on to another game leaves its end here, which would say that the settings of the new one have been read.
+    g.cx.cmd.text = g.cx.cmd.text.replace("settings_read\n", "\n")
     g.cx.files = move files
     g.mixer.forget_files()
     g.cl = cl.Client.new()

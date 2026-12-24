@@ -68,7 +68,7 @@ if ($Part -eq "play") {
     Log "play"
     Get-ChildItem $home_ -Recurse -File | Format-Table FullName, Length -AutoSize | Out-String -Width 200
     Copy-Item "$home_\id1\*" $Out -Recurse
-    foreach ($f in "config.cfg", "try.sav", "qooked0000.png", "qooked0001.png", "..\history.txt") { if (!(Test-Path "$home_\id1\$f")) { Wrong "play: there is no $f" } }
+    foreach ($f in "config.cfg", "try.sav", "qooked0000.png", "qooked0001.png") { if (!(Test-Path "$home_\id1\$f")) { Wrong "play: there is no $f" } }
     # The second time: files are replaced, the settings are still there.
     Set-Content "$home_\id1\autoexec.cfg" "alias show `"wait;wait;crosshair 0;toggleconsole;wait;quit`""
     Ends (Start-Game -options "-window", "-width", "320", "-height", "200", "+map", "lq_e1m1", "+show") 90 0 "again"

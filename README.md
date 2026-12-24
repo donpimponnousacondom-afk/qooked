@@ -9,9 +9,9 @@ Qooked is Quake, the shooter from 1996, ported to the programming language [Bloo
 | | |
 |---|---|
 | ![A grenade explodes beside a dome of red glass under a starry sky, sparks fly in all directions.](docs/images/arena.jpg)<br>The grenade of an ogre goes off among knights. | ![A hall full of bright windows, guards fall, others shoot back, and the shotgun fires.](docs/images/fight.jpg)<br>The first level. The water on the floor mirrors the windows. |
-| ![A bridge between lava falls, with torches on both sides.](docs/images/lava.jpg)<br>Lava is a lamp too. It fills this hall with red light. | ![A castle wall in the moonlight with a sharp shadow on the tower.](docs/images/castle.jpg)<br>One of the skies in the menu. Its moon lights the castle. |
+| ![A giant of black rock and fire rises from a pool of lava with one arm raised.](docs/images/boss.jpg)<br>The first boss. Lava is a lamp too, it fills this hall with red light. | ![A castle wall in the moonlight with a sharp shadow on the tower.](docs/images/castle.jpg)<br>One of the skies in the menu. Its moon lights the castle. |
 
-These are pictures of the game, drawn by a graphics card with the quality "insane".
+These are pictures of the game, drawn by a graphics card with the quality "insane". The [trailer](https://github.com/donpimponnousacondom-afk/qooked/releases/download/v0.1.0/qooked-trailer.mp4) shows it in motion (58 seconds, 87 MB).
 
 ## Play it
 
