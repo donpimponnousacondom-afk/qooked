@@ -16,6 +16,8 @@ pub struct SkyLook {
     pub boost: f32 = 0.0
     pub bright: f32 = 1.0
     pub flat_light: f32 = 0.0
+    /// How much stronger the shader makes light and dark of the clouds, to undo what soft edges take away.
+    pub contrast: f32 = 0.0
     pub sun_dir: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
     pub sun_color: q.Vec3 = q.Vec3 {}
     pub sun: f32 = 0.0
@@ -44,8 +46,8 @@ pub fn look_of(mut b: SkyLayer, f: SkyLayer, k: SkyKeys, ground: q.Vec3) -> SkyL
     let n: u32 = b.stars + f.stars
     if back_lum < DARK {
         // The colour of the little that is there, or a cold violet.
-        let tint: q.Vec3 = q.v3(0.0013, 0.0010, 0.0024)
-        if b.stars > 0 { tint = q.v3(0.0008, 0.0012, 0.0026) }
+        let tint: q.Vec3 = q.v3(0.0006, 0.0005, 0.0011)
+        if b.stars > 0 { tint = q.v3(0.0004, 0.0006, 0.0013) }
         for i in 0..b.px.len() / 4 {
             b.px[i * 4] += tint.x
             b.px[i * 4 + 1] += tint.y
@@ -62,7 +64,9 @@ pub fn look_of(mut b: SkyLayer, f: SkyLayer, k: SkyKeys, ground: q.Vec3) -> SkyL
     if back_lum < DARK { o.haze = all.scale(2.2) }
     // Bright parts leave the range of paper, more so the more a picture has to say.
     o.bright = std.f32.max(0.002, std.f32.max(b.high, if front > 0.0 { f.high } else { 0.0 }) * 0.8)
-    o.boost = std.f32.clamp(contrast * 3.0, 0.0, 1.5)
+    // A night stays black: only its stars shine.
+    o.boost = if back_lum < DARK { 0.0 } else { std.f32.clamp(contrast, 0.0, 0.5) }
+    o.contrast = if back_lum < DARK { 0.0 } else { std.f32.clamp(contrast * 1.5, 0.0, 0.65) }
     // By day the single bright pixels are only the grain of the picture.
     if n > 20 && sky_lum(all) < 0.04 {
         let light: q.Vec3 = b.star_light.add(f.star_light)
@@ -99,6 +103,7 @@ fn Sky.put_look(s: Sky, o: SkyLook) needs { gpu.Vk } {
     w[24] = o.boost.to_bits()
     w[25] = o.bright.to_bits()
     w[26] = o.flat_light.to_bits()
+    w[27] = o.contrast.to_bits()
     let _ = gpu.Vk.buf_put_u32(s.buf, 64, w.view_of())
 }
 

@@ -25,7 +25,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Sky
   float boost;         // how far bright parts go beyond the picture
   float bright;        // where those begin
   float flat_light;    // how much of the cube is its average: calms bounces
-  float spare;
+  float contrast;      // how much stronger light and dark of the clouds get
 };
 #ifndef SKY_DATA
 #define SKY_DATA SkyRef(F.spare[3])
@@ -135,6 +135,8 @@ vec3 sky_draw(SkyRef s, vec3 d, float pixel, float sharp) {
     // Edges in front of the sun light up.
     c += s.sun_color * (pow(toward, 24.0) * 0.12 * solid * (1.0 - solid) * 4.0);
   }
+  // Soft edges, two layers and fine noise eat half of the contrast that the picture has. Give it back around the average.
+  c *= clamp(pow(max(luminance(c), 1e-5) / max(luminance(s.haze), 1e-5), s.contrast), 0.15, 2.5);
   c += c * s.boost * smoothstep(s.bright, s.bright * 3.0, luminance(c));
   c += s.sun_color * thin * (0.03 * pow(toward, 12.0) + 0.12 * pow(toward, 180.0));
   c = mix(c, s.haze, exp(-up * 9.0));

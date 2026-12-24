@@ -109,7 +109,7 @@ pub fn recipe(kind: u32) -> Recipe {
         STUFF_PAINT => Recipe { fine: 0.1, mid: 0.3, coarse: 0.3, seam: 0.5, bump: 0.8, relief: 0.5, rough: 0.72, delight: 0.0, delight_wide: 0.0, fine_kind: 1, fine_strength: 0.3 }
         STUFF_WATER => Recipe { fine: 0.1, mid: 0.4, coarse: 0.8, seam: 0.0, bump: 1.4, relief: 0.0, rough: 0.12, rough_dark: 0.0, rough_light: 0.0, grain: 0.0, delight: 0.1, cavity: 0.0, rough_min: 0.05, fine_strength: 0.0, reflectance: 0.02 }
         STUFF_SLIME => Recipe { fine: 0.1, mid: 0.5, coarse: 0.8, seam: 0.0, bump: 1.8, relief: 0.0, rough: 0.28, rough_light: 0.05, grain: 0.0, delight: 0.1, cavity: 0.4, rough_min: 0.12, fine_strength: 0.0, reflectance: 0.03 }
-        STUFF_LAVA => Recipe { seam: 0.0, bump: 3.0, relief: 0.0, rough: 0.90, delight: 0.0, delight_wide: 0.0, cavity: 0.3, fine_strength: 0.0, glow: 4.5 }
+        STUFF_LAVA => Recipe { seam: 0.0, bump: 3.0, relief: 0.0, rough: 0.90, delight: 0.0, delight_wide: 0.0, cavity: 0.3, fine_strength: 0.0, glow: 3.3 }
         STUFF_TELEPORT => Recipe { fine: 0.0, mid: 0.2, coarse: 0.4, seam: 0.0, bump: 0.5, relief: 0.0, rough: 0.35, delight: 0.0, delight_wide: 0.0, cavity: 0.0, rough_min: 0.1, fine_strength: 0.0, glow: 4.0 }
         STUFF_SKY => Recipe { bump: 0.0, relief: 0.0, rough: 1.0, delight: 0.0, delight_wide: 0.0, cavity: 0.0, fine_strength: 0.0, glow: 1.0 }
         STUFF_PLAIN => Recipe { bump: 0.0, relief: 0.0, rough: 0.9, delight: 0.0, delight_wide: 0.0, cavity: 0.0, fine_strength: 0.0 }
@@ -178,6 +178,8 @@ pub fn kind_of_wall(full: str) -> u32 {
     if says(name, ["bone", "skull", "teeth", "flesh5"], STUFF_BONE, mut k) { return k }
     if says(name, ["flesh_rot1", "cobstn", "rock", "_rck", "cracks", "slat1_1", "uwall"], STUFF_ROCK, mut k) { return k }
     if says(name, ["med_block"], STUFF_STONE, mut k) { return k }
+    // Floors of tiles in the base: brown and beige, a little polished.
+    if says(name, ["^t_flor1", "^tek_flr"], STUFF_MARBLE, mut k) { return k }
     if says(name, ["^met", "med_cmet", "med_met", "med_trim", "med_door", "med_blu", "^t_", "^tek_", "techeye", "treadplate", "^door", "^edoor", "^fddoor", "^tele", "^butmet", "^flat4", "^lit8", "^light2", "^tlight", "^gkey", "^skey", "key", "grk_but", "grk_hbut", "grk_det", "basebtn", "^arrow", "sqbut", "sqshoot", "med_but", "med_sht", "gig2_mouth", "spotlight", "may_plat", "may_mshoot", "sq_lit", "atlight", "may_lite1", "may_lite3", "^gig2a", "^agig2a", "etrim", "med_telepad", "_grate"], STUFF_METAL, mut k) { return k }
     if says(name, ["flesh", "flsh", "meat", "guts", "^eye", "^aeye", "eat_eye", "dopefish"], STUFF_FLESH, mut k) { return k }
     if says(name, ["leaf", "grass", "lawn", "vines"], STUFF_PLANT, mut k) { return k }

@@ -129,13 +129,13 @@ priv fn pack_falloff(core: f32, angle: f32, steep: bool, soft: f32) -> u32 {
     std.f32.clamp(core + 0.5, 1.0, 4095.0).to_u32() | (angle * 4.0 + 0.5).to_u32() << 12 | (if steep { 0x8000u32 } else { 0u32 }) | std.f32.clamp((soft + 1.0) * 32767.5, 0.0, 65535.0).to_u32() << 16
 }
 
-/// Muzzle flash, rocket, explosion: a lamp of that level (Hexenlicht, R81), gone at 1.5 times its reach. A ball of fire is as wide as a man, so
-/// its light is round near it, and like Quake's own it reaches the floor of a whole room, not only a white spot below.
+/// Muzzle flash, rocket, explosion: gone at 1.5 times its reach. A ball of fire is as wide as a man, so its light is round near it and cares little
+/// for angles. The strength is Quake's own: an explosion of 350 gives a floor 100 units away the light that `R_AddDynamicLights` gives it.
 priv fn moving_entry(d: q.DynLight, was: f32) -> Light {
     let x: f32 = d.radius / 300.0
-    let color: q.Vec3 = d.color.scale(2.4 * 630.0 * x * x * x)
+    let color: q.Vec3 = d.color.scale(3.2 * 630.0 * x * x * x)
     let now: f32 = std.f32.max(d.radius, 1.0)
-    Light { org: d.org, radius: 8.0, color, range: d.radius * 1.5, kind: LIGHT_MOVING, falloff: pack_falloff(d.radius * 0.25, 0.5, false, 1.0), pad: std.f32.pow(was / now, 3.0) }
+    Light { org: d.org, radius: 8.0, color, range: d.radius * 1.5, kind: LIGHT_MOVING, falloff: pack_falloff(d.radius * 0.25, 0.25, false, 1.0), pad: std.f32.pow(was / now, 3.0) }
 }
 
 /// Brightness of this frame (light styles) and the moving lights. Sets the light fields of `fr.d`.
