@@ -11,8 +11,9 @@ pub const ENV_MIPS: u32 = 6
 priv const ROUND: u32 = 13
 priv const LAYER: u32 = 512
 priv const SKY_WORDS: u64 = 64
-/// Average radiance that a panorama is shown with at least.
+/// Average radiance that a panorama is shown with at least and at most: brighter, and the film curve swallows its clouds.
 priv const SHOWN_LEAST: f32 = 0.02
+priv const SHOWN_AT_MOST: f32 = 0.2
 
 pub struct Sky {
     p_draw: u32 = 0
@@ -150,8 +151,8 @@ pub fn Sky.choose(mut s: Sky, mut cx: q.Ctx, mut fr: Frame) -> bool needs { gpu.
         // As strong a light as the drawn sky and the map's sun are together, for a floor under the open sky.
         let floor: f32 = sky_lum(average) + if s.keys.sun { sky_lum(s.keys.sun_color) * std.f32.max(s.keys.sun_dir.z, 0.0) } else { 0.0 }
         let k: f32 = pano_scale(l, floor)
-        // And as bright to look at, but never lost in the dark: somebody asked for this picture.
-        look.show = std.f32.max(sky_lum(s.drawn) * s.look.show, SHOWN_LEAST) / std.f32.max(sky_lum(l.mean), 0.000001)
+        // And about as bright to look at, but never lost in the dark: somebody asked for this picture.
+        look.show = std.f32.clamp(sky_lum(s.drawn) * s.look.show, SHOWN_LEAST, SHOWN_AT_MOST) / std.f32.max(sky_lum(l.mean), 0.000001)
         look.gain = k / look.show
         look.average = l.mean.scale(look.show)
         look.flat_light = 0.0
