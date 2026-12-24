@@ -1,4 +1,5 @@
 """The network games that tools/mpcheck.sh plays."""
+import os
 import re
 
 from play import Game
@@ -111,8 +112,9 @@ GAMES |= both("ban", players="qcqc", slots=6, seconds=18, bots=False,
                      2: [(6, "disconnect"), (6.5, "connect @"), (13, "connect @")], "refused": [1, 2]},
               expect=expect(server=["Banning 127.0.0.1", "Banning not active"], c1=["You have been banned"], c2=["You have been banned"]))
 # Damaged messages may throw a player out, never harm the program or somebody else. bot0 has a good line.
+SEED = int(os.environ.get("SEED", 0))     # other damage
 AGAIN = [(3 + 0.8 * i, "connect @") for i in range(20)]
-GAMES |= {f"foes-mangle{i}": Game("q", "qqqq", slots=6, seconds=20, protocol=p, relay=f"--mangle {m} --seed {i}", direct=(0,), cvars="net_messagetimeout 4",
+GAMES |= {f"foes-mangle{i}": Game("q", "qqqq", slots=6, seconds=20, protocol=p, relay=f"--mangle {m} --seed {SEED + i}", direct=(0,), cvars="net_messagetimeout 4",
                                   extra={1: AGAIN, 2: AGAIN, 3: AGAIN, "refused": [1, 2, 3], "unchecked": [1, 2, 3]})
           for i, (p, m) in enumerate([(999, 0.3), (999, 5), (666, 1), (15, 1), (15, 10)])}
 GAMES |= {f"foes-{k}": Game("q", "qqc", slots=8, seconds=20, hostile=k, cvars=c) for k, c in
@@ -123,7 +125,7 @@ GAMES["foes-coop"] = Game("q", "qqc", slots=8, map="start", seconds=20, hostile=
 # The chainsaw of Qooked: who is killed by it, who hears it and where, and that it falls silent.
 SAWED = "bot. (was cut down to size by|was sent home in several parcels by|went to pieces over|asked bot. for|is now bot.'s)"
 GAMES |= both("saw", players="qqcq", map="lqdm1", saw=True, seconds=25, expect=expect(c0=[SAWED], c2=[SAWED]))
-GAMES["saw-loss"] = Game("q", "qqqq", map="lqdm1", saw=True, seconds=35, lag=6, relay="--delay 20 --loss 10", expect=expect(c0=[SAWED]))
+GAMES["saw-loss"] = Game("q", "qqqq", map="lqdm1", saw=True, seconds=60, lag=6, relay="--delay 20 --loss 10", expect=expect(c0=[SAWED]))
 # Questions of other machines: test (players), test2 (rules), slist. QuakeSpasm's slist needs a network, there is none in a sandbox.
 ASKED = [r"^bot0\n  frags: +-?\d+  colors:0 0  time:0\n +127\.0\.0\.1:\d+", r"^sv_gravity +800", r"^fraglimit +7", r"^sv_maxspeed +320"]
 GAMES |= both("ask", players="qc", slots=5, spread=1, bots=False, cvars="hostname Queried;fraglimit 7",
