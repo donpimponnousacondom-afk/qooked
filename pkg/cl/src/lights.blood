@@ -98,7 +98,8 @@ priv fn light_color(c: Client, l: Light) -> q.Vec3 {
     if l.key.to_u64() >= c.ents.len() { return q.v3(1.0, 0.9, 0.75) }
     let e: Ent = c.ents[l.key.to_u64()]
     let look: Look = look_at(c, e.model)
-    if (e.effects & q.EF_MUZZLEFLASH) != 0 {
+    // Only muzzle flashes have a least light. They outlive the flag by a moment.
+    if l.minlight > 0.0 {
         if l.key == c.st.viewentity { return look_at(c, c.viewent.model).flash }
         return look.flash
     }
@@ -137,9 +138,9 @@ priv fn scene_lights(cx: q.Ctx, mut c: Client, mut out: Vec<q.DynLight>) {
     }
     // Bolts light the room, one light for every fourth piece of 30 units.
     let bolts: u32 = 0
-    for t in c.v.temps {
-        if !look_at(c, .Some(t.model)).bolt { continue }
-        if bolts % 4 == 0 && bolts < 64 { out.push(q.DynLight { id: 300000 + t.number, org: t.org, radius: 170.0, color: LIGHTNING }) }
+    for t in c.p.temps {
+        if !look_at(c, t.model).bolt { continue }
+        if bolts % 4 == 0 && bolts < 64 { out.push(q.DynLight { id: 300000 + bolts, org: t.origin, radius: 170.0, color: LIGHTNING }) }
         bolts += 1
     }
 }

@@ -37,8 +37,11 @@ const RAMP1: [i32; 8] = [0x6f, 0x6d, 0x6b, 0x69, 0x67, 0x65, 0x63, 0x61]
 const RAMP2: [i32; 8] = [0x6f, 0x6e, 0x6d, 0x6c, 0x6b, 0x6a, 0x68, 0x66]
 const RAMP3: [i32; 8] = [0x6d, 0x6b, 6, 5, 4, 3, 0, 0]
 
-/// R_ClearParticles
+/// R_ClearParticles. CL_ClearState calls it, so this is also where the view learns that a new map begins.
 pub fn clear_particles(mut c: Client) {
+    c.v.fresh = true
+    c.v.parts.time = 0.0
+    c.v.flashes.clear()
     c.v.parts.list.clear()
     if c.v.parts.list.cap() < MAX_PARTS { c.v.parts.list.reserve(MAX_PARTS) }
 }

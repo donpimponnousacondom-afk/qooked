@@ -1,25 +1,10 @@
 // Everything the renderer sees of a frame (V_RenderView, the client's half of gl_rmain.c and r_alias.c).
 namespace cl
 
-/// A piece of a lightning beam or another model for one frame. `number` tells it from the others and stays with the same piece.
-@derive(Copy)
-pub struct Temp { pub number: u32, pub model: u32, pub org: q.Vec3, pub angles: q.Vec3 }
-
-/// The start of CL_UpdateTEnts: forgets the pieces of the last frame.
-pub fn clear_temps(mut c: Client) { c.v.temps.clear() }
-/// CL_NewTempEntity: `number` below 100000, for example beam * 256 + piece.
-pub fn add_temp(mut c: Client, number: u32, model: u32, org: q.Vec3, angles: q.Vec3) {
-    if c.v.temps.len() < 4096 { c.v.temps.push(Temp { number, model, org, angles }) }
-}
-
-/// R_NewMap: call it when svc_serverinfo is read and `st.worldmodel` is set. Forgets particles and lights, reads fog, sky and liquids from
-/// the map. `build_scene` notices most new maps by itself, but not the same map again at a later time.
-pub fn new_map(mut cx: q.Ctx, mut c: Client) {
-    clear_particles(mut c)
-    c.v.temps.clear()
-    c.v.flashes.clear()
+/// The first frame of a map (R_NewMap): forgets the view of the last one, reads fog, sky and liquids from the map.
+priv fn new_map(cx: q.Ctx, mut c: Client) {
+    c.v.fresh = false
     c.v.part_step = c.st.time
-    c.v.parts.time = c.st.time
     c.v.map.serial += 1
     c.v.map.world = c.st.worldmodel
     c.v.map.name = c.st.mapname.clone()
@@ -85,13 +70,6 @@ priv fn blend_poses(cx: q.Ctx, mut e: Ent, a: model.Alias, nolerp: bool, time: f
     d.lerp = blend
 }
 
-/// The way from `a` to `b` around the circle.
-@inline
-priv fn turn(a: f32, b: f32) -> f32 {
-    let d: f32 = b - a
-    if d > 180.0 { d - 360.0 } else if d < -180.0 { d + 360.0 } else { d }
-}
-
 /// R_SetupEntityTransform: monsters walk in steps ten times a second, this makes it a glide.
 priv fn move_smoothly(cx: q.Ctx, mut e: Ent, time: f64, mut d: q.DrawEnt) {
     if (e.lerpflags & LERP_RESETMOVE) != 0 {
@@ -114,10 +92,8 @@ priv fn move_smoothly(cx: q.Ctx, mut e: Ent, time: f64, mut d: q.DrawEnt) {
     let whole: f32 = if (e.lerpflags & LERP_FINISH) != 0 { e.lerpfinish - e.movelerpstart } else { 0.1 }
     let since: f32 = (time - e.movelerpstart.to_f64()).to_f32()
     let k: f32 = if whole > 0.0 { std.f32.clamp(since / whole, 0.0, 1.0) } else { 1.0 }
-    let a: q.Vec3 = e.previousangles
-    let b: q.Vec3 = e.currentangles
     d.org = e.previousorigin.lerp(e.currentorigin, k)
-    d.angles = q.v3(a.x + turn(a.x, b.x) * k, a.y + turn(a.y, b.y) * k, a.z + turn(a.z, b.z) * k)
+    d.angles = turn(e.previousangles, e.currentangles, k)
 }
 
 /// R_GetSpriteFrame: pictures count through all frames and groups.
@@ -225,10 +201,13 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
         c.statics[i].seen = true
         out.ents.push(d)
     }
-    for t in c.v.temps {
-        if t.model.to_u64() >= c.models.list.len() { continue }
-        // Every frame rolls each piece anew: there is nothing to blend it with.
-        out.ents.push(q.DrawEnt { id: 200000 + t.number, model: t.model, org: t.org, angles: t.angles, glow: look_at(c, .Some(t.model)).glow, jumped: true })
+    for i in 0..c.p.temps.len() {
+        let look: Look = look_at(c, c.p.temps[i].model)
+        let one: Option<q.DrawEnt> = draw_ent(cx, mut c.p.temps[i], c.models, look, time, 200000 + i.to_u32())
+        let .Some(d) = one else { continue }
+        // Every frame rolls each piece of a bolt anew: there is nothing to blend it with.
+        d.jumped = true
+        out.ents.push(d)
     }
 }
 
@@ -263,12 +242,9 @@ priv fn scene_gun(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
     let fov: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
     if fov > 90.0 && cx.cv.on(.ClGunFovscale) { d.side_scale = std.f64.tan(fov.to_f64() * std.f64.PI / 360.0).to_f32() }
     d.side_scale *= zoom_ratio(cx, c)
-    if (c.ents_effects() & q.EF_MUZZLEFLASH) != 0 { d.effects |= q.EF_MUZZLEFLASH.to_u32() }
+    d.effects = view_ent(c).effects.to_u32()
     out.gun = .Some(d)
 }
-
-/// The EF_ flags of the player.
-priv fn Client.ents_effects(c: Client) -> i32 { view_ent(c).effects }
 
 /// CONTENTS_ at a point of the map.
 pub fn contents_at(c: Client, p: q.Vec3) -> i32 {
@@ -281,7 +257,8 @@ pub fn contents_at(c: Client, p: q.Vec3) -> i32 {
 /// Whether the camera is somewhere else than a moment ago: new map, teleport, intermission, chase camera on or off.
 priv fn is_cut(cx: q.Ctx, c: Client, mode: i32) -> bool {
     if c.v.cut || mode != c.v.last_mode { return true }
-    if (view_ent(c).lerpflags & LERP_RESETMOVE) != 0 { return true }
+    let e: Ent = view_ent(c)
+    if e.model.is_some() && (e.lerpflags & LERP_RESETMOVE) != 0 { return true }
     let far: f32 = 100.0 + 2.0 * c.st.velocity.length() * std.f64.max(c.st.time - c.v.last_time, 0.0).to_f32()
     c.v.org.sub(c.v.last_org).length() > far
 }
@@ -305,7 +282,16 @@ pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene)
         c.v.cut = true
         return
     }
-    if c.v.map.world != c.st.worldmodel || c.v.map.name != c.st.mapname || c.st.time < c.v.last_time - 0.5 { new_map(mut cx, mut c) }
+    if c.v.map.world != c.st.worldmodel || c.v.map.name != c.st.mapname { c.v.fresh = true }
+    if c.v.fresh { new_map(cx, mut c) }
+    if c.p.sky is .Some(name) {
+        set_sky(mut c, name)
+        c.p.sky = .None
+    }
+    if c.p.fog is .Some(f) {
+        fog_update(mut c, f[0], f[1], f[2], f[3], f[4])
+        c.p.fog = .None
+    }
     update_looks(mut c)
 
     if c.st.intermission != 0 { intermission_view(cx, mut c) }
