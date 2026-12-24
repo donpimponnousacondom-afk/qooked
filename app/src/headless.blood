@@ -58,13 +58,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let frames: u64 = q.atoi(o.get("--frames", "200")).to_u64()
     let script: Vec<Line> = if o.has("--script") { read_script(q.from_bytes(std.sys.Fs.read(o.get("--script", ""))?)) } else { [] }
     if o.has("--parity") {
-        g.cx.cmd.text = ""
-        g.ui.dest = .Game
-        g.cl.cls.demonum = -1
-        g.cx.cmd.add("sv_protocol ${o.get("--protocol", "666")}\nskill ${o.get("--skill", "1")}\n")
-        g.sv.main.rmq_flags = q.PRFL_INT32COORD | q.PRFL_SHORTANGLE
-        // Where Qooked's settings start differently from QuakeSpasm's.
-        g.cx.cmd.add("cl_alwaysrun 0\nv_gunkick 1\nm_forward 1\nhostname UNNAMED\nhost_maxfps 72\ncrosshair 0\n")
+        g.like_reference(o.get("--protocol", "666"), o.get("--skill", "1"))
     } else if o.has("--map") || o.has("--demo") {
         // Settings as in the real program, but no demo loop.
         g.cl.cls.demonum = -1

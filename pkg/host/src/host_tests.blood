@@ -1,0 +1,222 @@
+// Start-up, commands, changes of level, errors and the end of the program.
+namespace host
+
+/// Runs `n` frames and collects the console text, with a line "|" after each frame if `marks`.
+fn frames(mut g: Game, n: u64, marks: bool) -> str {
+    let out: str = ""
+    let saved: Map<str, Vec<u8>> = Map.new()
+    for _ in 0..n {
+        let _ = g.frame(1.0 / 72.0)
+        out.push(g.log)
+        answer(mut g, mut saved)
+        if marks { out.push("|") }
+    }
+    out
+}
+
+/// What `line` prints, without a game. Line ends become spaces.
+fn said(mut g: Game, line: str, n: u64) -> str {
+    g.cx.cmd.add("$line\n")
+    frames(mut g, n, true).replace("\n", "")
+}
+
+/// A game at the console, past its first frame.
+fn at_console() -> Game needs { std.sys.Fs } fails { std.sys.IoError } {
+    let g: Game = Game.new(q.Files.new(), [])
+    g.cx.cmd.text = ""
+    g.cl.cls.demonum = -1
+    let _ = frames(mut g, 1, false)
+    g.ui.dest = .Console
+    g
+}
+
+test "start-up reads quake.rc, all settings in their order, then the command line, then plays the demos" {
+    provide { std.sys.Host } {
+        let g: Game = game_with(["lq_e1m4"], ["-game", "nothing", "+echo", "five", "six", "+fov", "101"])?
+        g.cx.files.add_file("config.cfg", q.to_bytes("echo two\nfov 95\nsensitivity 7\nbind F9 \"echo nine\"\n"))
+        g.cx.files.add_file("autoexec.cfg", q.to_bytes("echo three\nfov 99\n"))
+        let text: str = frames(mut g, 1, false)
+        let last: u64 = 0
+        for part in ["Initialized", "execing quake.rc", "execing default.cfg", "execing config.cfg", "two", "execing autoexec.cfg", "three", "five six", "3 demo(s) in loop"] {
+            let at: u64 = text[last..].find(part) ?? 1000000
+            if at == 1000000 { std.sys.Stdio.eprintln("no \"$part\" after $last in:\n$text") }
+            assert at < 1000000
+            last += at
+        }
+        assert g.cx.cv.f(.Fov) == 101.0 && g.cx.cv.f(.Sensitivity) == 7.0
+        let _ = frames(mut g, 60, false)
+        assert g.cl.cls.playing && g.cl.cls.signon == 4 && g.errors == 0 && g.scene.world.is_some()
+        assert !g.sv.active
+    }
+}
+
+test "commands come before aliases, aliases before settings, and unknown words are named" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        assert said(mut g, "echo one; echo \"two; three\" // four", 1) == "one two; three |"
+        assert said(mut g, "alias echo \"version\"; echo command", 1) == "command |"
+        assert said(mut g, "alias sensitivity \"echo alias\"; sensitivity", 1) == "alias |"
+        assert said(mut g, "unalias sensitivity; sensitivity", 1).contains("\"sensitivity\" is \"3\"")
+        assert said(mut g, "nonsense 1", 1) == "Unknown command \"nonsense\"|"
+        assert said(mut g, "fov 100; fov", 1).contains("\"fov\" is \"100\"")
+        assert said(mut g, "ECHO case; Alias Case \"echo same\"; case", 1) == "case same |"
+        assert said(mut g, "exec missing.cfg", 1) == "couldn't exec missing.cfg|"
+    }
+}
+
+test "an alias runs at once, wait stops until the next frame" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        assert said(mut g, "alias two \"echo x; wait; echo y\"; two; echo z", 3) == "x |y z ||"
+        assert said(mut g, "wait; wait; echo late; wait", 4) == "||late ||"
+        // An alias that calls itself goes on for ever, one round a frame.
+        assert said(mut g, "alias round \"echo r; wait; round\"; round", 3) == "r |r |r |"
+    }
+}
+
+test "with pictures faster than the server, wait lasts until the next turn of the server" {
+    provide { std.sys.Host } {
+        let g: Game = game_with(["lq_e1m1"], [])?
+        g.cx.cmd.text = ""
+        g.cl.cls.demonum = -1
+        g.exact = false
+        g.cx.cmd.add("host_maxfps 1000; map lq_e1m1\n")
+        for _ in 0..400 { let _ = g.frame(1.0 / 288.0) }
+        assert g.cl.cls.signon == 4 && g.errors == 0
+        let before: u64 = g.ticks
+        let time: f64 = g.sv.time
+        for _ in 0..288 { let _ = g.frame(1.0 / 288.0) }
+        let ran: u64 = g.ticks - before
+        assert ran >= 70 && ran <= 73
+        assert std.f64.abs(g.sv.time - time - 1.0) < 0.03
+        g.cx.cmd.add("wait; wait; wait; echo done\n")
+        let n: u64 = 0
+        while n < 40 {
+            let _ = g.frame(1.0 / 288.0)
+            n += 1
+            if g.log.contains("done") { break }
+        }
+        assert n >= 8 && n <= 17
+    }
+}
+
+test "changelevel through the first maps of all episodes" {
+    provide { std.sys.Host } {
+        let maps: Vec<str> = ["start", "lq_e0m1", "lq_e1m1", "lq_e2m1", "lq_e3m1", "lq_e4m1", "lq_end"]
+        let g: Game = game_with(maps, [])?
+        g.cx.cmd.text = ""
+        g.cl.cls.demonum = -1
+        g.cx.cmd.add("map start\n")
+        let _ = frames(mut g, 60, false)
+        // What the player has goes along.
+        g.cx.cmd.add("give 7\ngive r 33\n")
+        let _ = frames(mut g, 5, false)
+        for i in 1..maps.len() {
+            g.cx.cmd.add("changelevel ${maps[i]}\n")
+            let _ = frames(mut g, 80, false)
+            assert g.sv.active && g.sv.name == maps[i] && g.cl.cls.signon == 4 && g.errors == 0
+            assert g.scene.map_serial == i.to_u32() + 1 && g.scene.ents.len() > 0
+            assert (g.cl.st.items & q.IT_ROCKET_LAUNCHER) != 0 && g.cl.st.stats[q.STAT_ROCKETS.to_u64()] == 33
+        }
+        // start takes everything away again (DecodeLevelParms).
+        g.cx.cmd.add("changelevel start\n")
+        let _ = frames(mut g, 80, false)
+        assert g.sv.name == "start" && (g.cl.st.items & q.IT_ROCKET_LAUNCHER) == 0
+    }
+}
+
+test "an error ends the game but not the program" {
+    provide { std.sys.Host } {
+        let g: Game = game_with(["lq_e1m1"], [])?
+        g.cx.files.add_file("maps/broken.bsp", q.to_bytes("this is no map at all"))
+        g.cx.cmd.text = ""
+        g.cl.cls.demonum = -1
+        g.cx.cmd.add("map lq_e1m1\n")
+        let _ = frames(mut g, 30, false)
+        assert g.sv.active && g.cl.cls.signon == 4
+        g.ui.dest = .Game
+        // Host_Error in the middle of a frame.
+        g.cx.cmd.add("changelevel nowhere; echo after\n")
+        let text: str = frames(mut g, 3, false)
+        assert text.contains("Host_Error: cannot find map maps/nowhere.bsp") && text.contains("after")
+        assert g.errors == 1 && !g.sv.active && g.cl.cls.state == .Disconnected && !g.quit
+        assert g.ui.dest == .Console
+        g.cx.cmd.add("map broken\n")
+        let _ = frames(mut g, 3, false)
+        assert !g.sv.active && !g.quit
+        // A missing map is only a message.
+        g.cx.cmd.add("map nowhere\n")
+        assert frames(mut g, 3, false).contains("nowhere")
+        g.cx.cmd.add("map lq_e1m1\n")
+        let _ = frames(mut g, 30, false)
+        assert g.sv.active && g.cl.cls.signon == 4 && g.scene.world.is_some()
+        g.cx.cmd.add("disconnect\n")
+        let _ = frames(mut g, 2, false)
+        assert !g.sv.active && g.cl.cls.state == .Disconnected && !g.quit
+    }
+}
+
+test "quit asks in the game and ends it at the console, with the settings saved" {
+    provide { std.sys.Host } {
+        let g: Game = game_with(["lq_e1m1"], [])?
+        g.cx.cmd.text = ""
+        g.cl.cls.demonum = -1
+        g.cx.cmd.add("map lq_e1m1\n")
+        let _ = frames(mut g, 30, false)
+        g.ui.dest = .Game
+        g.cx.cmd.add("bind x \"echo hello\"; sensitivity 5; quit\n")
+        let _ = g.frame(1.0 / 72.0)
+        assert !g.quit && g.ui.dest == .Menu
+        g.ui.dest = .Console
+        g.cx.cmd.add("quit; echo never\n")
+        let _ = g.frame(1.0 / 72.0)
+        assert g.quit && !g.sv.active && !g.log.contains("never")
+        let saved: str = ""
+        for w in g.wants { if w is .Write { path, data } { if path == "config.cfg" { saved = q.from_bytes(data) } } }
+        assert saved.contains("bind \"x\" \"echo hello\"") && saved.contains("sensitivity \"5\"")
+        assert !g.frame(1.0 / 72.0)
+    }
+}
+
+test "a missing saved game is only a message" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        g.cx.cmd.add("load none; echo after\n")
+        let text: str = frames(mut g, 3, false)
+        assert text.contains("ERROR: couldn't open.") && text.contains("after") && !g.quit && g.errors == 0
+        g.cx.cmd.add("load ../secret; save x; save ../y\n")
+        assert frames(mut g, 2, false).contains("Relative pathnames are not allowed")
+        assert g.wants.len() == 0
+    }
+}
+
+test "two games on one machine: a guest connects over the network" {
+    provide { std.sys.Host } {
+        let here: Game = game_with(["lqdm1", "lq_e1m1"], ["-listen", "4", "-port", "26917"])?
+        here.cx.cmd.text = ""
+        here.cl.cls.demonum = -1
+        here.cx.cmd.add("map lq_e1m1\n")
+        let guest: Game = game_with(["lq_e1m1"], [])?
+        guest.cx.cmd.text = ""
+        guest.cl.cls.demonum = -1
+        for i in 0..400 {
+            if i == 40 { guest.cx.cmd.add("name guest; connect 127.0.0.1:26917\n") }
+            if i == 300 { guest.cx.cmd.add("say hello\n") }
+            let _ = here.frame(1.0 / 72.0)
+            let _ = guest.frame(1.0 / 72.0)
+        }
+        assert here.errors == 0 && guest.errors == 0
+        assert guest.cl.cls.signon == 4 && guest.cl.cls.state == .Connected && !guest.sv.active
+        let active: u64 = 0
+        for c in here.sv.clients { if c.spawned { active += 1 } }
+        assert active == 2
+        guest.cx.cmd.add("disconnect\n")
+        for _ in 0..60 {
+            let _ = guest.frame(1.0 / 72.0)
+            let _ = here.frame(1.0 / 72.0)
+        }
+        active = 0
+        for c in here.sv.clients { if c.active { active += 1 } }
+        assert active == 1 && here.sv.active
+    }
+}
