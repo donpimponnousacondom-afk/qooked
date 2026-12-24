@@ -146,6 +146,43 @@ test "Tab completes commands, settings, aliases, maps, demos and saves" {
     assert input(u) == "map b_"
 }
 
+test "Tab with the cursor elsewhere, and between names with letters of two bytes" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    for f in ["maps/lq_e1m1.bsp", "maps/lq_e1m2.bsp", "maps/gr\u{fc}n.bsp", "maps/gr\u{f6}\u{df}e.bsp"] { cx.files.add_file(f, [0u8]) }
+    type_text(mut cx, mut u, c, "map l")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map lq_e1m"
+    // Back into the command: now it is the command that Tab completes.
+    for _ in 0..8 { press(mut cx, mut u, c, q.K_LEFTARROW) }
+    press(mut cx, mut u, c, q.K_TAB)
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u).ends_with("p lq_e1m") && u.con.pos <= u.con.line.len()
+    press(mut cx, mut u, c, q.K_ENTER)
+    type_text(mut cx, mut u, c, "map g")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map gr"
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map gr\u{f6}\u{df}e"
+}
+
+test "another game keeps the text of the console and what was typed" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    resize(mut cx, mut u, 640.0, 360.0)
+    type_text(mut cx, mut u, c, "echo hello")
+    press(mut cx, mut u, c, q.K_ENTER)
+    print(mut cx, mut u, "a line of the old game\n")
+    let v = Ui.new(mut cx)
+    keep_console(mut v, u)
+    resize(mut cx, mut v, u.w, u.h)
+    assert row(v, 0) == "a line of the old game" && history_text(v) == "echo hello\n"
+    press(mut cx, mut v, c, q.K_UPARROW)
+    assert input(v) == "echo hello"
+}
+
 test "bindings: default.cfg, plus commands, config.cfg" {
     provide { std.sys.Host } {
         let cx = q.Ctx.new()
@@ -348,6 +385,12 @@ test "the finale prints letter by letter, other centre text goes away" {
     frames(mut cx, mut u, c, mut out, 1)
     // scr_printspeed 8: half a second is 4 letters and the first one.
     assert read_text(out).len() == 1 && read_text(out)[0] == "Two w"
+    // Anything may stand in a config file.
+    for wild in ["1e20", "-1e20"] {
+        cx.cv.set(.ScrPrintspeed, wild)
+        frames(mut cx, mut u, c, mut out, 1)
+        assert read_text(out)[0] == (if wild == "1e20" { "Two words" } else { "T" })
+    }
     assert run(mut cx, mut u, c, "condump")
     let files = take_files(mut u)
     assert files.len() == 1 && files[0].name == "condump.txt"
