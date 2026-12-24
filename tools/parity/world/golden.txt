@@ -1,0 +1,36 @@
+start linked 7a09c5f749352479
+start moves 83d1be5e695a3da3
+# hits 9524 stuck 11485 clean hits 8166 on entities 3941
+start physics 6c7f8c04a0c2a09b
+# calls 35934 sounds 45 printed 0
+start walk a374cf5db0f1e7b1
+# moved 3387
+start wild 8c8e0e7673a23dfe
+# calls 142912 sounds 156 printed 4
+lq_e1m1 linked d7aaea98a0cb30e0
+lq_e1m1 moves d1446a1ddc31092b
+# hits 10355 stuck 10363 clean hits 9049 on entities 1398
+lq_e1m1 physics 73999711c6b1454e
+# calls 9805 sounds 60 printed 4
+lq_e1m1 walk 7e246020f6e45363
+# moved 3676
+lq_e1m1 wild 1ba868f42bdcbdd8
+# calls 40355 sounds 146 printed 8
+lq_e1m2 linked cddff2f158258282
+lq_e1m2 moves b6aad5fea66e7ea6
+# hits 10753 stuck 8936 clean hits 9404 on entities 1884
+lq_e1m2 physics 5d8b6ecd502c8d85
+# calls 9472 sounds 67 printed 8
+lq_e1m2 walk fac53199b405e0df
+# moved 4122
+lq_e1m2 wild eaf56793b07850c6
+# calls 37728 sounds 235 printed 12
+lq_e0m5 linked 0bcaa6498f325f62
+lq_e0m5 moves bdfee203a79e20c4
+# hits 12371 stuck 8295 clean hits 10679 on entities 1552
+lq_e0m5 physics e06e334acdc28c3b
+# calls 4474 sounds 82 printed 12
+lq_e0m5 walk 8b83ab7a059cca1a
+# moved 3744
+lq_e0m5 wild cc73c492cf67de86
+# calls 22989 sounds 388 printed 16
