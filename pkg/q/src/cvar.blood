@@ -182,6 +182,7 @@ pub enum Cv {
     RDrawentities
     RDrawviewmodel
     RDrawparticles
+    RDecals
     RFullbright
     RLightmap
     RNovis
@@ -378,6 +379,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RDrawentities, "r_drawentities", "1", false, false)
         cvar_def(.RDrawviewmodel, "r_drawviewmodel", "1", false, false)
         cvar_def(.RDrawparticles, "r_particles", "1", true, false)
+        cvar_def(.RDecals, "r_decals", "1", true, false)
         cvar_def(.RFullbright, "r_fullbright", "0", false, false)
         cvar_def(.RLightmap, "r_lightmap", "0", false, false)
         cvar_def(.RNovis, "r_novis", "0", false, false)

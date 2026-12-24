@@ -52,6 +52,7 @@ pub struct Effects {
     pub time: f64 = 0.0
     pub map_serial: u64 = 0
     /// Light of the map around things that fly, by place, for a tenth of a second.
+    pub marks: FxMarks = FxMarks {}
     pub still: Map<u64, u32> = Map.new()
     pub still_until: f64 = 0.0
 }
@@ -64,6 +65,7 @@ pub fn Effects.new(mut cx: q.Ctx, mut sh: Shaders) -> Effects needs { gpu.Vk, Po
     e.shape_pipe = sh.raster(cx, fx_raster(), "fx_shape.vert", "fx_shape.frag")?
     e.fire_pipe = sh.raster(cx, fx_raster(), "fx_shape.vert", "fx_fire.frag")?
     e.heat_pipe = sh.raster(cx, fx_raster(), "fx_shape.vert", "fx_heat.frag")?
+    e.new_marks(cx, mut sh)?
     e.noise = gpu.Vk.img_new(gpu.ImageDesc { w: 64, h: 64, d: 64, format: gpu.FMT_RGBA8, usage: RW })
     if e.noise == 0 { fail RenderError { why: "no noise for effects: ${gpu.error_text()}" } }
     gpu.Vk.dispatch(sh.compute(cx, "fx_noise.comp")?, 16, 16, 16, [0, 0, e.noise])
@@ -103,6 +105,7 @@ pub fn Effects.update(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: mode
     }
     if cx.cv.on(.RDrawparticles) { e.add_particles(sc) }
     e.add_things(mut cx, mut fr, models, sc, mut mats)?
+    e.find_marks(models, sc, cx.cv.on(.RDecals))?
     e.find_light(models, sc)
     e.sort(fr)
     if e.sorted.len() > 0 {

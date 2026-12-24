@@ -91,6 +91,17 @@ priv fn FxStage.explode(mut s: FxStage, org: q.Vec3) {
     }
 }
 
+/// R_BlobExplosion
+priv fn FxStage.blob(mut s: FxStage, org: q.Vec3) {
+    for i in 0..1024 {
+        let at: q.Vec3 = org.add(s.jitter(16.0))
+        let vel: q.Vec3 = s.jitter(256.0)
+        let shade: u32 = (s.rng.next() % 6).to_u32()
+        let lasts: f32 = 1.0 + (s.rng.next() & 8).to_f32() * 0.05
+        if i % 2 == 1 { s.add(at, vel, 66 + shade, .Slime, .Blob, lasts) } else { s.add(at, vel, 150 + shade, .Slime, .Blob2, lasts) }
+    }
+}
+
 /// R_RunParticleEffect
 priv fn FxStage.burst(mut s: FxStage, org: q.Vec3, dir: q.Vec3, color: u32, count: u32, kind: q.PartKind) {
     for _ in 0..count {
@@ -166,6 +177,13 @@ pub fn effects_demo(mut cx: q.Ctx, mut models: model.Models, name: str, time: f3
         if time < 0.5 { out.lights.push(q.DynLight { id: 40, org: boom, radius: 350.0 - 300.0 * time, color: q.v3(1.0, 0.62, 0.3) }) }
     }
     if name == "teleport" { s.teleport(org) }
+    if name == "tar" { s.blob(org) }
+    if name == "marks" && time < 0.6 {
+        // A rocket went off here, and shots follow. `org` has to be near a wall.
+        let m: u32 = models.load(mut cx, "progs/s_explod.spr")
+        let pose: u32 = (time * 10.0).to_u32()
+        out.ents.push(q.DrawEnt { id: 40, model: m, org, pose_a: pose, pose_b: pose })
+    }
     if name == "lightning" || whole {
         // As CL_UpdateTEnts does it: a model every 30 units.
         let from: q.Vec3 = org.ma(0.0 - 150.0, side)
@@ -182,6 +200,13 @@ pub fn effects_demo(mut cx: q.Ctx, mut models: model.Models, name: str, time: f3
         if name == "blood" || whole {
             let at: q.Vec3 = if whole { org.ma(0.0 - 60.0, side) } else { org }
             if i % 12 == 0 && i < 40 { s.burst(at, dir.scale(0.0 - 4.0).add(q.v3(0.0, 0.0, 2.0)), 73, 40, .Blood) }
+        }
+        if name == "marks" && i >= 6 && i % 2 == 0 && i < 40 {
+            // Nails in a row, then pellets, then somebody bleeds.
+            let k: f32 = (i / 2).to_f32() - 3.0
+            let at: q.Vec3 = org.ma(k * 9.0 - 70.0, side).add(q.v3(0.0, 0.0, 30.0 + 7.0 * std.f32.sin(k)))
+            s.burst(at, q.Vec3 {}, 0, 10, .Dot)
+            if i % 12 == 0 { s.burst(org.ma(k * 8.0 - 40.0, side).add(q.v3(0.0, 0.0, 55.0)), dir.scale(6.0), 73, 30, .Blood) }
         }
         if name == "sparks" || whole {
             if i % 6 == 0 && i < 40 {

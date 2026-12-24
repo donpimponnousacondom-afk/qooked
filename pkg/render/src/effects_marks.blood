@@ -1,9 +1,220 @@
-// Traces of a fight on walls and floors: burns, holes, blood. Switched by r_decals.
+// Traces of a fight on walls and floors: burns that glow and cool down, bullet holes, blood. Switched by r_decals.
+// The game does not say what was hit. New particles do: a handful that starts at one place is a shot, and the map tells which wall is near.
+// The marks are drawn over the images of the nearest surface before light falls on them, so they are lit like the wall itself.
 namespace render
 
-pub const MARK_BURN: u32 = 0
-pub const MARK_HOLE: u32 = 1
-pub const MARK_BLOOD: u32 = 2
+/// FxItem.kind of a mark: `dir` is the normal of the wall, `life` fades it, `glow` is its heat 0..1.
+pub const MARK_BURN: u32 = 48
+pub const MARK_HOLE: u32 = 49
+pub const MARK_BLOOD: u32 = 50
+priv const MARKS: u64 = 256
+priv const MARK_LASTS: f32 = 30.0
+priv const MARK_FADES: f32 = 6.0
 
-pub fn Effects.marks_forget(mut e: Effects) {}
-pub fn Effects.mark(mut e: Effects, at: q.Vec3, kind: u32, size: f32, time: f64) {}
+@derive(Copy)
+pub struct FxMark { pub item: FxItem, pub born: f64, pub hot: f64 }
+/// Something happened at `at`: look for a wall within `reach`.
+@derive(Copy)
+pub struct FxWish { pub at: q.Vec3, pub kind: u32, pub size: f32, pub reach: f32 }
+
+/// New particles of one kind that start together.
+@derive(Copy)
+priv struct FxHit { pub at: q.Vec3, pub vel: q.Vec3, pub n: f32, pub blood: bool }
+
+pub struct FxMarks {
+    /// A ring: the oldest makes room.
+    pub ring: Vec<FxMark> = []
+    pub next: u64 = 0
+    pub wishes: Vec<FxWish> = []
+    /// Seeds of the particles of the last frame, to know the new ones.
+    pub known: Set<u32> = Set.new()
+    pub shown: Vec<FxItem> = []
+    pub buf: u32 = 0
+    pub draw: u32 = 0
+    pub apply: u32 = 0
+    /// Colour and cover; roughness, metal, heat, cover; tilt of the normal.
+    pub img: [u32; 3] = [0; 3]
+    pub size: [u32; 2] = [0; 2]
+}
+
+pub fn Effects.new_marks(mut e: Effects, cx: q.Ctx, mut sh: Shaders) needs { gpu.Vk } fails { RenderError } {
+    let d: gpu.RasterDesc = gpu.RasterDesc { colors: 3 }
+    for i in 0..3 {
+        d.color_formats[i] = if i == 2 { gpu.FMT_RGBA16F } else { gpu.FMT_RGBA8 }
+        d.blend[i] = gpu.BLEND_PREMULTIPLIED
+    }
+    e.marks.draw = sh.raster(cx, d, "fx_mark.vert", "fx_mark.frag")?
+    e.marks.apply = sh.compute(cx, "fx_mark_apply.comp")?
+    e.marks.buf = gpu.Vk.buf_new(MARKS * 64 * 3, gpu.UPLOAD)
+    if e.marks.buf == 0 { fail RenderError { why: "no memory for marks: ${gpu.error_text()}" } }
+}
+
+pub fn Effects.marks_forget(mut e: Effects) {
+    e.marks.ring.clear()
+    e.marks.wishes.clear()
+    e.marks.known.clear()
+    e.marks.next = 0
+}
+
+pub fn Effects.want_mark(mut e: Effects, at: q.Vec3, kind: u32, size: f32, reach: f32) {
+    if e.marks.wishes.len() < 32 { e.marks.wishes.push(FxWish { at, kind, size, reach }) }
+}
+
+/// Finds out what was hit in this frame, and lists the marks that still show.
+fn Effects.find_marks(mut e: Effects, models: model.Models, sc: q.Scene, on: bool) needs { gpu.Vk, Pod } fails { RenderError } {
+    e.marks.shown.clear()
+    let bsp: Option<u32> = if sc.world is .Some(w) { models.bsp_of(w) } else { .None }
+    let .Some(at) = bsp else {
+        e.marks.wishes.clear()
+        return
+    }
+    if !on {
+        e.marks_forget()
+        return
+    }
+    e.read_particles(models.bsps[at], sc)
+    for i in 0..e.marks.wishes.len() {
+        let w: FxWish = e.marks.wishes[i]
+        if nearest_wall(models.bsps[at], w.at, w.reach) is .Some(h) { e.put_mark(w.kind, h.0, h.1, w.size, sc.time) }
+    }
+    e.marks.wishes.clear()
+    for m in e.marks.ring {
+        let age: f32 = (sc.time - m.born).to_f32()
+        let life: f32 = std.f32.min((MARK_LASTS - age) / MARK_FADES, 1.0)
+        if life <= 0.0 { continue }
+        let it: FxItem = m.item
+        if it.pos.sub(sc.view.org).length() > 2500.0 { continue }
+        it.life = life
+        it.glow = std.f64.exp((sc.time - m.hot) * (0.0 - 0.9)).to_f32()
+        // Blood runs down and dries: its age is what the shader needs.
+        if it.kind == MARK_BLOOD { it.glow = std.f32.min(age / 12.0, 1.0) }
+        e.marks.shown.push(it)
+    }
+    if e.marks.shown.len() > 0 {
+        if put_fx(e.marks.buf, gpu.Vk.frame_index().to_u64() * MARKS, e.marks.shown) != 0 { fail RenderError { why: "marks: ${gpu.error_text()}" } }
+    }
+}
+
+/// Bullets, nails and blood from particles that were not there in the last frame.
+priv fn Effects.read_particles(mut e: Effects, b: model.Bsp, sc: q.Scene) {
+    let hits: Vec<FxHit> = []
+    let now: Set<u32> = Set.new()
+    for p in sc.parts {
+        let blood: bool = p.kind == .Blood
+        if !blood && p.kind != .Dot && p.kind != .Spark { continue }
+        let _ = now.insert(p.seed)
+        if e.marks.known.contains(p.seed) { continue }
+        let found: bool = false
+        for h in mut hits {
+            if h.blood == blood && h.at.scale(1.0 / h.n).sub(p.org).length() < 14.0 {
+                h.at = h.at.add(p.org)
+                h.vel = h.vel.add(p.vel)
+                h.n += 1.0
+                found = true
+                break
+            }
+        }
+        if !found && hits.len() < 24 { hits.push(FxHit { at: p.org, vel: p.vel, n: 1.0, blood }) }
+    }
+    e.marks.known = now
+    for h in hits {
+        let mid: q.Vec3 = h.at.scale(1.0 / h.n)
+        let seed: u32 = fx_mix(mid.x.to_bits(), mid.y.to_bits() ^ mid.z.to_bits())
+        if h.blood {
+            // Trails of gibs come drop by drop and leave small spots, a hit sprays.
+            if h.n < 3.0 { continue }
+            let size: f32 = std.f32.min(5.0 + 0.5 * h.n, 20.0) * (0.7 + 0.6 * fx_rnd(seed, 1))
+            let way: q.Vec3 = h.vel.unit()
+            if trace_wall(b, mid, mid.ma(64.0, way)) is .Some(w) { e.put_mark(MARK_BLOOD, w.0, w.1, size, sc.time) }
+            let side: q.Vec3 = q.v3(fx_rnd(seed, 2) * 24.0 - 12.0, fx_rnd(seed, 3) * 24.0 - 12.0, 0.0 - 96.0)
+            if trace_wall(b, mid, mid.add(side)) is .Some(w) { e.put_mark(MARK_BLOOD, w.0, w.1, size * 0.8, sc.time) }
+        } else if h.n >= 4.0 {
+            // A shotgun blast arrives as one cloud: one hole for about 20 particles, spread as the cloud is.
+            let holes: u32 = std.num.clamp((h.n / 16.0 + 0.5).to_u32(), 1, 8)
+            for i in 0..holes {
+                let s: u32 = fx_mix(seed, i)
+                let off: q.Vec3 = if holes == 1 { q.Vec3 {} } else { q.v3(fx_rnd(s, 1) - 0.5, fx_rnd(s, 2) - 0.5, fx_rnd(s, 3) - 0.5).scale(18.0) }
+                e.want_mark(mid.add(off), MARK_HOLE, 2.6 + 1.2 * fx_rnd(s, 4), 18.0)
+            }
+        }
+    }
+}
+
+priv fn Effects.put_mark(mut e: Effects, kind: u32, at: q.Vec3, normal: q.Vec3, size: f32, time: f64) {
+    // The same place again, as under a lightning beam: only heat it up.
+    for m in mut e.marks.ring {
+        if m.item.kind == kind && kind != MARK_HOLE && m.item.pos.sub(at).length() < size * 0.45 && time - m.born < 20.0 {
+            m.hot = time
+            return
+        }
+    }
+    let seed: u32 = fx_mix(at.x.to_bits() ^ at.z.to_bits(), at.y.to_bits() ^ (time * 60.0).to_u64().to_u32())
+    let m: FxMark = FxMark { item: FxItem { pos: at, dir: normal, size, kind, seed }, born: time, hot: time }
+    if e.marks.ring.len() < MARKS { e.marks.ring.push(m) } else { e.marks.ring[e.marks.next] = m }
+    e.marks.next = (e.marks.next + 1) % MARKS
+}
+
+/// The nearest wall around a place: six ways along the axes and eight between them.
+priv fn nearest_wall(b: model.Bsp, p: q.Vec3, reach: f32) -> Option<(q.Vec3, q.Vec3)> {
+    let best: f32 = reach
+    let out: Option<(q.Vec3, q.Vec3)> = .None
+    for x in 0i32..3 {
+        for y in 0i32..3 {
+            for z in 0i32..3 {
+                let zeros: i32 = (if x == 1 { 1 } else { 0 }) + (if y == 1 { 1 } else { 0 }) + (if z == 1 { 1 } else { 0 })
+                if zeros == 3 || zeros == 1 { continue }
+                let way: q.Vec3 = q.v3((x - 1).to_f32(), (y - 1).to_f32(), (z - 1).to_f32()).unit()
+                if trace_wall(b, p, p.ma(best, way)) is .Some(h) {
+                    // How far the wall itself is, not how far along the ray.
+                    let far: f32 = p.sub(h.0).dot(h.1)
+                    if far < best {
+                        best = std.f32.max(far, 0.1)
+                        out = .Some(h)
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The first wall of the map between two places: where, and its normal. Nothing if the start lies in a wall.
+priv fn trace_wall(b: model.Bsp, from: q.Vec3, to: q.Vec3) -> Option<(q.Vec3, q.Vec3)> {
+    if b.nodes.is_empty() || b.leafs[b.leaf_at(from)].contents == q.CONTENTS_SOLID { return .None }
+    b.first_solid(0, from, to, q.v3(0.0, 0.0, 1.0))
+}
+priv fn model.Bsp.first_solid(b: model.Bsp, node: i32, from: q.Vec3, to: q.Vec3, normal: q.Vec3) -> Option<(q.Vec3, q.Vec3)> {
+    if node < 0 { return if b.leafs[(-1 - node).to_u64()].contents == q.CONTENTS_SOLID { .Some((from, normal)) } else { .None } }
+    let n: model.Node = b.nodes[node.to_u64()]
+    let pl: model.Plane = b.planes[n.plane]
+    let d0: f32 = from.dot(pl.normal) - pl.dist
+    let d1: f32 = to.dot(pl.normal) - pl.dist
+    if d0 >= 0.0 && d1 >= 0.0 { return b.first_solid(n.children[0], from, to, normal) }
+    if d0 < 0.0 && d1 < 0.0 { return b.first_solid(n.children[1], from, to, normal) }
+    let mid: q.Vec3 = from.lerp(to, d0 / (d0 - d1))
+    let near: u64 = if d0 >= 0.0 { 0 } else { 1 }
+    if b.first_solid(n.children[near], from, mid, normal) is .Some(h) { return .Some(h) }
+    b.first_solid(n.children[1 - near], mid, to, if near == 0 { pl.normal } else { pl.normal.neg() })
+}
+
+/// After the scene is drawn and before light: puts the marks into gb_albedo, gb_surface, gb_normal and gb_glow.
+pub fn Effects.draw_marks(mut e: Effects, fr: Frame) needs { gpu.Vk } fails { RenderError } {
+    if e.marks.shown.is_empty() || fr.d.img.gb_albedo == 0 || fr.d.img.gb_viewz == 0 { return }
+    if e.marks.img[0] == 0 || e.marks.size[0] != fr.d.size[0] || e.marks.size[1] != fr.d.size[1] {
+        for i in 0..3 {
+            if e.marks.img[i] != 0 { gpu.Vk.img_free(e.marks.img[i]) }
+            e.marks.img[i] = new_image(fr.d.size[0], fr.d.size[1], if i == 2 { gpu.FMT_RGBA16F } else { gpu.FMT_RGBA8 }, gpu.USE_SAMPLED | gpu.USE_TARGET)?
+        }
+        e.marks.size = fr.d.size
+    }
+    let at: u64 = gpu.Vk.buf_addr(e.marks.buf) + gpu.Vk.frame_index().to_u64() * MARKS * 64
+    let p: Vec<u32> = push(fr, [gpu.lo(at), gpu.hi(at), e.noise, 0])
+    gpu.Vk.barrier()
+    let d: gpu.PassDesc = gpu.PassDesc { ncolors: 3, clear: 7 }
+    for i in 0..3 { d.colors[i] = e.marks.img[i] }
+    if gpu.Vk.pass_begin(d) != 0 { fail RenderError { why: "marks: ${gpu.error_text()}" } }
+    gpu.Vk.draw(e.marks.draw, p, e.marks.shown.len().to_u32() * 6, 1, 0, 0)
+    gpu.Vk.pass_end()
+    gpu.Vk.barrier()
+    over(fr, e.marks.apply, fr.d.size[0], fr.d.size[1], [e.marks.img[0], e.marks.img[1], e.marks.img[2]])
+}

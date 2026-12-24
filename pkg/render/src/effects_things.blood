@@ -111,6 +111,7 @@ priv fn Effects.keep_boom(mut e: Effects, time: f64, d: q.DrawEnt) {
     }
     if e.booms.len() >= 24 { let _ = try e.booms.remove(0) }
     let seed: u32 = fx_mix(d.id, d.org.x.to_bits() ^ d.org.y.to_bits())
+    e.want_mark(d.org, MARK_BURN, 38.0, 52.0)
     e.booms.push(FxBoom { id: d.id, org: d.org, born: time - d.pose_a.to_f64() * 0.1, seed })
 }
 
@@ -218,8 +219,7 @@ priv fn Effects.add_beam(mut e: Effects, b: FxBeam, fr: Frame, models: model.Mod
             v.z -= 800.0 * age
             e.items.push(FxItem { pos: at, dir: v, size: 1.0, life: 1.0 - age * 5.0, color: q.v3(0.6, 0.8, 1.0), kind: q.PartKind.Spark.tag().to_u32(), seed: s })
         }
-        // Another beam of the same shooter in the next frame leaves its mark here.
-        e.mark(end, MARK_BURN, 7.0, sc.time)
+        e.want_mark(end, MARK_BURN, 7.0, 16.0)
     }
 }
 
