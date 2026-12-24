@@ -100,7 +100,7 @@ void main() {
     float here = max(square - mean * mean, 0.0);
     float noise = sqrt(max(om.y - slow * slow, 0.0) / (7.0 * max(count, 1.0))) + 0.25 * sqrt(here / max(count, 1.0));
     float off = max(0.0, abs(quick - slow) - 2.5 * noise) / max(max(quick, slow), 1e-5);
-    n *= 1.0 - smoothstep(0.04, 0.12, off);
+    n *= 1.0 - smoothstep(0.05, 0.08, off);
     fresh = 1.0 / (min(n, pc.longest) + 1.0);
   }
   float quick = max(fresh, 0.25);
