@@ -82,7 +82,7 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             choice("Weapon kick", .VGunkick, ["0", "1", "2"], ["off", "classic", "smooth"], "How the view jumps when you shoot.")
             choice("Weapon position", .ClGunside, ["0", "1", "-1"], ["middle", "right", "left"], "Where you hold the weapon. Shots always start in the middle.")
             switch_row("Show weapon", .RDrawviewmodel, "The weapon in your hands.")
-            choice("Crosshair", .Crosshair, ["0", "1", "2"], ["off", "cross", "dot"], "Mark in the middle of the view.")
+            switch_row("Crosshair", .Crosshair, "Mark in the middle of the view.")
             choice("Status bar", .ScrHudstyle, ["0", "1", "2"], ["classic", "corners", "minimal"], "Where health and ammo are shown.")
             slider("Bar opacity", .ScrSbaralpha, 0.0, 1.0, 0.05, 2, "Background of the classic status bar.")
             slider("Screen size", .Viewsize, 30.0, 120.0, 10.0, 0, "110 hides the weapons, 120 the whole status bar.")
