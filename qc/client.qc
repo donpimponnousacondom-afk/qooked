@@ -85,9 +85,16 @@ void() SetChangeParms =
 	parm16 = (serverflags & 15);
 };
 
+// QOOKED: chainsaw.qc
+void() Saw_Frame;
+void() Saw_Stop;
+float() Saw_AtStart;
+
 void() SetNewParms =
 {
 	parm1 = IT_SHOTGUN | IT_AXE;
+	if (Saw_AtStart ())	// QOOKED
+		parm1 = parm1 | IT_CHAINSAW;
 	parm2 = 100;
 	parm3 = 0;
 	parm4 = 25;
@@ -742,7 +749,8 @@ void() PutClientInServer =
 			IT_SUPER_NAILGUN |
 			IT_GRENADE_LAUNCHER |
 			IT_ROCKET_LAUNCHER |
-			IT_LIGHTNING
+			IT_LIGHTNING |
+			IT_CHAINSAW		// QOOKED
 		));
 		self.weapon = IT_AXE;
 	}
@@ -1189,7 +1197,7 @@ void() PlayerPreThink =
 	if (time < self.pausetime)
 		self.velocity = '0 0 0';
 
-	if(time > self.attack_finished && self.currentammo == 0 && self.weapon != IT_AXE)
+	if(time > self.attack_finished && self.currentammo == 0 && !(self.weapon & IT_MELEE))	// QOOKED
 	{
 		self.weapon = W_BestWeapon ();
 		W_SetCurrentAmmo ();
@@ -1392,6 +1400,8 @@ Called every frame after physics are run
 ================*/
 void() PlayerPostThink =
 {
+	Saw_Frame ();	// QOOKED: engine sounds, also when it has to fall silent
+
 	if (self.view_ofs == '0 0 0')
 		return;		// intermission or finale
 
@@ -1466,6 +1476,7 @@ void() ClientDisconnect =
 	bprint (PRINT_HIGH, ftos(self.frags));
 	bprint (PRINT_HIGH, LOC_CLIENT_DISCON_B);
 	bprint (PRINT_HIGH, "\n");
+	Saw_Stop ();	// QOOKED
 	sound (self, CHAN_BODY, "player/tornoff2.wav", 1, ATTN_NONE);
 	set_suicide_frame ();
 };
@@ -1723,6 +1734,31 @@ void(entity targ, entity attacker) ClientObituary =
 						deathstring2 = LOC_DEATH_AXE_2B;
 					}
 #endif
+				}
+
+				// QOOKED
+				else if (targ.deathtype == "chainsaw")
+				{
+					rnum = random();
+					deathstring2 = LOC_DEATH_SAW_1B;
+					if (attacker.super_damage_finished > time)
+						deathstring = LOC_DEATH_SAW_QA;
+					else if (rnum < 0.2)
+						deathstring = LOC_DEATH_SAW_1A;
+					else if (rnum < 0.4)
+						deathstring = LOC_DEATH_SAW_2A;
+					else if (rnum < 0.6)
+						deathstring = LOC_DEATH_SAW_3A;
+					else if (rnum < 0.8)
+					{
+						deathstring = LOC_DEATH_SAW_4A;
+						deathstring2 = LOC_DEATH_SAW_4B;
+					}
+					else
+					{
+						deathstring = LOC_DEATH_SAW_5A;
+						deathstring2 = LOC_DEATH_SAW_5B;
+					}
 				}
 
 				// Shotgun

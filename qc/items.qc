@@ -577,6 +577,9 @@ float(float w) RankForWeapon =
 	if (w == IT_NAILGUN)
 		return 6;
 
+	if (w == IT_CHAINSAW)	// QOOKED: better than shotgun and axe
+		return 6.5;
+
 	return 7;
 };
 
@@ -709,6 +712,14 @@ void() weapon_touch =
 		other.ammo_cells = other.ammo_cells + 15;
 	}
 
+	else if (self.classname == "weapon_chainsaw")	// QOOKED
+	{
+		if (leave && (other.items & IT_CHAINSAW) )
+			return;
+
+		new = IT_CHAINSAW;
+	}
+
 	else
 		objerror ("weapon_touch: unknown classname");
 
@@ -717,7 +728,10 @@ void() weapon_touch =
 	sprint (other, PRINT_LOW, self.netname);
 	sprint (other, PRINT_LOW, "\n");
 	// weapon touch sound
-	sound (other, CHAN_ITEM, "weapons/pkup.wav", 1, ATTN_NORM);
+	if (new == IT_CHAINSAW)	// QOOKED
+		sound (other, CHAN_ITEM, "weapons/saw_pickup.wav", 1, ATTN_NORM);
+	else
+		sound (other, CHAN_ITEM, "weapons/pkup.wav", 1, ATTN_NORM);
 	stuffcmd (other, "bf\n");
 
 	bound_other_ammo ();
@@ -1833,6 +1847,8 @@ void() DropBackpack =
 
 	if (item.items == IT_AXE)
 		item.netname = LOC_WEAPON_NAME_AXE;
+	else if (item.items == IT_CHAINSAW)	// QOOKED
+		item.netname = LOC_WEAPON_NAME_CHAINSAW;
 	else if (item.items == IT_SHOTGUN)
 		item.netname = LOC_WEAPON_NAME_SHOTGUN;
 	else if (item.items == IT_SUPER_SHOTGUN)

@@ -33,6 +33,7 @@ spectate.qc
 #endif
 
 player.qc
+chainsaw.qc             // QOOKED: the chainsaw
 
 #ifndef __QW__
 monsters.qc

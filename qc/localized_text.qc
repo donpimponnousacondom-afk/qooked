@@ -186,6 +186,18 @@
 
 #endif // __LIBREQUAKE__
 
+// QOOKED
+#define LOC_WEAPON_NAME_CHAINSAW		"Chainsaw"
+#define LOC_DEATH_SAW_1A				" was cut down to size by "
+#define LOC_DEATH_SAW_1B				""
+#define LOC_DEATH_SAW_2A				" was sent home in several parcels by "
+#define LOC_DEATH_SAW_3A				" went to pieces over "
+#define LOC_DEATH_SAW_4A				" asked "
+#define LOC_DEATH_SAW_4B				" for a little off the top"
+#define LOC_DEATH_SAW_5A				" is now "
+#define LOC_DEATH_SAW_5B				"'s firewood"
+#define LOC_DEATH_SAW_QA				" was fed through the woodchipper by "
+
 #define LOC_WEAPON_AMMO_SHELLS			"shells"
 #define LOC_WEAPON_AMMO_NAILS			"nails"
 #define LOC_WEAPON_AMMO_ROCKETS			"rockets"

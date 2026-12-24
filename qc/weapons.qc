@@ -23,6 +23,11 @@ void(entity bomb, entity attacker, float rad, entity ignore, string dtype) T_Rad
 void(vector org, vector vel, float damage) SpawnBlood;
 void() SuperDamageSound;
 
+// QOOKED: chainsaw.qc
+void() Saw_Precache;
+void() Saw_Attack;
+void() Saw_PlaceCommand;
+
 
 // called by worldspawn
 void() W_Precache =
@@ -39,6 +44,7 @@ void() W_Precache =
 	precache_sound ("weapons/grenade.wav");	// grenade launcher
 	precache_sound ("weapons/bounce.wav");		// grenade bounce
 	precache_sound ("weapons/shotgn2.wav");	// super shotgun
+	Saw_Precache ();	// QOOKED
 };
 
 float() crandom =
@@ -937,6 +943,11 @@ void() W_SetCurrentAmmo =
 		self.currentammo = 0;
 		self.weaponmodel = "progs/v_axe.mdl";
 	}
+	else if (self.weapon == IT_CHAINSAW)	// QOOKED
+	{
+		self.currentammo = 0;
+		self.weaponmodel = "progs/v_saw.mdl";
+	}
 	else if (self.weapon == IT_SHOTGUN)
 	{
 		self.currentammo = self.ammo_shells;
@@ -1003,6 +1014,9 @@ float() W_BestWeapon =
 	else if(self.ammo_shells >= 1 && (it & IT_SHOTGUN) )
 		return IT_SHOTGUN;
 
+	if (it & IT_CHAINSAW)	// QOOKED
+		return IT_CHAINSAW;
+
 	return IT_AXE;
 };
 //gnounc
@@ -1013,7 +1027,7 @@ float() W_hasNoAmmo =
 	if (self.currentammo)
 		return FALSE;	//player has ammo	--gnounc
 
-	if (self.weapon == IT_AXE)
+	if (self.weapon & IT_MELEE)	// QOOKED
 		return FALSE;	//the axe doesnt need ammo. so we lie. Player Totally has ammo..Promise! --gnounc
 
 	self.weapon = W_BestWeapon ();
@@ -1068,6 +1082,9 @@ void() W_Attack =
 			player_axed1 ();
 		self.attack_finished = time + 0.5;
 	}
+
+	else if (self.weapon == IT_CHAINSAW)	// QOOKED
+		Saw_Attack ();
 
 	else if (self.weapon == IT_SHOTGUN)
 	{
@@ -1132,6 +1149,9 @@ void(float wep) W_ChangeWeapon =
 	switch(wep) {
 		case 1:
 			fl = IT_AXE;
+			// QOOKED: the saw comes first, the same key again gives the axe
+			if ((it & IT_CHAINSAW) && self.weapon != IT_CHAINSAW)
+				fl = IT_CHAINSAW;
 			break;
 		case 2:
 			fl = IT_SHOTGUN;
@@ -1216,6 +1236,7 @@ void() CheatCommand =
 	self.ammo_shells = 100;
 	self.items = self.items |
 		IT_AXE |
+		IT_CHAINSAW |	// QOOKED
 		IT_SHOTGUN |
 		IT_SUPER_SHOTGUN |
 		IT_NAILGUN |
@@ -1255,7 +1276,10 @@ void() CycleWeaponCommand =
 			self.weapon = IT_AXE;
 		}
 
-		else if (self.weapon == IT_AXE)
+		else if (self.weapon == IT_AXE)		// QOOKED
+			self.weapon = IT_CHAINSAW;
+
+		else if (self.weapon == IT_CHAINSAW)	// QOOKED
 		{
 			self.weapon = IT_SHOTGUN;
 
@@ -1387,10 +1411,11 @@ void() CycleWeaponReverseCommand =
 			am = 1;
 		}
 
-		else if (self.weapon == IT_SHOTGUN)
-		{
+		else if (self.weapon == IT_SHOTGUN)	// QOOKED
+			self.weapon = IT_CHAINSAW;
+
+		else if (self.weapon == IT_CHAINSAW)	// QOOKED
 			self.weapon = IT_AXE;
-		}
 
 		else if (self.weapon == IT_AXE)
 		{
@@ -1439,6 +1464,7 @@ void() QuadCheat =
 #define ID_IMPULSE_SERVERFLAGS	11
 #define ID_IMPULSE_CYCLEREVERSE	12
 #define ID_IMPULSE_QUADCHEAT	255
+#define QK_IMPULSE_PLACESAW	210		// QOOKED: puts a weapon_chainsaw in front of the player, a cheat
 
 #ifdef __LIBREQUAKE__
 #ifndef __QW__ // Cutscene camera is not used in QW
@@ -1465,6 +1491,7 @@ void() ImpulseCommands =
 		case ID_IMPULSE_SERVERFLAGS: ServerflagsCommand(); break;
 		case ID_IMPULSE_CYCLEREVERSE: CycleWeaponReverseCommand(); break;
 		case ID_IMPULSE_QUADCHEAT: QuadCheat(); break;
+		case QK_IMPULSE_PLACESAW: Saw_PlaceCommand(); break;	// QOOKED
 
 #ifdef __LIBREQUAKE__
 #ifndef __QW__ // Cutscene camera is not used in QW

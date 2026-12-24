@@ -36,21 +36,33 @@ class Progs:
             if t == "vector" or o not in self.at or n < self.at[o]:
                 self.at[o] = n
         self.field_at = {o: n for n, (t, o) in sorted(self.fields.items(), reverse=True)}
+        # unnamed globals that code writes to are the compiler's temporaries
+        self.temps = set()
+        for op, x, y, z in self.st:
+            n = OPS[op]
+            if n.startswith("STORE_"): w, v = y, n.endswith("_V")
+            elif op in (0, 43, 49, 50, 60, 61) or n.startswith(("STOREP", "CALL")): continue
+            else: w, v = z, n.endswith("_V") and n[:3] not in ("EQ_", "NE_", "NOT") or n in ("MUL_FV", "MUL_VF")
+            if n == "MUL_V": v = False
+            self.temps.update(range(w & 0xffff, (w & 0xffff) + (3 if v else 1)))
+        self.temps = {o for o in self.temps if o >= 28 and (o not in self.at or self.at[o].startswith("IMMEDIATE"))}
         self.funcs = {self.s(f[4]): f for f in self.fn[1:] if f[0] > 0}
         self.builtins = {self.s(f[4]): (-f[0], f[6]) for f in self.fn if f[0] < 0}
 
     def value(self, o, kind):
         i, f = self.gl[o], self.glf[o]
         if kind == "s" and 0 <= i < self.h["n_str"]: return repr(self.s(i))
-        if kind == "fn" and 0 <= i < len(self.fn): return "&" + self.s(self.fn[i][4])
+        if kind == "fn" and 0 <= i < len(self.fn): return "&" + (self.s(self.fn[i][4]) or "#%d" % -self.fn[i][0])
         if kind == "fld": return "." + self.field_at.get(i, str(i))
         if kind == "v": return "'%g %g %g'" % self.glf[o:o + 3]
+        if 0 < i < self.h["n_str"]: return repr(self.s(i))         # a string moves through STORE_F, too
         return "%g" % f if i == 0 or 1e-20 < abs(f) < 1e20 else "#%d" % i
 
     def name(self, f, o, kind):
         o &= 0xffff
         if o < 28: return "ret" if o < 4 else "parm%d" % ((o - 4) // 3) + ("" if (o - 4) % 3 == 0 else "+%d" % ((o - 4) % 3))
         if f[1] <= o < f[1] + f[2]: return "L"            # locals and temporaries: layout is the compiler's business
+        if o in self.temps: return "T"
         n = self.at.get(o)
         if n and not n.startswith("IMMEDIATE") and self.globals[n][1] == o:
             t = self.globals[n][0]

@@ -117,7 +117,7 @@ void()	player_stand1 =[	$axstnd1,	player_stand1	]
 		return;
 	}
 
-	if (self.weapon == IT_AXE)
+	if (self.weapon & IT_MELEE)	// QOOKED
 	{
 		if (self.walkframe >= 12)
 			self.walkframe = 0;
@@ -147,7 +147,7 @@ void()	player_run =[	$rockrun1,	player_run	]
 		return;
 	}
 
-	if (self.weapon == IT_AXE)
+	if (self.weapon & IT_MELEE)	// QOOKED
 	{
 		if (self.walkframe == 6)
 			self.walkframe = 0;
@@ -408,7 +408,7 @@ void() player_pain =
 	if (self.invisible_finished > time)
 		return;		// eyes don't have pain frames
 
-	if (self.weapon == IT_AXE)
+	if (self.weapon & IT_MELEE)	// QOOKED
 		player_axpain1 ();
 
 	else
@@ -660,6 +660,7 @@ void() PlayerDie =
 	if ((deathmatch || coop) && !deathmatch_no_backpacks())
 		DropBackpack();
 
+	Saw_Stop ();	// QOOKED
 	self.weaponmodel=string_null;
 	self.view_ofs = '0 0 -8';
 	self.deadflag = DEAD_DYING;
@@ -682,7 +683,7 @@ void() PlayerDie =
 	self.angles_x = 0;
 	self.angles_z = 0;
 
-	if (self.weapon == IT_AXE)
+	if (self.weapon & IT_MELEE)	// QOOKED
 	{
 		player_die_ax1 ();
 		return;

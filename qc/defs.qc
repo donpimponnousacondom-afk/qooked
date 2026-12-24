@@ -324,6 +324,9 @@ void		end_sys_fields;			// flag for structure dumping
 #define IT_ROCKET_LAUNCHER		32
 #define IT_LIGHTNING			64
 #define IT_EXTRA_WEAPON			128
+// QOOKED: the chainsaw takes the one weapon bit Quake left free. It fits the byte in which the engine sends the held weapon.
+#define IT_CHAINSAW				128
+#define IT_MELEE				4224	// IT_AXE + IT_CHAINSAW: needs no ammo
 
 #define IT_SHELLS				256
 #define IT_NAILS				512
