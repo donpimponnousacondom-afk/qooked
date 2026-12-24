@@ -11,18 +11,24 @@
 //   @use A               presses a button, opens a door: number of the thing
 //   @fire NAME           the same for all things with this targetname
 //   @away A              A leaves the scene
+//   @aim A [K] [UP]      the player turns to thing A and stays with it; K = how fast (8), UP = that much above its middle
+//   @look PITCH YAW [K]  the player turns to a direction
+//   @free                the player looks where the script's own commands say
 namespace qooked.director
 
+/// Where the player's eyes go by themselves.
+pub struct Aim { on: bool = false, at: u32 = 0, up: f32 = 0.0, to: q.Vec3 = q.Vec3 {}, speed: f32 = 8.0 }
+
 /// Carries out one line without its "@". What went wrong, or "".
-pub fn order(mut g: host.Game, line: str) -> str {
-    let done = try act(mut g, line)
+pub fn order(mut g: host.Game, mut aim: Aim, line: str) -> str {
+    let done = try act(mut g, mut aim, line)
     match done {
         .Ok(why) => why
         .Err(e) => match e { .Error(s) => s, .EndGame(s) => s, .Quit => "the game ended" }
     }
 }
 
-priv fn act(mut g: host.Game, line: str) -> str fails { q.Stop } {
+priv fn act(mut g: host.Game, mut aim: Aim, line: str) -> str fails { q.Stop } {
     let w: Vec<str> = []
     for x in line.split(" ") { if !x.is_empty() { w.push(x.clone()) } }
     if w.is_empty() { return "" }
@@ -31,7 +37,16 @@ priv fn act(mut g: host.Game, line: str) -> str fails { q.Stop } {
         list(mut g)
         return ""
     }
+    if w[0] == "free" {
+        aim.on = false
+        return ""
+    }
     if w.len() < 2 { return "@${w[0]} needs a number" }
+    if w[0] == "look" {
+        if w.len() < 3 { return "@look needs two angles" }
+        aim = Aim { on: true, to: q.v3(q.atof(w[1]).to_f32(), q.atof(w[2]).to_f32(), 0.0), speed: if w.len() > 3 { q.atof(w[3]).to_f32() } else { 8.0 } }
+        return ""
+    }
     if w[0] == "fire" {
         let n: u32 = 0
         for e in 1..g.sv.vm.num_edicts {
@@ -43,6 +58,10 @@ priv fn act(mut g: host.Game, line: str) -> str fails { q.Stop } {
     }
     let a: u32 = q.atoi(w[1]).to_u32()
     if a < 1 || a >= g.sv.vm.num_edicts || g.sv.vm.free[a] { return "there is no thing ${w[1]}" }
+    if w[0] == "aim" {
+        aim = Aim { on: true, at: a, speed: if w.len() > 2 { q.atof(w[2]).to_f32() } else { 8.0 }, up: if w.len() > 3 { q.atof(w[3]).to_f32() } else { 0.0 } }
+        return ""
+    }
     let b: u32 = if w.len() > 2 && w[0] != "put" { q.atoi(w[2]).to_u32() } else { 0 }
     if b >= g.sv.vm.num_edicts { return "there is no thing ${w[2]}" }
     match w[0] {
@@ -59,6 +78,7 @@ priv fn act(mut g: host.Game, line: str) -> str fails { q.Stop } {
                 let yaw: f32 = q.atof(w[5]).to_f32()
                 g.sv.vm.set_v(a, progs.E_ANGLES, q.v3(0.0, yaw, 0.0))
                 g.sv.vm.set_f(a, progs.E_IDEAL_YAW, yaw)
+                if a == 1 { g.cl.st.viewangles = q.v3(0.0, yaw, 0.0) }
             }
         }
         _ => { return "the director does not know @${w[0]}" }
@@ -122,6 +142,24 @@ priv fn touch(mut g: host.Game, a: u32) fails { q.Stop } {
     g.sv.vm.set_gu(progs.G_OTHER, 1)
     if g.sv.vm.global("activator") is .Some(at) { g.sv.vm.set_gu(at, 1) }
     sv.execute(mut g.cx, mut g.sv, func)?
+}
+
+/// Turns the player's head for one picture of `dt` seconds.
+pub fn turn(mut g: host.Game, mut aim: Aim, dt: f64) {
+    if !aim.on || !g.sv.active { return }
+    if aim.at > 0 {
+        if g.sv.vm.free[aim.at] { return }
+        let mid: q.Vec3 = g.sv.vm.v(aim.at, progs.E_ORIGIN).add(g.sv.vm.v(aim.at, progs.E_MINS).add(g.sv.vm.v(aim.at, progs.E_MAXS)).scale(0.5))
+        mid.z = mid.z + aim.up
+        aim.to = cl.view_angles_of(mid.sub(g.sv.vm.v(1, progs.E_ORIGIN).add(g.sv.vm.v(1, progs.E_VIEW_OFS))))
+    }
+    let now: q.Vec3 = g.cl.st.viewangles
+    // A hand on a mouse: fast at first, then slower, never more than 420 degrees in a second.
+    let part: f32 = 1.0 - std.f64.exp(0.0 - dt * aim.speed.to_f64()).to_f32()
+    let most: f32 = 420.0 * dt.to_f32()
+    let x: f32 = std.num.clamp(q.angle_delta(aim.to.x - now.x) * part, 0.0 - most, most)
+    let y: f32 = std.num.clamp(q.angle_delta(aim.to.y - now.y) * part, 0.0 - most, most)
+    g.cl.st.viewangles = q.v3(std.num.clamp(now.x + x, -70.0, 80.0), now.y + y, 0.0)
 }
 
 /// Takes the player along, so that the server sends what the camera sees and the ears are where the eye is. Nobody sees, hurts or
