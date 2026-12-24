@@ -1,11 +1,11 @@
 // A small program that tests the network against tools/netcheck/main.c (QuakeSpasm's own code) or
 // against itself, also between two machines:
 //
-//   net.peer.main serve PORT       net.peer.main join HOST[:PORT]
+//   qooked.netpeer.main serve PORT       qooked.netpeer.main join HOST[:PORT]
 //
 // Both sides send 40 reliable messages of up to 60000 bytes and unreliable ones in between, and
 // check every byte of what they get. Exit code 0: everything arrived once and in order.
-namespace net.peer
+namespace qooked.netpeer
 
 const COUNT: u32 = 40
 

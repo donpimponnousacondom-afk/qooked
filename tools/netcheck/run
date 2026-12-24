@@ -16,7 +16,7 @@ for f in net_main.c net_dgrm.c net_dgrm.h net_udp.c net_udp.h net_defs.h net_sys
 done
 cp "$here/main.c" "$here/quakedef.h" "$work/"
 gcc -O1 -g -fsanitize=address,undefined -w -o "$work/qs" "$work"/{main,net_main,net_dgrm,net_udp}.c
-(cd "$root" && tools/heavy blood build net.peer.main -o "$work/peer")
+(cd "$root" && tools/heavy blood build qooked.netpeer.main -o "$work/peer")
 
 pair() {   # NAME, server command, client command
     local name=$1 server=$2 client=$3 a=0 b=0

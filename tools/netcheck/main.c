@@ -1,4 +1,4 @@
-/* The other end of `net.peer` in pkg/net: QuakeSpasm's own network code with a small main around it.
+/* The other end of `qooked.netpeer` in app: QuakeSpasm's own network code with a small main around it.
  *   qs serve PORT     accepts one client
  *   qs join HOST      connects to a server
  * Both sides send 40 reliable messages of up to 60000 bytes and unreliable ones in between, and
