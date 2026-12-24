@@ -23,6 +23,7 @@ The first version: all of Quake, for Linux.
 
 - Only two real graphics cards have drawn it so far, both from NVIDIA, made for servers and without a screen. Nobody has tried it on an HDR screen or with the original game data. Please [tell us](https://github.com/donpimponnousacondom-afk/qooked/issues) how it went.
 - Linux first. For Windows 11 there is only an alpha, for trying it.
+- You have no body of your own yet: you cast no shadow, and mirrors do not show you.
 - No replacement textures, no music as `.mp3`, `.flac` or `.opus`, no QuakeWorld.
 
 [0.1.0]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.1.0
