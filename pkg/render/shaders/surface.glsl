@@ -75,7 +75,7 @@ Drawn drawn_surface() {
     bool saw = (i.flags & INST_SAW) != 0;
     if (saw) uv = saw_chain_uv(uv, i);
     float relief_open = 1.0;
-    if (!model && m.relief > 0.0 && d.kind == KIND_SOLID) {
+    if (!model && m.relief > 0.0 && d.kind == KIND_SOLID && (F.flags & FRAME_RELIEF) != 0) {
       vec3 v = F.eye - in_pos;
       float dist = length(v), self;
       v /= dist;
@@ -95,6 +95,8 @@ Drawn drawn_surface() {
   if ((F.flags & FRAME_RAYS) == 0) {
     if (model || F.faces.at[in_face].light == NONE) d.light = i.light * (0.75 + 0.25 * d.s.n.z);
     else d.light = lightmap(in_face, in_local);
+    // Quake shows liquids as painted, whatever light falls on them. A share of that, or a pool in a map without clear water is a black hole.
+    if ((d.flags & GB_LIQUID) != 0 && d.kind != KIND_LAVA) d.light = max(d.light, vec3(0.25));
   }
   if (dot(d.s.glow, vec3(1)) > 0.0) d.flags |= GB_GLOWS;
   return d;

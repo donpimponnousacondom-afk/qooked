@@ -47,7 +47,7 @@ vec3 sample_vndf(vec3 v, float a, vec2 u) {
   vec3 t2 = cross(vh, t1);
   float r = sqrt(u.x), phi = 2.0 * PI * u.y;
   float p1 = r * cos(phi), p2 = r * sin(phi), s = 0.5 * (1.0 + vh.z);
-  p2 = (1.0 - s) * sqrt(1.0 - p1 * p1) + s * p2;
+  p2 = (1.0 - s) * sqrt(max(0.0, 1.0 - p1 * p1)) + s * p2;
   vec3 nh = p1 * t1 + p2 * t2 + sqrt(max(0.0, 1.0 - p1 * p1 - p2 * p2)) * vh;
   return normalize(vec3(a * nh.xy, max(0.0, nh.z)));
 }

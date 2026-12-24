@@ -74,7 +74,7 @@ void main() {
     // Water and glass that one hardly sees through: their own surface moves with the camera only.
     ivec2 q = clamp(c, ivec2(0), last);
     float z = FETCH(F.img.fr_viewz, q).r;
-    if (z < near && FETCH(F.img.fr_color, q).a > 0.5) {
+    if (z < near && front_cover(q) > 0.5) {
       vec2 here = px_uv(q);
       motion.xy = prev_project(F.eye + view_ray(here) * z).xy - here;
       front = true;

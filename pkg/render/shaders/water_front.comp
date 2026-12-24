@@ -177,7 +177,7 @@ vec3 glints(vec3 p, vec3 ng, vec3 n, vec3 v, float a) {
     if (nol <= 0.0 || dot(ng, L) <= 0.0 || max3(e) <= 0.0) continue;
     // A ball is wider than a point (Karis 2013).
     float wide = clamp(a + 0.5 * (l.kind == LIGHT_SUN ? l.radius : l.radius / d), 0.0, 1.0);
-    vec3 h = normalize(L + v);
+    vec3 h = half_way(L, v);
     float s = d_ggx(max(dot(n, h), 0.0), wide) * v_smith(nov, nol, wide) * fresnel(max(dot(v, h), 0.0), WATER_IOR) * nol * PI;
     vec3 c = e * min(s, 400.0);
     if (max3(c) > max3(best)) { next = best; next_l = best_l; next_d = best_d; best = c; best_l = L; best_d = d - l.radius; }

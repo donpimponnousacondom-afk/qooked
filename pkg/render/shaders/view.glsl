@@ -13,11 +13,22 @@ vec3 project(vec3 p) {
   float z = dot(d, F.fwd);
   return vec3(0.5 + 0.5 * F.shift + 0.5 * vec2(dot(d, F.right) / F.tan_x, -dot(d, F.up) / F.tan_y) / z, z);
 }
-vec3 prev_project(vec3 p) {
-  vec3 d = p - F.prev_eye;
+// Where a direction pointed in the last frame, for what is endlessly far away. Going through a place would round it off far from the map's middle.
+vec3 prev_project_dir(vec3 d) {
   float z = dot(d, F.prev_fwd);
   return vec3(0.5 + 0.5 * F.prev_shift + 0.5 * vec2(dot(d, F.prev_right) / F.prev_tan_x, -dot(d, F.prev_up) / F.prev_tan_y) / z, z);
 }
+vec3 prev_project(vec3 p) {
+  return prev_project_dir(p - F.prev_eye);
+}
+// How much the see-through surface at a pixel hides of what lies behind it. fr_color holds only what the entity says.
+float front_cover(ivec2 px) {
+  float a = FETCH(F.img.fr_color, px).a;
+  uint kind = uint(FETCH(F.img.fr_surface, px).g * 255.0 + 0.5);
+  vec2 liquids = unpackUnorm2x16(uint(F.spare[0]));
+  return kind == KIND_WATER ? a * liquids.x : kind == KIND_SLIME ? a * liquids.y : a;
+}
+
 // Clip space from a place in the world.
 vec4 to_clip(vec3 p) { return F.view_proj * vec4(p, 1.0); }
 

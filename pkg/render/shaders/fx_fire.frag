@@ -64,7 +64,7 @@ void main() {
     float hot = smoothstep(0.25, 0.7, heat);
     float a = 1.0 - exp(-body * thick * dt * mix(1.0, 1.35, hot));
     vec3 c = smoke + fire;
-    if (t > front) a *= 1.0 - FETCH(F.img.fr_color, px).a;
+    if (t > front) a *= 1.0 - front_cover(px);
     a *= clamp((t1 - t) / 6.0 + 0.15, 0.0, 1.0) * smoothstep(2.0, 22.0, t);
     sum += left * a * c;
     left *= 1.0 - a;
