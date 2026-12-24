@@ -28,6 +28,8 @@ fn Game.exec(mut g: Game, a: q.Args) {
         name = "$name.cfg"
         text = g.cx.files.load_text(name)
     }
+    if text.is_none() && name == "default.cfg" { text = .Some(DEFAULT_CFG) }
+    if q.same_nocase(name, "config.cfg") { g.settled = true }
     let .Some(found) = text else { g.cx.print("couldn't exec $name\n"); return }
     g.cx.print("execing $name\n")
     g.cx.cmd.insert(found)
@@ -71,14 +73,14 @@ fn Game.unalias(mut g: Game, a: q.Args) {
 
 fn Game.cmdlist(mut g: Game, a: q.Args) {
     let n: u64 = 0
-    for c in COMMANDS { if c.starts_with(a.at(1)) { g.cx.print("   $c\n"); n += 1 } }
+    for c in q.cmd_names() { if c.name.starts_with(a.at(1)) { g.cx.print("   ${c.name}\n"); n += 1 } }
     g.cx.print("$n commands\n")
 }
 fn Game.find(mut g: Game, a: q.Args) {
     if a.len() != 2 { g.cx.print("find <text> : commands, aliases and cvars with this text in their name\n"); return }
     let what: str = std.text.ascii_lower_str(a.at(1))
     let n: u64 = 0
-    for c in COMMANDS { if c.contains(what) { g.cx.print("command $c\n"); n += 1 } }
+    for c in q.cmd_names() { if c.name.contains(what) { g.cx.print("command ${c.name}\n"); n += 1 } }
     for x in g.cx.cmd.aliases { if std.text.ascii_lower_str(x.name).contains(what) { g.cx.out.push("alias ${x.name}: ${x.text}"); n += 1 } }
     for v in g.cx.cv.list { if std.text.ascii_lower_str(v.name).contains(what) { g.cx.out.push("cvar ${v.name} \"${v.text}\"\n"); n += 1 } }
     g.cx.print("$n found\n")
@@ -87,7 +89,11 @@ fn Game.find(mut g: Game, a: q.Args) {
 /// Cvar_Command: a setting alone prints it, with a word it changes. False if there is no such setting.
 fn Game.cvar_line(mut g: Game, a: q.Args) -> bool {
     let .Some(i) = g.cx.cv.find(a.at(0)) else { return false }
-    if a.len() == 1 { g.cx.print("\"${g.cx.cv.list[i].name}\" is \"${g.cx.cv.list[i].text}\"\n") } else { g.cx.cv.set_at(i, a.at(1)) }
+    if a.len() == 1 { g.cx.print("\"${g.cx.cv.list[i].name}\" is \"${g.cx.cv.list[i].text}\"\n") } else {
+        g.cx.cv.set_at(i, a.at(1))
+        // Whoever sets the quality has chosen it.
+        if i == q.Cv.RQuality.tag() || i == q.Cv.RScale.tag() { g.cx.cv.set(.RAutoquality, "0") }
+    }
     true
 }
 
@@ -120,14 +126,19 @@ fn Game.inc(mut g: Game, a: q.Args) {
     let sum: f32 = g.cx.cv.list[i].value + by
     g.cx.cv.set_at(i, q.fmt_short(sum.to_f64()))
 }
-fn Game.cycle(mut g: Game, a: q.Args) {
-    if a.len() < 3 { g.cx.print("cycle <cvar> <value list>: cycle cvar through a list of values\n"); return }
+/// cycle, cycleback: the value after the one that the setting has now, or before it.
+fn Game.cycle(mut g: Game, a: q.Args, forth: bool) {
+    if a.len() < 3 { g.cx.print("${a.at(0)} <cvar> <value list>: cycle cvar through a list of values\n"); return }
     let .Some(at) = g.setting(a.at(1)) else { return }
-    let next: u64 = 2
+    let next: u64 = if forth { 2 } else { a.len() - 1 }
     for i in 2..a.len() {
         let v: f64 = q.atof(a.argv[i])
         let same: bool = if v == 0.0 { a.argv[i] == g.cx.cv.list[at].text } else { v.to_f32() == g.cx.cv.list[at].value }
-        if same { if i + 1 < a.len() { next = i + 1 }; break }
+        if same {
+            if forth && i + 1 < a.len() { next = i + 1 }
+            if !forth && i > 2 { next = i - 1 }
+            break
+        }
     }
     g.cx.cv.set_at(at, a.argv[next])
 }
@@ -144,11 +155,28 @@ fn Game.reset_all(mut g: Game, saved_only: bool) {
         g.cx.cv.set_at(i, text)
     }
 }
+/// Whether config.cfg can hold the name so that it is read back as one word.
+priv fn plain_name(name: str) -> bool {
+    if name.is_empty() || name.starts_with("+") || name.starts_with("-") || name.contains("//") { return false }
+    for i in 0..name.len() {
+        let c: u8 = name.byte(i)
+        if c <= ' ' || c == '"' || c == ';' || c == '{' || c == '}' || c == '(' || c == ')' || c == '\'' || c == ':' { return false }
+    }
+    true
+}
 /// set, seta: also makes new settings. `seta` keeps them in config.cfg.
 fn Game.set(mut g: Game, a: q.Args, keep: bool) {
     if a.len() < 3 { g.cx.print("${a.at(0)} <cvar> <value>\n"); return }
-    if g.cx.cv.find(a.at(1)).is_none() { g.cx.cv.add(a.at(1), a.at(2), keep, false) }
-    let .Some(i) = g.cx.cv.find(a.at(1)) else { return }
+    let name: str = a.at(1)
+    if g.cx.cv.find(name).is_none() {
+        for c in q.cmd_names() { if q.same_nocase(c.name, name) { g.cx.print("\"$name\" is a command\n"); return } }
+        if !plain_name(name) { g.cx.print("\"$name\" cannot be the name of a setting\n"); return }
+        g.cx.cv.add(name, a.at(2), false, false)
+    }
+    let .Some(i) = g.cx.cv.find(name) else { return }
     g.cx.cv.set_at(i, a.at(2))
-    if keep { g.cx.cv.list[i].save = true }
+    if keep && !g.cx.cv.list[i].save {
+        g.cx.cv.list[i].save = true
+        g.cx.cv.list[i].seta = true
+    }
 }

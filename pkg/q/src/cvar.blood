@@ -102,6 +102,7 @@ pub enum Cv {
     VIyawLevel
     VIrollLevel
     VIpitchLevel
+    VSawshake
     VCentermove
     VCenterspeed
     ScrOfsx
@@ -168,6 +169,9 @@ pub enum Cv {
     // Renderer
     RQuality
     RScale
+    RAutoquality
+    RTargetfps
+    RMeasured
     RRt
     RSoftrt
     RReference
@@ -179,6 +183,7 @@ pub enum Cv {
     RBounceScale
     RReflections
     RIbl
+    RSkyhdr
     RPom
     RDetail
     RClassic
@@ -325,6 +330,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.VIyawLevel, "v_iyaw_level", "0.3", false, false)
         cvar_def(.VIrollLevel, "v_iroll_level", "0.1", false, false)
         cvar_def(.VIpitchLevel, "v_ipitch_level", "0.3", false, false)
+        cvar_def(.VSawshake, "v_sawshake", "1", true, false)
         cvar_def(.VCentermove, "v_centermove", "0.15", false, false)
         cvar_def(.VCenterspeed, "v_centerspeed", "500", false, false)
         cvar_def(.ScrOfsx, "scr_ofsx", "0", false, false)
@@ -390,7 +396,13 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.VidHdr, "vid_hdr", "1", true, false)
         // Renderer
         cvar_def(.RQuality, "r_quality", "2", true, false)
-        cvar_def(.RScale, "r_scale", "0", true, false)
+        // Not "r_scale": that is the size of a pixel in QuakeSpasm, and the configuration of LibreQuake sets it to 1.
+        cvar_def(.RScale, "r_renderscale", "0", true, false)
+        // After the two above: a command that sets one of them switches r_autoquality off, and config.cfg has it last.
+        cvar_def(.RAutoquality, "r_autoquality", "1", true, false)
+        cvar_def(.RTargetfps, "r_targetfps", "60", true, false)
+        // The card, window size and version that r_autoquality has measured.
+        cvar_def(.RMeasured, "r_measured", "", true, false)
         cvar_def(.RRt, "r_rt", "1", true, false)
         cvar_def(.RSoftrt, "r_softrt", "0", false, false)
         cvar_def(.RReference, "r_reference", "0", false, false)
@@ -402,6 +414,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RBounceScale, "r_bounce_scale", "0", true, false)
         cvar_def(.RReflections, "r_reflections", "1", true, false)
         cvar_def(.RIbl, "r_ibl", "1", true, false)
+        cvar_def(.RSkyhdr, "r_skyhdr", "0", true, false)
         cvar_def(.RPom, "r_pom", "1", true, false)
         cvar_def(.RDetail, "r_detail", "1", true, false)
         cvar_def(.RClassic, "r_classic", "0", true, false)
@@ -450,6 +463,10 @@ pub struct Cvar {
     pub reset: str
     pub save: bool
     pub notify: bool
+    /// Kept only because somebody said `seta`: config.cfg has to say it again.
+    pub seta: bool = false
+    /// CVAR_ROM: nobody but the program changes it.
+    pub rom: bool = false
 }
 
 pub struct Cvars {
@@ -506,8 +523,15 @@ pub fn Cvars.set(mut cv: Cvars, id: Cv, text: str) { cv.set_at(id.tag(), text) }
 /// Cvar_SetValue.
 pub fn Cvars.set_f(mut cv: Cvars, id: Cv, v: f32) { cv.set_at(id.tag(), fmt_short(v.to_f64())) }
 
+/// Cvar_SetROM: from now on `set` and the console leave it as it is.
+pub fn Cvars.set_rom(mut cv: Cvars, id: Cv, text: str) {
+    cv.list[id.tag()].rom = false
+    cv.set(id, text)
+    cv.list[id.tag()].rom = true
+}
+
 pub fn Cvars.set_at(mut cv: Cvars, i: u64, text: str) {
-    if cv.list[i].text == text { return }
+    if cv.list[i].rom || cv.list[i].text == text { return }
     cv.list[i].text = text.clone()
     cv.list[i].value = atof(text).to_f32()
     cv.serial += 1
@@ -518,7 +542,7 @@ pub fn Cvars.set_at(mut cv: Cvars, i: u64, text: str) {
 pub fn Cvars.config(cv: Cvars) -> str {
     let out: str = ""
     for v in cv.list {
-        if v.save { out.push("${v.name} \"${v.text}\"\n") }
+        if v.save { out.push("${if v.seta { "seta " } else { "" }}${v.name} \"${v.text}\"\n") }
     }
     out
 }

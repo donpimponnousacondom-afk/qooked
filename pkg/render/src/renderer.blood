@@ -13,6 +13,8 @@ pub struct Config {
     pub hdr: u32 = 0
     pub validate: u32 = 0
     pub device: i32 = -1
+    /// 1: compile the shaders and run nothing (gpu.Config.dry).
+    pub dry: u32 = 0
 }
 
 pub struct Renderer {
@@ -43,7 +45,7 @@ pub struct Renderer {
 /// Starts the graphics card and makes every pass. Settings are the r_ cvars (quality.blood).
 pub fn Renderer.new(mut cx: q.Ctx, cfg: Config) -> Renderer needs { gpu.Vk, Pod } fails { RenderError } {
     let r: Renderer = Renderer { cfg }
-    let gc: gpu.Config = gpu.Config { hooks: cfg.hooks, width: cfg.width, height: cfg.height, vsync: cfg.vsync, hdr: cfg.hdr, validate: cfg.validate, device: cfg.device }
+    let gc: gpu.Config = gpu.Config { hooks: cfg.hooks, width: cfg.width, height: cfg.height, vsync: cfg.vsync, hdr: cfg.hdr, validate: cfg.validate, device: cfg.device, dry: cfg.dry }
     if gpu.Vk.init(gc, mut r.info) != 0 { fail RenderError { why: gpu.error_text() } }
     r.sh.rays = r.info.ray_query != 0
     r.mats = Materials.new(mut cx, mut r.sh)?
@@ -101,6 +103,10 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
             r.compose.load_map(models, world)
             r.map_serial = sc.map_serial
             r.has_map = true
+            r.fr.cut = true
+        }
+        if r.sky.choose(mut cx, mut r.fr)? {
+            r.lights.sky_sun(r.sky.pano != 0, r.sky.sun)
             r.fr.cut = true
         }
         r.mats.animate(sc.time)

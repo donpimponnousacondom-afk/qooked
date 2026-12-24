@@ -15,7 +15,7 @@ fn geo_open(maps: [str], things: [str]) -> GeoStage needs { gpu.Vk, Pod, std.sys
     for m in maps { cx.files.add_file("maps/$m.bsp", std.sys.Fs.read("data/maps/$m.bsp")?) }
     for t in things { cx.files.add_file("progs/$t.mdl", std.sys.Fs.read("data/progs/$t.mdl")?) }
     let _ = cx.cv.set_name("r_quality", "1")
-    let _ = cx.cv.set_name("r_scale", "1")
+    let _ = cx.cv.set_name("r_renderscale", "1")
     let _ = cx.cv.set_name("r_taa", "0")
     let r: Renderer = Renderer.new(mut cx, Config { width: GEO_W, height: GEO_H, validate: 1 })?
     if r.info.validation == 0 { fail RenderError { why: "the validation layer is missing" } }
@@ -67,6 +67,20 @@ test "scene: rays meet what is drawn" {
     }
 }
 
+test "scene: a map without doors and triggers is a map too" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1"], GEO_THINGS)?
+        let whole: u64 = over_limit(geo_fight(mut s, "1")?, 20)
+        // The same map with the world as its only submodel.
+        let d: Vec<u8> = std.sys.Fs.read("data/maps/lq_e1m1.bsp")?
+        d.put_u32_le(8 + 14 * 8, 64)
+        s.cx.files.add_file("maps/bare.bsp", move d)
+        let bare: u64 = over_limit(geo_draw(mut s, "bare", q.v3(177.0, -471.0, 217.0), q.v3(26.0, 269.0, 0.0), GEO_THINGS, "1")?, 20)
+        assert whole > 10000 && bare > 10000
+        s.r.close()
+    }
+}
+
 test "scene: maps leave nothing behind" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: GeoStage = geo_open(["lq_e1m1", "lq_e0m4"], GEO_THINGS)?
@@ -75,19 +89,27 @@ test "scene: maps leave nothing behind" {
         let _ = geo_fight(mut s, "1")?
         let _ = geo_draw(mut s, "lq_e0m4", q.v3(0.0, 0.0, 0.0), q.v3(0.0, 0.0, 0.0), GEO_THINGS, "1")?
         assert gpu.Vk.wait_idle() == 0
-        let before: gpu.Stats = gpu.Stats {}
-        gpu.Vk.stats(mut before)
-        let _ = geo_fight(mut s, "1")?
-        let _ = geo_draw(mut s, "lq_e0m4", q.v3(0.0, 0.0, 0.0), q.v3(0.0, 0.0, 0.0), GEO_THINGS, "1")?
-        assert gpu.Vk.wait_idle() == 0
-        let after: gpu.Stats = gpu.Stats {}
-        gpu.Vk.stats(mut after)
-        assert after.blases == before.blases
-        assert after.buffers == before.buffers
-        assert after.images == before.images
-        assert after.memory <= before.memory
-        assert after.validation == 0
-        assert after.errors == 0
+        // The buffers for uploads grow until they hold what a map needs, sooner or later depending on the driver. A leak grows with
+        // every map.
+        let grows: bool = true
+        for _ in 0..4 {
+            let before: gpu.Stats = gpu.Stats {}
+            gpu.Vk.stats(mut before)
+            let _ = geo_fight(mut s, "1")?
+            let _ = geo_draw(mut s, "lq_e0m4", q.v3(0.0, 0.0, 0.0), q.v3(0.0, 0.0, 0.0), GEO_THINGS, "1")?
+            assert gpu.Vk.wait_idle() == 0
+            let after: gpu.Stats = gpu.Stats {}
+            gpu.Vk.stats(mut after)
+            assert after.blases == before.blases
+            assert after.buffers == before.buffers
+            assert after.images == before.images
+            assert after.validation == 0
+            assert after.errors == 0
+            grows = after.memory > before.memory
+            if !grows { break }
+            std.sys.Stdio.eprintln("memory grew from ${before.memory} to ${after.memory} bytes, garbage ${before.garbage} and ${after.garbage}")
+        }
+        assert !grows
         s.r.close()
     }
 }

@@ -334,6 +334,8 @@ fn parse_serverinfo(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) fails { q.
         let at: u32 = c.models.load(mut cx, c.st.model_precache[i])
         c.st.model_at.push(at)
     }
+    // SCR_BeginLoadingPlaque: a demo goes on in another map, and what hummed in the old one is no longer there.
+    if c.cls.playing { c.sounds.push(.StopAll) }
     precache_tent_sounds(mut c)
     for i in 1..c.st.sound_precache.len() { c.sounds.push(.Precache { name: c.st.sound_precache[i].clone() }) }
     c.st.worldmodel = world
@@ -369,6 +371,7 @@ fn parse_sound(mut c: Client, mut r: q.MsgReader) fails { q.Stop } {
     let org: q.Vec3 = r.coord3()
     let name: str = sound_name(c, n)
     if name.is_empty() || r.bad { return }
+    if name.starts_with("weapons/saw_") { name = saw_sound(c, name) }
     c.sounds.push(.Start { ent, channel, name, org, volume: (volume.to_f64() / 255.0).to_f32(), atten })
 }
 

@@ -24,6 +24,8 @@ pub fn Game.frame(mut g: Game, dt: f64) -> bool {
         .Err(why) => g.stop(why)
     }
     if g.halted { return true }
+    // Config files may say `wait`; then their rest runs later.
+    if g.dedicated || g.cx.cmd.text.is_empty() { g.settled = true }
     g.show()
     g.cx.framecount += 1
     true
@@ -53,7 +55,7 @@ priv fn Game.scaled(g: Game, past: f64) -> f64 {
 
 priv fn Game.step(mut g: Game) fails { q.Stop } {
     let waiting: bool = g.asked
-    let first: bool = g.dedicated && g.cx.framecount == 0
+    let first: bool = g.dedicated && !g.settled
     g.run_commands()?
     if g.quit { return }
     if first && !g.sv.active { g.start_map("start")? }
@@ -239,9 +241,11 @@ priv fn Game.show(mut g: Game) {
         g.cx.print(g.net.found_text())
     }
     if g.sv.active == false { g.cx.cv.notices.clear() }
-    if cl.take_recording(mut g.cl) is .Some(rec) {
-        let (name, data): (str, Vec<u8>) = rec
-        g.write_bytes(name, move data)
+    g.keep_recording()
+    // SCR_UpdateScreen: a server that never sends its map must not hide the game for ever.
+    if !g.ui.loading { g.load_time = g.cx.realtime } else if g.cx.realtime - g.load_time > 60.0 {
+        g.ui.loading = false
+        g.cx.print("load failed.\n")
     }
     let text: str = g.cx.take_out()
     if text.len() > 0 { g.log.push(text) }
@@ -351,7 +355,8 @@ fn Game.stop(mut g: Game, why: q.Stop) {
             if g.ui.dest == .Game || g.ui.dest == .Message { g.ui.dest = .Console }
         }
         .EndGame(s) => {
-            g.cx.dprint("Host_EndGame: $s\n")
+            // C keeps this for developers, and a player whose server ends looks at a console that does not say why.
+            if g.cl.cls.playing { g.cx.dprint("Host_EndGame: $s\n") } else { g.cx.print(s) }
             g.shutdown_server(false)
             if g.cl.cls.demonum != -1 && !g.cl.cls.timedemo { cl.next_demo(mut g.cx, mut g.cl) } else {
                 g.disconnect()

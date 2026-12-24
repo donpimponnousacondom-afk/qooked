@@ -59,6 +59,7 @@ pub fn key_event(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32, down: bool) {
         if bound.starts_with("+") { cx.cmd.add("-${bound[1..]} $key\n") }
         return
     }
+    u.con.mute = false
     if asking(u) {
         if key == q.K_ESCAPE || key == q.K_BBUTTON { answer_ask(mut cx, mut u, false) }
         if key == q.K_ABUTTON { answer_ask(mut cx, mut u, true) }
@@ -94,6 +95,7 @@ pub fn key_event(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32, down: bool) {
             cx.cmd.add("$bound $key\n")
         } else if !bound.is_empty() {
             cx.cmd.add("$bound\n")
+            u.con.mute = bound.starts_with("toggleconsole")
         }
         return
     }
@@ -112,7 +114,7 @@ pub fn release_keys(mut cx: q.Ctx, mut u: Ui, c: cl.Client) {
 /// Char_Event: a typed character, 32..255 (console, chat, menu fields).
 pub fn char_event(mut cx: q.Ctx, mut u: Ui, ch: i32) {
     if ch < 32 || ch > 255 || ch == 127 { return }
-    if u.con.down[q.K_CTRL.to_u64()] { return }
+    if u.con.down[q.K_CTRL.to_u64()] || u.con.mute { return }
     if asking(u) {
         if ch == 'y' || ch == 'Y' { answer_ask(mut cx, mut u, true) }
         if ch == 'n' || ch == 'N' { answer_ask(mut cx, mut u, false) }

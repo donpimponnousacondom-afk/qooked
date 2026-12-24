@@ -5,7 +5,7 @@
 // bounces already.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint geo; int step_; uvec2 size; uint a; uint b; uint change; uint rays; float scale;)
+PUSH(uint geo; int step_; uvec2 size; uint a; uint b; uint change; uint rays; float scale; float lift; uint c;)
 #include "view.glsl"
 #include "noise.glsl"
 #include "indirect.glsl"
@@ -57,5 +57,6 @@ void main() {
   vec3 light = F.sky_average * (0.05 * pc.scale * open);
   imageStore(img2d[pc.a], lo, g.sky ? vec4(0) : vec4(light, open));
   imageStore(img2d[pc.b], lo, vec4(0));
+  imageStore(img2d[pc.c], lo, vec4(0));
   imageStore(img2d[pc.change], lo, vec4(luminance(light)));
 }

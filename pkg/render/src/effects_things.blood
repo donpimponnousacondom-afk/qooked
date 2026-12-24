@@ -99,6 +99,7 @@ pub fn Effects.add_things(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: 
 pub fn Effects.forget(mut e: Effects) {
     e.booms.clear()
     e.flashes.clear()
+    e.saw_forget()
     e.marks_forget()
 }
 
@@ -184,9 +185,13 @@ priv fn Effects.add_beam(mut e: Effects, b: FxBeam, fr: Frame, models: model.Mod
     if b.links == 0 { return }
     let (end, hits) = beam_end(b, models, sc)
     let start: q.Vec3 = b.start
+    let mine: bool = false
     // The player's own beam starts at the gun and not in the belly.
     if sc.gun is .Some(gun) {
-        if start.sub(sc.view.org).length() < 48.0 { start = gun_muzzle(gun, models) }
+        if start.sub(sc.view.org).length() < 48.0 {
+            start = gun_muzzle(gun, models)
+            mine = true
+        }
     }
     let big: f32 = if models.list[b.model].name.ends_with("bolt3.mdl") { 2.2 } else { 1.0 }
     // A new shape 40 times a second.
@@ -204,7 +209,7 @@ priv fn Effects.add_beam(mut e: Effects, b: FxBeam, fr: Frame, models: model.Mod
         let dir: u32 = oct_pack(way)
         e.items.push(FxItem { pos: from, dir: to.sub(from), size: 26.0 * big, color: BOLT_HALO, glow: 0.45 * (0.8 + 0.4 * fx_rnd(seed, 900)), kind: FX_HALO, seed, a: dir, b: dir })
     }
-    e.items.push(FxItem { pos: start, size: 13.0 * big, color: q.v3(0.35, 0.55, 1.0), glow: 3.0 * (0.6 + 0.8 * fx_rnd(seed, 901)), kind: FX_GLOW, seed })
+    e.items.push(FxItem { pos: start, size: if mine { 7.0 } else { 13.0 * big }, color: q.v3(0.35, 0.55, 1.0), glow: (if mine { 1.2 } else { 3.0 }) * (0.6 + 0.8 * fx_rnd(seed, 901)), kind: FX_GLOW, seed })
     if hits {
         e.items.push(FxItem { pos: end, size: 34.0 * big, color: q.v3(0.35, 0.55, 1.0), glow: 5.0 * (0.6 + 0.8 * fx_rnd(seed, 902)), kind: FX_GLOW, seed })
         for i in 0..18u32 {
@@ -329,14 +334,16 @@ priv fn Effects.add_flash(mut e: Effects, a: model.Alias, d: q.DrawEnt, time: f6
     let k: f32 = 1.0 - (time - f.born).to_f32() / FLASH_LASTS
     if k <= 0.0 { return }
     let blue: bool = a.name.ends_with("v_light.mdl") || a.name.ends_with("shambler.mdl")
-    let big: f32 = if a.name.contains("v_rock") { 1.5 } else if a.name.contains("v_nail") { 0.75 } else { 1.0 }
+    // The lightning gun fires without a pause: its fork must stay visible.
+    let big: f32 = if a.name.ends_with("v_light.mdl") { 0.5 } else if a.name.contains("v_rock") { 1.5 } else if a.name.contains("v_nail") { 0.75 } else { 1.0 }
     let color: q.Vec3 = if blue { q.v3(0.4, 0.65, 1.0) } else { q.v3(1.0, 0.86, 0.62) }
     let ax: q.Axes = model_axes(d.angles)
     let muzzle: q.Vec3 = in_world(d, f.at)
-    let size: f32 = (if mine { 10.0 } else { 20.0 }) * big * (1.25 - 0.4 * k)
-    e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size, life: 0.35 + 0.65 * k, color, glow: 18.0 * k, kind: FX_STAR, seed: f.seed })
+    let size: f32 = (if mine { 9.0 } else { 20.0 }) * big * (1.25 - 0.4 * k)
+    e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size, life: 0.35 + 0.65 * k, color, glow: (if big < 0.6 { 5.0 } else { 18.0 }) * k, kind: FX_STAR, seed: f.seed })
     e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size: size * 2.4, color: if blue { q.v3(0.25, 0.5, 1.0) } else { q.v3(1.0, 0.5, 0.18) }, glow: 0.7 * k, kind: FX_GLOW, seed: f.seed })
-    if !blue { e.items.push(FxItem { pos: muzzle, dir: ax.forward.scale(size * 2.0), size: size * 0.42, color, glow: 20.0 * k, kind: FX_JET, seed: f.seed }) }
+    // From behind, as one sees the own gun, the flame would only be a round blob before the target.
+    if !blue && !mine { e.items.push(FxItem { pos: muzzle, dir: ax.forward.scale(size * 2.0), size: size * 0.42, color, glow: 20.0 * k, kind: FX_JET, seed: f.seed }) }
 }
 
 /// The gun in the hands: its flash, and the light of powerups. The player's own body tells, or where there is none (pictures without a

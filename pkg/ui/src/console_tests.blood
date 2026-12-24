@@ -238,6 +238,22 @@ test "who gets the keys: forced console, toggling, menus" {
     assert u.dest == .Game
 }
 
+test "the letter on the console key stays out of the line, also while a level loads" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    set_binding(mut u, '`', "toggleconsole")
+    u.dest = .Game
+    press(mut cx, mut u, c, '`')
+    char_event(mut cx, mut u, '`')
+    u.dest = .Console
+    char_event(mut cx, mut u, '`')
+    assert input(u) == ""
+    press(mut cx, mut u, c, 'm')
+    char_event(mut cx, mut u, 'm')
+    assert input(u) == "m"
+}
+
 test "a console from before the connection makes room for the game" {
     let cx = q.Ctx.new()
     let u = plain(mut cx)
@@ -537,4 +553,44 @@ test "AdaptFovx and CalcFovy give the same bits as in C" {
     }
     assert adapt_fovx(90.0, 1280.0, 720.0).to_bits() == 0x42d48539
     assert h == 1919458104
+}
+
+test "Tab after the cursor went back into the line completes the word that is there now" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    for f in ["lq_e1m1", "lq_e1m2", "other"] { cx.files.add_file("maps/$f.bsp", [0u8]) }
+    for key in [q.K_LEFTARROW, q.K_HOME] {
+        for back in 0..12 {
+            line_set(mut u.con, "")
+            type_text(mut cx, mut u, c, "map lq_e1m")
+            press(mut cx, mut u, c, q.K_TAB)
+            assert input(u) == "map lq_e1m"
+            if key == q.K_HOME { press(mut cx, mut u, c, key) }
+            for _ in 0..back { press(mut cx, mut u, c, if key == q.K_HOME { q.K_RIGHTARROW } else { key }) }
+            press(mut cx, mut u, c, q.K_TAB)
+            press(mut cx, mut u, c, q.K_TAB)
+        }
+    }
+    // The cursor behind "map l": the rest of the word stays behind what Tab finds.
+    line_set(mut u.con, "")
+    type_text(mut cx, mut u, c, "map l_x")
+    press(mut cx, mut u, c, q.K_LEFTARROW)
+    press(mut cx, mut u, c, q.K_LEFTARROW)
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map lq_e1m_x" && u.con.pos == 10
+}
+
+test "Tab completes names with accents as far as whole letters agree" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    for f in ["f\u{e4}hre.dem", "f\u{fc}hre.dem"] { cx.files.add_file(f, [0u8]) }
+    type_text(mut cx, mut u, c, "playdemo f")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "playdemo f"
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "playdemo f\u{e4}hre"
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "playdemo f\u{fc}hre"
 }

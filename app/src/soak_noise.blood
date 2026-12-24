@@ -1,8 +1,13 @@
 // Nonsense: random commands, settings, keys, saved games and demos. The game may refuse everything, but it must neither stop nor hang.
 namespace qooked.soak
 
-/// Commands of the interface, the client and the demos; those of the host come from `host.COMMANDS`.
+/// Commands of the interface, the client and the demos; the others come from `q.cmd_names`.
 priv const MORE: str = "toggleconsole togglemenu clear condump messagemode messagemode2 sizeup sizedown screenshot +showscores -showscores bind unbind bindlist unbindall help menu_main menu_singleplayer menu_load menu_save menu_multiplayer menu_setup menu_options menu_keys menu_video menu_quit impulse centerview force_centerview bf v_cshift fog sky +mlook -mlook +attack -attack +jump -jump +zoom -zoom +nothing -nothing record stop playdemo timedemo entities tracepos viewpos music music_stop music_pause music_resume soundlist soundinfo cd ban test test2 rcon net_stats cycleback record_now nonsense"
+
+priv fn Rig.command_name(mut r: Rig) -> str {
+    let all: Vec<q.CmdName> = q.cmd_names()
+    all[r.pick(all.len())].name.clone()
+}
 
 priv fn Rig.junk_word(mut r: Rig) -> str {
     let some: [str; 44] = [
@@ -19,7 +24,7 @@ priv fn Rig.junk_word(mut r: Rig) -> str {
         1 => std.text.repeat("x", [31u64, 32, 33, 63, 64, 1023, 1024, 5000][r.pick(8)])
         2 => "${r.between(-5000.0, 5000.0)}"
         3 => r.g.cx.cv.list[r.pick(r.g.cx.cv.list.len())].name.clone()
-        4 => host.COMMANDS[r.pick(host.COMMANDS.len())].clone()
+        4 => r.command_name()
         _ => some[r.pick(44)].clone()
     }
 }
@@ -28,7 +33,7 @@ priv fn Rig.junk_word(mut r: Rig) -> str {
 priv fn Rig.junk_line(mut r: Rig) -> str {
     let words: Vec<str> = MORE.split(" ")
     let line: str = match r.pick(4) {
-        0 => host.COMMANDS[r.pick(host.COMMANDS.len())].clone()
+        0 => r.command_name()
         1 => words[r.pick(words.len())].clone()
         2 => r.g.cx.cv.list[r.pick(r.g.cx.cv.list.len())].name.clone()
         _ => "map"

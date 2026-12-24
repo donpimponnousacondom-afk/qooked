@@ -38,6 +38,7 @@ const char *gk_result(VkResult r) {
     case VK_ERROR_OUT_OF_DATE_KHR: return "swapchain out of date";
     case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR: return "window already in use";
     case VK_ERROR_INVALID_SHADER_NV: return "invalid shader";
+    case VK_ERROR_INVALID_EXTERNAL_HANDLE: return "the driver has no card (Config.dry is made for that)";
     default: return NULL;
     }
 }
@@ -177,10 +178,10 @@ typedef struct {
     VkPhysicalDeviceAccelerationStructureFeaturesKHR as;
     VkPhysicalDeviceRayQueryFeaturesKHR rq;
     VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR pf;
-    bool ext_as, ext_pf, ext_swap, ext_hdr;
+    bool ext_as, ext_pf, ext_swap, ext_hdr, ext_stats;
     uint32_t family;
     int score;
-    char missing[160];
+    char missing[160], name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
 } Probe;
 
 static void chain(Probe *p, bool as, bool pf) {
@@ -201,6 +202,7 @@ static void probe(VkPhysicalDevice d, Probe *p) {
     memset(p, 0, sizeof *p);
     VkPhysicalDeviceProperties2 pr = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
     vk.GetPhysicalDeviceProperties2(d, &pr);
+    snprintf(p->name, sizeof p->name, "%s", pr.properties.deviceName);
     if (pr.properties.apiVersion < VK_API_VERSION_1_3) {
         snprintf(p->missing, sizeof p->missing, "Vulkan 1.3 (it has %u.%u)", VK_API_VERSION_MAJOR(pr.properties.apiVersion),
                  VK_API_VERSION_MINOR(pr.properties.apiVersion));
@@ -215,6 +217,7 @@ static void probe(VkPhysicalDevice d, Probe *p) {
     p->ext_hdr = has_ext(e, n, VK_EXT_HDR_METADATA_EXTENSION_NAME);
     p->ext_as = has_ext(e, n, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && has_ext(e, n, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
                 has_ext(e, n, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+    p->ext_stats = has_ext(e, n, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
     p->ext_pf = p->ext_as && has_ext(e, n, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
     free(e);
     chain(p, p->ext_as, p->ext_pf);
@@ -225,9 +228,20 @@ static void probe(VkPhysicalDevice d, Probe *p) {
     NEED(v12, runtimeDescriptorArray) NEED(v12, descriptorBindingPartiallyBound) NEED(v12, descriptorBindingSampledImageUpdateAfterBind)
     NEED(v12, descriptorBindingStorageImageUpdateAfterBind) NEED(v12, descriptorBindingUpdateUnusedWhilePending)
     NEED(v12, shaderSampledImageArrayNonUniformIndexing) NEED(v13, dynamicRendering) NEED(v13, synchronization2)
-    NEED(f.features, shaderStorageImageWriteWithoutFormat) NEED(f.features, shaderStorageImageReadWithoutFormat)
-    NEED(f.features, shaderInt64) NEED(f.features, independentBlend)
+    /* Reading without a format is not on the list: Intel's integrated Xe graphics cannot do it. */
+    NEED(f.features, shaderStorageImageWriteWithoutFormat) NEED(f.features, shaderInt64) NEED(f.features, independentBlend)
+    NEED(f.features, shaderSampledImageArrayDynamicIndexing) NEED(f.features, shaderStorageImageArrayDynamicIndexing)
 #undef NEED
+    VkPhysicalDeviceVulkan12Properties v12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES };
+    pr.pNext = &v12;
+    vk.GetPhysicalDeviceProperties2(d, &pr);
+    if (v12.maxPerStageDescriptorUpdateAfterBindSampledImages < MAX_IMAGES || v12.maxPerStageDescriptorUpdateAfterBindStorageImages < MAX_IMAGES ||
+        v12.maxDescriptorSetUpdateAfterBindSampledImages < MAX_IMAGES || v12.maxDescriptorSetUpdateAfterBindStorageImages < MAX_IMAGES ||
+        v12.maxPerStageUpdateAfterBindResources < 2 * MAX_IMAGES + MAX_TLAS + 7) {
+        snprintf(p->missing, sizeof p->missing, "room for %d images", 2 * MAX_IMAGES);
+        return;
+    }
+    if (pr.properties.limits.maxColorAttachments < MAX_COLORS) { snprintf(p->missing, sizeof p->missing, "%d colour targets", MAX_COLORS); return; }
     if (g.window && !p->ext_swap) { snprintf(p->missing, sizeof p->missing, "VK_KHR_swapchain"); return; }
 
     VkQueueFamilyProperties q[32];
@@ -242,12 +256,22 @@ static void probe(VkPhysicalDevice d, Probe *p) {
     if (p->family == UINT32_MAX) { snprintf(p->missing, sizeof p->missing, "a queue that can draw to this window"); return; }
 
     switch (pr.properties.deviceType) {
-    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: p->score = 400; break;
-    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: p->score = 300; break;
-    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: p->score = 200; break;
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: p->score = 4000; break;
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: p->score = 3000; break;
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: p->score = 2000; break;
     default: p->score = 1;
     }
-    if (p->ext_as && p->as.accelerationStructure && p->rq.rayQuery) p->score += p->score > 1 ? 150 : 0;
+    /* NVIDIA's driver offers rays on GeForce GTX cards too, but calculates them in shaders: a picture would take seconds. */
+    if (pr.properties.vendorID == 0x10de && strstr(p->name, "GTX")) p->rq.rayQuery = VK_FALSE;
+    /* Of two cards of a kind the one with rays, then the one with more memory (in GB, up to 99). */
+    if (p->score == 1) return;
+    if (p->ext_as && p->as.accelerationStructure && p->rq.rayQuery) p->score += 100;
+    VkPhysicalDeviceMemoryProperties mp;
+    vk.GetPhysicalDeviceMemoryProperties(d, &mp);
+    uint64_t gb = 0;
+    for (uint32_t i = 0; i < mp.memoryHeapCount; i++)
+        if ((mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && mp.memoryHeaps[i].size >> 30 > gb) gb = mp.memoryHeaps[i].size >> 30;
+    p->score += gb > 99 ? 99 : (int)gb;
 }
 
 static bool make_device(const Config *c) {
@@ -263,9 +287,10 @@ static bool make_device(const Config *c) {
         if (c->device >= 0 && (uint32_t)c->device != i) continue;
         probe(d[i], &p);
         if (p.score > best.score) best = p, pick = i;
-        else if (!best.score && p.missing[0]) memcpy(best.missing, p.missing, sizeof best.missing);
+        else if (!best.score && p.missing[0] && !best.missing[0]) memcpy(best.missing, p.missing, sizeof best.missing), memcpy(best.name, p.name, sizeof best.name);
     }
-    if (pick == n) return gk_fail(best.missing[0] ? "the graphics card or its driver lacks %s" : "there is no device with that number%s", best.missing) != 0;
+    if (pick == n && best.missing[0]) return gk_fail("%s or its driver lacks %s", best.name, best.missing) != 0;
+    if (pick == n) return gk_fail("there is no graphics card %d, this computer has %u", c->device + 1, n) != 0;
     p = best;
     g.phys = d[pick];
     g.family = p.family;
@@ -282,7 +307,7 @@ static bool make_device(const Config *c) {
     WANT(f.features, samplerAnisotropy) WANT(f.features, multiDrawIndirect) WANT(f.features, drawIndirectFirstInstance)
     WANT(f.features, fillModeNonSolid) WANT(f.features, textureCompressionBC) WANT(f.features, imageCubeArray)
     WANT(f.features, shaderStorageImageExtendedFormats) WANT(f.features, shaderStorageImageWriteWithoutFormat)
-    WANT(f.features, shaderStorageImageReadWithoutFormat) WANT(f.features, vertexPipelineStoresAndAtomics)
+    WANT(f.features, vertexPipelineStoresAndAtomics)
     WANT(f.features, fragmentStoresAndAtomics) WANT(f.features, shaderImageGatherExtended)
     WANT(f.features, shaderSampledImageArrayDynamicIndexing) WANT(f.features, shaderStorageImageArrayDynamicIndexing)
     WANT(v11, storageBuffer16BitAccess) WANT(v11, shaderDrawParameters)
@@ -299,7 +324,7 @@ static bool make_device(const Config *c) {
     w.as.accelerationStructure = w.as.descriptorBindingAccelerationStructureUpdateAfterBind = VK_TRUE;
     w.rq.rayQuery = w.pf.rayTracingPositionFetch = VK_TRUE;
 
-    const char *ext[8];
+    const char *ext[10];
     uint32_t next = 0;
     if (g.window) ext[next++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     if (g.hdr_meta) ext[next++] = VK_EXT_HDR_METADATA_EXTENSION_NAME;
@@ -309,9 +334,13 @@ static bool make_device(const Config *c) {
         ext[next++] = VK_KHR_RAY_QUERY_EXTENSION_NAME;
     }
     if (g.posfetch) ext[next++] = VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME;
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pe = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR,
+                                                                   .pNext = &w.f, .pipelineExecutableInfo = VK_TRUE };
+    g.stats = c->dry && p.ext_stats;
+    if (g.stats) ext[next++] = VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
     float prio = 1;
     VkDeviceQueueCreateInfo qi = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g.family, .queueCount = 1, .pQueuePriorities = &prio };
-    VkDeviceCreateInfo di = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &w.f, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi,
+    VkDeviceCreateInfo di = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = g.stats ? (const void *)&pe : &w.f, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi,
                               .enabledExtensionCount = next, .ppEnabledExtensionNames = ext };
     if (!gk_ok(vk.CreateDevice(g.phys, &di, NULL, &g.dev), "vkCreateDevice")) return false;
 #define X(n) vk.n = (PFN_vk##n)vk.GetDeviceProcAddr(g.dev, "vk" #n); if (!vk.n) return gk_fail("the driver has no vk" #n) != 0;
@@ -320,6 +349,7 @@ static bool make_device(const Config *c) {
 #define X(n) vk.n = (PFN_vk##n)vk.GetDeviceProcAddr(g.dev, "vk" #n);
     QVK_DEVICE_OPT(X)
 #undef X
+    if (g.dry) gk_dry();
     vk.GetDeviceQueue(g.dev, g.family, 0, &g.queue);
     return true;
 }
@@ -332,6 +362,7 @@ static void describe(void) {
     VkPhysicalDeviceProperties2 pr = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &v11 };
     vk.GetPhysicalDeviceProperties2(g.phys, &pr);
     vk.GetPhysicalDeviceMemoryProperties(g.phys, &g.mem);
+    if (g.dry) gk_dry_memory();
     g.lim = pr.properties.limits;
     memcpy(g.pipe_uuid, pr.properties.pipelineCacheUUID, VK_UUID_SIZE);
     g.scratch_align = as.minAccelerationStructureScratchOffsetAlignment;
@@ -401,7 +432,7 @@ uint32_t qvk_init(const Config *c, Info *info) {
     if (c->hooks > 1) memcpy(&g.hooks, (const void *)(uintptr_t)c->hooks, sizeof g.hooks);
     g.window = c->hooks != 0;
     g.nslots = c->frames < 1 ? 1 : c->frames > MAX_SLOTS ? MAX_SLOTS : c->frames;
-    g.vsync = c->vsync, g.hdr = c->hdr, g.careful = c->careful;
+    g.vsync = c->vsync, g.hdr = c->hdr, g.careful = c->careful, g.dry = c->dry;
     PFN_vkGetInstanceProcAddr gipa;
     if (g.hooks.get_instance_proc_addr) {
         void *(*f)(void *, const char *) = g.hooks.get_instance_proc_addr;
@@ -419,7 +450,7 @@ uint32_t qvk_init(const Config *c, Info *info) {
     }
     ok = ok && make_device(c);
     if (ok) describe();
-    ok = ok && gk_pipes_init() && gk_frames_init();
+    ok = ok && gk_pipes_init() && gk_frames_init() && gk_image_init();
     g.up = ok; /* a swapchain may need images and pipelines */
     if (ok && g.window) ok = gk_swap_make(c->width, c->height);
     if (!ok) { qvk_quit(); return 1; }

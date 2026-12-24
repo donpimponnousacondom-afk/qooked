@@ -19,6 +19,7 @@ usage: qooked [options] [+command ...]
   -width N -height N size of the window
   -window            start in a window
   -fullscreen        start on the whole screen
+  -gpu N             use the graphics card number N, 1 for the first (otherwise the fastest)
   -nosound           no sound
   -condebug          write the console text to qconsole.log in the folder of your saved games
   -dedicated [N]     a server for N players (8), without window and sound; commands come from the terminal
@@ -27,10 +28,12 @@ usage: qooked [options] [+command ...]
   -skill N           0 easy to 3 nightmare
   +command ...       console commands to run at the start, such as  +map start
   --bench [DEMO]     play the demos as fast as possible and write a report
+  --measure [DEMO]   the same with demo1 at every level of quality, and take pictures: folder measure beside the settings
   --validate         check the use of Vulkan (for developers; needs the validation layer)
   --help, --version
 
-Saved games, settings and pictures lie in $$XDG_DATA_HOME/qooked, usually ~/.local/share/qooked.
+Saved games, settings and pictures lie in $$XDG_DATA_HOME/qooked, usually ~/.local/share/qooked,
+on Windows in %APPDATA%\\qooked, together with qooked.log.
 Exit codes: 0 fine, 1 the game could not go on, 2 wrong options, 3 no game data.
 """
 
@@ -43,9 +46,13 @@ pub struct Options {
     /// 1 fullscreen, 0 window, -1 as the settings say.
     pub full: i32 = -1
     pub sound: bool = true
+    /// Number of the graphics card from 1 on, 0: the best.
+    pub gpu: u32 = 0
     pub condebug: bool = false
     pub dedicated: bool = false
     pub bench: bool = false
+    /// --bench at every level of quality.
+    pub measure: bool = false
     pub demos: Vec<str> = []
     pub validate: bool = false
     pub help: bool = false
@@ -91,6 +98,7 @@ pub fn options(args: Vec<str>) -> Options fails { Usage } {
             "-game" => { o.games.push(needed(args, i)?); used = 2 }
             "-width" => { o.width = number(args, i)?; used = 2 }
             "-height" => { o.height = number(args, i)?; used = 2 }
+            "-gpu" => { o.gpu = number(args, i)?; used = 2 }
             "-window" | "-windowed" => o.full = 0
             "-fullscreen" => o.full = 1
             "-nosound" => o.sound = false
@@ -98,8 +106,9 @@ pub fn options(args: Vec<str>) -> Options fails { Usage } {
             "-dedicated" => { o.dedicated = true; if value(args, i).is_some() { used = 2 } }
             "-listen" => { if value(args, i).is_some() { used = 2 } }
             "-port" | "-skill" => { let _ = needed(args, i)?; used = 2 }
-            "--bench" => {
+            "--bench" | "--measure" => {
                 o.bench = true
+                o.measure = a == "--measure"
                 while value(args, i + used - 1) is .Some(d) { o.demos.push(d.clone()); used += 1 }
             }
             "--validate" => o.validate = true
@@ -138,6 +147,7 @@ pub fn main() -> u8 {
         } catch {
             Usage { why } => {
                 std.sys.Stdio.eprintln("qooked: $why\nTry  qooked --help")
+                if std.os.target() is .Windows { let _ = plat.alert("Qooked", why) }
                 EXIT_USAGE
             }
             Ended { code } => code
@@ -150,6 +160,7 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
     if o.help { std.sys.Stdio.write_out("$HELP\n") ?? (); fail Ended { code: EXIT_OK } }
     if o.version { std.sys.Stdio.write_out("Qooked ${ui.VERSION}, a port of Quake 1.09 to Blood\n") ?? (); fail Ended { code: EXIT_OK } }
     let p: qooked.folders.Places = qooked.folders.places(o.args)
+    if std.os.target() is .Windows { qooked.folders.on_windows(mut p, plat.program_folder(), plat.save_folder("qooked")) }
     let found: qooked.folders.Found = qooked.folders.base(p)
     if found.base.is_empty() { fail Ended { code: refuse(o, no_data(p, found), EXIT_NO_DATA) } }
     for name in o.games {
@@ -193,10 +204,19 @@ priv fn no_data(p: qooked.folders.Places, f: qooked.folders.Found) -> str {
     let out: str = "Qooked found no game data."
     if p.given.len() > 0 { out.push("\n\nThe folder ${p.given} that -basedir names holds no folder id1 with pak0.pak or maps in it.") }
     else if p.variable.len() > 0 { out.push("\n\nThe folder ${p.variable} that QOOKED_DATA names holds no folder id1 with pak0.pak or maps in it.") }
-    out.push("\n\nLibreQuake is a free game for it. The script tools/get-data.sh fetches it, or download \"full\" from")
+    if p.windows {
+        out.push("\n\nThe download of Qooked for Windows holds a free game, LibreQuake, in the folder id1. Unpack the whole zip and leave everything\nin one folder.")
+        out.push("\n\nIf you own Quake, start Qooked with\nqooked.exe -basedir FOLDER  where FOLDER holds id1.")
+        return with_places(out, p, f)
+    }
+    out.push("\n\nLibreQuake is a free game for it. The script get-data.sh fetches it, or download \"full\" from")
     out.push("\nhttps://github.com/lavenderdotpet/LibreQuake/releases and unpack it")
     if p.share.len() > 0 { out.push(" so that there is a folder\n${p.share}/qooked/id1") } else { out.push(".") }
     out.push("\n\nIf you own Quake, Qooked finds the one of Steam by itself, or start it with\nqooked -basedir FOLDER  where FOLDER holds id1.")
+    with_places(out, p, f)
+}
+priv fn with_places(text: str, p: qooked.folders.Places, f: qooked.folders.Found) -> str {
+    let out: str = text.clone()
     if p.given.is_empty() && p.variable.is_empty() {
         out.push("\n\nIt looked in:")
         for l in f.looked { out.push("\n  $l") }

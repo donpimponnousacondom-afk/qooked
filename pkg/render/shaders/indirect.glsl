@@ -1,9 +1,10 @@
 // What the passes of bounced light share: small versions of the surfaces, tests whether two places belong together, the form in which
 // bounced light is stored. Include it after PUSH(...) and view.glsl.
 //
-// Bounced light is gathered around the normal of the face, not of the relief, so that a whole wall may share its rays. Two images hold it:
+// Bounced light is gathered around the normal of the face, not of the relief, so that a whole wall may share its rays. Three images hold it:
 //   A  rgb mean radiance over the cosine (= irradiance / pi of the bare face), a: openness
 //   B  xyz mean of direction * luminance, w: depends on the pass (length of the past, share of sky)
+//   C  rgb what a rough surface mirrors to the eye, from the same rays, without its reflectance (env_share)
 // `bounce_on()` turns that into the light on a normal with relief, for every pixel of the full picture.
 #ifndef INDIRECT_GLSL
 #define INDIRECT_GLSL
@@ -63,7 +64,7 @@ vec3 bounce_shine(vec3 light, vec3 dir, vec3 r, vec3 ng, float rough) {
 
 // Rounds to what a half float can hold, up or down by chance. Cards may cut the rest off instead, and a mean over time that loses half a step
 // in every frame ends up several percent too dark. Seed rnd() before.
-vec4 to_half(vec4 v) { return uintBitsToFloat((floatBitsToUint(v) + (uint(rnd() * 8192.0) & 0x1fffu)) & 0xffffe000u); }
+vec4 to_half(vec4 v) { return uintBitsToFloat((floatBitsToUint(sane(v)) + (uint(rnd() * 8192.0) & 0x1fffu)) & 0xffffe000u); }
 
 // Eight points in a disc, spread evenly (Vogel), to be turned by a random angle.
 vec2 disc8(int i, float turn) {

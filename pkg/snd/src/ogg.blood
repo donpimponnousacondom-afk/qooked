@@ -84,7 +84,9 @@ priv fn Ogg.next_page(mut o: Ogg) -> Option<u8> {
         o.segs = segs
         o.seg = 0
         o.body = body
-        o.page_granule = std.bytes.load_u64_le(o.data, at + 6).to_i64()
+        // No music lasts 2^48 samples. A place like that is none, and nobody may calculate with it.
+        let place: u64 = std.bytes.load_u64_le(o.data, at + 6)
+        o.page_granule = if place < 1u64 << 48 { place.to_i64() } else { 0 - 1 }
         o.page_last = flags & 4 != 0
         return .Some(flags)
     }

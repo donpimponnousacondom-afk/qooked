@@ -5,11 +5,53 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <pthread.h>
+#include <unistd.h>
 #endif
 #include "qvk.h"
 
 static Pipe *pipes;
 static uint32_t npipes, pipes_cap;
+
+/* Helper threads translate the shaders: a driver takes a tenth of a second and more for one, and there are 60. A pipeline has
+ * its number at once, and whoever uses it waits until it is there. `mu` guards the list, the jobs and what the helpers write. */
+typedef struct Job {
+    struct Job *next;
+    uint32_t pipe;
+    bool raster;
+    RasterDesc d;
+    VkFormat cf[MAX_COLORS];
+    VkShaderModule m[2];
+} Job;
+#define MAX_HELPERS 16
+static Job *first;
+static uint32_t open_jobs, nhelpers;
+static bool ending;
+/* Only the main thread looks at these: jobs may still be open; the file lacks something. */
+static bool busy, unsaved;
+static char cache_file[1000];
+static bool read_cache(const char *name), write_cache(const char *name);
+
+#ifdef _WIN32
+static SRWLOCK mu = SRWLOCK_INIT;
+static CONDITION_VARIABLE cv = CONDITION_VARIABLE_INIT;
+static HANDLE helpers[MAX_HELPERS];
+static void mu_lock(void) { AcquireSRWLockExclusive(&mu); }
+static void mu_unlock(void) { ReleaseSRWLockExclusive(&mu); }
+static void mu_wait(void) { SleepConditionVariableSRW(&cv, &mu, INFINITE, 0); }
+static void mu_wake(void) { WakeAllConditionVariable(&cv); }
+static uint32_t cores(void) { SYSTEM_INFO i; GetSystemInfo(&i); return i.dwNumberOfProcessors; }
+#else
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+static pthread_t helpers[MAX_HELPERS];
+static void mu_lock(void) { pthread_mutex_lock(&mu); }
+static void mu_unlock(void) { pthread_mutex_unlock(&mu); }
+static void mu_wait(void) { pthread_cond_wait(&cv, &mu); }
+static void mu_wake(void) { pthread_cond_broadcast(&cv); }
+static uint32_t cores(void) { long n = sysconf(_SC_NPROCESSORS_ONLN); return n > 0 ? (uint32_t)n : 1; }
+#endif
 
 static bool make_samplers(void) {
     const VkSamplerAddressMode rep = VK_SAMPLER_ADDRESS_MODE_REPEAT, clamp = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, mirror = VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
@@ -52,10 +94,51 @@ bool gk_pipes_init(void) {
     VkPipelineLayoutCreateInfo pl = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &g.set_layout, .pushConstantRangeCount = 1, .pPushConstantRanges = &pr };
     if (!gk_ok(vk.CreatePipelineLayout(g.dev, &pl, NULL, &g.layout), "vkCreatePipelineLayout")) return false;
     VkPipelineCacheCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
-    return gk_ok(vk.CreatePipelineCache(g.dev, &ci, NULL, &g.cache), "vkCreatePipelineCache");
+    if (!gk_ok(vk.CreatePipelineCache(g.dev, &ci, NULL, &g.cache), "vkCreatePipelineCache")) return false;
+    if (cache_file[0]) read_cache(cache_file);
+    return true;
+}
+
+static void drop_modules(const Job *j) {
+    for (int i = 0; i < 2; i++)
+        if (j->m[i]) vk.DestroyShaderModule(g.dev, j->m[i], NULL);
+}
+
+static void stop_helpers(void) {
+    mu_lock();
+    while (first) { /* nobody needs what has not begun */
+        Job *j = first;
+        first = j->next;
+        pipes[j->pipe - 1].waits = false;
+        drop_modules(j);
+        free(j);
+    }
+    ending = true;
+    mu_wake();
+    mu_unlock();
+    for (uint32_t i = 0; i < nhelpers; i++) {
+#ifdef _WIN32
+        WaitForSingleObject(helpers[i], INFINITE);
+        CloseHandle(helpers[i]);
+#else
+        pthread_join(helpers[i], NULL);
+#endif
+    }
+    nhelpers = open_jobs = 0, ending = busy = false;
+}
+
+/* Waits until every pipeline is there. */
+static void settle(void) {
+    mu_lock();
+    while (open_jobs) mu_wait();
+    mu_unlock();
+    busy = false;
 }
 
 void gk_pipes_quit(void) {
+    stop_helpers();
+    if (cache_file[0] && unsaved && g.cache) write_cache(cache_file);
+    unsaved = false;
     for (uint32_t i = 0; i < npipes; i++)
         if (pipes[i].live) vk.DestroyPipeline(g.dev, pipes[i].h, NULL);
     free(pipes);
@@ -74,19 +157,24 @@ uint32_t gk_pipe_count(void) {
     return n;
 }
 
-VkPipeline gk_pipe(uint32_t h, bool raster) {
+VkPipeline gk_pipe_any(uint32_t h) {
     if (!h || h > npipes || !pipes[h - 1].live) { gk_fail("there is no pipeline %u", h); return VK_NULL_HANDLE; }
-    if (pipes[h - 1].raster != raster) { gk_fail(raster ? "pipeline %u is for dispatch, not for draw" : "pipeline %u is for draw, not for dispatch", h); return VK_NULL_HANDLE; }
-    return pipes[h - 1].h;
+    if (busy) {
+        mu_lock();
+        while (pipes[h - 1].waits) mu_wait();
+        busy = open_jobs > 0;
+        mu_unlock();
+        if (!busy && cache_file[0]) { write_cache(cache_file); unsaved = false; }
+    }
+    return gk_ok(pipes[h - 1].made, "the driver cannot translate a shader") ? pipes[h - 1].h : VK_NULL_HANDLE;
 }
 
-static uint32_t keep(VkPipeline p, bool raster) {
-    uint32_t i = 0;
-    while (i < npipes && pipes[i].live) i++;
-    if (!gk_grow(&pipes, &pipes_cap, i + 1, sizeof(Pipe))) { vk.DestroyPipeline(g.dev, p, NULL); return 0; }
-    if (i == npipes) npipes++;
-    pipes[i] = (Pipe){ p, raster, true };
-    return i + 1;
+VkPipeline gk_pipe(uint32_t h, bool raster) {
+    if (h && h <= npipes && pipes[h - 1].live && pipes[h - 1].raster != raster) {
+        gk_fail(raster ? "pipeline %u is for dispatch, not for draw" : "pipeline %u is for draw, not for dispatch", h);
+        return VK_NULL_HANDLE;
+    }
+    return gk_pipe_any(h);
 }
 
 static bool module(const uint32_t *code, size_t n, VkShaderModule *out) {
@@ -96,15 +184,12 @@ static bool module(const uint32_t *code, size_t n, VkShaderModule *out) {
     return gk_ok(vk.CreateShaderModule(g.dev, &mi, NULL, out), "vkCreateShaderModule");
 }
 
-uint32_t qvk_compute_new(const uint32_t *code, size_t n) {
-    VkShaderModule m;
-    if (!module(code, n, &m)) return 0;
-    VkComputePipelineCreateInfo ci = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = g.layout,
-        .stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main" } };
-    VkPipeline p = VK_NULL_HANDLE;
-    bool ok = gk_ok(vk.CreateComputePipelines(g.dev, g.cache, 1, &ci, NULL, &p), "vkCreateComputePipelines");
-    vk.DestroyShaderModule(g.dev, m, NULL);
-    return ok ? keep(p, false) : 0;
+static VkPipelineCreateFlags extra_flags(void) { return g.stats ? VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR : 0; }
+
+static VkResult make_compute(const Job *j, VkPipeline *p) {
+    VkComputePipelineCreateInfo ci = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = g.layout, .flags = extra_flags(),
+        .stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = j->m[0], .pName = "main" } };
+    return vk.CreateComputePipelines(g.dev, g.cache, 1, &ci, NULL, p);
 }
 
 static VkPipelineColorBlendAttachmentState blend(uint32_t mode) {
@@ -119,16 +204,14 @@ static VkPipelineColorBlendAttachmentState blend(uint32_t mode) {
     return b;
 }
 
-uint32_t gk_raster(const RasterDesc *d, const VkFormat *cf, const uint32_t *vs, size_t nvs, const uint32_t *fs, size_t nfs) {
+static VkResult make_raster(const Job *j, VkPipeline *p) {
+    const RasterDesc *d = &j->d;
     static const VkPrimitiveTopology topo[] = { VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_POINT_LIST };
     static const VkCullModeFlags cull[] = { VK_CULL_MODE_NONE, VK_CULL_MODE_BACK_BIT, VK_CULL_MODE_FRONT_BIT };
     VkPipelineColorBlendAttachmentState cb[MAX_COLORS];
     for (uint32_t i = 0; i < d->colors; i++) cb[i] = blend(d->blend[i]);
-    VkShaderModule m[2];
-    if (!module(vs, nvs, &m[0])) return 0;
-    if (!module(fs, nfs, &m[1])) { vk.DestroyShaderModule(g.dev, m[0], NULL); return 0; }
-    VkPipelineShaderStageCreateInfo st[2] = { { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = m[0], .pName = "main" },
-                                              { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = m[1], .pName = "main" } };
+    VkPipelineShaderStageCreateInfo st[2] = { { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = j->m[0], .pName = "main" },
+                                              { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = j->m[1], .pName = "main" } };
     VkPipelineVertexInputStateCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
     VkPipelineInputAssemblyStateCreateInfo ia = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = topo[d->topology] };
     VkPipelineViewportStateCreateInfo vp = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1 };
@@ -144,14 +227,96 @@ uint32_t gk_raster(const RasterDesc *d, const VkFormat *cf, const uint32_t *vs, 
     VkPipelineColorBlendStateCreateInfo bs = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = d->colors, .pAttachments = cb };
     VkDynamicState dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
     VkPipelineDynamicStateCreateInfo dy = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2, .pDynamicStates = dyn };
-    VkPipelineRenderingCreateInfo ri = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = d->colors, .pColorAttachmentFormats = cf, .depthAttachmentFormat = gk_format(d->depth_format) };
-    VkGraphicsPipelineCreateInfo ci = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 2, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
+    VkPipelineRenderingCreateInfo ri = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = d->colors, .pColorAttachmentFormats = j->cf, .depthAttachmentFormat = gk_format(d->depth_format) };
+    VkGraphicsPipelineCreateInfo ci = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .flags = extra_flags(), .stageCount = 2, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
                                         .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds, .pColorBlendState = &bs, .pDynamicState = &dy, .layout = g.layout };
+    return vk.CreateGraphicsPipelines(g.dev, g.cache, 1, &ci, NULL, p);
+}
+
+/* `mu` is held, and is free while the driver works. */
+static void do_job(Job *j) {
+    mu_unlock();
     VkPipeline p = VK_NULL_HANDLE;
-    bool ok = gk_ok(vk.CreateGraphicsPipelines(g.dev, g.cache, 1, &ci, NULL, &p), "vkCreateGraphicsPipelines");
-    vk.DestroyShaderModule(g.dev, m[0], NULL);
-    vk.DestroyShaderModule(g.dev, m[1], NULL);
-    return ok ? keep(p, true) : 0;
+    VkResult r = j->raster ? make_raster(j, &p) : make_compute(j, &p);
+    drop_modules(j);
+    mu_lock();
+    Pipe *to = &pipes[j->pipe - 1];
+    to->h = p, to->made = r, to->waits = false;
+    open_jobs--;
+    free(j);
+    mu_wake();
+}
+
+#ifdef _WIN32
+static DWORD WINAPI help(void *x) {
+#else
+static void *help(void *x) {
+#endif
+    mu_lock();
+    while (first || !ending) {
+        Job *j = first;
+        if (!j) { mu_wait(); continue; }
+        first = j->next;
+        do_job(j);
+    }
+    mu_unlock();
+    (void)x;
+    return 0;
+}
+
+/* The validation layer calls back from the thread that made the mistake, so with it everything stays in the main thread. */
+static void start_helpers(void) {
+    uint32_t n = cores();
+    if (g.messenger || n < 2) return;
+    if (n > MAX_HELPERS) n = MAX_HELPERS;
+    while (nhelpers < n) {
+#ifdef _WIN32
+        if (!(helpers[nhelpers] = CreateThread(NULL, 0, help, NULL, 0, NULL))) return;
+#else
+        if (pthread_create(&helpers[nhelpers], NULL, help, NULL)) return;
+#endif
+        nhelpers++;
+    }
+}
+
+static uint32_t add_job(const Job *from) {
+    Job *j = malloc(sizeof *j);
+    if (!j) { drop_modules(from); return gk_fail("out of memory"); }
+    *j = *from;
+    if (!nhelpers) start_helpers();
+    mu_lock();
+    uint32_t i = 0;
+    while (i < npipes && pipes[i].live) i++;
+    if (!gk_grow(&pipes, &pipes_cap, i + 1, sizeof(Pipe))) { mu_unlock(); drop_modules(j); free(j); return 0; }
+    if (i == npipes) npipes++;
+    pipes[i] = (Pipe){ .raster = j->raster, .live = true, .waits = true };
+    j->pipe = i + 1;
+    open_jobs++;
+    if (nhelpers) {
+        Job **at = &first;
+        while (*at) at = &(*at)->next;
+        *at = j;
+        busy = true;
+        mu_wake();
+    } else do_job(j);
+    mu_unlock();
+    unsaved = true;
+    if (nhelpers || gk_ok(pipes[i].made, "the driver cannot translate a shader")) return i + 1;
+    pipes[i].live = false;
+    return 0;
+}
+
+uint32_t qvk_compute_new(const uint32_t *code, size_t n) {
+    Job j = { .raster = false };
+    return module(code, n, &j.m[0]) ? add_job(&j) : 0;
+}
+
+uint32_t gk_raster(const RasterDesc *d, const VkFormat *cf, const uint32_t *vs, size_t nvs, const uint32_t *fs, size_t nfs) {
+    Job j = { .raster = true, .d = *d };
+    memcpy(j.cf, cf, d->colors * sizeof *cf);
+    if (!module(vs, nvs, &j.m[0])) return 0;
+    if (!module(fs, nfs, &j.m[1])) { drop_modules(&j); return 0; }
+    return add_job(&j);
 }
 
 uint32_t qvk_raster_new(const RasterDesc *d, const uint32_t *vs, size_t nvs, const uint32_t *fs, size_t nfs) {
@@ -168,8 +333,9 @@ uint32_t qvk_raster_new(const RasterDesc *d, const uint32_t *vs, size_t nvs, con
 
 void qvk_pipe_free(uint32_t h) {
     if (!h) return;
-    if (h > npipes || !pipes[h - 1].live) { gk_fail("there is no pipeline %u", h); return; }
-    gk_trash(G_PIPE, (uint64_t)pipes[h - 1].h, NULL);
+    VkPipeline p = gk_pipe_any(h);
+    if (h > npipes || !pipes[h - 1].live) return;
+    if (p) gk_trash(G_PIPE, (uint64_t)p, NULL);
     pipes[h - 1].live = false;
 }
 
@@ -193,12 +359,10 @@ static bool replace_file(const char *from, const char *to) {
 #endif
 }
 
-uint32_t qvk_cache_load(const uint8_t *path, size_t n) {
-    char name[1000];
-    if (!g.up || n >= sizeof name) { gk_fail("cache_load: no device, or the path is too long"); return 1; }
-    memcpy(name, path, n), name[n] = 0;
+/* A file that is missing or belongs to another card or driver is no fault. */
+static bool read_cache(const char *name) {
     FILE *f = open_file(name, false);
-    if (!f) return 0;
+    if (!f) return true;
     const size_t most = 64u << 20;
     uint8_t *data = malloc(most);
     size_t size = data ? fread(data, 1, most, f) : 0;
@@ -219,22 +383,41 @@ uint32_t qvk_cache_load(const uint8_t *path, size_t n) {
         if (ok) { vk.DestroyPipelineCache(g.dev, g.cache, NULL); g.cache = c; }
     }
     free(data);
-    return !ok;
+    return ok;
 }
 
-uint32_t qvk_cache_save(const uint8_t *path, size_t n) {
-    char name[1000], tmp[1010];
-    if (!g.up || n >= sizeof name) { gk_fail("cache_save: no device, or the path is too long"); return 1; }
-    memcpy(name, path, n), name[n] = 0;
+static bool write_cache(const char *name) {
+    char tmp[1010];
     snprintf(tmp, sizeof tmp, "%s.new", name);
     size_t size = 0;
-    if (!gk_ok(vk.GetPipelineCacheData(g.dev, g.cache, &size, NULL), "vkGetPipelineCacheData")) return 1;
+    if (!gk_ok(vk.GetPipelineCacheData(g.dev, g.cache, &size, NULL), "vkGetPipelineCacheData")) return false;
     void *data = malloc(size ? size : 1);
     bool ok = data && vk.GetPipelineCacheData(g.dev, g.cache, &size, data) == VK_SUCCESS;
     FILE *f = ok ? open_file(tmp, true) : NULL;
     ok = f && fwrite(data, 1, size, f) == size;
     if (f && fclose(f)) ok = false;
     free(data);
-    if (!ok || !replace_file(tmp, name)) { gk_fail("cannot write the pipeline cache to %s", name); return 1; }
-    return 0;
+    if (!ok || !replace_file(tmp, name)) return gk_fail("cannot write the pipeline cache to %s", name) != 0;
+    return true;
+}
+
+uint32_t qvk_cache_load(const uint8_t *path, size_t n) {
+    char name[1000];
+    if (!g.up || n >= sizeof name) { gk_fail("cache_load: no device, or the path is too long"); return 1; }
+    memcpy(name, path, n), name[n] = 0;
+    settle();
+    return !read_cache(name);
+}
+
+uint32_t qvk_cache_save(const uint8_t *path, size_t n) {
+    char name[1000];
+    if (!g.up || n >= sizeof name) { gk_fail("cache_save: no device, or the path is too long"); return 1; }
+    memcpy(name, path, n), name[n] = 0;
+    settle();
+    return !write_cache(name);
+}
+
+void qvk_cache_file(const uint8_t *path, size_t n) {
+    if (n >= sizeof cache_file) n = 0;
+    memcpy(cache_file, path, n), cache_file[n] = 0;
 }

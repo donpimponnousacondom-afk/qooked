@@ -6,10 +6,13 @@
 float fog_slice(float viewz) { return sqrt(clamp(viewz / FOG_FAR, 0.0, 1.0)); }
 float fog_depth(float w) { return w * w * FOG_FAR; }
 
-// Through how much of a map's fog the sky still shows: half of it above, as Quakespasm's r_skyfog, nothing at the horizon.
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer FogSkyRef { uint skip[3]; uint pano; };   // head of SkyRef
+// Through how much of a map's fog the sky still shows: most of it above, for its clouds make the mood (Quakespasm's r_skyfog leaves half),
+// nothing at the horizon. A photo that the player chose shows further down: the fog of the map was mixed for the drawn sky.
 float fog_sky(vec2 uv) {
   vec3 d = normalize(F.fwd + F.right * (F.tan_x * (2.0 * uv.x - 1.0)) - F.up * (F.tan_y * (2.0 * uv.y - 1.0)));
-  return 0.6 * smoothstep(0.0, 0.45, abs(d.z));
+  bool photo = F.spare[3] != 0ul && FogSkyRef(F.spare[3]).pano != 0u;
+  return 0.85 * smoothstep(0.0, photo ? 0.25 : 0.4, abs(d.z));
 }
 vec3 fog_apply(vec3 color, vec2 uv, float viewz) {
   if (F.img.fog == 0) return color;

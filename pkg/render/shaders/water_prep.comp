@@ -15,7 +15,8 @@ PUSH(uint light; uint body; uint place;)
 vec3 lamps(vec3 p, vec3 n) {
   vec3 sum = vec3(0), L;
   float d;
-  uvec2 list = light_list(p, n);
+  // Without rays nobody can tell which lamps of the map arrive here: main() asks the light map below the surface.
+  uvec2 list = (F.flags & FRAME_RAYS) != 0 ? light_list(p, n) : uvec2(0);
   uint rays = 0;
   for (uint i = 0; i < min(list.y, 64u) + F.num_lights - F.map_lights; i++) {
     uint k = i < min(list.y, 64u) ? F.light_items.at[list.x + i] : F.map_lights + i - min(list.y, 64u);
@@ -30,8 +31,7 @@ vec3 lamps(vec3 p, vec3 n) {
     float c = dot(n, l.org);
     // The sun's rays end at the sky.
     if (c > 0.0 && (F.flags & FRAME_RAYS) != 0) {
-      Hit h = trace(p + n * 0.2, l.org, 0.0, 1e4, MASK_SHADOW | MASK_SKY);
-      if (!h.hit || h.part == PART_SKY) sum += l.color * c;
+      if (light_gets(p + n * 0.2, l.org, 1e4, true)) sum += l.color * c;
     }
   }
   return sum;
@@ -91,6 +91,10 @@ void main() {
     shore = near;
     open = sum;
     light = seen / 8.0;
+  } else {
+    // What the light map gives the ground behind the liquid falls on the liquid too, more or less.
+    vec3 ground = to_linear(FETCH(F.img.gb_albedo, px).rgb);
+    if ((uint(FETCH(F.img.gb_surface, px).a * 255.0 + 0.5) & GB_GLOWS) == 0) light = clamp(FETCH(F.img.gb_glow, px).rgb / max(ground, vec3(0.01)), vec3(0.02), vec3(3.0));
   }
   imageStore(img2d[pc.light], tile, vec4(min(light + lamps(p, n), vec3(100.0)), shore));
   imageStore(img2d[pc.body], tile, vec4(average, open_as < 0.0 ? open_as : open));

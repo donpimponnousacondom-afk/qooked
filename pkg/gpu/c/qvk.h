@@ -51,7 +51,8 @@
     X(CreateSwapchainKHR) X(DestroySwapchainKHR) X(GetSwapchainImagesKHR) X(AcquireNextImageKHR) X(QueuePresentKHR) \
     X(SetHdrMetadataEXT) X(CmdInsertDebugUtilsLabelEXT) X(CreateAccelerationStructureKHR) X(DestroyAccelerationStructureKHR) \
     X(GetAccelerationStructureBuildSizesKHR) X(GetAccelerationStructureDeviceAddressKHR) X(CmdBuildAccelerationStructuresKHR) \
-    X(CmdCopyAccelerationStructureKHR) X(CmdWriteAccelerationStructuresPropertiesKHR)
+    X(CmdCopyAccelerationStructureKHR) X(CmdWriteAccelerationStructuresPropertiesKHR) \
+    X(GetPipelineExecutablePropertiesKHR) X(GetPipelineExecutableStatisticsKHR)
 
 struct Funcs {
 #define X(n) PFN_vk##n n;
@@ -78,7 +79,11 @@ typedef struct {
     uint32_t parent, mip;  /* a view made by img_view: its image and mip */
     bool live;
 } Img;
-typedef struct { VkPipeline h; bool raster, live; } Pipe;
+typedef struct {
+    VkPipeline h;
+    VkResult made;             /* what came of it */
+    bool raster, live, waits;  /* waits: a helper thread still translates it */
+} Pipe;
 typedef struct {
     VkAccelerationStructureKHR h;
     GBuf b;
@@ -105,7 +110,7 @@ typedef struct {
 typedef struct { uint64_t id, lo, hi; bool write; } Xfer;
 
 struct Gpu {
-    bool up, lost, careful, validating, debug_utils, rt, posfetch, hdr_meta, bc, owns_lib;
+    bool up, lost, careful, validating, debug_utils, rt, posfetch, hdr_meta, bc, dry, stats;
     void *lib;
     struct QvkHooks hooks;
     bool window;
@@ -140,6 +145,7 @@ struct Gpu {
 
     /* What was recorded since the last barrier. */
     bool dirty;       /* dispatches and passes */
+    bool drew;        /* passes, or nobody knows what */
     uint32_t nbuilds; /* acceleration structures */
     uint64_t batch;
     Xfer xfer[MAX_XFER];
@@ -167,6 +173,7 @@ const char *gk_result(VkResult r);
 bool gk_grow(void *list, uint32_t *cap, uint32_t need, size_t size); /* list: address of the pointer */
 
 /* memory.c */
+void qvk_buf_fill(uint32_t h, uint64_t at, uint64_t size, uint32_t value);
 bool gk_gbuf(uint64_t size, uint32_t kind, VkBufferUsageFlags extra, GBuf *out);
 bool gk_alloc(VkMemoryRequirements r, uint32_t kind, bool linear, Mem *out);
 void gk_mem_free(Mem *m);
@@ -180,8 +187,9 @@ void gk_memory_quit(void);
 void gk_memory_stats(Stats *s);
 
 /* image.c */
+bool gk_image_init(void);
 Img *gk_img(uint32_t h);
-void gk_layouts(VkCommandBuffer cmd); /* new images leave UNDEFINED */
+void gk_layouts(VkCommandBuffer cmd); /* new images leave UNDEFINED and become black */
 void gk_image_slot_free(uint32_t h);
 void gk_image_quit(void);
 uint32_t gk_image_count(void);
@@ -218,7 +226,12 @@ bool gk_pipes_init(void);
 void gk_pipes_quit(void);
 uint32_t gk_pipe_count(void);
 VkPipeline gk_pipe(uint32_t h, bool raster);
+VkPipeline gk_pipe_any(uint32_t h);
 uint32_t gk_raster(const RasterDesc *d, const VkFormat *cf, const uint32_t *vs, size_t nvs, const uint32_t *fs, size_t nfs);
+
+/* dry.c */
+void gk_dry(void); /* calls that need a card do nothing */
+void gk_dry_memory(void);
 
 /* accel.c */
 void gk_accel_quit(void);

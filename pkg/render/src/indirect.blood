@@ -25,14 +25,17 @@ pub struct Indirect {
     pub geo: [u32; 2] = [0; 2]
     pub a: [u32; 2] = [0; 2]
     pub b: [u32; 2] = [0; 2]
+    pub c: [u32; 2] = [0; 2]
     pub m: [u32; 2] = [0; 2]
     pub s: [u32; 2] = [0; 2]
     pub sm: [u32; 2] = [0; 2]
     pub raw_a: u32 = 0
     pub raw_b: u32 = 0
+    pub raw_c: u32 = 0
     pub change: u32 = 0
     pub tmp_a: [u32; 2] = [0; 2]
     pub tmp_b: [u32; 2] = [0; 2]
+    pub tmp_c: [u32; 2] = [0; 2]
     pub light: u32 = 0
     pub ray: u32 = 0
     pub tmp_s: u32 = 0
@@ -82,11 +85,14 @@ pub fn Indirect.resize(mut d: Indirect, mut cx: q.Ctx, mut fr: Frame) needs { gp
         d.m[k] = d.add(w, h, gpu.FMT_RGBA16F)?
         d.tmp_a[k] = d.add(w, h, gpu.FMT_RGBA16F)?
         d.tmp_b[k] = d.add(w, h, gpu.FMT_RGBA16F)?
+        d.c[k] = d.add(w, h, gpu.FMT_RGBA16F)?
+        d.tmp_c[k] = d.add(w, h, gpu.FMT_RGBA16F)?
         d.s[k] = 0
         d.sm[k] = 0
     }
     d.raw_a = d.add(w, h, gpu.FMT_RGBA16F)?
     d.raw_b = d.add(w, h, gpu.FMT_RGBA16F)?
+    d.raw_c = d.add(w, h, gpu.FMT_RGBA16F)?
     d.change = d.add(w, h, gpu.FMT_RG16F)?
     if fr.rays {
         for k in 0..2u64 {
@@ -123,16 +129,17 @@ pub fn Indirect.run(mut d: Indirect, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, P
     over(fr, d.geom, w, h, [d.geo[now], step, w, h])
     let gi: f32 = if cx.cv.on(.RGi) { cx.cv.f(.RGiScale) } else { 0.0 }
     let first: u32 = if rays { d.diff } else { d.ao }
-    over(fr, first, w, h, [d.geo[now], step, w, h, d.raw_a, d.raw_b, d.change, std.num.max(fr.q.bounce_rays, 1), bits(gi), bits(cx.cv.f(.RBounceScale))])
+    over(fr, first, w, h, [d.geo[now], step, w, h, d.raw_a, d.raw_b, d.change, std.num.max(fr.q.bounce_rays, 1), bits(gi), bits(cx.cv.f(.RBounceScale)), d.raw_c])
     over(fr, d.diff_time, w, h, [d.geo[now], step, w, h, d.geo[old], d.raw_a, d.raw_b, d.change, d.a[old], d.b[old], d.m[old],
-        d.tmp_a[0], d.tmp_b[0], d.m[now], past, changed, bits(31.0)])
+        d.tmp_a[0], d.tmp_b[0], d.m[now], past, changed, bits(31.0), d.raw_c, d.c[old], d.tmp_c[0]])
     // The disc is measured in small pixels, but should be as large on any screen.
     let radius: f32 = h.to_f32() / 18.0
-    over(fr, d.diff_blur, w, h, [d.geo[now], step, w, h, d.tmp_a[0], d.tmp_b[0], d.m[now], d.tmp_a[1], d.tmp_b[1], 0, bits(radius), 0, 0, 0, 0])
+    over(fr, d.diff_blur, w, h, [d.geo[now], step, w, h, d.tmp_a[0], d.tmp_b[0], d.m[now], d.tmp_a[1], d.tmp_b[1], 0, bits(radius), 0, 0, 0, 0,
+        d.tmp_c[0], d.tmp_c[1], 0, 0])
     over(fr, d.diff_blur, w, h, [d.geo[now], step, w, h, d.tmp_a[1], d.tmp_b[1], d.m[now], d.raw_a, d.raw_b, 1, bits(radius),
-        d.tmp_a[0], d.tmp_b[0], d.a[now], d.b[now]])
+        d.tmp_a[0], d.tmp_b[0], d.a[now], d.b[now], d.tmp_c[1], d.raw_c, d.tmp_c[0], d.c[now]])
     let env: f32 = if cx.cv.on(.RIbl) { 1.0 } else { 0.0 }
-    over(fr, d.up, fr.d.size[0], fr.d.size[1], [d.geo[now], step, w, h, d.raw_a, d.raw_b, bits(env), if cx.cv.on(.RAo) { 1 } else { 0 }])
+    over(fr, d.up, fr.d.size[0], fr.d.size[1], [d.geo[now], step, w, h, d.raw_a, d.raw_b, bits(env), (if cx.cv.on(.RAo) { 1 } else { 0 }) + (if rays { 0 } else { 2 }), d.raw_c])
 
     if rays && fr.q.mirror_rays > 0 && cx.cv.on(.RReflections) {
         let limit: u32 = bits(fr.q.mirror_rough)

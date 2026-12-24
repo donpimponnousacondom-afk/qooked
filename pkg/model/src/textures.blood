@@ -35,6 +35,9 @@ priv fn load_textures(mut b: Bsp, files: q.Files, d: [u8], mut log: Vec<str>) fa
     if 4 + count * 4 > d.len() && count > 0 { fail BadModel { why: "${b.name}: the list of textures is cut off" } }
     let out: Vec<Texture> = Vec.with_capacity(count + 2)
     let made_up: u64 = 0
+    // Every entry gets pixels of its own, also when many point at the same place in the file.
+    let sum: u64 = 0
+    let most: u64 = d.len() * 4 + MAX_MADE_UP * 2
     // Looked up when the first texture needs them.
     let wads: Option<Vec<q.FileAt>> = .None
     for i in 0..count {
@@ -48,16 +51,25 @@ priv fn load_textures(mut b: Bsp, files: q.Files, d: [u8], mut log: Vec<str>) fa
         // No offset: the pixels are in a WAD file.
         if std.bytes.load_u32_le(d, ofs + 24) == 0 {
             let name: str = q.fixed_name(d, ofs, 16)
-            if wads.is_none() { wads = .Some(find_wads(files, b.entities)) }
+            if wads.is_none() {
+                wads = .Some(find_wads(files, b.entities))
+                for w in wads ?? [] { most += w.len * 4 }
+            }
             if in_wads(files, wads ?? [], name) is .Some(at) {
-                out.push(read_texture(files.view(at), i, b.name, mut made_up, mut log))
+                let t: Texture = read_texture(files.view(at), i, b.name, mut made_up, mut log)
+                sum += t.pixels.len()
+                if sum > most { fail BadModel { why: "${b.name}: the textures are too large" } }
+                out.push(t)
             } else {
                 log.push("Warning: texture $name is not in ${b.name}\n")
                 out.push(no_texture(name, i))
             }
             continue
         }
-        out.push(read_texture(d[ofs..], i, b.name, mut made_up, mut log))
+        let t: Texture = read_texture(d[ofs..], i, b.name, mut made_up, mut log)
+        sum += t.pixels.len()
+        if sum > most { fail BadModel { why: "${b.name}: the textures are too large" } }
+        out.push(t)
     }
     out.push(no_texture("notexture", count))
     out.push(no_texture("notexture2", count + 1))

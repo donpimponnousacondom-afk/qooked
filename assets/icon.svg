@@ -1,4 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#9333ea"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">Q</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Qooked">
+  <defs>
+    <linearGradient id="hot" x1="0.85" y1="0.1" x2="0.15" y2="0.95">
+      <stop offset="0" stop-color="#98331a"/>
+      <stop offset="0.5" stop-color="#d9591b"/>
+      <stop offset="1" stop-color="#ffa02e"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="126" height="126" rx="27" fill="#211713" stroke="#4a352a" stroke-width="2"/>
+  <circle cx="59" cy="58" r="35" fill="none" stroke="url(#hot)" stroke-width="17"/>
+  <g transform="translate(51 50) rotate(45)">
+    <path d="M0 -13.4H68a13.4 13.4 0 0 1 0 26.8H0z" fill="#211713" stroke="#211713" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M8 -7L12.6 -13.4L15 -13.4L15 -7zM68 7L63.5 13.4L61 13.4L61 7zM18 -7L22.6 -13.4L25 -13.4L25 -7zM58 7L53.5 13.4L51 13.4L51 7zM28 -7L32.5 -13.4L35 -13.4L35 -7zM48 7L43.5 13.4L41 13.4L41 7zM38 -7L42.5 -13.4L45 -13.4L45 -7zM38 7L33.5 13.4L31 13.4L31 7zM48 -7L52.5 -13.4L55 -13.4L55 -7zM28 7L23.4 13.4L21 13.4L21 7zM58 -7L62.5 -13.4L65 -13.4L65 -7zM18 7L13.4 13.4L11 13.4L11 7zM69.2 -9.8L77.1 -10.2L78.6 -8.2L73.5 -4.3zM76.8 -4.5L81.5 1.8L80.7 4.1L74.7 2.2zM76.7 4.8L74 12.2L71.7 12.9L69.9 6.7z" fill="#eef1f3"/>
+    <path d="M2 -8H68a8 8 0 0 1 0 16H2a2 2 0 0 1 -2 -2V-6a2 2 0 0 1 2 -2z" fill="#eef1f3"/>
+    <path d="M4 -4.2H68a4.2 4.2 0 0 1 0 8.4H4z" fill="#8f989f"/>
+    <path d="M12 -1.2H54a1.2 1.2 0 0 1 0 2.4H12a1.2 1.2 0 0 1 0 -2.4z" fill="#211713"/>
+  </g>
 </svg>

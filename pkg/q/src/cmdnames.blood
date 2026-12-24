@@ -26,6 +26,7 @@ const COMMANDS: str = """
 +zoom|zoom in to zoom_fov while held
 alias|alias <name> [commands]: a new command made of others
 apropos|apropos <text>: commands and settings that contain the text
+ban|ban <address> [mask]: who may not join this server
 begin|sent by the client when it is ready to play
 bf|bonus flash
 bind|bind <key> [command]: what a key does
@@ -82,7 +83,7 @@ menu_video|menu page: video
 messagemode|write to everybody
 messagemode2|write to your team
 mods|the game folders that are there
-music|music <track>: play a music track
+music|music <file>: play music/<file>.ogg or .wav, for example music track02
 music_loop|music_loop [0|1]: repeat the track
 music_pause|pause the music
 music_resume|go on with the music
@@ -129,8 +130,9 @@ stopdemo|stop the demo
 stopsound|silence
 stuffcmds|run the commands of the command line
 tell|tell <name> <text>: talk to one player
+test|test <address>: who plays on a server
+test2|test2 <address>: the rules of a server
 timedemo|timedemo <name>: play a demo as fast as possible
-timerefresh|measure the speed of the renderer
 toggle|toggle <setting>: 0 to 1 and back
 toggleconsole|open or close the console
 togglemenu|open or close the menu
@@ -143,11 +145,7 @@ v_cshift|v_cshift <red> <green> <blue> <percent>: tint the view
 version|which Qooked this is
 vid_restart|open the window again with the current settings
 viewangles|viewangles <pitch> <yaw> <roll>: look in this direction
-viewframe|viewframe <number>: a frame for the test model
-viewmodel|viewmodel <file>: change the test model
-viewnext|the next frame of the test model
 viewpos|where you are and look
-viewprev|the frame before of the test model
 wait|go on with the next command in the next frame
 writeconfig|writeconfig [file]: save the settings and keys now, to config.cfg if nothing else is said
 """

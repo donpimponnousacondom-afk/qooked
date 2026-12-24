@@ -67,7 +67,7 @@ def deform(m, chain=0.0, pull=0.0, cord=0.0):
     for p in m.patches:
         g = p.grid
         if p.bone.startswith("tooth"):
-            g = sm.tooth(int(p.bone[5:]), chain % 1.0)[None]
+            g = sm.tooth(int(p.bone[5:]), chain)[None]
         elif p.bone == "lhand":
             g = g + hand if not pull else swing(g, hand)
         elif p.bone == "grip":
@@ -109,6 +109,10 @@ def frames():
     for i, q in enumerate([dict(chain=0.3, shift=V(2.0, -0.4, -0.5), pitch=-3, roll=3, yaw=1.4), dict(chain=0.6, shift=V(0.8, -0.2, -0.9), pitch=-2.5, roll=3, yaw=0.6),
                            dict(chain=0.85, shift=V(0.1, 0, -0.35), pitch=-0.8, roll=-1)]):
         out.append(("down%d" % (i + 1), 0.1, [q]))
+    # 18 - 21: for Qooked's own renderer. The saw stands still in them: pkg/cl/src/saw.blood moves it as one piece, as smoothly as the
+    # screen allows, and blends these: the chain on its way over two teeth, the left hand half way to the starter, on it, and the rope drawn.
+    out.append(("own_chain", 0.1, [dict(chain=k / 3) for k in range(7)]))
+    out += [("own_reach", 0.1, [dict(pull=0.5)]), ("own_grip", 0.1, [dict(pull=1.0)]), ("own_drawn", 0.1, [dict(pull=1.0, cord=1.1)])]
     return out
 
 

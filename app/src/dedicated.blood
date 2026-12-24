@@ -26,6 +26,7 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
     let typed: Typed = Typed {}
     let input: std.sys.Poller = std.sys.Poll.open() catch {
         _ => {
+            std.sys.Stdio.eprintln("qooked: the terminal cannot be watched")
             std.sys.Signals.close(move watch) ?? ()
             return qooked.EXIT_FAILED
         }
@@ -38,8 +39,8 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
         let rest: u64 = pace.wait(std.sys.Clock.now(), qooked.pace.interval(each))
         // A signal ends the wait.
         let got: Option<std.sys.Signal> = std.sys.Signals.wait(watch, .Some(rest)) ?? .None
-        if got is .Some(s) {
-            g.cx.print("The server ends ($s).\n")
+        if got.is_some() {
+            g.cx.print("The server ends.\n")
             break
         }
         let now: u64 = std.sys.Clock.now()
@@ -53,7 +54,7 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
     }
     let errors: u64 = g.errors
     g.shutdown()
-    net.pump(mut g.net, mut sock, g.cx.realtime)
+    net.farewell(mut g.net, mut sock, g.cx.realtime)
     sock.close()
     let _ = qooked.gamedir.serve(mut g, mut setup, share)
     say(g.cx.take_out(), log)
