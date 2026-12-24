@@ -149,6 +149,18 @@ fn Game.trace_client(mut g: Game, p: q.Packet) {
     g.trace.clc.push("\n")
 }
 
+/// Starts as the C reference does (docs/parity.md): no config files, no demo loop, the settings of QuakeSpasm where Qooked's differ.
+/// Call it before the first frame.
+pub fn Game.like_reference(mut g: Game, protocol: str, skill: str) {
+    g.exact = true
+    g.cx.cmd.text = ""
+    g.ui.dest = .Game
+    g.cl.cls.demonum = -1
+    g.sv.main.rmq_flags = q.PRFL_INT32COORD | q.PRFL_SHORTANGLE
+    g.cx.rng.seed = 1
+    g.cx.cmd.add("sv_protocol $protocol\nskill $skill\ncl_alwaysrun 0\nv_gunkick 1\nm_forward 1\nhostname UNNAMED\nhost_maxfps 72\ncrosshair 0\n")
+}
+
 // The client.
 
 priv fn model_name(c: cl.Client, m: Option<u32>) -> str { if m is .Some(i) { c.models.list[i].name.clone() } else { "" } }
