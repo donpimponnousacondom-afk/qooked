@@ -22,7 +22,7 @@ pub fn small_server(mut cx: q.Ctx) -> Server needs { std.sys.Fs } fails { q.Stop
     sv
 }
 
-pub fn call(mut cx: q.Ctx, mut sv: Server, n: u32, argc: u32) -> str {
+pub fn call_number(mut cx: q.Ctx, mut sv: Server, n: u32, argc: u32) -> str {
     sv.vm.argc = argc
     try {
         call_builtin(mut cx, mut sv, n)?
@@ -36,7 +36,7 @@ priv fn arg_text(mut sv: Server, g: u32, s: str) {
     let at: i32 = sv.vm.new_text(s)
     sv.vm.set_gi(g, at)
 }
-priv fn result(sv: Server) -> f32 { sv.vm.gf(progs.OFS_RETURN) }
+priv fn result_f(sv: Server) -> f32 { sv.vm.gf(progs.OFS_RETURN) }
 priv fn result_text(sv: Server) -> str { sv.vm.gs(progs.OFS_RETURN) }
 priv fn result_ent(sv: Server) -> u32 { sv.vm.gu(progs.OFS_RETURN) }
 
@@ -45,30 +45,30 @@ test "numbers and vectors" {
         let cx: q.Ctx = q.Ctx.new()
         let sv: Server = small_server(mut cx)?
         sv.vm.set_gv(P0, q.v3(3.0, 4.0, 12.0))
-        assert(call(mut cx, mut sv, 12, 1) == "ok" && result(sv) == 13.0)
-        assert(call(mut cx, mut sv, 9, 1) == "ok")
+        assert(call_number(mut cx, mut sv, 12, 1) == "ok" && result_f(sv) == 13.0)
+        assert(call_number(mut cx, mut sv, 9, 1) == "ok")
         assert(sv.vm.gv(progs.OFS_RETURN).same(q.v3((3.0 / 13.0f64).to_f32(), (4.0 / 13.0f64).to_f32(), (12.0 / 13.0f64).to_f32())))
         // Angles are whole numbers, cut and not rounded.
-        assert(call(mut cx, mut sv, 13, 1) == "ok" && result(sv) == 53.0)
-        assert(call(mut cx, mut sv, 51, 1) == "ok")
+        assert(call_number(mut cx, mut sv, 13, 1) == "ok" && result_f(sv) == 53.0)
+        assert(call_number(mut cx, mut sv, 51, 1) == "ok")
         assert(sv.vm.gv(progs.OFS_RETURN).same(q.v3(67.0, 53.0, 0.0)))
         sv.vm.set_gv(P0, q.v3(1.0, -1.0, 0.0))
-        assert(call(mut cx, mut sv, 13, 1) == "ok" && result(sv) == 315.0)
+        assert(call_number(mut cx, mut sv, 13, 1) == "ok" && result_f(sv) == 315.0)
         sv.vm.set_gv(P0, q.v3(0.0, 0.0, 0.0))
-        assert(call(mut cx, mut sv, 51, 1) == "ok" && result(sv) == 270.0)
-        assert(call(mut cx, mut sv, 9, 1) == "ok" && sv.vm.gv(progs.OFS_RETURN).is_zero())
+        assert(call_number(mut cx, mut sv, 51, 1) == "ok" && result_f(sv) == 270.0)
+        assert(call_number(mut cx, mut sv, 9, 1) == "ok" && sv.vm.gv(progs.OFS_RETURN).is_zero())
         sv.vm.set_gv(P0, q.v3(0.0, 90.0, 0.0))
-        assert(call(mut cx, mut sv, 1, 1) == "ok")
+        assert(call_number(mut cx, mut sv, 1, 1) == "ok")
         assert(sv.vm.gv(progs.G_V_FORWARD).y == 1.0 && sv.vm.gv(progs.G_V_RIGHT).x == 1.0 && sv.vm.gv(progs.G_V_UP).z == 1.0)
         // The generator of the C library with seed 1 says 16838 first.
-        assert(call(mut cx, mut sv, 7, 0) == "ok" && result(sv) == 16838.0f32 / 32767.0)
+        assert(call_number(mut cx, mut sv, 7, 0) == "ok" && result_f(sv) == 16838.0f32 / 32767.0)
         for row in [(2.5f32, 3.0f32, 2.0f32, 3.0f32), (-2.5, -3.0, -3.0, -2.0), (-0.2, 0.0, -1.0, 0.0)] {
             sv.vm.set_gf(P0, row.0)
-            assert(call(mut cx, mut sv, 36, 1) == "ok" && result(sv) == row.1)
-            assert(call(mut cx, mut sv, 37, 1) == "ok" && result(sv) == row.2)
-            assert(call(mut cx, mut sv, 38, 1) == "ok" && result(sv) == row.3)
+            assert(call_number(mut cx, mut sv, 36, 1) == "ok" && result_f(sv) == row.1)
+            assert(call_number(mut cx, mut sv, 37, 1) == "ok" && result_f(sv) == row.2)
+            assert(call_number(mut cx, mut sv, 38, 1) == "ok" && result_f(sv) == row.3)
         }
-        assert(call(mut cx, mut sv, 43, 1) == "ok" && result(sv) == 0.2)
+        assert(call_number(mut cx, mut sv, 43, 1) == "ok" && result_f(sv) == 0.2)
     }
 }
 
@@ -77,15 +77,15 @@ test "texts from numbers" {
         let cx: q.Ctx = q.Ctx.new()
         let sv: Server = small_server(mut cx)?
         sv.vm.set_gf(P0, 100.0)
-        assert(call(mut cx, mut sv, 26, 1) == "ok" && result_text(sv) == "100")
+        assert(call_number(mut cx, mut sv, 26, 1) == "ok" && result_text(sv) == "100")
         let kept: i32 = sv.vm.gi(progs.OFS_RETURN)
         sv.vm.set_gf(P0, 0.25)
-        assert(call(mut cx, mut sv, 26, 1) == "ok" && result_text(sv) == "  0.2")
+        assert(call_number(mut cx, mut sv, 26, 1) == "ok" && result_text(sv) == "  0.2")
         assert(sv.vm.text(kept) == "100")
         sv.vm.set_gf(P0, -12345.75)
-        assert(call(mut cx, mut sv, 26, 1) == "ok" && result_text(sv) == "-12345.8")
+        assert(call_number(mut cx, mut sv, 26, 1) == "ok" && result_text(sv) == "-12345.8")
         sv.vm.set_gv(P0, q.v3(1.0, -20.5, 300.0))
-        assert(call(mut cx, mut sv, 27, 1) == "ok" && result_text(sv) == "'  1.0 -20.5 300.0'")
+        assert(call_number(mut cx, mut sv, 27, 1) == "ok" && result_text(sv) == "'  1.0 -20.5 300.0'")
     }
 }
 
@@ -103,22 +103,22 @@ test "finding entities" {
         // The same text at another place
         let copy: i32 = sv.vm.temp_text("door")
         sv.vm.set_gi(P2, copy)
-        assert(call(mut cx, mut sv, 18, 3) == "ok" && result_ent(sv) == 4)
+        assert(call_number(mut cx, mut sv, 18, 3) == "ok" && result_ent(sv) == 4)
         sv.vm.set_gu(P0, 4)
-        assert(call(mut cx, mut sv, 18, 3) == "ok" && result_ent(sv) == 8)
+        assert(call_number(mut cx, mut sv, 18, 3) == "ok" && result_ent(sv) == 8)
         sv.vm.set_gu(P0, 8)
-        assert(call(mut cx, mut sv, 18, 3) == "ok" && result_ent(sv) == 0)
+        assert(call_number(mut cx, mut sv, 18, 3) == "ok" && result_ent(sv) == 0)
         // "" finds what has no class.
         sv.vm.set_gi(P2, 0)
         sv.vm.set_gu(P0, 3)
-        assert(call(mut cx, mut sv, 18, 3) == "ok" && result_ent(sv) == 5)
+        assert(call_number(mut cx, mut sv, 18, 3) == "ok" && result_ent(sv) == 5)
         sv.vm.set_gu(P1, 100000)
-        assert(call(mut cx, mut sv, 18, 3) == "Program error")
+        assert(call_number(mut cx, mut sv, 18, 3) == "Program error")
 
         sv.vm.set_gu(P0, 6)
-        assert(call(mut cx, mut sv, 47, 1) == "ok" && result_ent(sv) == 8)
+        assert(call_number(mut cx, mut sv, 47, 1) == "ok" && result_ent(sv) == 8)
         sv.vm.set_gu(P0, 9)
-        assert(call(mut cx, mut sv, 47, 1) == "ok" && result_ent(sv) == 0)
+        assert(call_number(mut cx, mut sv, 47, 1) == "ok" && result_ent(sv) == 0)
 
         for e in 1u32..10 {
             sv.vm.set_v(e, progs.E_ORIGIN, q.v3(e.to_f32() * 10.0, 0.0, 0.0))
@@ -128,7 +128,7 @@ test "finding entities" {
         // The middle of the box counts, and the distance may be the radius. The last entity comes first.
         sv.vm.set_gv(P0, q.v3(1.0, 0.0, 0.0))
         sv.vm.set_gf(P1, 60.0)
-        assert(call(mut cx, mut sv, 22, 2) == "ok")
+        assert(call_number(mut cx, mut sv, 22, 2) == "ok")
         let got: Vec<u32> = []
         let e: u32 = result_ent(sv)
         while e != 0 {
@@ -144,36 +144,36 @@ test "precache only while a map loads" {
         let cx: q.Ctx = q.Ctx.new()
         let sv: Server = small_server(mut cx)?
         arg_text(mut sv, P0, "misc/talk.wav")
-        assert(call(mut cx, mut sv, 19, 1) == "ok" && call(mut cx, mut sv, 76, 1) == "ok")
+        assert(call_number(mut cx, mut sv, 19, 1) == "ok" && call_number(mut cx, mut sv, 76, 1) == "ok")
         assert(sv.sound_precache == ["", "misc/talk.wav"] && result_text(sv) == "misc/talk.wav")
         cx.files.add_file("progs/grenade.mdl", std.sys.Fs.read("data/progs/grenade.mdl")?)
         arg_text(mut sv, P0, "progs/grenade.mdl")
-        assert(call(mut cx, mut sv, 20, 1) == "ok" && call(mut cx, mut sv, 75, 1) == "ok")
+        assert(call_number(mut cx, mut sv, 20, 1) == "ok" && call_number(mut cx, mut sv, 75, 1) == "ok")
         assert(sv.model_precache.len() == 2 && sv.model_at.len() == 2)
         let m: u32 = sv.model_at[1]
         // Then `setmodel` knows its size.
         sv.vm.set_gu(P0, 5)
         arg_text(mut sv, P1, "progs/grenade.mdl")
-        assert(call(mut cx, mut sv, 3, 2) == "ok")
+        assert(call_number(mut cx, mut sv, 3, 2) == "ok")
         assert(sv.vm.f(5, progs.E_MODELINDEX) == 1.0 && sv.vm.s(5, progs.E_MODEL) == "progs/grenade.mdl")
         assert(sv.models.list[m].maxs.x > 0.0)
         assert(sv.vm.v(5, progs.E_MAXS).same(sv.models.list[m].maxs) && sv.vm.v(5, progs.E_MINS).same(sv.models.list[m].mins))
         assert(sv.vm.v(5, progs.E_SIZE).same(sv.models.list[m].maxs.sub(sv.models.list[m].mins)))
         arg_text(mut sv, P1, "")
-        assert(call(mut cx, mut sv, 3, 2) == "ok" && sv.vm.f(5, progs.E_MODELINDEX) == 0.0 && sv.vm.v(5, progs.E_SIZE).is_zero())
+        assert(call_number(mut cx, mut sv, 3, 2) == "ok" && sv.vm.f(5, progs.E_MODELINDEX) == 0.0 && sv.vm.v(5, progs.E_SIZE).is_zero())
 
         let _ = cx.take_out()
         arg_text(mut sv, P1, "progs/none.mdl")
-        assert(call(mut cx, mut sv, 3, 2) == "Program error" && cx.take_out().contains("no precache: progs/none.mdl\n"))
+        assert(call_number(mut cx, mut sv, 3, 2) == "Program error" && cx.take_out().contains("no precache: progs/none.mdl\n"))
         arg_text(mut sv, P0, "")
-        assert(call(mut cx, mut sv, 20, 1) == "Program error" && cx.take_out().contains("Bad string\n"))
+        assert(call_number(mut cx, mut sv, 20, 1) == "Program error" && cx.take_out().contains("Bad string\n"))
         sv.state = .Active
-        assert(call(mut cx, mut sv, 20, 1) == "Program error")
+        assert(call_number(mut cx, mut sv, 20, 1) == "Program error")
         assert(cx.take_out().contains("PF_Precache_*: Precache can only be done in spawn functions\n"))
         sv.vm.set_gv(P1, q.v3(1.0, 0.0, 0.0))
         sv.vm.set_gv(P2, q.v3(0.0, 0.0, 0.0))
         sv.vm.set_gu(P0, 5)
-        assert(call(mut cx, mut sv, 4, 3) == "Program error" && cx.take_out().contains("backwards mins/maxs\n"))
+        assert(call_number(mut cx, mut sv, 4, 3) == "Program error" && cx.take_out().contains("backwards mins/maxs\n"))
     }
 }
 
@@ -185,21 +185,21 @@ test "messages go where the program says" {
         for dest in 0i32..4 {
             sv.vm.set_gf(P0, dest.to_f32())
             sv.vm.set_gf(P1, 1000.75)
-            for n in 52u32..58 { assert(call(mut cx, mut sv, n, 2) == "ok") }
+            for n in 52u32..58 { assert(call_number(mut cx, mut sv, n, 2) == "ok") }
             arg_text(mut sv, P1, "hi")
-            assert(call(mut cx, mut sv, 58, 2) == "ok")
+            assert(call_number(mut cx, mut sv, 58, 2) == "ok")
             sv.vm.set_gu(P1, 9)
-            assert(call(mut cx, mut sv, 59, 2) == "ok")
+            assert(call_number(mut cx, mut sv, 59, 2) == "ok")
         }
         // Byte, char, short, long, coordinate (eighths), angle (256 steps), text, entity
         let want: Vec<u8> = [0xe8, 0xe8, 0xe8, 3, 0xe8, 3, 0, 0, 0x46, 0x1f, 0xc8, 'h', 'i', 0, 9, 0]
         assert(sv.datagram.data == want && sv.clients[1].message.data == want && sv.reliable.data == want)
         assert(sv.signon[sv.signon.len() - 1].data == want)
         sv.vm.set_gf(P0, 4.0)
-        assert(call(mut cx, mut sv, 52, 2) == "Program error" && cx.take_out().contains("WriteDest: bad destination\n"))
+        assert(call_number(mut cx, mut sv, 52, 2) == "Program error" && cx.take_out().contains("WriteDest: bad destination\n"))
         sv.vm.set_gf(P0, 1.0)
         sv.vm.set_gu(progs.G_MSG_ENTITY, 3)
-        assert(call(mut cx, mut sv, 52, 2) == "Program error" && cx.take_out().contains("WriteDest: not a client\n"))
+        assert(call_number(mut cx, mut sv, 52, 2) == "Program error" && cx.take_out().contains("WriteDest: not a client\n"))
     }
 }
 
@@ -210,7 +210,7 @@ test "prints reach clients and nobody else" {
         sv.vm.set_gu(P0, 1)
         arg_text(mut sv, P1, "You got ")
         arg_text(mut sv, P2, "it\n")
-        assert(call(mut cx, mut sv, 24, 3) == "ok" && call(mut cx, mut sv, 73, 2) == "ok")
+        assert(call_number(mut cx, mut sv, 24, 3) == "ok" && call_number(mut cx, mut sv, 73, 2) == "ok")
         let want: Vec<u8> = [8]
         want.push_bytes("You got it\n")
         want.push_bytes([0u8, 26])
@@ -219,18 +219,18 @@ test "prints reach clients and nobody else" {
         assert(sv.clients[0].message.data == want && sv.clients[1].message.len() == 0)
         for e in [0u32, 3, 4000000000] {
             sv.vm.set_gu(P0, e)
-            assert(call(mut cx, mut sv, 24, 2) == "ok" && cx.take_out() == "tried to sprint to a non-client\n")
+            assert(call_number(mut cx, mut sv, 24, 2) == "ok" && cx.take_out() == "tried to sprint to a non-client\n")
         }
-        assert(call(mut cx, mut sv, 21, 2) == "Program error" && cx.take_out().contains("Parm 0 not a client\n"))
+        assert(call_number(mut cx, mut sv, 21, 2) == "Program error" && cx.take_out().contains("Parm 0 not a client\n"))
         // `dprint` needs developer 1.
         arg_text(mut sv, P0, "secret")
-        assert(call(mut cx, mut sv, 25, 1) == "ok" && cx.take_out() == "")
+        assert(call_number(mut cx, mut sv, 25, 1) == "ok" && cx.take_out() == "")
         cx.cv.set(.Developer, "1")
-        assert(call(mut cx, mut sv, 25, 1) == "ok" && cx.take_out() == "secret")
+        assert(call_number(mut cx, mut sv, 25, 1) == "ok" && cx.take_out() == "secret")
         // Longer texts are cut at 1023 characters.
         arg_text(mut sv, P0, std.text.repeat("x", 700))
         arg_text(mut sv, P1, std.text.repeat("y", 700))
-        assert(call(mut cx, mut sv, 25, 2) == "ok")
+        assert(call_number(mut cx, mut sv, 25, 2) == "ok")
         assert(cx.take_out() == "Warning: PF_VarString: overflow (string truncated)\n${std.text.repeat("x", 700)}${std.text.repeat("y", 323)}")
     }
 }
@@ -241,40 +241,40 @@ test "light styles, sounds, parameters and commands" {
         let sv: Server = small_server(mut cx)?
         sv.vm.set_gf(P0, 5.0)
         arg_text(mut sv, P1, "az")
-        assert(call(mut cx, mut sv, 35, 2) == "ok" && sv.lightstyles[5] == "az" && sv.clients[1].message.len() == 0)
+        assert(call_number(mut cx, mut sv, 35, 2) == "ok" && sv.lightstyles[5] == "az" && sv.clients[1].message.len() == 0)
         sv.state = .Active
         sv.clients[1].active = true
-        assert(call(mut cx, mut sv, 35, 2) == "ok")
+        assert(call_number(mut cx, mut sv, 35, 2) == "ok")
         assert(sv.clients[1].message.data == [12u8, 5, 'a', 'z', 0] && sv.clients[0].message.len() == 0)
         sv.vm.set_gf(P0, 64.0)
-        assert(call(mut cx, mut sv, 35, 2) == "ok" && sv.lightstyles.len() <= 64)
+        assert(call_number(mut cx, mut sv, 35, 2) == "ok" && sv.lightstyles.len() <= 64)
 
         sv.sound_precache = ["", "a.wav", "b.wav"]
         sv.vm.set_gv(P0, q.v3(8.0, -8.0, 0.5))
         arg_text(mut sv, P1, "b.wav")
         sv.vm.set_gf(P2, 0.5)
         sv.vm.set_gf(P3, 3.0)
-        assert(call(mut cx, mut sv, 74, 4) == "ok")
+        assert(call_number(mut cx, mut sv, 74, 4) == "ok")
         assert(sv.signon[sv.signon.len() - 1].data == [29u8, 64, 0, 192, 255, 4, 0, 2, 127, 192])
         arg_text(mut sv, P1, "c.wav")
-        assert(call(mut cx, mut sv, 74, 4) == "ok" && cx.take_out() == "no precache: c.wav\n")
+        assert(call_number(mut cx, mut sv, 74, 4) == "ok" && cx.take_out() == "no precache: c.wav\n")
 
         for i in 0u64..16 { sv.clients[1].spawn_parms[i] = i.to_i32().to_f32() + 1.0 }
         sv.vm.set_gu(P0, 2)
-        assert(call(mut cx, mut sv, 78, 1) == "ok")
+        assert(call_number(mut cx, mut sv, 78, 1) == "ok")
         assert(sv.vm.gf(progs.G_PARM1) == 1.0 && sv.vm.gf(progs.G_PARM16) == 16.0)
         sv.vm.set_gu(P0, 3)
-        assert(call(mut cx, mut sv, 78, 1) == "Program error" && cx.take_out().contains("Entity is not a client\n"))
+        assert(call_number(mut cx, mut sv, 78, 1) == "Program error" && cx.take_out().contains("Entity is not a client\n"))
 
         arg_text(mut sv, P0, "lq_e1m1")
-        assert(call(mut cx, mut sv, 70, 1) == "ok" && call(mut cx, mut sv, 70, 1) == "ok")
+        assert(call_number(mut cx, mut sv, 70, 1) == "ok" && call_number(mut cx, mut sv, 70, 1) == "ok")
         assert(cx.cmd.text == "changelevel lq_e1m1\n")
         arg_text(mut sv, P0, "temp1")
         arg_text(mut sv, P1, "7.5")
-        assert(call(mut cx, mut sv, 72, 2) == "ok" && call(mut cx, mut sv, 45, 1) == "ok" && result(sv) == 7.5)
+        assert(call_number(mut cx, mut sv, 72, 2) == "ok" && call_number(mut cx, mut sv, 45, 1) == "ok" && result_f(sv) == 7.5)
         arg_text(mut sv, P0, "no_such")
-        assert(call(mut cx, mut sv, 72, 2) == "ok" && cx.take_out() == "Cvar_Set: variable no_such not found\n")
-        assert(call(mut cx, mut sv, 45, 1) == "ok" && result(sv) == 0.0)
+        assert(call_number(mut cx, mut sv, 72, 2) == "ok" && cx.take_out() == "Cvar_Set: variable no_such not found\n")
+        assert(call_number(mut cx, mut sv, 45, 1) == "ok" && result_f(sv) == 0.0)
     }
 }
 
@@ -282,28 +282,28 @@ test "spawn and remove" {
     provide { std.sys.Host } {
         let cx: q.Ctx = q.Ctx.new()
         let sv: Server = small_server(mut cx)?
-        assert(call(mut cx, mut sv, 14, 0) == "ok" && result_ent(sv) == 10 && sv.vm.num_edicts == 11)
+        assert(call_number(mut cx, mut sv, 14, 0) == "ok" && result_ent(sv) == 10 && sv.vm.num_edicts == 11)
         sv.ents[10].alpha = 77
         sv.vm.set_gu(P0, 10)
-        assert(call(mut cx, mut sv, 15, 1) == "ok" && sv.vm.free[10] && sv.ents[10].alpha == 0)
+        assert(call_number(mut cx, mut sv, 15, 1) == "ok" && sv.vm.free[10] && sv.ents[10].alpha == 0)
         // Freed in the first two seconds, so it is used again at once.
-        assert(call(mut cx, mut sv, 14, 0) == "ok" && result_ent(sv) == 10 && !sv.vm.free[10])
+        assert(call_number(mut cx, mut sv, 14, 0) == "ok" && result_ent(sv) == 10 && !sv.vm.free[10])
         sv.time = 10.0
-        assert(call(mut cx, mut sv, 15, 1) == "ok")
-        assert(call(mut cx, mut sv, 14, 0) == "ok" && result_ent(sv) == 11)
+        assert(call_number(mut cx, mut sv, 15, 1) == "ok")
+        assert(call_number(mut cx, mut sv, 14, 0) == "ok" && result_ent(sv) == 11)
         sv.time = 10.6
-        assert(call(mut cx, mut sv, 14, 0) == "ok" && result_ent(sv) == 10)
-        for _ in 12..64 { assert(call(mut cx, mut sv, 14, 0) == "ok") }
-        assert(call(mut cx, mut sv, 14, 0) == "ED_Alloc: no free edicts (max_edicts is 64)")
+        assert(call_number(mut cx, mut sv, 14, 0) == "ok" && result_ent(sv) == 10)
+        for _ in 12..64 { assert(call_number(mut cx, mut sv, 14, 0) == "ok") }
+        assert(call_number(mut cx, mut sv, 14, 0) == "ED_Alloc: no free edicts (max_edicts is 64)")
         sv.vm.set_gu(P0, 64)
-        assert(call(mut cx, mut sv, 15, 1) == "Program error")
+        assert(call_number(mut cx, mut sv, 15, 1) == "Program error")
         // `objerror` takes only the entity away.
         sv.vm.set_gu(progs.G_SELF, 12)
         arg_text(mut sv, P0, "no path")
         let _ = cx.take_out()
-        assert(call(mut cx, mut sv, 11, 1) == "ok" && sv.vm.free[12] && cx.take_out().contains("ERROR in :\nno path\n"))
-        assert(call(mut cx, mut sv, 10, 1) == "Program error")
-        for n in [0u32, 5, 33, 39, 60 + 3, 92, 93 + 300] { assert(call(mut cx, mut sv, n, 0) == "Program error") }
+        assert(call_number(mut cx, mut sv, 11, 1) == "ok" && sv.vm.free[12] && cx.take_out().contains("ERROR in :\nno path\n"))
+        assert(call_number(mut cx, mut sv, 10, 1) == "Program error")
+        for n in [0u32, 5, 33, 39, 60 + 3, 92, 93 + 300] { assert(call_number(mut cx, mut sv, n, 0) == "Program error") }
         assert(cx.take_out().contains("Bad builtin call number 393\n"))
     }
 }
@@ -330,7 +330,7 @@ test "a program that fails leaves a usable machine" {
 
 /// Every hot builtin once.
 @budget(max_heap_allocs: 0, runtime: true)
-priv fn hot(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+priv fn run_hot(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     for n in [1u32, 7, 9, 12, 13, 16, 17, 18, 22, 36, 41, 47, 51] { call_builtin(mut cx, mut sv, n)? }
 }
 
@@ -354,7 +354,7 @@ test "hot builtins do not allocate" {
         call_builtin(mut cx, mut sv, 17)?
         for _ in 0..20 {
             sv.time += 0.1
-            hot(mut cx, mut sv)?
+            run_hot(mut cx, mut sv)?
         }
     }
 }
@@ -364,42 +364,42 @@ test "extensions of DarkPlaces" {
         let cx: q.Ctx = q.Ctx.new()
         let sv: Server = small_server(mut cx)?
         arg_text(mut sv, P0, "pr_checkextension")
-        assert(call(mut cx, mut sv, 45, 1) == "ok" && result(sv) == 1.0)
+        assert(call_number(mut cx, mut sv, 45, 1) == "ok" && result_f(sv) == 1.0)
         arg_text(mut sv, P0, "DP_QC_MINMAXBOUND")
-        assert(call(mut cx, mut sv, 99, 1) == "ok" && result(sv) == 1.0)
+        assert(call_number(mut cx, mut sv, 99, 1) == "ok" && result_f(sv) == 1.0)
         arg_text(mut sv, P0, "FRIK_FILE")
-        assert(call(mut cx, mut sv, 99, 1) == "ok" && result(sv) == 0.0)
+        assert(call_number(mut cx, mut sv, 99, 1) == "ok" && result_f(sv) == 0.0)
         sv.vm.set_gf(P0, 2.0)
         sv.vm.set_gf(P1, 5.0)
         sv.vm.set_gf(P2, 3.0)
-        assert(call(mut cx, mut sv, 94, 3) == "ok" && result(sv) == 2.0)
-        assert(call(mut cx, mut sv, 95, 3) == "ok" && result(sv) == 5.0)
-        assert(call(mut cx, mut sv, 96, 3) == "ok" && result(sv) == 3.0)
-        assert(call(mut cx, mut sv, 97, 2) == "ok" && result(sv) == 32.0)
+        assert(call_number(mut cx, mut sv, 94, 3) == "ok" && result_f(sv) == 2.0)
+        assert(call_number(mut cx, mut sv, 95, 3) == "ok" && result_f(sv) == 5.0)
+        assert(call_number(mut cx, mut sv, 96, 3) == "ok" && result_f(sv) == 3.0)
+        assert(call_number(mut cx, mut sv, 97, 2) == "ok" && result_f(sv) == 32.0)
         arg_text(mut sv, P0, "hello")
-        assert(call(mut cx, mut sv, 114, 1) == "ok" && result(sv) == 5.0)
+        assert(call_number(mut cx, mut sv, 114, 1) == "ok" && result_f(sv) == 5.0)
         for row in [(1.0f32, 3.0f32, "ell"), (-3.0, 2.0, "ll"), (0.0, -1.0, "hello"), (1.0, -2.0, "ell"), (9.0, 1.0, "")] {
             sv.vm.set_gf(P1, row.0)
             sv.vm.set_gf(P2, row.1)
-            assert(call(mut cx, mut sv, 116, 3) == "ok" && result_text(sv) == row.2)
+            assert(call_number(mut cx, mut sv, 116, 3) == "ok" && result_text(sv) == row.2)
         }
         arg_text(mut sv, P1, " there")
-        assert(call(mut cx, mut sv, 115, 2) == "ok" && result_text(sv) == "hello there")
+        assert(call_number(mut cx, mut sv, 115, 2) == "ok" && result_text(sv) == "hello there")
         arg_text(mut sv, P0, "'1.5 -2 30'")
-        assert(call(mut cx, mut sv, 117, 1) == "ok" && sv.vm.gv(progs.OFS_RETURN).same(q.v3(1.5, -2.0, 30.0)))
+        assert(call_number(mut cx, mut sv, 117, 1) == "ok" && sv.vm.gv(progs.OFS_RETURN).same(q.v3(1.5, -2.0, 30.0)))
         arg_text(mut sv, P0, "l")
         arg_text(mut sv, P1, "")
         arg_text(mut sv, P2, "hello")
-        assert(call(mut cx, mut sv, 484, 3) == "ok" && result_text(sv) == "heo")
+        assert(call_number(mut cx, mut sv, 484, 3) == "ok" && result_text(sv) == "heo")
         sv.vm.set_f(6, progs.E_FLAGS, 36.0)
         sv.vm.set_f(8, progs.E_FLAGS, 4.0)
         sv.vm.set_gu(P0, progs.E_FLAGS)
         sv.vm.set_gf(P1, 4.0)
-        assert(call(mut cx, mut sv, 450, 2) == "ok" && result_ent(sv) == 8 && sv.vm.u(8, progs.E_CHAIN) == 6)
-        assert(call(mut cx, mut sv, 403, 2) == "ok" && result_ent(sv) == 8 && sv.vm.u(8, progs.E_CHAIN) == 0)
+        assert(call_number(mut cx, mut sv, 450, 2) == "ok" && result_ent(sv) == 8 && sv.vm.u(8, progs.E_CHAIN) == 6)
+        assert(call_number(mut cx, mut sv, 403, 2) == "ok" && result_ent(sv) == 8 && sv.vm.u(8, progs.E_CHAIN) == 0)
         sv.vm.set_gu(P0, 6)
         sv.vm.set_gu(P1, 7)
-        assert(call(mut cx, mut sv, 400, 2) == "ok" && sv.vm.f(7, progs.E_FLAGS) == 36.0)
+        assert(call_number(mut cx, mut sv, 400, 2) == "ok" && sv.vm.f(7, progs.E_FLAGS) == 36.0)
     }
 }
 

@@ -1,0 +1,199 @@
+// Small scenes with results that one can work out by hand. The bits are compared with C in world_ref_tests.blood and
+// world_golden_tests.blood.
+namespace sv
+
+/// A map without its entities.
+fn scene(mut cx: q.Ctx, map: str) -> Server needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let sv = ref_world(mut cx, map, 0)?
+    for e in 1..sv.vm.num_edicts { unlink_edict(mut sv, e) }
+    sv.vm.num_edicts = 2
+    sv.vm.clear_edict(1)
+    sv.clients[0].active = false
+    sv
+}
+
+fn thing(mut cx: q.Ctx, mut sv: Server, at: q.Vec3, size: u32, solid: i32, movetype: i32) -> u32 fails { q.Stop } {
+    let e = sv.vm.num_edicts
+    sv.vm.num_edicts += 1
+    sv.vm.clear_edict(e)
+    sv.vm.set_v(e, progs.E_ORIGIN, at)
+    sv.vm.set_f(e, progs.E_SOLID, solid.to_f32())
+    sv.vm.set_f(e, progs.E_MOVETYPE, movetype.to_f32())
+    ref_size(mut sv, e, ref_mins(size), ref_maxs(size))
+    link_edict(mut cx, mut sv, e, false)?
+    e
+}
+
+/// A place over flat ground: 200 units of air below a big monster's feet and room to all sides.
+fn open_place(mut cx: q.Ctx, sv: Server) -> q.Vec3 {
+    for _ in 0..200000 {
+        let p = open_spot(mut cx, sv)
+        let room = move_box(sv, p, q.v3(-100.0, -100.0, -24.0), q.v3(100.0, 100.0, 64.0), p, q.MOVE_NORMAL, 0)
+        let here = move_box(sv, p, ref_mins(2), ref_maxs(2), p.add(q.v3(0.0, 0.0, -60.0)), q.MOVE_NORMAL, 0)
+        if room.startsolid || here.startsolid || here.fraction < 1.0 { continue }
+        let below = move_box(sv, p, ref_mins(2), ref_maxs(2), p.add(q.v3(0.0, 0.0, -2000.0)), q.MOVE_NORMAL, 0)
+        let clear = true
+        for way in [q.v3(120.0, 0.0, 0.0), q.v3(-120.0, 0.0, 0.0), q.v3(0.0, 120.0, 0.0), q.v3(0.0, -120.0, 0.0)] {
+            if move_box(sv, p, ref_mins(2), ref_maxs(2), p.add(way), q.MOVE_NORMAL, 0).fraction < 1.0 { clear = false }
+        }
+        if clear && below.normal.z == 1.0 { return p }
+    }
+    q.Vec3 {}
+}
+
+test "a box stops a hair before another box" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        let sv = scene(mut cx, "start")?
+        let p = open_place(mut cx, sv)
+        assert !p.is_zero()
+        let box = thing(mut cx, mut sv, p.add(q.v3(100.0, 0.0, 0.0)), 1, q.SOLID_BBOX, q.MOVETYPE_NONE)?
+        let to = p.add(q.v3(100.0, 0.0, 0.0))
+        // Player against player: 100 units apart, each 16 wide to the side of the other.
+        let tr = move_box(sv, p, ref_mins(1), ref_maxs(1), to, q.MOVE_NORMAL, 0)
+        // Passing the world ignores everything without an owner, as in C.
+        assert tr.fraction == 1.0
+        tr = move_box(sv, p, ref_mins(1), ref_maxs(1), to, q.MOVE_NORMAL, 1)
+        assert tr.ent == .Some(box)
+        assert tr.normal == q.v3(-1.0, 0.0, 0.0)
+        assert std.f32.abs(tr.endpos.x - (p.x + 68.0 - 0.03125)) < 0.001
+        assert !tr.startsolid && tr.inopen
+        // Not with MOVE_NOMONSTERS, not its own missiles, not inside of the ignored entity.
+        assert move_box(sv, p, ref_mins(1), ref_maxs(1), to, q.MOVE_NOMONSTERS, 1).fraction == 1.0
+        assert move_box(sv, p, ref_mins(1), ref_maxs(1), to, q.MOVE_NORMAL, box).fraction == 1.0
+        sv.vm.set_u(box, progs.E_OWNER, 1)
+        assert move_box(sv, p, ref_mins(1), ref_maxs(1), to, q.MOVE_NORMAL, 1).fraction == 1.0
+        // Two in one place are stuck.
+        sv.vm.set_u(box, progs.E_OWNER, 0)
+        assert !test_entity_position(sv, box)
+        let twin = thing(mut cx, mut sv, to, 1, q.SOLID_SLIDEBOX, q.MOVETYPE_STEP)?
+        assert test_entity_position(sv, box) && test_entity_position(sv, twin)
+        unlink_edict(mut sv, twin)
+        assert !test_entity_position(sv, box)
+    }
+}
+
+test "an item falls to the ground and stays" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        let sv = scene(mut cx, "start")?
+        let p = open_place(mut cx, sv)
+        let floor = move_box(sv, p, ref_mins(4), ref_maxs(4), p.add(q.v3(0.0, 0.0, -2000.0)), q.MOVE_NOMONSTERS, 0)
+        let item = thing(mut cx, mut sv, p, 4, q.SOLID_TRIGGER, q.MOVETYPE_TOSS)?
+        for _ in 0..200 { physics(mut cx, mut sv)? }
+        assert ent_flags(sv, item) & q.FL_ONGROUND != 0
+        assert sv.vm.u(item, progs.E_GROUNDENTITY) == 0
+        assert std.f32.abs(sv.vm.v(item, progs.E_ORIGIN).z - floor.endpos.z) < 0.1
+        assert sv.vm.v(item, progs.E_VELOCITY).is_zero()
+    }
+}
+
+test "a lift carries what stands on it and turns back when something is in the way" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        let sv = scene(mut cx, "start")?
+        let p = open_place(mut cx, sv)
+        let nothing = sv.vm.gu(progs.G_STARTFRAME)
+        // A slab made of a box, 64 wide and high, that moves like a lift.
+        let lift = thing(mut cx, mut sv, p.add(q.v3(0.0, 0.0, -40.0)), 3, q.SOLID_BBOX, q.MOVETYPE_PUSH)?
+        ref_size(mut sv, lift, q.v3(-32.0, -32.0, -4.0), q.v3(32.0, 32.0, 4.0))
+        link_edict(mut cx, mut sv, lift, false)?
+        let rider = thing(mut cx, mut sv, p.add(q.v3(0.0, 0.0, -11.9)), 1, q.SOLID_SLIDEBOX, q.MOVETYPE_STEP)?
+        set_flag(mut sv, rider, q.FL_ONGROUND)
+        sv.vm.set_u(rider, progs.E_GROUNDENTITY, lift)
+        sv.vm.set_v(lift, progs.E_VELOCITY, q.v3(0.0, 0.0, 32.0))
+        sv.vm.set_f(lift, progs.E_NEXTTHINK, 1000.0)
+        let before = sv.vm.v(rider, progs.E_ORIGIN).z
+        for _ in 0..32 {
+            // What is pushed loses its ground and falls the tenth of a unit that it hangs in the air.
+            set_flag(mut sv, rider, q.FL_ONGROUND)
+            physics(mut cx, mut sv)?
+        }
+        assert std.f32.abs(sv.vm.v(rider, progs.E_ORIGIN).z - before - 16.0) < 0.1
+        assert sv.vm.f(lift, progs.E_LTIME) == 0.5
+
+        // Something heavy right above: nobody moves, and the lift's own clock stands still.
+        let top = sv.vm.v(rider, progs.E_ORIGIN).add(q.v3(0.0, 0.0, 56.1))
+        let block = thing(mut cx, mut sv, top, 1, q.SOLID_BBOX, q.MOVETYPE_NONE)?
+        sv.vm.set_u(lift, progs.E_BLOCKED, nothing)
+        let stands = sv.vm.v(lift, progs.E_ORIGIN)
+        set_flag(mut sv, rider, q.FL_ONGROUND)
+        let where = sv.vm.v(rider, progs.E_ORIGIN)
+        physics(mut cx, mut sv)?
+        assert sv.vm.v(lift, progs.E_ORIGIN) == stands
+        assert sv.vm.v(rider, progs.E_ORIGIN) == where
+        assert sv.vm.f(lift, progs.E_LTIME) == 0.5
+        assert sv.vm.v(block, progs.E_ORIGIN) == top
+        assert sv.vm.gu(progs.G_SELF) != lift || sv.vm.gu(progs.G_OTHER) == rider
+    }
+}
+
+test "monsters climb stairs and do not walk over edges" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        let sv = scene(mut cx, "lq_e1m1")?
+        let climbed = 0u32
+        let refused = 0u32
+        let monster = thing(mut cx, mut sv, q.Vec3 {}, 1, q.SOLID_SLIDEBOX, q.MOVETYPE_STEP)?
+        for _ in 0..10000 {
+            let p = open_spot(mut cx, sv)
+            let floor = move_box(sv, p, ref_mins(1), ref_maxs(1), p.add(q.v3(0.0, 0.0, -300.0)), q.MOVE_NOMONSTERS, monster)
+            if floor.startsolid || floor.fraction == 1.0 || floor.normal.z != 1.0 { continue }
+            sv.vm.set_v(monster, progs.E_ORIGIN, floor.endpos)
+            sv.vm.set_f(monster, progs.E_FLAGS, (q.FL_MONSTER | q.FL_ONGROUND).to_f32())
+            if !check_bottom(sv, monster) { continue }
+            let step = some_way(mut cx, 32.0)
+            step.z = 0.0
+            let ok = movestep(mut cx, mut sv, monster, step, true)?
+            let now = sv.vm.v(monster, progs.E_ORIGIN)
+            assert !test_entity_position(sv, monster)
+            if !ok {
+                refused += 1
+                assert now == floor.endpos
+                continue
+            }
+            assert std.f32.abs(now.z - floor.endpos.z) <= 18.1
+            assert check_bottom(sv, monster)
+            if now.z - floor.endpos.z > 6.0 { climbed += 1 }
+        }
+        assert climbed > 5 && refused > 50
+    }
+}
+
+test "nonsense from programs does not end the server" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        let sv = scene(mut cx, "start")?
+        let p = open_place(mut cx, sv)
+        let e = thing(mut cx, mut sv, p.add(q.v3(60.0, 0.0, 0.0)), 1, q.SOLID_BSP, q.MOVETYPE_NONE)?
+        // Solid like a door without being one: its box counts.
+        for model in [0.0f32, -5.0, 1.0e9, 3000.0] {
+            sv.vm.set_f(e, progs.E_MODELINDEX, model)
+            for mt in [q.MOVETYPE_NONE, q.MOVETYPE_PUSH] {
+                sv.vm.set_f(e, progs.E_MOVETYPE, mt.to_f32())
+                if model == 0.0 || model == 3000.0 || mt == q.MOVETYPE_NONE || model < 0.0 || model > 1.0e8 {
+                    assert move_box(sv, p, ref_mins(1), ref_maxs(1), p.add(q.v3(60.0, 0.0, 0.0)), q.MOVE_NORMAL, 1).ent == .Some(e)
+                }
+            }
+        }
+        // A trigger that was linked as something solid.
+        sv.vm.set_f(e, progs.E_SOLID, q.SOLID_TRIGGER.to_f32())
+        assert move_box(sv, p, ref_mins(1), ref_maxs(1), p.add(q.v3(60.0, 0.0, 0.0)), q.MOVE_NORMAL, 1).fraction == 1.0
+        // References to nowhere, numbers that are none.
+        sv.vm.set_u(e, progs.E_ENEMY, 0xffff_ff00)
+        sv.vm.set_u(e, progs.E_GOALENTITY, 0xffff_ff00)
+        sv.vm.set_f(e, progs.E_FLAGS, q.FL_ONGROUND.to_f32())
+        sv.vm.set_gu(progs.G_SELF, e)
+        move_to_goal(mut cx, mut sv, 8.0)?
+        let nan = std.f32.from_bits(0x7fc0_0000)
+        let _ = move_box(sv, q.v3(nan, nan, nan), ref_mins(1), ref_maxs(1), p, q.MOVE_NORMAL, 1)
+        let _ = move_box(sv, p, ref_mins(1), ref_maxs(1), q.v3(1.0e38, nan, -1.0e38), q.MOVE_NORMAL, 1)
+        sv.vm.set_f(e, progs.E_MOVETYPE, q.MOVETYPE_TOSS.to_f32())
+        sv.vm.set_f(e, progs.E_FLAGS, 0.0)
+        sv.vm.set_v(e, progs.E_VELOCITY, q.v3(nan, 1.0e30, 0.0))
+        for _ in 0..10 { physics(mut cx, mut sv)? }
+        sv.vm.set_f(e, progs.E_MOVETYPE, 77.0)
+        let ended = try { physics(mut cx, mut sv)?; false } catch { q.Stop.Error(why) => why.contains("bad movetype 77"), _ => false }
+        assert ended
+    }
+}

@@ -10,12 +10,13 @@ const DEFAULT_MAX_EDICTS: i32 = 8192
 pub struct Main {
     /// The host sets it while the console or a menu covers a single player game: the world stands still (key_dest != key_game).
     pub frozen: bool = false
-    /// How protocol 999 sends places and angles. QuakeSpasm uses PRFL_INT32COORD, sixteenths of a unit; floats (16) with short angles (2) keep slow movement smooth.
-    pub rmq_flags: u32 = 18
     /// No player sits at this machine (ca_dedicated).
     pub dedicated: bool = false
     /// The map was started with `nomonsters`: it can't be saved.
     pub nomonsters: bool = false
+    /// What protocol 999 announces. QuakeSpasm asks for PRFL_INT32COORD, sixteenths of a unit; floats (16) and short
+    /// angles (2) keep slow movement smooth.
+    rmq_flags: u32 = 18
     /// When each client connected, in real time.
     connected_at: Vec<f64> = []
     /// The string_t of each client's name.
@@ -351,15 +352,16 @@ fn announce_cvars(mut cx: q.Ctx, mut sv: Server) {
 
 /// Host_ServerFrame: reads what clients sent, moves the world by `cx.frametime`, writes to every client.
 pub fn frame(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
-    frame_world(mut cx, mut sv)?
-    if sv.active { send_client_messages(mut cx, mut sv)? }
-}
-/// The part of `frame` before the messages to the clients. pkg/host looks at the state in between, to compare it with C.
-pub fn frame_world(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     if !sv.active {
         cx.cv.notices.clear()
         return
     }
+    run_world(mut cx, mut sv)?
+    send_client_messages(mut cx, mut sv)?
+}
+
+/// The part of a frame before the messages to the clients.
+fn run_world(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     sv.vm.set_gf(progs.G_FRAMETIME, cx.frametime.to_f32())
     sv.datagram.clear()
     announce_cvars(mut cx, mut sv)
