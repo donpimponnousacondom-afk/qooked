@@ -222,5 +222,6 @@ pub fn Limiter.apply(mut lim: Limiter, mut out: [f32], n: u64) {
             out[i * 2 + 1] *= g
         }
     }
-    lim.env = if env < 1.0e-9 { 0.0 } else { env }
+    // Nor may it keep a number that never falls again.
+    lim.env = if env > 1.0e-9 && env < 1.0e6 { env } else { 0.0 }
 }

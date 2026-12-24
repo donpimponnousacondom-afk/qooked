@@ -443,7 +443,7 @@ priv fn load_nodes(mut b: Bsp, d: [u8], form: Layout, mut log: Vec<str>) fails {
         hull.push(ClipNode { plane, children: clip })
     }
     if lost > 0 { log.push("Mod_LoadNodes: $lost invalid leaf numbers in ${b.name}\n") }
-    check_tree(hull, b.name)?
+    check_tree(hull, b.name, hull.len())?
     for i in 0..nodes.len() {
         let kids: [i32; 2] = nodes[i].children
         for k in 0u64..2 {
@@ -454,8 +454,9 @@ priv fn load_nodes(mut b: Bsp, d: [u8], form: Layout, mut log: Vec<str>) fails {
     b.hull0 = hull
 }
 
-/// Refuses a tree with a circle in it, or one so deep that walking it needs too much stack. Children are in range.
-priv fn check_tree(tree: [ClipNode], name: str) fails { BadModel } {
+/// Refuses a tree with a circle in it, or one so deep that walking it needs too much stack, or one that takes more than `most` steps to
+/// walk through: where nodes have several parents, forty of them can take years. Children are in range.
+priv fn check_tree(tree: [ClipNode], name: str, most: u64) fails { BadModel } {
     let n: u64 = tree.len()
     // Take away nodes nobody points at until none is left. What is left at the end goes in a circle.
     let users: Vec<u32> = Vec.filled(n, 0u32)
@@ -465,18 +466,24 @@ priv fn check_tree(tree: [ClipNode], name: str) fails { BadModel } {
         if node.children[1] >= 0 { users[node.children[1].to_u64()] += 1 }
     }
     let queue: Vec<u32> = Vec.with_capacity(n)
-    for i in 0..n { if users[i] == 0 { queue.push(i.to_u32()) } }
+    // In how many ways a walk comes to a node.
+    let ways: Vec<u64> = Vec.filled(n, 0u64)
+    for i in 0..n { if users[i] == 0 { queue.push(i.to_u32()); ways[i] = 1 } }
+    let steps: u64 = 0
     let at: u64 = 0
     while at < queue.len() {
         let i: u64 = queue[at].to_u64()
         at += 1
         let below: u32 = depth[i] + 1
         if below > MAX_DEPTH { fail BadModel { why: "$name: the tree of nodes is too deep" } }
+        steps += ways[i]
+        if steps > most { fail BadModel { why: "$name: nodes have too many parents" } }
         for k in 0u64..2 {
             let kid: i32 = tree[i].children[k]
             if kid < 0 { continue }
             let c: u64 = kid.to_u64()
             if depth[c] < below { depth[c] = below }
+            ways[c] += ways[i]
             users[c] -= 1
             if users[c] == 0 { queue.push(kid.to_u32()) }
         }
@@ -507,7 +514,8 @@ priv fn load_clipnodes(mut b: Bsp, d: [u8], form: Layout, mut log: Vec<str>) fai
         out.push(ClipNode { plane, children: kids })
     }
     if lost > 0 { log.push("Mod_LoadClipnodes: $lost bad node numbers in ${b.name}\n") }
-    check_tree(out, b.name)?
+    // Tools may let equal parts of the tree share their nodes.
+    check_tree(out, b.name, out.len() * 64 + 65536)?
     b.clipnodes = out
 }
 

@@ -353,6 +353,14 @@ float() Saw_Bite =
 		if (trace_fraction == 1)
 			return FALSE;
 
+		// Who has just died stands in the way for a moment longer. That is still meat, and no wall.
+		if (trace_ent.flags & (FL_MONSTER | FL_CLIENT))
+		{
+			Saw_Blood (trace_endpos - v_forward * 4, damage);
+			Saw_Grind ("weapons/saw_flesh.wav", 0.4);
+			return TRUE;
+		}
+
 		// wall, door, machine
 		Saw_Sparks (trace_endpos - v_forward * 2);
 
@@ -429,7 +437,7 @@ THE PLAYER
 */
 
 // Poses of player.mdl, counted from the $frame list in player.qc.
-#define POSE_HOLD	17		// axstnd1
+#define POSE_HOLD	12		// stand1: with both hands, and no axe to be seen
 #define POSE_CUT1	103		// nailatt1: both arms forward, shaking
 #define POSE_CUT2	104		// nailatt2
 

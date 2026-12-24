@@ -164,3 +164,23 @@ test "unknown commands are not ours" {
     let p: Pad = pad()
     for line in ["+nothing 3", "map start", "", "+", "-"] { assert !input_command(mut p.cx, mut p.c, q.tokenize(line)) }
 }
+
+test "+mlook in a config file is the setting of the menu, on a key it is a button" {
+    let p: Pad = pad()
+    p.cx.cv.set(.Freelook, "0")
+    key(mut p, "+mlook 113")
+    assert !p.cx.cv.on(.Freelook) && held(p.c, B_MLOOK)
+    key(mut p, "-mlook 113")
+    assert !held(p.c, B_MLOOK)
+    key(mut p, "+mlook")
+    assert p.cx.cv.on(.Freelook) && !held(p.c, B_MLOOK)
+    // The menu takes it back: from now on the mouse does not look up.
+    p.cx.cv.set(.Freelook, "0")
+    let before: f32 = p.c.st.viewangles.x
+    mouse_move(mut p.cx, mut p.c, 0.0, 50.0)
+    build_move(mut p.cx, mut p.c)
+    assert p.c.st.viewangles.x == before
+    key(mut p, "+mlook")
+    key(mut p, "-mlook")
+    assert !p.cx.cv.on(.Freelook)
+}

@@ -79,7 +79,11 @@ typedef struct {
     uint32_t parent, mip;  /* a view made by img_view: its image and mip */
     bool live;
 } Img;
-typedef struct { VkPipeline h; bool raster, live; } Pipe;
+typedef struct {
+    VkPipeline h;
+    VkResult made;             /* what came of it */
+    bool raster, live, waits;  /* waits: a helper thread still translates it */
+} Pipe;
 typedef struct {
     VkAccelerationStructureKHR h;
     GBuf b;

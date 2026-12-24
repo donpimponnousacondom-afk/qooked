@@ -1,10 +1,11 @@
 # Which graphics cards Qooked runs on
 
-It has run on two real cards so far, both NVIDIA cards for servers, rented for the test, on Linux and without a window: an L4 (72 W, driver 620.73.04) and an RTX PRO 6000 (Blackwell,
-the generation of the GeForce RTX 50 series). On the L4 all six test views at all five levels of `r_quality` came out equal to those of lavapipe, Mesa's Vulkan on the processor, which it
-was written with; nothing hung, and on both cards the validation layer had nothing to say at levels 0, 2 and 4. **AMD and Intel cards, cards for players, Windows, and a window on a screen are still untested.** For AMD the shaders were compiled with Mesa's driver without a card
-behind it. The rest of what follows is what the program asks for, compared with what drivers offer according to their source code and the Vulkan specification. If it does not start
-or looks wrong on your card, please report the text it prints; on Windows `measure.bat` in the game's folder writes a report by itself.
+It has run on two real cards so far, both NVIDIA cards for servers, rented for the test, on Linux and without a window: an L4 (72 W, driver 620.73.04) and an RTX PRO 6000
+(Blackwell, the generation of the GeForce RTX 50 series). On the L4 all six test views at all five levels of `r_quality` came out equal to those of lavapipe, Mesa's
+Vulkan on the processor, which it was written with; nothing hung, and on both cards the validation layer had nothing to say at levels 0, 2 and 4. **AMD and Intel cards,
+cards for players, Windows, and a window on a screen are still untested.** For AMD the shaders were compiled with Mesa's driver without a card behind it. The rest of what
+follows is what the program asks for, compared with what drivers offer according to their source code and the Vulkan specification. If it does not start or looks wrong on
+your card, please report the text it prints; on Windows `measure.bat` in the game's folder writes a report by itself.
 
 ## For players
 
@@ -69,7 +70,7 @@ of the Windows drivers were not checked against a card: vulkan.gpuinfo.org refus
 - **Shaders are written for registers.** A ray loop is several KB of machine code: a shader calls `trace()` and `light_gets()` in as few places as possible, writes results as
   soon as they are known, and holds nothing across a ray that it can fetch afterwards. The tool in [rendering.md](rendering.md) shows the numbers.
 
-## How fast it is
+## Measured on a real card
 
 Measured on two server cards without a window. The NVIDIA L4 at 1920 x 1080 with `shot --speeds`, milliseconds of the card (state 24befa2 of 24 December 2026). `r_quality` 1 draws 60 % of the pixels in each direction, 2 draws
 77 %, 3 and 4 all:
@@ -86,7 +87,9 @@ Measured on two server cards without a window. The NVIDIA L4 at 1920 x 1080 with
 | Together | 3.3 | 5.0 | 9.1 | 13.7 | 10.4 | 9.7 | 10.1 | 6.6 | 10.3 |
 
 That is enough for 60 pictures a second (16.7 ms) at 1080p: at levels 1 to 3 in every view that was measured, at 4 in the only one. What the processor does for a frame, and showing it,
-come on top. No view had water all over the picture.
+come on top. The views stand still, without sparks, smoke and
+monsters on the move, and none has water all over the picture: a fight costs more. Level 0 took 4.2 ms at start, more than 1, because it computes every pixel; it is meant for cards
+without rays. At 2560 x 1440 the same place took 9 ms at level 2, 14 at 3 and 26 at 4. After five maps the renderer held 0.6 GB of the card's memory at level 1 and 1.1 GB at 3.
 
 The NVIDIA RTX PRO 6000 (state ee8e0bc, 120 frames), all passes together in milliseconds of the card:
 
