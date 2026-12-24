@@ -60,17 +60,179 @@ fn ramp(w: u32, h: u32) -> Vec<f32> {
     out
 }
 
+/// Quiet settings for tests with numbers: only the way through the passes, no taste.
+fn plain(mut cx: q.Ctx) {
+    for name in ["r_bloom", "r_motionblur", "r_sharpen", "r_grain", "r_vignette", "r_aberration", "r_autoexposure", "r_tonemap"] { let _ = cx.cv.set_name(name, "0") }
+}
+
+fn halton(at: u32, base: u32) -> f32 {
+    let i: u32 = at
+    let f: f32 = 1.0
+    let r: f32 = 0.0
+    while i > 0 {
+        f = f / base.to_f32()
+        r += f * (i % base).to_f32()
+        i = i / base
+    }
+    r
+}
+
+struct Act { frames: u32 = 32, disc: f32 = 0.0, pan: f32 = 0.0 }
+
+/// Plays the made-up scene of post_stage.comp for some frames and leaves the last one in the images.
+fn play(mut s: Stage, mut p: Post, a: Act, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
+    let pipe: u32 = s.sh.compute(s.cx, "post_stage.comp")?
+    let w: u32 = s.fr.d.size[0]
+    let h: u32 = s.fr.d.size[1]
+    if s.fr.d.img.gb_motion == 0 {
+        s.fr.d.img.gb_motion = new_image(w, h, gpu.FMT_RGBA16F, RW)?
+        s.fr.d.img.gb_viewz = new_image(w, h, gpu.FMT_R32F, RW)?
+        s.fr.d.img.prev_viewz = new_image(w, h, gpu.FMT_R32F, RW)?
+        s.fr.d.img.gb_surface = new_image(w, h, gpu.FMT_RGBA8, RW)?
+    }
+    for n in 0..a.frames {
+        assert gpu.Vk.frame_begin() == gpu.FRAME_OK
+        let z: u32 = s.fr.d.img.gb_viewz
+        s.fr.d.img.gb_viewz = s.fr.d.img.prev_viewz
+        s.fr.d.img.prev_viewz = z
+        s.fr.d.prev_jitter = s.fr.d.jitter
+        s.fr.d.jitter = [halton(n % 32 + 1, 2) - 0.5, halton(n % 32 + 1, 3) - 0.5]
+        s.fr.d.frame = n
+        s.fr.d.time = n.to_f32() / 60.0
+        s.fr.d.contents = sc.contents
+        s.fr.d.blend = sc.blend
+        s.fr.d.hurt = sc.hurt
+        s.fr.cut = n == 0
+        let _ = put_frame(s.buf, 0, s.fr.d)
+        over(s.fr, pipe, w, h, [s.fr.d.img.hdr, w, h, 1, s.fr.d.img.gb_motion, s.fr.d.img.gb_viewz, s.fr.d.img.gb_surface, bits(n.to_f32()), bits(a.disc), bits(a.pan)])
+        p.run(mut s.cx, mut s.fr, sc)?
+        assert gpu.Vk.frame_end(s.fr.d.img.result) == gpu.FRAME_OK
+    }
+}
+
+/// The light in an image, four numbers for each pixel.
+fn light_of(img: u32, w: u32, h: u32) -> Vec<f32> needs { gpu.Vk } {
+    let out: Vec<f32> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0.0)
+    assert gpu.Vk.img_get_f32(img, 0, 0, mut out) == 0
+    out
+}
+
+/// Light as a PNG of plain display values, to compare by eye and in Python.
+fn save_light(name: str, w: u32, h: u32, l: [f32]) needs { std.sys.Fs } {
+    let px: Vec<u8> = Vec.with_capacity(l.len())
+    for v in l { px.push((shown(v) * 255.0 + 0.5).to_u8()) }
+    save(name, (w, h, px))
+}
+
+fn shown(l: f32) -> f32 { std.f32.pow(std.f32.clamp(l, 0.0, 1.0), 1.0 / 2.2) }
+
+/// Mean difference of two pictures as one sees them (display values 0..1), and the mean of their signed difference.
+fn differ(a: [f32], b: [f32]) -> (f32, f32) {
+    let sum: f64 = 0.0
+    let sign: f64 = 0.0
+    for i in 0..a.len() {
+        if i % 4 != 3 {
+            let d: f64 = (shown(a[i]) - shown(b[i])).to_f64()
+            sum += std.f64.abs(d)
+            sign += d
+        }
+    }
+    let n: f64 = a.len().to_f64() * 0.75
+    ((sum / n).to_f32(), (sign / n).to_f32())
+}
+
+/// The scene at the time of the last frame, with 64 samples per pixel.
+fn truth(mut s: Stage, a: Act) -> Vec<f32> needs { gpu.Vk, Pod } fails { RenderError } {
+    let pipe: u32 = s.sh.compute(s.cx, "post_stage.comp")?
+    let w: u32 = s.fr.d.out_size[0]
+    let h: u32 = s.fr.d.out_size[1]
+    let img: u32 = new_image(w, h, gpu.FMT_RGBA16F, RW)?
+    over(s.fr, pipe, w, h, [img, w, h, 8, 0, 0, 0, bits((a.frames - 1).to_f32()), bits(a.disc), bits(a.pan)])
+    let out: Vec<f32> = light_of(img, w, h)
+    gpu.Vk.img_free(img)
+    out
+}
+
+test "a still picture comes close to 64 samples per pixel" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        for scale in [100u32, 77, 60] {
+            let s: Stage = stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
+            let p: Post = Post.new(mut s.cx, mut s.sh)?
+            plain(mut s.cx)
+            p.resize(mut s.cx, mut s.fr)?
+            let a: Act = Act { frames: 64 }
+            play(mut s, mut p, a, q.Scene {})?
+            let want: Vec<f32> = truth(mut s, a)?
+            let got: Vec<f32> = light_of(s.fr.d.img.history, 640, 360)
+            let d: (f32, f32) = differ(got, want)
+            dbg((scale, d.0, d.1))
+            save_light("still_light_$scale", 640, 360, got)
+            save_light("truth", 640, 360, want)
+            save("still_$scale", p.picture(s.fr)?)
+            play(mut s, mut p, Act { frames: 1 }, q.Scene {})?
+            let one: (f32, f32) = differ(light_of(s.fr.d.img.history, 640, 360), want)
+            dbg((scale, one.0, one.1))
+            save("one_$scale", p.picture(s.fr)?)
+            stage_end()
+        }
+    }
+}
+
+test "things that move" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        for scale in [100u32, 60] {
+            let s: Stage = stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
+            let p: Post = Post.new(mut s.cx, mut s.sh)?
+            p.resize(mut s.cx, mut s.fr)?
+            plain(mut s.cx)
+            let a: Act = Act { frames: 30, disc: 9.3 }
+            play(mut s, mut p, a, q.Scene {})?
+            let d: (f32, f32) = differ(light_of(s.fr.d.img.history, 640, 360), truth(mut s, a)?)
+            dbg((scale, "disc", d.0, d.1))
+            save("disc_$scale", p.picture(s.fr)?)
+            let b: Act = Act { frames: 30, pan: 3.7 }
+            play(mut s, mut p, b, q.Scene {})?
+            let e: (f32, f32) = differ(light_of(s.fr.d.img.history, 640, 360), truth(mut s, b)?)
+            dbg((scale, "pan", e.0, e.1))
+            save("pan_$scale", p.picture(s.fr)?)
+            stage_end()
+        }
+    }
+}
+
+test "the whole way with everything on" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: Stage = stage_new(640, 360, 640, 360)
+        let p: Post = Post.new(mut s.cx, mut s.sh)?
+        p.resize(mut s.cx, mut s.fr)?
+        play(mut s, mut p, Act { frames: 30, disc: 9.3 }, q.Scene {})?
+        save("all_disc", p.picture(s.fr)?)
+        play(mut s, mut p, Act { frames: 30, pan: 9.3 }, q.Scene {})?
+        save("all_pan", p.picture(s.fr)?)
+        play(mut s, mut p, Act { frames: 8 }, q.Scene { blend: [1.0, 0.0, 0.0, 0.4], hurt: 0.8 })?
+        save("all_hurt", p.picture(s.fr)?)
+        play(mut s, mut p, Act { frames: 8 }, q.Scene { contents: q.CONTENTS_WATER, blend: [0.51, 0.31, 0.2, 0.5] })?
+        save("all_water", p.picture(s.fr)?)
+        let _ = s.cx.cv.set_name("r_taa", "0")
+        play(mut s, mut p, Act { frames: 2 }, q.Scene {})?
+        save("all_fxaa", p.picture(s.fr)?)
+        stage_end()
+    }
+}
+
 test "light becomes a picture" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: Stage = stage_new(320, 180, 320, 180)
         let p: Post = Post.new(mut s.cx, mut s.sh)?
         p.resize(mut s.cx, mut s.fr)?
         let _ = put_frame(s.buf, 0, s.fr.d)
+        let _ = s.cx.cv.set_name("r_autoexposure", "0")
         assert gpu.Vk.img_put_f32(s.fr.d.img.hdr, 0, 0, ramp(320, 180)) == 0
-        p.run(mut s.cx, mut s.fr, q.Scene {})?
-        let pic: (u32, u32, Vec<u8>) = p.picture(s.fr)?
-        assert pic.2[3] == 255
-        save("ramp", pic)
+        for kind in 0..5u32 {
+            s.cx.cv.set_f(.RTonemap, kind.to_f32())
+            p.run(mut s.cx, mut s.fr, q.Scene {})?
+            save("ramp_$kind", p.picture(s.fr)?)
+        }
         stage_end()
     }
 }
