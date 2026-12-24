@@ -84,6 +84,7 @@ pub enum Cv {
     JoyOuterMove
     JoyExponent
     JoyExponentMove
+    JoyDeadzoneTrigger
     MFilter
     // View
     ClRollspeed
@@ -312,6 +313,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.JoyOuterMove, "joy_outer_threshold_move", "0.02", true, false)
         cvar_def(.JoyExponent, "joy_exponent", "2", true, false)
         cvar_def(.JoyExponentMove, "joy_exponent_move", "2", true, false)
+        cvar_def(.JoyDeadzoneTrigger, "joy_deadzone_trigger", "0.2", true, false)
         cvar_def(.MFilter, "m_filter", "0", true, false)
         // View
         cvar_def(.ClRollspeed, "cl_rollspeed", "200", false, false)
