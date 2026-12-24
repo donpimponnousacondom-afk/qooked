@@ -14,13 +14,13 @@ struct ShotOptions {
     dt: f32 = 0.016666667
     out: str = "out/shot.png"
     dump: str = ""
+    light: str = ""
     /// A running game: --play, --demo.
     play: bool = false
     demo: str = ""
     script: str = ""
     pics: Vec<u64> = []
     warm: u64 = 12
-    light: str = ""
     data: str = "data"
     gun: str = ""
     move_by: q.Vec3 = q.Vec3 {}
@@ -80,7 +80,7 @@ priv fn vec_of(s: str) -> q.Vec3 {
     q.v3(n[0], n[1], n[2])
 }
 
-priv fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
+fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
     let o: ShotOptions = ShotOptions {}
     let i: u64 = 0
     while i < args.len() {
