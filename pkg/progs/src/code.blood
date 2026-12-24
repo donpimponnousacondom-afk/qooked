@@ -69,10 +69,28 @@ pub const OP_BITAND: u16 = 64
 pub const OP_BITOR: u16 = 65
 /// Opcodes of the file format end here. What follows exists only in the decoded program.
 pub const NUM_OPS: u16 = 66
+/// Two statements done in one step: see `fuse`.
+const OP_LT_IFNOT: u16 = 66
+const OP_GT_IFNOT: u16 = 67
+const OP_LE_IFNOT: u16 = 68
+const OP_GE_IFNOT: u16 = 69
+const OP_EQ_F_IFNOT: u16 = 70
+const OP_AND_IFNOT: u16 = 71
+const OP_BITAND_IFNOT: u16 = 72
+const OP_LOAD_F_IFNOT: u16 = 73
+const OP_STORE_F_IFNOT: u16 = 74
+const OP_NOT_F_IFNOT: u16 = 75
+const OP_STORE_F_STORE_F: u16 = 76
+const OP_ADD_F_STORE_F: u16 = 77
+const OP_SUB_F_STORE_F: u16 = 78
+const OP_MUL_F_STORE_F: u16 = 79
+const OP_ADDRESS_STOREP_F: u16 = 80
+const OP_ADDRESS_STOREP_V: u16 = 81
+const OP_LOAD_V_LOAD_V: u16 = 82
 /// Any opcode the format does not have; `a` holds its number.
-const OP_BAD: u16 = 100
+const OP_BAD: u16 = 83
 /// Stops the inner loop. `Vm.run` puts it into the plain copy of the program to count or trace exactly.
-const OP_BREAK: u16 = 101
+const OP_BREAK: u16 = 84
 
 const OP_NAMES: [str; 66] = [
     "DONE", "MUL_F", "MUL_V", "MUL_FV", "MUL_VF", "DIV", "ADD_F", "ADD_V", "SUB_F", "SUB_V", "EQ_F", "EQ_V", "EQ_S", "EQ_E", "EQ_FNC"

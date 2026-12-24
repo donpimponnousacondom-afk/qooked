@@ -119,6 +119,8 @@ test "every opcode that works on globals gives what C gives" {
 /// The builtins of the C program: plausible results from a sequence of random numbers.
 priv fn fake_builtin(mut vm: Vm, mut rng: q.Rand, n: u32) {
     let r: i32 = rng.next()
+    vm.set_gu(OFS_RETURN + 1, 0)
+    vm.set_gu(OFS_RETURN + 2, 0)
     match n {
         14 | 17 | 18 | 20 | 47 => vm.set_gi(OFS_RETURN, r & 7)
         26 | 27 | 81 => vm.set_gi(OFS_RETURN, 0)
@@ -157,42 +159,46 @@ test "every function of LibreQuake leaves the state that C leaves" {
         let vm: Vm = load(std.sys.Fs.read(PROGS)?)?
         let rng: q.Rand = q.Rand {}
         random_entities(mut vm, mut rng)
-        // Addresses are private numbers of each machine.
+        // Addresses are private numbers of each machine. RETURN copies two cells too many, sometimes such numbers, to 2 and 3.
         let skip: Vec<bool> = Vec.filled(65536, false)
+        skip[2] = true
+        skip[3] = true
         for s in vm.code.raw { if s.op == OP_ADDRESS { skip[s.c] = true } }
         let all: u32 = HASH_START
         let calls: u32 = 0
         let faults: u32 = 0
-        for f in 1u32..vm.funcs.len().to_u32() {
-            if vm.funcs[f].first <= 0 { continue }
-            vm.set_gu(G_SELF, 1 + (f & 7))
-            vm.set_gu(G_OTHER, 1 + (f * 3 & 7))
-            vm.set_gf(G_TIME, 10.0)
-            let bad: bool = false
-            let d: u32 = vm.enter(f)
-            while true {
-                match vm.run(d) {
-                    .Done => { break }
-                    .Builtin(n) => {
-                        calls += 1
-                        fake_builtin(mut vm, mut rng, n)
-                    }
-                    .Fault(why) => {
-                        bad = true
-                        faults += 1
-                        for c in why.chars() { all = hash_word(all, c) }
-                        vm.unwind()
-                        break
+        for round in 0u32..5 {
+            for f in 1u32..vm.funcs.len().to_u32() {
+                if vm.funcs[f].first <= 0 { continue }
+                vm.set_gu(G_SELF, 1 + (f & 7))
+                vm.set_gu(G_OTHER, 1 + (f * 3 & 7))
+                vm.set_gf(G_TIME, (10 + round).to_f32())
+                let bad: bool = false
+                let d: u32 = vm.enter(f)
+                while true {
+                    match vm.run(d) {
+                        .Done => { break }
+                        .Builtin(n) => {
+                            calls += 1
+                            fake_builtin(mut vm, mut rng, n)
+                        }
+                        .Fault(why) => {
+                            bad = true
+                            faults += 1
+                            for c in why.chars() { all = hash_word(all, c) }
+                            vm.unwind()
+                            break
+                        }
                     }
                 }
+                let h: u32 = HASH_START
+                for i in 0..vm.num_globals.to_u64() { if !skip[i] { h = hash_word(h, canon(vm.globals[i])) } }
+                if f & 15 == 0 || bad { for x in vm.cells { h = hash_word(h, canon(x)) } }
+                all = hash_word(all, h)
             }
-            let h: u32 = HASH_START
-            for i in 0..vm.num_globals.to_u64() { if !skip[i] { h = hash_word(h, canon(vm.globals[i])) } }
-            if f & 15 == 0 || bad { for x in vm.cells { h = hash_word(h, canon(x)) } }
-            all = hash_word(all, h)
         }
-        assert(calls == 5162)
-        assert(faults == 109)
-        assert(all == 0x63ed8579)
+        assert(calls == 26089)
+        assert(faults == 412)
+        assert(all == 0xf1646799)
     }
 }
