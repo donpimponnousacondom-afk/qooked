@@ -42,8 +42,8 @@ void main() {
       B += w * FETCH(pc.b, t);
       sum += w;
     }
-    A /= sum;
-    B /= sum;
+    A = to_half(A / sum);
+    B = to_half(B / sum);
   }
   imageStore(img2d[pc.to_a], lo, A);
   imageStore(img2d[pc.to_b], lo, B);
