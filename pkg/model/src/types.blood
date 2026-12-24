@@ -77,6 +77,7 @@ pub struct SubModel {
 }
 
 /// msurface_t. Its corners are `Bsp.face_verts[firstvert .. firstvert + numverts]`, clockwise seen from the front.
+/// There are always three or more.
 @derive(Copy)
 pub struct Face {
     pub plane: u32
@@ -87,7 +88,8 @@ pub struct Face {
     pub numverts: u32
     /// Light styles, 255 for unused.
     pub styles: [u8; 4]
-    /// First light sample (one byte each, before the colours of a .lit file), -1 without light.
+    /// First light sample (one byte each, before the colours of a .lit file), -1 without light. Never set for sky
+    /// and for liquids without a light map; otherwise all samples of all styles are in the file.
     pub lightofs: i32
     /// Size of the light map in samples, 16 units apart, and the texture coordinate of its first sample.
     pub light_w: u32
@@ -149,6 +151,7 @@ pub struct Bsp {
     /// Faces of a leaf: marks[firstmark .. firstmark + nummarks].
     pub marks: Vec<u32> = []
     pub texinfo: Vec<TexInfo> = []
+    /// In the order of the file, then two that stand for missing ones. The kind of a missing one is `NoTexture`.
     pub textures: Vec<Texture> = []
     /// Light samples, one byte each.
     pub light: Vec<u8> = []
@@ -228,7 +231,7 @@ pub const MF_HOLEY: u32 = 16384
 
 /// mspriteframe_t: a picture with its edges relative to the origin.
 pub struct SpritePic { pub up: f32, pub down: f32, pub left: f32, pub right: f32, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
-/// A frame, or a group of them with the time when each one ends.
+/// A frame, or a group of them with the time when each one ends (seconds from the start of the group).
 pub struct SpriteFrame {
     pub pics: Vec<SpritePic>
     pub ends: Vec<f32>
