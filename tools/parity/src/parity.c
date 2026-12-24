@@ -6,7 +6,7 @@
 double		parity_dt = 1.0 / 72.0;
 unsigned int	parity_seed = 1;
 static int	frame;			/* host frame, from 0 */
-static FILE	*trace, *clc, *detail;
+static FILE	*trace, *clc, *detail, *calls;
 static const char *detail_frames = "";
 static qboolean	want_client = true, want_server = true;
 
@@ -31,7 +31,7 @@ int __wrap_rand (void)
 static qboolean detailed (void)
 {
 	const char *s = detail_frames;
-	while (detail && *s)
+	while (*s)
 	{
 		int a = strtol (s, (char **)&s, 10), b = a;
 		if (*s == '-') b = strtol (s + 1, (char **)&s, 10);
@@ -234,7 +234,7 @@ void __wrap_SV_SendClientMessages (void)
 		for (j = 0; j < progs->entityfields; j++)
 			state_cells = hash_cell (state_cells, field_kind[j], ((int *)&e->v)[j]);
 	}
-	if (detailed ()) detail_server ();
+	if (detail && detailed ()) detail_server ();
 	__real_SV_SendClientMessages ();
 	server_ran = true;
 	if (!datagram.n) datagram.h = FNV_START;
@@ -242,13 +242,46 @@ void __wrap_SV_SendClientMessages (void)
 	if (trace && want_server)
 		fprintf (trace, "S %d %016llx %d %016llx %016llx %d:%016llx %d:%016llx %08x %08x\n", frame, bits64 (state_time),
 			state_edicts, state_globals, state_cells, datagram.n, datagram.h, reliable.n, reliable.h, seed_in, parity_seed);
-	if (detailed ())
+	if (detail && detailed ())
 	{
 		fputs ("datagram ", detail); print_hex (detail, last_dgram, last_dgram_n);
 		fputs ("\nreliable ", detail); print_hex (detail, last_rel, last_rel_n);
 		fputs ("\n", detail);
 	}
 	datagram.n = reliable.n = last_dgram_n = last_rel_n = 0;
+}
+
+/* ---- what the server does inside a frame ---- */
+static void put_vec (FILE *f, const float *v) { fprintf (f, " %08x %08x %08x", bits (v[0]), bits (v[1]), bits (v[2])); }
+
+void __real_PR_ExecuteProgram (func_t fnum);
+void __wrap_PR_ExecuteProgram (func_t fnum)
+{
+	if (calls && detailed ())
+		fprintf (calls, "X %d %s %d %d %08x %08x\n", frame, fnum > 0 && fnum < progs->numfunctions ? Parity_String (Funcs ()[fnum].s_name) : "?",
+			entity_number (pr_global_struct->self), entity_number (pr_global_struct->other), bits (pr_global_struct->time), parity_seed);
+	__real_PR_ExecuteProgram (fnum);
+}
+
+trace_t __real_SV_Move (vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end, int type, edict_t *pass);
+trace_t __wrap_SV_Move (vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end, int type, edict_t *pass)
+{
+	trace_t t = __real_SV_Move (start, mins, maxs, end, type, pass);
+	if (!calls || !detailed ()) return t;
+	fprintf (calls, "V %d", frame);
+	put_vec (calls, start); put_vec (calls, mins); put_vec (calls, maxs); put_vec (calls, end);
+	fprintf (calls, " %d %d %08x", type, pass ? NUM_FOR_EDICT (pass) : -1, bits (t.fraction));
+	put_vec (calls, t.endpos); put_vec (calls, t.plane.normal);
+	fprintf (calls, " %d %d\n", t.allsolid | t.startsolid << 1 | t.inopen << 2 | t.inwater << 3, t.ent ? NUM_FOR_EDICT (t.ent) : -1);
+	return t;
+}
+
+edict_t *__real_SV_TestEntityPosition (edict_t *e);
+edict_t *__wrap_SV_TestEntityPosition (edict_t *e)
+{
+	edict_t *hit = __real_SV_TestEntityPosition (e);
+	if (calls && detailed ()) fprintf (calls, "P %d %d %d\n", frame, NUM_FOR_EDICT (e), hit ? 1 : 0);
+	return hit;
 }
 
 /* ---- the client's side ---- */
@@ -290,7 +323,7 @@ int __wrap_CL_ReadFromServer (void)
 	vis_n = cl_numvisedicts;
 	vis_h = FNV_START;
 	for (i = 0; i < vis_n; i++) vis_h = hash_entity (vis_h, cl_visedicts[i]);
-	if (cls.state == ca_connected && detailed ())
+	if (cls.state == ca_connected && detail && detailed ())
 	{
 		fprintf (detail, "== client %d time %016llx visible %d\n", frame, bits64 (cl.time), vis_n);
 		for (i = 0; i < vis_n; i++) print_entity ("v", i, cl_visedicts[i]);
@@ -339,7 +372,7 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 			frame, bits64 (cl.time), cls.signon, bits (o[0]), bits (o[1]), bits (o[2]), bits (a[0]), bits (a[1]), bits (a[2]),
 			vis_n, vis_h, np, ph, nl, lh, sh, bh, th, cl.viewent.model ? cl.viewent.model->name : "-", cl.viewent.frame,
 			cl_numvisedicts - vis_n, parity_seed);
-	if (detailed ())
+	if (detail && detailed ())
 	{
 		fprintf (detail, "== view %d time %016llx\n", frame, bits64 (cl.time));
 		fprintf (detail, "vieworg = %08x %08x %08x\nviewangles = %08x %08x %08x\n", bits (o[0]), bits (o[1]), bits (o[2]),
@@ -426,7 +459,8 @@ void Parity_Close (void)
 	if (trace) fclose (trace);
 	if (clc) fclose (clc);
 	if (detail) fclose (detail);
-	trace = clc = detail = NULL;
+	if (calls) fclose (calls);
+	trace = clc = detail = calls = NULL;
 }
 
 int main (int argc, char **argv)
@@ -452,6 +486,7 @@ int main (int argc, char **argv)
 	trace = out ("-trace");
 	clc = out ("-clc");
 	detail = out ("-detailout");
+	calls = out ("-calls");
 	detail_frames = arg ("-detail", "");
 	want_client = !COM_CheckParm ("-serveronly");
 	if ((s = arg ("-script", NULL))) read_script (s);

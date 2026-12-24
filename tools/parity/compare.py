@@ -2,6 +2,7 @@
 """Finds the first place where two runs of the game differ. The formats are defined in docs/parity.md.
 
   compare.py C.trace BLOOD.trace [--only SC] [--skip rng_in,rng_out] [--more N]
+  compare.py C.calls BLOOD.calls
   compare.py --detail C.detail BLOOD.detail [--eps 0.001] [--more N]
 
 Files may be gzipped. The end code is 0 when nothing differs, 1 when something does, 2 when a file is unusable.
@@ -18,9 +19,14 @@ FIELDS = {
     "S": "frame sv.time edicts globals entities datagram reliable rng_in rng_out",
     "C": "frame cl.time signon org.x org.y org.z angles.pitch angles.yaw angles.roll visible particles dlights "
          "lightstyles blend stats gun rng",
+    "X": "frame function self other time seed",
+    "V": "frame start.x start.y start.z mins.x mins.y mins.z maxs.x maxs.y maxs.z end.x end.y end.z type pass fraction "
+         "endpos.x endpos.y endpos.z normal.x normal.y normal.z flags entity",
+    "P": "frame entity hit",
     "N": "frame kind name entity channel volume attenuation x y z",
 }
-FLOATS = {"org.x", "org.y", "org.z", "angles.pitch", "angles.yaw", "angles.roll", "volume", "attenuation", "x", "y", "z"}
+FLOATS = {"org.x", "org.y", "org.z", "angles.pitch", "angles.yaw", "angles.roll", "volume", "attenuation", "x", "y", "z", "time", "fraction"}
+FLOATS |= {n for n in FIELDS["V"].split() if "." in n}
 HINT = {
     "rng_in": "a different number of random numbers was drawn before the server ran",
     "rng_out": "the server drew a different number of random numbers",
@@ -156,7 +162,7 @@ def main():
     p.add_argument("first")
     p.add_argument("second")
     p.add_argument("--detail", action="store_true")
-    p.add_argument("--only", default="MSCN", help="kinds of lines to compare, for example MS for the server alone")
+    p.add_argument("--only", default="MSCNXVP", help="kinds of lines to compare, for example MS for the server alone")
     p.add_argument("--skip", default="", help="fields to ignore, with commas between")
     p.add_argument("--eps", type=float, default=0, help="with --detail: floats this close count as equal")
     p.add_argument("--more", type=int, default=None, help="how many differences to show")
