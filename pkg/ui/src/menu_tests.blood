@@ -150,7 +150,8 @@ test "multiplayer: setup, join, search and new game" {
         // Join by address, with a port of its own and with the one of the page.
         put_at(mut u, 0)
         keys(mut cx, mut u, c, [q.K_ENTER])
-        assert u.menu.page == .Join && at(u) == 0
+        assert u.menu.page == .Join && at(u) == 2
+        keys(mut cx, mut u, c, [q.K_DOWNARROW])
         for _ in 0..5 { press(mut cx, mut u, c, q.K_BACKSPACE) }
         type_text(mut cx, mut u, c, "a27500")
         assert u.menu.port == "27500"

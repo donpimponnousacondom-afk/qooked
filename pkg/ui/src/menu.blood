@@ -26,8 +26,8 @@ enum Sure { NewGame, Reset }
 pub struct Menu {
     /// Page that is open, `.None` when the menu is closed.
     pub page: Page = .None
-    /// Line of the cursor on every page.
-    cursors: [i32; 21] = [0; 21]
+    /// Line of the cursor on every page. Join (6) begins at the address, where most people type first (M_Menu_LanConfig_f).
+    cursors: [i32; 21] = [0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     /// First line shown on pages that scroll.
     top: i32 = 0
     /// m_entersound: played when the page is drawn.
@@ -58,8 +58,8 @@ pub struct Menu {
     port: str = "26000"
     address: str = ""
     reason: str = ""
-    /// m_return_onerror: "connect" was sent from here.
-    joining: bool = false
+    /// m_return_onerror, m_return_state: "connect" was sent from this page.
+    joining: Page = .None
     search_start: f64 = 0.0
     maxplayers: i32 = 0
     episodes: Vec<Episode> = []
@@ -97,7 +97,7 @@ priv fn show(mut u: Ui, page: Page) {
     u.menu.top = 0
     u.menu.grab = false
     u.menu.drag = false
-    u.menu.joining = false
+    u.menu.joining = .None
     u.menu.hot.clear()
 }
 
@@ -115,12 +115,16 @@ pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool {
         "menu_load" => { u.wants_saves = true; show(mut u, .Load) }
         "menu_save" => {
             // M_Menu_Save_f: only a single player game that is not over can be saved.
-            if !playing(c) || c.st.intermission != 0 || c.st.maxclients != 1 { return true }
+            if !playing(c) || c.st.intermission != 0 || c.st.maxclients != 1 {
+                // The key is heard all the same.
+                u.menu.entersound = true
+                return true
+            }
             u.wants_saves = true
             show(mut u, .Save)
         }
         "menu_multiplayer" => show(mut u, .Multi)
-        "menu_join" => { u.menu.reason = ""; show(mut u, .Join) }
+        "menu_join" => open_join(mut u)
         "menu_newgame" => open_new_game(mut cx, mut u)
         "menu_setup" => open_setup(mut cx, mut u)
         "menu_options" => open_rows(mut cx, mut u, .Options)
@@ -147,6 +151,11 @@ pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool {
 priv fn over(mut u: Ui, page: Page) {
     let was: bool = u.dest == .Menu && u.menu.page != .None
     let back: Page = if was { u.menu.page } else { .None }
+    // A question in front of a question replaces it, or "no" would lead from Confirm to Confirm for ever.
+    if was && (back == .Quit || back == .Confirm) {
+        was = u.menu.was_open
+        back = u.menu.prev
+    }
     show(mut u, page)
     u.menu.was_open = was
     u.menu.prev = back
@@ -177,9 +186,10 @@ pub fn menu_wants_text(u: Ui) -> bool {
 
 /// Connecting failed: goes back to the page it came from and shows why (m_return_onerror). False if no page waits for it.
 pub fn menu_error(mut u: Ui, reason: str) -> bool {
-    if !u.menu.joining { return false }
+    let back: Page = u.menu.joining
+    if back == .None { return false }
     u.menu.reason = reason.clone()
-    show(mut u, .Join)
+    show(mut u, back)
     true
 }
 
@@ -233,7 +243,7 @@ pub fn menu_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32) {
         .Load | .Save => save_key(mut cx, mut u, c, k)
         .Multi => multi_key(mut cx, mut u, c, k)
         .Join => join_key(mut cx, mut u, c, k)
-        .Search => { if k == q.K_ESCAPE { u.wants_servers = false; let _ = menu_open(mut cx, mut u, c, "menu_join") } }
+        .Search => { if k == q.K_ESCAPE { u.wants_servers = false; open_join(mut u) } }
         .Servers => servers_key(mut cx, mut u, c, k)
         .NewGame => new_game_key(mut cx, mut u, c, k)
         .Setup => setup_key(mut cx, mut u, c, k)
