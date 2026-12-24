@@ -1,0 +1,91 @@
+namespace qooked.camera
+
+priv fn far(a: [f32; 7], b: [f32; 7]) -> f32 {
+    let s: f32 = 0.0
+    for i in 0..3u64 { s += (b[i] - a[i]) * (b[i] - a[i]) }
+    std.f32.sqrt(s)
+}
+
+priv fn near(a: f32, b: f32, much: f32) -> bool { std.f32.abs(a - b) <= much }
+
+/// A path that must be good: an empty one makes the test fall over.
+priv fn good(text: str) -> Path {
+    match try read(text) {
+        .Ok(p) => p
+        .Err(_) => Path {}
+    }
+}
+
+priv fn why(text: str) -> str {
+    match try read(text) {
+        .Ok(_) => ""
+        .Err(e) => e.why
+    }
+}
+
+test "the camera is at its keys at their pictures" {
+    let p: Path = good("# a way\n10 0 0 0 0 0 0 90\n40 100 50 -20 10 40 0 80\n\n100 300 0 40 -10 90 5 60\nease 5 20\n")
+    let k: [f32; 7] = p.at(40.0)
+    let want: [f32; 7] = [100.0, 50.0, -20.0, 10.0, 40.0, 0.0, 80.0]
+    for i in 0..7u64 { assert near(k[i], want[i], 0.6) }
+    assert far(p.at(10.0), [0.0; 7]) == 0.0
+    assert near(p.at(100.0)[0], 300.0, 0.001) && near(p.at(100.0)[6], 60.0, 0.001)
+    // Before and after it stands still.
+    assert far(p.at(0.0), p.at(10.0)) == 0.0 && far(p.at(500.0), p.at(100.0)) == 0.0
+}
+
+test "angles turn the short way round" {
+    let p: Path = good("0 0 0 0 0 350 0\n100 0 0 0 0 20 0")
+    for i in 0..=100 {
+        let yaw: f32 = p.at(i.to_f32())[4]
+        assert yaw >= 349.9 && yaw <= 380.1
+    }
+    assert near(p.at(50.0)[4], 365.0, 0.5)
+}
+
+test "a key without a picture keeps the speed even" {
+    let p: Path = good("0 0 0 0 0 0 0\n- 100 0 0 0 0 0\n- 400 0 0 0 0 0\n100 1000 0 0 0 0 0\nease 0 0")
+    for i in 1..=100 {
+        let step: f32 = far(p.at(i.to_f32() - 1.0), p.at(i.to_f32()))
+        assert near(step, 10.0, 0.25)
+    }
+}
+
+test "the camera gets going and comes to rest slowly" {
+    let p: Path = good("0 0 0 0 0 0 0\n100 1000 0 0 0 0 0\nease 20 30")
+    let first: f32 = far(p.at(0.0), p.at(1.0))
+    let mid: f32 = far(p.at(50.0), p.at(51.0))
+    let last: f32 = far(p.at(99.0), p.at(100.0))
+    assert first < mid * 0.1 && last < mid * 0.1
+    let x: f32 = 0.0
+    for i in 1..=100 {
+        let now: f32 = p.at(i.to_f32())[0]
+        assert now >= x
+        x = now
+    }
+}
+
+test "no speed jumps from picture to picture on a bent way" {
+    let p: Path = good("0 0 0 0 0 0 0\n40 200 0 0 0 0 0\n90 300 300 0 0 90 0\n160 0 400 100 0 180 0")
+    let old: f32 = far(p.at(0.0), p.at(1.0))
+    for i in 2..=160 {
+        let now: f32 = far(p.at(i.to_f32() - 1.0), p.at(i.to_f32()))
+        assert near(now, old, 0.8)
+        old = now
+    }
+}
+
+test "one key is a camera that stands" {
+    let p: Path = good("5 1 2 3 4 5 6 70")
+    assert p.at(0.0)[2] == 3.0 && p.at(99.0)[6] == 70.0
+    let v: q.View = p.view(0.0, 1280.0, 720.0)
+    assert v.fov_x > 85.0 && v.fov_x < 87.0 && v.w == 1280.0
+    assert near(p.view(0.0, 640.0, 480.0).fov_x, 70.0, 0.01)
+}
+
+test "a bad camera says why" {
+    assert why("").contains("no key")
+    assert why("1 2 3").contains("needs picture")
+    assert why("10 0 0 0 0 0 0\n5 1 1 1 0 0 0").contains("go up")
+    assert why("- 0 0 0 0 0 0\n5 1 1 1 0 0 0").contains("first and the last")
+}

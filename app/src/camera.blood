@@ -1,20 +1,18 @@
 // qooked.camera: a camera for films that flies along a curve. A text file gives its key positions, one on each line:
 //
-//   # picture   x y z   pitch yaw roll   [field of view across]
+//   # picture   x y z   pitch yaw roll   [field of view]
 //   48    968 -2568 1288   15 150 0   90
 //   -     900 -2400 1250   12 140 0
 //   240   700 -2300 1200   10 120 0   70
 //   ease 24 48
 //
 // The curve goes smoothly through all keys (Catmull-Rom), angles turn the short way round. A key with "-" for its picture gets its time
-// from the length of the way, which keeps the speed even. `ease A B` says in how many pictures the camera gets going and comes to
+// from the length of the way, which keeps the speed even. The field of view is that of the setting `fov`: across a picture of 4 by 3;
+// a wider picture shows more at the sides. `ease A B` says in how many pictures the camera gets going and comes to
 // rest; without the line it is a quarter of the way at each end, at most two seconds of 24 pictures.
 namespace qooked.camera
 
 pub struct BadCamera { pub why: str }
-
-
-
 
 @derive(Copy)
 priv struct Key { at: f32, timed: bool, v: [f32; 7] }
@@ -203,5 +201,7 @@ pub fn Path.at(p: Path, at: f32) -> [f32; 7] {
 /// The eye for a picture of w by h pixels.
 pub fn Path.view(p: Path, at: f32, w: f32, h: f32) -> q.View {
     let k: [f32; 7] = p.at(at)
-    q.View { org: q.v3(k[0], k[1], k[2]), angles: q.v3(k[3], k[4], k[5]), fov_x: k[6], fov_y: ui.calc_fovy(k[6], w, h), w, h }
+    let fov_y: f32 = ui.calc_fovy(k[6], 4.0, 3.0)
+    let half: f64 = std.f64.tan(fov_y.to_f64() * std.f64.PI / 360.0) * (w / h).to_f64()
+    q.View { org: q.v3(k[0], k[1], k[2]), angles: q.v3(k[3], k[4], k[5]), fov_x: (std.f64.atan(half) * 360.0 / std.f64.PI).to_f32(), fov_y, w, h }
 }
