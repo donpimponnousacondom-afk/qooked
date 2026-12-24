@@ -1,0 +1,81 @@
+// The maths of photographed skies: the sun is found, no light is lost, the ground is gone, the strength is the map's.
+namespace render
+
+/// A sky of `sky` with a disc of `disc` around `to` and black ground.
+fn pano_made(w: u64, sky: f32, disc: f32, to: q.Vec3, size: f32) -> HdrPicture {
+    let h: u64 = w / 2
+    let p: HdrPicture = HdrPicture { w: w.to_u32(), h: h.to_u32(), px: Vec.with_capacity(w * h * 4) }
+    for y in 0..h {
+        for x in 0..w {
+            let v: f32 = if y >= h / 2 { 0.0 } else if pano_dir(x, y, w, h).dot(to) > std.f32.cos(size) { disc } else { sky }
+            for _ in 0..3 { p.px.push(v) }
+            p.px.push(1.0)
+        }
+    }
+    p
+}
+priv fn close(a: f32, b: f32, share: f32) -> bool { std.f32.abs(a - b) <= share * std.f32.abs(b) }
+
+test "the sun of a panorama is found, and what it loses the lamp gets" {
+    // 512 wide is used as it is, 2048 is made smaller: 40 and 10 degrees high, 3 and 1 degrees in radius.
+    let cases: [(u64, f32, f32, f32); 3] = [(512, 0.7, 0.8, 0.052), (512, 0.17, 3.0, 0.03), (2048, 0.5, -2.9, 0.0175)]
+    for (w, up, around, size) in cases {
+        let to: q.Vec3 = q.v3(std.f32.cos(up) * std.f32.cos(around), std.f32.cos(up) * std.f32.sin(around), std.f32.sin(up))
+        // Twice the light of the sky in the disc: below the limit.
+        let disc: f32 = 0.5 + 2.0 * 0.5 / (size * size)
+        let l: PanoLight = pano_light(mut pano_made(w, 0.5, disc, to, size))
+        assert l.has_sun && l.soft.w <= 1024
+        assert l.sun_dir.sub(to).length() < 0.006
+        assert close(l.sun_size, size, 0.15)
+        // Radiance over pi times the solid angle of the disc.
+        assert close(sky_lum(l.sun), (disc - 0.5) * size * size, 0.08)
+        // A floor gets the same as before: sky and lamp together. And the average too: the lamp's light is spread over 2 pi.
+        assert close(sky_lum(l.floor) + sky_lum(l.sun) * l.sun_dir.z, 0.5 + (disc - 0.5) * size * size * to.z, 0.06)
+        assert close(sky_lum(l.mean) + sky_lum(l.sun) * 0.5, sky_lum(l.all), 0.01)
+        assert close(sky_lum(l.mean), 0.5, 0.02)
+    }
+}
+
+test "a sky without a sun keeps all of its light, and a sun that is too strong is held back" {
+    let up: q.Vec3 = q.v3(0.6, 0.0, 0.8)
+    let even: PanoLight = pano_light(mut pano_made(256, 0.5, 0.5, up, 0.05))
+    assert !even.has_sun && close(sky_lum(even.floor), 0.5, 0.01) && close(sky_lum(even.mean), 0.5, 0.01)
+    // A cloud 3 times as bright as the sky is no sun.
+    let cloud: PanoLight = pano_light(mut pano_made(256, 0.5, 1.5, up, 0.08))
+    assert !cloud.has_sun && cloud.mean.same(cloud.all)
+    let strong: PanoLight = pano_light(mut pano_made(512, 0.5, 60000.0, up, 0.03))
+    assert strong.has_sun && close(sky_lum(strong.sun), SUN_MOST * sky_lum(strong.mean), 0.001)
+    // Black, and nearly black: no trouble with numbers.
+    for v in [0.0f32, 0.0000001] {
+        let dark: PanoLight = pano_light(mut pano_made(64, v, v, up, 0.05))
+        assert !dark.has_sun && sky_lum(dark.mean) <= 0.000001 && pano_scale(dark, 1.0) >= 0.0
+        for x in dark.soft.px { assert x == x }
+    }
+}
+
+test "haze takes the place of the ground, without an edge" {
+    let w: u64 = 256
+    let p: HdrPicture = pano_made(w, 0.5, 0.5, q.v3(0.0, 0.0, 1.0), 0.05)
+    // White ground, and one half of the sky brighter.
+    for y in 0u64..128 { for x in 0..w { for k in 0u64..3 { p.px[(y * w + x) * 4 + k] = if y >= 64 { 9.0 } else if x < 128 { 1.0 } else { 0.5 } } } }
+    fade_ground(mut p)
+    for x in 0..w {
+        assert p.px[(10 * w + x) * 4] == (if x < 128 { 1.0 } else { 0.5 })
+        // The nadir is one colour, darker than the horizon.
+        assert close(p.px[(127 * w + x) * 4], 0.45, 0.01)
+        for y in 60u64..127 {
+            let a: f32 = p.px[(y * w + x) * 4]
+            assert a <= 1.001 && std.f32.abs(p.px[((y + 1) * w + x) * 4] - a) < 0.3
+            if y >= 64 { assert std.f32.abs(p.px[(y * w + (x + 1) % w) * 4] - a) < 0.03 }
+        }
+    }
+}
+
+test "the strength of a panorama is that of the map's sky and sun" {
+    let to: q.Vec3 = q.v3(0.6, 0.0, 0.8)
+    let l: PanoLight = pano_light(mut pano_made(512, 0.5, 400.0, to, 0.05))
+    let k: f32 = pano_scale(l, 0.3)
+    assert close(k * (sky_lum(l.floor) + sky_lum(l.sun) * l.sun_dir.z), 0.3, 0.001)
+    let low: PanoLight = PanoLight { soft: HdrPicture { w: 0, h: 0, px: [] }, floor: q.v3(1.0, 1.0, 1.0), sun: q.v3(1.0, 1.0, 1.0), sun_dir: q.v3(1.0, 0.0, 0.0), has_sun: true }
+    assert close(pano_scale(low, 1.26), 1.0, 0.001)
+}

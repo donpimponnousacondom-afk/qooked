@@ -10,4 +10,7 @@
 # Compiled shaders (tools/shaders.sh) and pictures from test runs
 /assets/qooked/shaders/
 /out/
+
+# Photographs of skies (tools/get-skies.sh)
+/assets/qooked/gfx/env/
 __pycache__/
