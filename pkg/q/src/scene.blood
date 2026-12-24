@@ -94,8 +94,8 @@ pub struct Scene {
     pub ents: Vec<DrawEnt> = []
     /// The weapon in the player's hands. It is drawn with its own narrow depth range.
     pub gun: Option<DrawEnt> = .None
-    /// The player's own body while the camera looks out of its head. Never draw it for the eye: it is there for shadows,
-    /// reflections and bounced light.
+    /// The player's own body while the camera looks out of its head. Never draw it for the eye. The renderer takes only its effects from it
+    /// (muzzle flash, light of powerups): it has no shadow and no mirror image yet.
     pub body: Option<DrawEnt> = .None
     pub lights: Vec<DynLight> = []
     pub parts: Vec<Particle> = []
