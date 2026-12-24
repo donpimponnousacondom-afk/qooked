@@ -6,7 +6,7 @@
 struct Seen {
   vec3 light;      // radiance that comes back
   vec3 before;     // the same with the light styles of the last frame
-  vec3 plain;      // the same as a mirror shows it, without bounce_lift
+  vec3 plain;      // the same as a mirror shows it, without bounce_lift and lava_heat
   float t;         // distance, 1e4 for the sky
   bool sky;
 };
@@ -101,12 +101,13 @@ Seen see(vec3 org, vec3 dir, uint mask, float rough, float sky_rough) {
   if (at.face == NONE || F.faces.at[at.face].light == NONE) e = old = inst.light;
   else e = lightmap_change(at.face, at.local, old);
   vec3 was, moving = moving_change(at.pos, at.n, was);
+  vec3 shown = m.glow;
   if (at.kind == KIND_LAVA) m.glow *= lava_heat;
   vec3 back = bounce_albedo(m.albedo, at.material, at.uv);
   e += moving + inst.glow;
   s.light = left * (m.glow + back * e);
   s.before = left * (m.glow + back * (old + was + inst.glow));
-  s.plain = left * (m.glow + m.albedo * e);
+  s.plain = left * (shown + m.albedo * e);
   return s;
 }
 
