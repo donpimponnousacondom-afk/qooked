@@ -6,6 +6,7 @@
 # WORK_DIR takes about 300 MB of sources and objects and is deleted at the end. It takes about two
 # minutes. Nothing is installed: development packages that the system lacks are unpacked into WORK_DIR.
 # Needs curl, cmake, ninja, a C compiler, pkg-config and apt (Debian 13 was used). KEEP=1 keeps WORK_DIR.
+# It has to lie inside the package: Blood refuses links and `..` in the paths of C libraries.
 # To use the result in a second checkout: cp -rl A/pkg/plat/.deps B/pkg/plat/.deps
 set -euo pipefail
 ver=3.4.22

@@ -1,0 +1,185 @@
+// Turns a frame of events into what the engine asks for: keys that go down and up, characters, and how far
+// the mouse moved (IN_SendKeyEvents and IN_Commands of in_sdl.c).
+namespace plat
+
+/// One thing for Key_Event or Char_Event, in the order it happened.
+@derive(Copy, Show)
+pub enum Action {
+    /// Key_EventWithKeycode. A key that is held arrives as `down` again and again.
+    Key { key: i32, down: bool, sym: u32 }
+    /// Char_Event: the Unicode number of a typed character.
+    Char(u32)
+}
+
+pub struct Input {
+    pub acts: Vec<Action> = []
+    /// Raw mouse counts since the last pump, down and right positive. Zero unless the mouse is grabbed.
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    /// Where the pointer is, in pixels.
+    pub mouse_x: f32 = 0.0
+    pub mouse_y: f32 = 0.0
+    pub pad: PadState = PadState {}
+    pub focused: bool = true
+    pub hidden: bool = false
+    /// Set by one pump and cleared by the next.
+    pub quit: bool = false
+    pub resized: bool = false
+    pub display_changed: bool = false
+    /// Which keys are down, by key number.
+    priv held: Vec<bool> = Vec.filled(q.MAX_KEYS, false)
+    /// When a held button of the gamepad repeats: 21 buttons, four directions, two triggers.
+    priv repeat_ns: Vec<u64> = Vec.filled(PAD_KEYS, 0)
+    priv events: Vec<HostEvent> = Vec.filled(64, HostEvent {})
+}
+
+const PAD_BUTTONS: u64 = 21
+const PAD_KEYS: u64 = 27
+const REPEAT_FIRST_NS: u64 = 500_000_000
+const REPEAT_NEXT_NS: u64 = 100_000_000
+
+pub fn Input.new() -> Input { Input {} }
+
+pub fn Input.is_down(i: Input, key: i32) -> bool { key >= 0 && key < 256 && i.held[key.to_u64()] }
+
+/// Takes all waiting events. Call it once a frame. While the game is played (`in_game`) the left stick
+/// walks; otherwise it works as arrow keys. `trigger` is how far a trigger must go to count as pressed
+/// (joy_deadzone_trigger, 0.2 in QuakeSpasm).
+pub fn Input.pump(mut i: Input, in_game: bool, trigger: f32) needs { Host } {
+    i.begin()
+    let full: u64 = i.events.len()
+    let n: u64 = full
+    while n == full {
+        n = Host.poll(mut i.events)
+        for k in 0..n {
+            let e: HostEvent = i.events[k]
+            i.take(e)
+        }
+    }
+    let grabbed: bool = Host.info().grabbed
+    if !grabbed { i.dx = 0.0; i.dy = 0.0 }
+    let pad: PadState = Host.pad()
+    i.take_pad(pad, Host.now_ns(), in_game, trigger)
+}
+
+fn Input.begin(mut i: Input) {
+    i.acts.clear()
+    i.dx = 0.0
+    i.dy = 0.0
+    i.quit = false
+    i.resized = false
+    i.display_changed = false
+}
+
+fn Input.key(mut i: Input, key: i32, down: bool, sym: u32) {
+    if key <= 0 || key >= 256 { return }
+    let k: u64 = key.to_u64()
+    // Up without down: it was pressed before the window had focus, or focus was lost in between.
+    if !down && !i.held[k] { return }
+    i.held[k] = down
+    i.acts.push(.Key { key, down, sym })
+}
+
+fn Input.take(mut i: Input, e: HostEvent) {
+    match e.kind {
+        .Quit => { i.quit = true },
+        .KeyDown | .KeyRepeat | .MouseDown => { i.key(e.key, true, e.sym) },
+        .KeyUp | .MouseUp => { i.key(e.key, false, e.sym) },
+        .Text => { i.acts.push(.Char(e.code)) },
+        .Wheel => {
+            i.key(e.key, true, 0)
+            i.key(e.key, false, 0)
+        },
+        .MouseMove => {
+            i.dx += e.dx
+            i.dy += e.dy
+            i.mouse_x = e.x
+            i.mouse_y = e.y
+        },
+        .FocusGained => { i.focused = true },
+        .FocusLost => {
+            i.focused = false
+            for k in 0i32..256 {
+                if i.held[k.to_u64()] { i.key(k, false, 0) }
+            }
+        },
+        .Resized => { i.resized = true },
+        .Hidden => { i.hidden = true },
+        .Shown => { i.hidden = false },
+        .DisplayChanged => { i.display_changed = true },
+        // Buttons are read in `take_pad`, because they repeat.
+        _ => {},
+    }
+}
+
+fn Input.take_pad(mut i: Input, pad: PadState, now: u64, in_game: bool, trigger: f32) {
+    i.pad = pad
+    for b in 0..PAD_BUTTONS {
+        let down: bool = (pad.buttons >> b.to_u32()) & 1 == 1
+        i.pad_event(b, pad_key(b.to_u32()), down, now)
+    }
+    let menu: bool = !in_game
+    i.pad_event(21, q.K_LEFTARROW, menu && pad.lx < -0.9, now)
+    i.pad_event(22, q.K_RIGHTARROW, menu && pad.lx > 0.9, now)
+    i.pad_event(23, q.K_UPARROW, menu && pad.ly < -0.9, now)
+    i.pad_event(24, q.K_DOWNARROW, menu && pad.ly > 0.9, now)
+    i.pad_event(25, q.K_LTRIGGER, pad.lt > trigger, now)
+    i.pad_event(26, q.K_RTRIGGER, pad.rt > trigger, now)
+}
+
+/// IN_JoyKeyEvent. `slot` is the number of its timer; 0 in there means that it is up.
+fn Input.pad_event(mut i: Input, slot: u64, key: i32, down: bool, now: u64) {
+    if key == 0 { return }
+    let at: u64 = i.repeat_ns[slot]
+    if !down {
+        if at != 0 {
+            i.repeat_ns[slot] = 0
+            i.key(key, false, 0)
+        }
+    } else if at == 0 {
+        i.repeat_ns[slot] = now + REPEAT_FIRST_NS
+        i.key(key, true, 0)
+    } else if now >= at {
+        i.repeat_ns[slot] = now + REPEAT_NEXT_NS
+        i.key(key, true, 0)
+    }
+}
+
+/// How far a stick is pushed, right and down positive, never longer than 1.
+@derive(Copy)
+pub struct Stick { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+/// IN_ApplyDeadzone: nothing inside the circle `inner`, full from `outer` below the edge on.
+pub fn Stick.deadzone(s: Stick, inner: f32, outer: f32) -> Stick {
+    let len: f32 = (s.x * s.x + s.y * s.y).sqrt()
+    let range: f32 = 1.0 - inner - outer
+    if len <= inner || len == 0.0 || range <= 0.0 { return Stick {} }
+    let scale: f32 = std.num.min(1.0, (len - inner) / range) / len
+    Stick { x: s.x * scale, y: s.y * scale }
+}
+
+/// IN_ApplyEasing: a higher exponent gives finer control near the middle.
+pub fn Stick.easing(s: Stick, exponent: f32) -> Stick {
+    let len: f32 = (s.x * s.x + s.y * s.y).sqrt()
+    if len == 0.0 { return Stick {} }
+    let scale: f32 = len.pow(exponent) / len
+    Stick { x: s.x * scale, y: s.y * scale }
+}
+
+/// The stick that walks, ready to multiply with the speed: `sidemove += speed * x`, `forwardmove -= speed * y`
+/// (the first half of IN_JoyMove).
+pub fn walk_stick(pad: PadState, cv: q.Cvars) -> Stick {
+    if !cv.on(.JoyEnable) { return Stick {} }
+    let s: Stick = if cv.on(.JoySwapmovelook) { Stick { x: pad.rx, y: pad.ry } } else { Stick { x: pad.lx, y: pad.ly } }
+    s.deadzone(cv.f(.JoyDeadzoneMove), 0.02).easing(1.0)
+}
+
+/// Degrees a second to turn: `yaw -= x * frametime`, `pitch += y * frametime`. The sensitivities and
+/// joy_invert are in it already.
+pub fn look_stick(pad: PadState, cv: q.Cvars) -> Stick {
+    if !cv.on(.JoyEnable) { return Stick {} }
+    let s: Stick = if cv.on(.JoySwapmovelook) { Stick { x: pad.lx, y: pad.ly } } else { Stick { x: pad.rx, y: pad.ry } }
+    let e: Stick = s.deadzone(cv.f(.JoyDeadzone), 0.02).easing(2.0)
+    let up: f32 = if cv.on(.JoyInvert) { -1.0 } else { 1.0 }
+    Stick { x: e.x * cv.f(.JoySensitivityYaw), y: e.y * cv.f(.JoySensitivityPitch) * up }
+}
