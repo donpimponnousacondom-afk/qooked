@@ -13,6 +13,7 @@ priv fn load_texts(mut cx: q.Ctx, mut bi: Builtins) {
 priv fn parse_texts(mut cx: q.Ctx, mut bi: Builtins, b: [u8]) {
     let n: u64 = b.len()
     let at: u64 = 0
+    let count: u32 = 0
     if n >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf { at = 3 }
     while at < n && b[at] != 0 {
         while at < n && is_blank(b[at]) { at += 1 }
@@ -46,11 +47,12 @@ priv fn parse_texts(mut cx: q.Ctx, mut bi: Builtins, b: [u8]) {
         }
         while !closed && value.len() > 0 && is_blank(value[value.len() - 1]) { let _ = value.pop() ?? 0 }
         let key: str = q.from_bytes(b[from..key_end])
+        count += 1
         // The first entry of a name wins, as in the hash table of C.
         if !bi.texts.contains(key) { bi.texts.insert(key, q.from_bytes(value)) }
     }
     if bi.texts.len() == 0 { cx.print("No localized strings in file 'localization/loc_english.txt'\n") }
-    else { cx.print("Loaded ${bi.texts.len()} strings from 'localization/loc_english.txt'\n") }
+    else { cx.print("Loaded $count strings from 'localization/loc_english.txt'\n") }
 }
 
 priv fn loc_escape(c: u8) -> u8 { match c { 'n' => 10, 't' => 9, 'v' => 11, 'b' => 8, 'f' => 12, _ => c } }
