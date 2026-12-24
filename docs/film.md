@@ -69,8 +69,8 @@ Before you accept a shot, look at its preview:
 
     tools/film/make.py --preview --shots saw       only this one; the sheet lies beside the film
 
-**Music.** The cuts sit on the beats of `track02` of LibreQuake (159.6 beats a minute). It has a heavy hit every 16 beats and a second one
-three beats after it, and it is nearly silent between 54 and 72 s: that is where the chainsaw has its moment. `pieces` are the parts of the
+**Music.** The cuts sit on the beats of `track02` of LibreQuake: 160 beats a minute, one beat is 9 pictures. It has a heavy hit every 16 beats,
+at 48, 54, 60 s and so on, and a second one three beats after it, and it is nearly silent between 54 and 72 s: that is where the chainsaw has its moment. `pieces` are the parts of the
 track that are used; they join just before a hit. `levels` turns the music down for some seconds, and it steps back by itself when
 the game is loud. The finished sound has -14 LUFS and true peaks under -1 dB, measured after the AAC encoder.
 

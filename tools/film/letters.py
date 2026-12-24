@@ -230,7 +230,13 @@ class Letters:
         x = light(pic)
         for i in now:
             x = getattr(self, i.kind)(i, t, k, x)
-        return shown(x, k)
+        out = shown(x, k)
+        # The bars above and below a wide picture stay black, whatever glows.
+        bar = (self.h - getattr(self.film, "high", self.h)) // 2
+        if bar > 0:
+            out[:bar] = 0
+            out[self.h - bar:] = 0
+        return out
 
     # --- The kinds -------------------------------------------------------------------------------------------------------------
 

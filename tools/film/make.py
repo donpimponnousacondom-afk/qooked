@@ -330,13 +330,15 @@ class Film:
         for d in self.d["stills"]:
             if self.o.shots and d["name"] not in self.o.shots:
                 continue
+            if str(d.get("script", "")).startswith("scene "):
+                d["script"] = next(s for s in self.shots if s.name == d["script"][6:]).lines("script")
             s = Shot({"from": d["picture"], **d}, self.fps, self.d.get("settings", []))
             cmd = s.files(out / "scripts")
             for x in self.d.get("settings", []) + ["r_quality 4", "r_scale 1", "r_motionblur 0"] + self.o.set:
                 cmd += ["--set", x]
             size = self.o.size if self.o.size != "1280x720" else "1920x1080"
-            run(["nice", "-n", "15"] + cmd + ["--fps", self.fps, "--size", size, "--from", d["picture"], "--to", d["picture"] + 1, "--warm", "32", "--quiet", "--no-ui",
-                                             "--out", out / d["name"]])
+            cmd += ["--fps", self.fps, "--size", size, "--from", d["picture"], "--to", d["picture"] + 1, "--warm", 32, "--quiet", "--out", out / d["name"]]
+            run(["nice", "-n", "15"] + cmd + ([] if d.get("ui") else ["--no-ui"]))
             (out / d["name"] / "00000.png").rename(out / f"{d['name']}.png")
             (out / d["name"]).rmdir()
             print(out / f"{d['name']}.png", flush=True)
