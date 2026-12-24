@@ -45,7 +45,7 @@ This page is written for Linux, but most of it holds for Windows too. What diffe
 
 Qooked is a program. Levels, monsters, sounds and pictures are separate files, in a folder with the name `id1`.
 
-**LibreQuake** is free and complete: 41 maps for the story, 13 for deathmatch, all monsters and weapons, music. It lies in the larger archive. If you took the smaller one or built Qooked yourself, a script fetches it (116 MB) into `~/.local/share/qooked`:
+**LibreQuake** is free and complete: 40 maps for the story, 13 for deathmatch, all monsters and weapons, music. It lies in the larger archive. If you took the smaller one or built Qooked yourself, a script fetches it (116 MB) into `~/.local/share/qooked`:
 
 ```sh
 ./get-data.sh           # in the archive
@@ -84,7 +84,7 @@ LibreQuake's keys, which you can change under Options, Controls:
 | 1 | chainsaw, and again for the axe |
 | 2 to 8 | the other weapons |
 | Q or wheel up, wheel down | next weapon, the one before |
-| mouse button 5 | hit with axe or chainsaw without putting the weapon away |
+| mouse button 5 | takes the chainsaw, or the axe when you press it again, and attacks at once |
 | Tab | scores |
 | T | talk to other players |
 | F6, F9 | quick save, quick load |
@@ -98,7 +98,7 @@ LibreQuake's keys, which you can change under Options, Controls:
 There is no key for the zoom until you choose one: Options, Controls, "zoom".
 
 **Gamepad:** left stick walks, right stick looks. Right trigger attacks, left trigger, A and B jump. The shoulder buttons change the weapon, the directional pad picks a kind of weapon
-(up shotguns, right nail guns, left explosives, down lightning). Pressing the left stick walks slowly, pressing the right one hits with axe or chainsaw. Y saves, X loads.
+(up shotguns, right nail guns, left explosives, down lightning). Pressing the left stick walks slowly, pressing the right one takes the chainsaw or the axe and attacks at once. Y saves, X loads.
 If it does nothing, SDL does not know it: put a `gamecontrollerdb.txt` with a line for it into the folder that holds `id1` or into `~/.local/share/qooked`. [This list](https://github.com/mdqinc/SDL_GameControllerDB) has most of them.
 
 With your own copy of Quake its `default.cfg` counts at the first start: Ctrl attacks, the arrow keys walk. Keys that you have used before stay as they are.
@@ -170,7 +170,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_targetfps` | 60 | the frames per second it wants to reach |
 | `r_rt` | 1 | ray tracing; 0 uses the light stored in the map |
 | `r_shadows` | 1 | shadows of everything that light falls on |
-| `r_contact` | 1 | fine shadows where things touch |
+| `r_contact` | 1 | without ray tracing: fine shadows where things touch. With it the rays draw them |
 | `r_ao` | 1 | darkness in corners and under things |
 | `r_gi` | 1 | light that bounces from wall to wall |
 | `r_gi_scale` | 1 | how strong it is |

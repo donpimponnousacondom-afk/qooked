@@ -34,7 +34,7 @@ Both sides must follow these, or the first line already differs.
 5. **`viewangles p y r`** is a command only for this: it sets `cl.viewangles` and calls `V_StopPitchDrift`. All others are Quake's own.
    `setpos` turns noclip on, so the scripts say `noclip 0` after it.
 6. **Sound** draws no random numbers. (`S_StartSound` calls `rand()` when the same sound starts twice in a frame, but that depends
-   on the mixer. Give the mixer a generator of its own.)
+   on the mixer, so both sides run without one.)
 7. **The key destination** is the game, the console is closed, the window is 800 x 600.
 8. In C, `steptrace` in `SV_WalkMove` can be used without a value. Here it starts as zero.
 9. **A new map** takes the beams, lights, particles and the kick of the last hit of the old one away at once (`Host_ClearMemory`). In QuakeSpasm they stay for the
