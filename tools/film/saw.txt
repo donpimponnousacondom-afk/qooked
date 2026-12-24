@@ -2,33 +2,34 @@
 //   build/film --map lq_e1m1 --script tools/film/saw.txt --from 210 --to 720 --no-ui --size 1280x720 --out out/saw-film --wav out/saw-film.wav
 // Lines that do not begin with a number are not read. Before picture 210 the saw is started.
 0 skill 1
+0 crosshair 0
+0 cl_forwardspeed 62
 20 god
 20 notarget
-0 crosshair 0
-0 cl_forwardspeed 105
 22 setpos 236 -462 106 3 223.4 0
 24 noclip
 30 impulse 1
 
 He walks up from behind, the engine idles.
 212 +forward
-292 +attack
-374 -forward
+268 +attack
+318 -forward
 
 The first is done. The trigger goes, flames spit from the pipes, and the other one has heard it.
-384 -attack
-384 notarget
-384 cl_yawspeed 40
-385 +left
-390 cl_yawspeed 100
-396 cl_yawspeed 160
-428 cl_yawspeed 90
-434 cl_yawspeed 35
-440 -left
+350 -attack
+352 cl_yawspeed 40
+352 +left
+358 cl_yawspeed 100
+364 cl_yawspeed 160
+390 cl_yawspeed 90
+394 cl_yawspeed 35
+400 -left
 
 At him, and on into the machine behind him.
-426 +attack
-436 cl_forwardspeed 220
-436 +forward
-500 cl_forwardspeed 120
+388 +attack
+402 cl_forwardspeed 100
+402 +forward
+520 cl_yawspeed 10
+520 +left
+600 -left
 690 -forward
