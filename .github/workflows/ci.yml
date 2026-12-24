@@ -144,6 +144,7 @@ jobs:
         with: { data: "true", sdl: "true", vulkan: "true" }
       - name: Fetch QuakeSpasm's source
         run: |
+          sudo apt-get -qy --no-install-recommends install libgl-dev   # headers only, the server draws nothing
           git init -q build/quakespasm
           git -C build/quakespasm fetch -q --depth 1 https://github.com/sezero/quakespasm 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f
           git -C build/quakespasm checkout -q FETCH_HEAD
