@@ -1,7 +1,7 @@
 #!/bin/bash
 # Plays Qooked the way a person does, with real keys on a private X display, and says what went wrong.
 #
-#   tools/shaders.sh; blood build --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|fresh]...
+#   tools/shaders.sh; blood build --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|restart|fresh]...
 #
 # Side by side, by default the first three:
 #   play   the menu, a new game, walking, shooting, the chainsaw, saving, loading, the console, another map, window sizes,
@@ -10,6 +10,7 @@
 #   net    a dedicated server on the terminal and a player who joins it
 #   bare   without display, sound, Vulkan and game data, and the words for wrong options
 #   menus  key bindings, video settings, slots, the next level, a demo, quitting by menu
+#   restart  a new renderer in the middle of a game
 #   fresh  a player who never saw it, from the title on foot to the first shot in the first level
 # Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe. Pictures and logs stay in OUT_DIR: look at them.
 set -u
@@ -262,6 +263,22 @@ menus() { # what the first part leaves out, on a map from the command line
 }
 
 less() { python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1] or 1e9) < float(sys.argv[2] or 0) else 1)' "$1" "$2"; }
+restart() { # the renderer closes and starts again in the middle of a game, as after a lost graphics card
+  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  mkdir -p "$(game)"
+  printf 'r_quality "0"\nvid_width "320"\nvid_height "200"\n' > "$(game)/config.cfg"
+  desk 486
+  start restart --validate +map "$map"
+  window || return
+  drawn 01_before || return
+  await 'Using protocol' 1
+  line 'vid_hdr 2'                                   # another format of the picture needs a new renderer
+  await 'ray tracing' 60 || return
+  sleep 2; drawn 02_after
+  line quit
+  finish 0
+  quiet
+}
 go() { # KEY AXIS TARGET: holds the key until the player has passed TARGET on that axis (1, 2 or 3)
   local n was now
   was=$(saved origin | cut -d' ' -f"$2")
