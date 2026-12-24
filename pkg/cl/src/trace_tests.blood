@@ -94,14 +94,19 @@ fn trace_of(mut g: Rig, demo: str) -> str fails { q.Stop } {
     out
 }
 
-test "write traces" {
-    provide { std.sys.Host } {
-        for (name, map) in [("p15", "lq_e0m1"), ("p666", "lq_e1m1"), ("p999", "lq_e1m1"), ("demo1", "lq_e1m4"), ("demo2", "lq_e2m5"), ("demo3", "lqdm3")] {
-            let g: Rig = rig(map, "demo1.dem")?
-            let from: str = if name.starts_with("p") { "/var/tmp/qooked-dev/client-scratch/$name.dem" } else { "data/$name.dem" }
-            g.cx.files.add_file("$name.dem", std.sys.Fs.read(from)?)
-            let t: str = trace_of(mut g, name)?
-            std.sys.write_text("/var/tmp/qooked-dev/client-scratch/$name.trace", t)?
-        }
-    }
+/// Plays a demo and compares the hash of its trace with the one of the reference.
+fn same_as_quakespasm(map: str, demo: str, file: str, want: u64) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, q.Stop } {
+    let g: Rig = rig(map, "demo3.dem")?
+    g.cx.files.add_file("$demo.dem", std.sys.Fs.read(file)?)
+    let t: str = trace_of(mut g, demo)?
+    // The trace itself, to look for the first line that differs.
+    if std.sys.Env.var("CLIENT_TRACES") is .Some(dir) { std.sys.write_text("$dir/$demo.trace", t) catch { _ => {} } }
+    assert hex(fnv(FNV_START, t), 16) == hex(want, 16)
 }
+
+test "play15 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lq_e0m1", "play15", "pkg/cl/testdata/play15.dem", 0xf99fd7399eee82ff)? } }
+test "play666 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lq_e1m1", "play666", "pkg/cl/testdata/play666.dem", 0x57c79a28a845835c)? } }
+test "play999 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lq_e1m1", "play999", "pkg/cl/testdata/play999.dem", 0x3bd825610c89ec84)? } }
+test "demo1 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lq_e1m4", "demo1", "data/demo1.dem", 0x89815b3a3f1d8a0d)? } }
+test "demo2 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lq_e2m5", "demo2", "data/demo2.dem", 0x1cc82bf0973cd2a4)? } }
+test "demo3 is the same as in QuakeSpasm" { provide { std.sys.Host } { same_as_quakespasm("lqdm3", "demo3", "data/demo3.dem", 0x3ca4b939d97ca00e)? } }
