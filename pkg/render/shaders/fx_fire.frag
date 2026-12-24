@@ -60,7 +60,7 @@ void main() {
     float shade = clamp(1.25 - 1.3 * over + 0.45 * q.z, 0.25, 1.2);
     vec3 glowing = vec3(1.0, 0.30, 0.07) * 3.0 * exp(-age * 4.5) * exp(-1.8 * r);
     vec3 smoke = vec3(0.115, 0.105, 0.098) * (i_light * shade + glowing);
-    float thick = mix(0.085, 0.030, smoothstep(0.1, 0.7, age)) * (1.0 - smoothstep(0.55, 1.5, age));
+    float thick = mix(0.085, 0.030, smoothstep(0.1, 0.7, age)) * (1.0 - smoothstep(0.45, 1.25, age));
     float hot = smoothstep(0.25, 0.7, heat);
     float a = 1.0 - exp(-body * thick * dt * mix(1.0, 1.35, hot));
     vec3 c = smoke + fire;

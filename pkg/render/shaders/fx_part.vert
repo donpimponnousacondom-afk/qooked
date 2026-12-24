@@ -44,9 +44,9 @@ void main() {
     break;
   }
   case FX_BLOOD:                                   // drops, and a mist between them
-    if (r1 < 0.22) { size *= 3.4 + 4.0 * age + 2.0 * r2; hide = 0.36 * smoothstep(0.0, 0.5, p.life); streak = 0.02; }
-    else { size *= 0.40 + 1.0 * r2 * r2; hide = 0.95 * smoothstep(0.0, 0.15, p.life); streak = 0.055; core = 1.0; }
-    tint = mix(p.color, vec3(0.46, 0.012, 0.008), 0.7);
+    if (r1 < 0.22) { size *= 3.4 + 4.0 * age + 2.0 * r2; hide = 0.20 * smoothstep(0.0, 0.5, p.life); streak = 0.02; }
+    else { size *= 0.28 + 0.62 * r2 * r2; hide = 0.92 * smoothstep(0.0, 0.3, p.life); streak = 0.045; core = 1.0; }
+    tint = mix(p.color, vec3(0.30, 0.010, 0.007), 0.7);
     break;
   case FX_SPARK:
     size *= 0.16 + 0.16 * r1;
@@ -85,6 +85,8 @@ void main() {
   // Never thinner than a pixel: wider and fainter instead, so that nothing flickers.
   float z = max(dot(p.pos - F.eye, F.fwd), 0.01);
   float px = 2.0 * F.tan_y * z / float(F.size.y);
+  // Blood on the eye itself would cover half the picture, a point of 1996 did not.
+  if (kind == FX_BLOOD || kind == FX_SMOKE) hide *= smoothstep(8.0, 44.0, z);
   float grown = max(size, 0.8 * px);
   float thin = size / grown;
   hide *= thin * thin; glow *= thin * thin;
@@ -108,7 +110,9 @@ void main() {
   o_uv = vec3(c.x, c.y * (1.0 + seen / r), seen / r);
   vec3 lit = hide > 0.0 && glow < 4.0 ? fx_light(p.pos, p.b, 0.0) : vec3(0);
   // The particles of 1996 needed no light. A hit must not vanish in a dark room.
-  if (hide > 0.0 && glow < 4.0) lit = max(lit, vec3(kind == FX_BLOOD ? 0.45 : kind == FX_SMOKE ? 0.03 : 0.10));
+  if (hide > 0.0 && glow < 4.0) lit = max(lit, vec3(kind == FX_BLOOD ? 0.35 : kind == FX_SMOKE ? 0.03 : 0.10));
+  // And the flash of the own gun must not turn blood into neon.
+  if (kind == FX_BLOOD) lit *= min(1.0, 0.9 / max(max3(lit), 1e-3));
   o_air = fx_fog(p.pos);
   o_color = vec4(tint * lit, hide);
   o_glow = vec4(tint * glow, core);

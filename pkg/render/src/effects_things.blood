@@ -304,6 +304,17 @@ priv fn farthest(a: model.Alias, pose: u32) -> q.Vec3 {
     sum.scale(1.0 / count).mul(a.scale).add(a.scale_origin)
 }
 
+/// How far a model has moved from its first pose, on average over its points.
+priv fn kick(a: model.Alias, d: q.DrawEnt) -> q.Vec3 { middle(a, d.pose_a).lerp(middle(a, d.pose_b), d.lerp).sub(middle(a, 0)) }
+priv fn middle(a: model.Alias, pose: u32) -> q.Vec3 {
+    let n: u64 = a.numverts.to_u64()
+    let first: u64 = pose.to_u64() * n
+    if n == 0 || first + n > a.poses.len() { return q.Vec3 {} }
+    let sum: q.Vec3 = q.Vec3 {}
+    for i in first..first + n { sum = sum.add(q.v3(a.poses[i].x.to_f32(), a.poses[i].y.to_f32(), a.poses[i].z.to_f32())) }
+    sum.scale(1.0 / n.to_f32()).mul(a.scale)
+}
+
 priv fn in_world(d: q.DrawEnt, p: q.Vec3) -> q.Vec3 {
     let a: q.Axes = model_axes(d.angles)
     d.org.ma(p.x * d.scale, a.forward).ma(0.0 - p.y * d.scale, a.right).ma(p.z * d.scale, a.up)
@@ -338,7 +349,8 @@ priv fn Effects.add_flash(mut e: Effects, a: model.Alias, d: q.DrawEnt, time: f6
     let big: f32 = if a.name.ends_with("v_light.mdl") { 0.5 } else if a.name.contains("v_rock") { 1.5 } else if a.name.contains("v_nail") { 0.75 } else { 1.0 }
     let color: q.Vec3 = if blue { q.v3(0.4, 0.65, 1.0) } else { q.v3(1.0, 0.86, 0.62) }
     let ax: q.Axes = model_axes(d.angles)
-    let muzzle: q.Vec3 = in_world(d, f.at)
+    // The gun in the hands kicks back while its flash still burns.
+    let muzzle: q.Vec3 = in_world(d, if mine { f.at.add(kick(a, d)) } else { f.at })
     let size: f32 = (if mine { 9.0 } else { 20.0 }) * big * (1.25 - 0.4 * k)
     e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size, life: 0.35 + 0.65 * k, color, glow: (if big < 0.6 { 5.0 } else { 18.0 }) * k, kind: FX_STAR, seed: f.seed })
     e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size: size * 2.4, color: if blue { q.v3(0.25, 0.5, 1.0) } else { q.v3(1.0, 0.5, 0.18) }, glow: 0.7 * k, kind: FX_GLOW, seed: f.seed })
