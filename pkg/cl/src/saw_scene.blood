@@ -186,7 +186,11 @@ priv fn show_saws(mut c: Client, chase: bool, mut out: q.Scene) {
                 if c.models.alias[x].frames.len() > SAW_IN_HAND.to_u64() {
                     let pose: u32 = c.models.alias[x].frames[SAW_IN_HAND].firstpose
                     let held: q.DrawEnt = q.DrawEnt { id: 600000 + i.to_u32(), model, org: where, angles: turn, pose_a: pose, pose_b: pose, scale: HAND_SIZE, jumped: !e.seen }
-                    if inside { out.body_saw = .Some(held) } else { out.ents.push(held) }
+                    if !inside { out.ents.push(held) }
+                    if inside && out.body is .Some(b) {
+                        held.org = where.add(b.org.sub(e.origin))
+                        out.body_saw = .Some(held)
+                    }
                 }
             }
         }

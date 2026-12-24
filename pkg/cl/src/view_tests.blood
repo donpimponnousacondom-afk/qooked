@@ -619,6 +619,29 @@ test "the camera behind the player stays out of walls" {
     }
 }
 
+test "the player's own body steps back until no gun sticks in a wall" {
+    provide { std.sys.Host } {
+        let g: Rig = stage()?
+        let s = q.Scene {}
+        let start: q.Vec3 = g.c.ents[1].origin
+        for turn in 0..12 {
+            g.c.st.viewangles = q.v3(0.0, turn.to_f32() * 30.0, 0.0)
+            let ahead: q.Vec3 = q.angle_vectors(g.c.st.viewangles).forward
+            let gun: q.Vec3 = start.add(q.v3(0.0, 0.0, 5.0))
+            let far: f32 = trace_line(g.c, gun, gun.ma(4000.0, ahead)).sub(gun).dot(ahead)
+            for left in [60.0f32, 16.0] {
+                g.c.ents[1].origin = start.ma(far - left, ahead)
+                tick(mut g, mut s)
+                assert std.f32.abs(own_body(s).org.sub(start).dot(ahead) - (far - std.f32.max(left, 30.0))) < 0.2
+            }
+        }
+        // The dead hold no gun.
+        g.c.st.stats[0] = 0
+        tick(mut g, mut s)
+        assert own_body(s).org == g.c.ents[1].origin
+    }
+}
+
 test "the player's own body holds the saw that others see" {
     provide { std.sys.Host } {
         let g: Rig = stage()?
@@ -633,7 +656,7 @@ test "the player's own body holds the saw that others see" {
         // Not among the things that the eye sees, and no second engine.
         assert s.ents.len() == 3 && s.saws.is_empty()
         let .Some(held) = s.body_saw else { assert false; return }
-        assert held.model == saw && held.org.sub(g.c.ents[1].origin).length() < 30.0
+        assert held.model == saw && held.org.sub(own_body(s).org).length() < 30.0
         g.cx.cv.set(.ChaseActive, "1")
         tick(mut g, mut s)
         assert s.body_saw.is_none() && s.ents.len() == 5 && s.ents[4].id == held.id && s.saws.len() == 1
