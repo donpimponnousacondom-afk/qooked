@@ -132,6 +132,9 @@ bind F6 "vid_width 480; vid_height 270; vid_fullscreen 0; vid_restart"
         $text = "${what}: $got after $ms ms, settings $has"
         if ($got -ne $size -or $has -ne $settings) { Wrong "$text, instead of $size and $settings" } else { "ok  $text" }
     }
+    # The first picture of a map takes long without a graphics card. Ask until the game answers.
+    for ($i = 0; $i -lt 90 -and (Said).Count -eq 0; $i++) { Key 0x71; Start-Sleep 1 }
+    Start-Sleep 2
     $F3, $F4, $F5, $F6, $ALT, $ENTER = 0x72, 0x73, 0x74, 0x75, 0x12, 0x0D
     $all = "$($screen.Width)x$($screen.Height)"
     Want "480x270" "480 270 0" "start"
