@@ -4,7 +4,7 @@ Qooked is Quake (1996), ported to the programming language [Blood](https://blood
 
 ### New in alpha 5
 
-- You have a body: it throws a shadow and shows in mirrors, wet floors and water, with the chainsaw in its hands when you hold it. If you don't want one, type `r_body 0` in the console.
+- You have a body: it throws a shadow and shows in mirrors, wet floors and water, with the chainsaw in its hands when you hold it. Options, Graphics, "Own body" turns it off.
 - Menu, console and status bar fit the window from the first start on. They were small on 1440p and 4K screens. If you have chosen a size in the menu, it stays.
 
 Your settings and saved games of alpha 4 go on working.
