@@ -1,0 +1,238 @@
+// qooked.director: what the script of a film may tell the monsters, and how the camera takes the player along.
+//
+// The monsters play by themselves: the director only says who hunts whom, and where somebody stands when a scene begins. Lines of
+// the script begin with "@" (docs/film.md):
+//   @list                prints every monster, door and lift with its number
+//   @hunt A B            monster A goes for B; B = 1 is the camera
+//   @fight A B           both go for each other
+//   @walk A              A goes on its way
+//   @stay A              A stands still for the whole scene
+//   @put A x y z [yaw]   moves A there and down to the floor
+//   @use A               presses a button, opens a door: number of the thing
+//   @fire NAME           the same for all things with this targetname
+//   @away A              A leaves the scene
+//   @aim A,B,.. [K] [UP] the player turns to A and stays with it, to B when A is dead, and so on; K = how fast (8), UP = that much above
+//                        its middle
+//   @look PITCH YAW [K]  the player turns to a direction
+//   @free                the player looks where the script's own commands say
+namespace qooked.director
+
+/// Where the player's eyes go by themselves.
+pub struct Aim { on: bool = false, at: Vec<u32> = [], up: f32 = 0.0, to: q.Vec3 = q.Vec3 {}, speed: f32 = 8.0 }
+
+/// Carries out one line without its "@". What went wrong, or "".
+pub fn order(mut g: host.Game, mut aim: Aim, line: str) -> str {
+    let done = try act(mut g, mut aim, line)
+    match done {
+        .Ok(why) => why
+        .Err(e) => match e { .Error(s) => s, .EndGame(s) => s, .Quit => "the game ended" }
+    }
+}
+
+priv fn act(mut g: host.Game, mut aim: Aim, line: str) -> str fails { q.Stop } {
+    let w: Vec<str> = []
+    for x in line.split(" ") { if !x.is_empty() { w.push(x.clone()) } }
+    if w.is_empty() { return "" }
+    if !g.sv.active { return "there is no server: a demo has no director" }
+    if w[0] == "list" {
+        list(mut g)
+        return ""
+    }
+    if w[0] == "free" {
+        aim.on = false
+        return ""
+    }
+    if w.len() < 2 { return "@${w[0]} needs a number" }
+    if w[0] == "look" {
+        if w.len() < 3 { return "@look needs two angles" }
+        aim = Aim { on: true, to: q.v3(q.atof(w[1]).to_f32(), q.atof(w[2]).to_f32(), 0.0), speed: if w.len() > 3 { q.atof(w[3]).to_f32() } else { 8.0 } }
+        return ""
+    }
+    if w[0] == "fire" {
+        let n: u32 = 0
+        for e in 1..g.sv.vm.num_edicts {
+            if g.sv.vm.free[e] || g.sv.vm.s(e, progs.E_TARGETNAME) != w[1] { continue }
+            touch(mut g, e)?
+            n += 1
+        }
+        return if n == 0 { "nothing is called ${w[1]}" } else { "" }
+    }
+    if w[0] == "aim" {
+        let at: Vec<u32> = []
+        for x in w[1].split(",") {
+            let e: u32 = q.atoi(x).to_u32()
+            if e < 1 || e >= g.sv.vm.num_edicts { return "there is no thing $x" }
+            at.push(e)
+        }
+        aim = Aim { on: true, at, speed: if w.len() > 2 { q.atof(w[2]).to_f32() } else { 8.0 }, up: if w.len() > 3 { q.atof(w[3]).to_f32() } else { 0.0 } }
+        return ""
+    }
+    let a: u32 = q.atoi(w[1]).to_u32()
+    if a < 1 || a >= g.sv.vm.num_edicts || g.sv.vm.free[a] { return "there is no thing ${w[1]}" }
+    let b: u32 = if w.len() > 2 && w[0] != "put" { q.atoi(w[2]).to_u32() } else { 0 }
+    if b >= g.sv.vm.num_edicts { return "there is no thing ${w[2]}" }
+    match w[0] {
+        "hunt" => hunt(mut g, a, b)
+        "fight" => { hunt(mut g, a, b); hunt(mut g, b, a) }
+        "walk" => { think(mut g, a, "th_walk", 0.05) }
+        "stay" => { g.sv.vm.set_f(a, progs.E_NEXTTHINK, -1.0) }
+        "use" => touch(mut g, a)?
+        "away" => sv.free_edict(mut g.sv, a)
+        "put" => {
+            if w.len() < 5 { return "@put needs a number and a place" }
+            put(mut g, a, q.v3(q.atof(w[2]).to_f32(), q.atof(w[3]).to_f32(), q.atof(w[4]).to_f32()))?
+            if w.len() > 5 {
+                let yaw: f32 = q.atof(w[5]).to_f32()
+                g.sv.vm.set_v(a, progs.E_ANGLES, q.v3(0.0, yaw, 0.0))
+                g.sv.vm.set_f(a, progs.E_IDEAL_YAW, yaw)
+                if a == 1 { g.cl.st.viewangles = q.v3(0.0, yaw, 0.0) }
+            }
+        }
+        _ => { return "the director does not know @${w[0]}" }
+    }
+    ""
+}
+
+priv fn list(mut g: host.Game) {
+    for e in 1..g.sv.vm.num_edicts {
+        if g.sv.vm.free[e] { continue }
+        let name: str = g.sv.vm.s(e, progs.E_CLASSNAME)
+        let o: q.Vec3 = g.sv.vm.v(e, progs.E_ORIGIN)
+        if !name.starts_with("monster_") && !name.starts_with("func_") && name != "door" && name != "plat" && name != "player" { continue }
+        if o.is_zero() { o = g.sv.vm.v(e, progs.E_MINS).add(g.sv.vm.v(e, progs.E_MAXS)).scale(0.5) }
+        let yaw: i32 = g.sv.vm.v(e, progs.E_ANGLES).y.to_i32()
+        g.cx.print("@ $e $name ${o.x.to_i32()} ${o.y.to_i32()} ${o.z.to_i32()} yaw $yaw health ${g.sv.vm.f(e, progs.E_HEALTH).to_i32()} name ${g.sv.vm.s(e, progs.E_TARGETNAME)}\n")
+    }
+}
+
+/// HuntTarget of ai.qc, without the wait before the first blow.
+priv fn hunt(mut g: host.Game, a: u32, b: u32) {
+    g.sv.vm.set_u(a, progs.E_ENEMY, b)
+    g.sv.vm.set_u(a, progs.E_GOALENTITY, b)
+    let to: q.Vec3 = g.sv.vm.v(b, progs.E_ORIGIN).sub(g.sv.vm.v(a, progs.E_ORIGIN))
+    g.sv.vm.set_f(a, progs.E_IDEAL_YAW, cl.view_angles_of(to).y)
+    think(mut g, a, "th_run", 0.05)
+}
+
+/// The next thought of a monster is the function in its field `name`.
+priv fn think(mut g: host.Game, a: u32, name: str, wait: f32) {
+    let .Some(f) = g.sv.vm.field(name) else { return }
+    let func: u32 = g.sv.vm.u(a, f)
+    if func == 0 { return }
+    g.sv.vm.set_u(a, progs.E_THINK, func)
+    g.sv.vm.set_f(a, progs.E_NEXTTHINK, g.sv.time.to_f32() + wait)
+}
+
+priv fn put(mut g: host.Game, a: u32, at: q.Vec3) fails { q.Stop } {
+    let mins: q.Vec3 = g.sv.vm.v(a, progs.E_MINS)
+    let maxs: q.Vec3 = g.sv.vm.v(a, progs.E_MAXS)
+    let flags: i32 = g.sv.vm.f(a, progs.E_FLAGS).to_i32()
+    let end: q.Vec3 = at
+    if flags & (q.FL_FLY | q.FL_SWIM) == 0 {
+        let t: sv.Trace = sv.move_box(g.sv, at, mins, maxs, at.ma(-512.0, q.v3(0.0, 0.0, 1.0)), q.MOVE_NORMAL, a)
+        if t.startsolid || t.fraction == 1.0 { fail .Error("@put $a: no floor below ${at.x} ${at.y} ${at.z}, or no room there") }
+        end = t.endpos
+        g.sv.vm.set_f(a, progs.E_FLAGS, (flags | q.FL_ONGROUND).to_f32())
+        g.sv.vm.set_u(a, progs.E_GROUNDENTITY, t.ent ?? 0)
+    }
+    g.sv.vm.set_v(a, progs.E_ORIGIN, end)
+    g.sv.vm.set_v(a, progs.E_VELOCITY, q.Vec3 {})
+    sv.link_edict(mut g.cx, mut g.sv, a, false)?
+}
+
+/// Calls the `use` of a thing, as a trigger does.
+priv fn touch(mut g: host.Game, a: u32) fails { q.Stop } {
+    let func: u32 = g.sv.vm.u(a, progs.E_USE)
+    if func == 0 { return }
+    g.sv.vm.set_gf(progs.G_TIME, g.sv.time.to_f32())
+    g.sv.vm.set_gu(progs.G_SELF, a)
+    g.sv.vm.set_gu(progs.G_OTHER, 1)
+    if g.sv.vm.global("activator") is .Some(at) { g.sv.vm.set_gu(at, 1) }
+    sv.execute(mut g.cx, mut g.sv, func)?
+}
+
+/// Turns the player's head for one picture of `dt` seconds.
+pub fn turn(mut g: host.Game, mut aim: Aim, dt: f64) {
+    if !aim.on || !g.sv.active { return }
+    if !aim.at.is_empty() {
+        while aim.at.len() > 1 && (g.sv.vm.free[aim.at[0]] || g.sv.vm.f(aim.at[0], progs.E_HEALTH) <= 0.0) { let _ = aim.at.remove(0) ?? 0 }
+        let e: u32 = aim.at[0]
+        if g.sv.vm.free[e] { return }
+        let mid: q.Vec3 = g.sv.vm.v(e, progs.E_ORIGIN).add(g.sv.vm.v(e, progs.E_MINS).add(g.sv.vm.v(e, progs.E_MAXS)).scale(0.5))
+        mid.z = mid.z + aim.up
+        aim.to = cl.view_angles_of(mid.sub(g.sv.vm.v(1, progs.E_ORIGIN).add(g.sv.vm.v(1, progs.E_VIEW_OFS))))
+    }
+    let now: q.Vec3 = g.cl.st.viewangles
+    // A hand on a mouse: fast at first, then slower, never more than 420 degrees in a second.
+    let part: f32 = 1.0 - std.f64.exp(0.0 - dt * aim.speed.to_f64()).to_f32()
+    let most: f32 = 420.0 * dt.to_f32()
+    let x: f32 = std.num.clamp(q.angle_delta(aim.to.x - now.x) * part, 0.0 - most, most)
+    let y: f32 = std.num.clamp(q.angle_delta(aim.to.y - now.y) * part, 0.0 - most, most)
+    g.cl.st.viewangles = q.v3(std.num.clamp(now.x + x, -70.0, 80.0), now.y + y, 0.0)
+}
+
+/// Takes the player along, so that the server sends what the camera sees and the ears are where the eye is. Nobody sees, hurts or
+/// touches the player there.
+pub fn carry(mut g: host.Game, org: q.Vec3, angles: q.Vec3) {
+    if !g.sv.active || g.sv.clients.is_empty() || !g.sv.clients[0].spawned { return }
+    let e: u32 = g.sv.clients[0].edict
+    let high: q.Vec3 = q.v3(0.0, 0.0, 22.0)
+    g.sv.vm.set_v(e, progs.E_VIEW_OFS, high)
+    g.sv.vm.set_v(e, progs.E_ORIGIN, org.sub(high))
+    g.sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {})
+    g.sv.vm.set_f(e, progs.E_MOVETYPE, q.MOVETYPE_NOCLIP.to_f32())
+    g.sv.vm.set_f(e, progs.E_SOLID, q.SOLID_NOT.to_f32())
+    g.sv.vm.set_f(e, progs.E_TAKEDAMAGE, 0.0)
+    let flags: i32 = g.sv.vm.f(e, progs.E_FLAGS).to_i32()
+    g.sv.vm.set_f(e, progs.E_FLAGS, (flags | q.FL_GODMODE | q.FL_NOTARGET).to_f32())
+    g.sv.main.noclip = true
+    let _ = try sv.link_edict(mut g.cx, mut g.sv, e, false)
+    g.cl.st.viewangles = angles
+}
+
+/// Turns the scene of the player into what the camera sees.
+pub fn look(mut g: host.Game, v: q.View, first: bool) {
+    g.scene.view = v
+    g.scene.gun = .None
+    g.scene.body = .None
+    g.scene.blend = [0.0; 4]
+    g.scene.hurt = 0.0
+    g.scene.paused = false
+    g.scene.cut = first
+    g.scene.contents = cl.contents_at(g.cl, v.org)
+}
+
+/// Why the camera cannot be here: a wall between the last place and this one, or closer than `near` units.
+pub fn stuck(g: host.Game, last: q.Vec3, org: q.Vec3, near: f32) -> str {
+    if g.cl.st.worldmodel.is_none() { return "" }
+    let c: i32 = cl.contents_at(g.cl, org)
+    if c == q.CONTENTS_SOLID || c == q.CONTENTS_SKY { return "it is in a wall" }
+    if !cl.trace_line(g.cl, last, org).same(org) { return "it went through a wall" }
+    for i in 0u32..6 {
+        let way: q.Vec3 = q.Vec3 {}
+        way.set((i / 2).to_u64(), if i % 2 == 0 { near } else { 0.0 - near })
+        let end: q.Vec3 = cl.trace_line(g.cl, org, org.add(way))
+        if !end.same(org.add(way)) { return "a wall is ${end.sub(org).length()} units away" }
+    }
+    if g.sv.active {
+        // Doors, lifts and boxes too.
+        let zero: q.Vec3 = q.Vec3 {}
+        let t: sv.Trace = sv.move_box(g.sv, last, zero, zero, org, q.MOVE_NOMONSTERS, 1)
+        if t.fraction < 1.0 || t.startsolid { return "a door or a lift is in its way: number ${t.ent ?? 0}" }
+    }
+    ""
+}
+
+/// The scene in a few numbers, to compare two runs.
+pub fn state(g: host.Game) -> str {
+    let sum: q.Vec3 = q.Vec3 {}
+    let poses: u32 = 0
+    for e in g.scene.ents {
+        sum = sum.add(e.org).add(e.angles)
+        poses += e.pose_a + e.pose_b * 3
+    }
+    let dust: q.Vec3 = q.Vec3 {}
+    for p in g.scene.parts { dust = dust.add(p.org) }
+    let v: q.View = g.scene.view
+    "time ${g.scene.time} eye ${v.org.x} ${v.org.y} ${v.org.z} ${v.angles.x} ${v.angles.y} things ${g.scene.ents.len()} ${sum.x} ${sum.y} ${sum.z} poses $poses lights ${g.scene.lights.len()} dust ${g.scene.parts.len()} ${dust.x} ${dust.y} ${dust.z}"
+}

@@ -60,22 +60,83 @@ test "broken panoramas are refused, wherever they are cut off" {
     assert hdr_refused(long) == "a row of the picture is broken"
 }
 
-test "a panorama in the game files takes the place of the drawn sky" {
+/// A file of `w` x `h` pixels of one colour: mantissas and exponent.
+fn hdr_even(w: u64, h: u64, c: [u8; 4]) -> Vec<u8> {
+    let d: Vec<u8> = hdr_head("-Y $h +X $w")
+    for _ in 0..w * h { d.push_bytes(c) }
+    d
+}
+
+test "r_skyhdr changes the sky of a running game, and its light is as strong as that of the drawn sky" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let cx: q.Ctx = test_cx("sky_")?
         let sh: Shaders = Shaders {}
         test_start(mut sh)
-        // 64 x 32 pixels of (0.5, 0.25, 0.125).
-        let d: Vec<u8> = hdr_head("-Y 32 +X 64")
-        for _ in 0..32 { d.push_bytes([2, 2, 0, 64, 192, 128, 192, 64, 192, 32, 192, 128]) }
-        cx.files.add_file("gfx/env/sky5_dismal.hdr", d)
+        // (0.5, 0.25, 0.125) everywhere; the same with a lamp of 128 on 4 of its pixels, about 56 degrees high.
+        cx.files.add_file("gfx/env/even.hdr", hdr_even(64, 32, [128, 64, 32, 128]))
+        let lamp: Vec<u8> = hdr_even(64, 32, [128, 64, 32, 128])
+        let first: u64 = lamp.len() - 64 * 32 * 4
+        for y in 5u64..7 { for x in 20u64..22 { for k in 0u64..4 { lamp[first + (y * 64 + x) * 4 + k] = if k == 3 { 136 } else { 128 } } } }
+        cx.files.add_file("gfx/env/lamp.hdr", lamp)
+        cx.files.add_file("gfx/env/tiny.hdr", hdr_even(4, 2, [128, 64, 32, 128]))
+        cx.files.add_file("gfx/env/broken.hdr", std.bytes.of_str("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 32 +X 64\nend"))
+        let s: Sky = Sky.new(mut cx, mut sh)?
+        let m: model.Models = model.Models {}
+        let fr: Frame = Frame {}
+        let world: u32 = test_map(mut cx, mut m, "lq_e3m2")?
+        let lit: MapLamps = parse_lamps(m.bsps[m.bsp_of(world) ?? 0])
+        s.lit_by(lit.dome, lit.suns)
+        s.load_map(mut cx, mut fr, m, world, q.Scene { time: 1.0 })?
+        assert s.choose(mut cx, mut fr)? && !s.choose(mut cx, mut fr)?
+        let drawn: q.Vec3 = fr.d.sky_average
+        let whole: q.Vec3 = cube_average(fr.d.img.env, 0, ENV_SIZE)
+        let map_sun: f32 = if s.keys.sun { sky_lum(s.keys.sun_color) * std.f32.max(s.keys.sun_dir.z, 0.0) } else { 0.0 }
+        let floor: f32 = sky_lum(drawn) + map_sun
+        assert s.pano == 0 && s.sun.is_none() && floor > 0.001
+
+        cx.cv.set(.RSkyhdr, "even")
+        assert s.choose(mut cx, mut fr)? && s.pano != 0 && s.sun.is_none()
+        let a: q.Vec3 = fr.d.sky_average
+        assert std.f32.abs(sky_lum(a) / floor - 1.0) < 0.01 && std.f32.abs(a.x / a.y - 2.0) < 0.01 && std.f32.abs(a.y / a.z - 2.0) < 0.01
+        // The cube holds what the numbers say, in the sharp mip and in the roughest.
+        for mip in [0u32, 5] {
+            let up: q.Vec3 = s.average()?
+            assert std.f32.abs(sky_lum(up) / sky_lum(a) - 1.0) < 0.01
+            assert std.f32.abs(sky_lum(cube_average(fr.d.img.env, mip, ENV_SIZE)) / sky_lum(cube_average(fr.d.img.env, 0, ENV_SIZE)) - 1.0) < 0.03
+        }
+
+        cx.cv.set(.RSkyhdr, "lamp")
+        assert s.choose(mut cx, mut fr)?
+        let .Some(sun) = s.sun else { fail RenderError { why: "no sun" } }
+        assert sun.sun && sun.org.dot(pano_dir(20, 5, 64, 32)) > 0.98
+        assert std.f32.abs((sky_lum(fr.d.sky_average) + sky_lum(sun.color) * sun.org.z) / floor - 1.0) < 0.02
+
+        // What cannot be used leaves the drawn sky, and that is the same as before.
+        for bad in ["tiny", "broken", "nowhere", "0", ""] {
+            cx.cv.set(.RSkyhdr, bad)
+            assert s.choose(mut cx, mut fr)? && s.pano == 0 && s.sun.is_none()
+            assert fr.d.sky_average.same(drawn)
+            assert cube_average(fr.d.img.env, 0, ENV_SIZE).same(whole)
+        }
+        test_end()
+    }
+}
+
+test "a panorama with the name of the map's own sky takes its place, unless r_skyhdr says another" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let cx: q.Ctx = test_cx("sky_")?
+        let sh: Shaders = Shaders {}
+        test_start(mut sh)
+        cx.files.add_file("gfx/env/sky5_dismal.hdr", hdr_even(64, 32, [128, 64, 32, 128]))
+        cx.files.add_file("gfx/env/blue.hdr", hdr_even(64, 32, [32, 64, 128, 128]))
         let s: Sky = Sky.new(mut cx, mut sh)?
         let m: model.Models = model.Models {}
         let fr: Frame = Frame {}
         let world: u32 = test_map(mut cx, mut m, "lq_e3m2")?
         s.load_map(mut cx, mut fr, m, world, q.Scene { time: 1.0 })?
-        let a: q.Vec3 = fr.d.sky_average
-        assert std.f32.abs(a.x - 0.5) < 0.002 && std.f32.abs(a.y - 0.25) < 0.001 && std.f32.abs(a.z - 0.125) < 0.001
+        assert s.choose(mut cx, mut fr)? && s.pano != 0 && fr.d.sky_average.x > fr.d.sky_average.z
+        cx.cv.set(.RSkyhdr, "blue")
+        assert s.choose(mut cx, mut fr)? && s.pano != 0 && fr.d.sky_average.x < fr.d.sky_average.z
         test_end()
     }
 }

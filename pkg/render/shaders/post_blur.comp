@@ -15,6 +15,19 @@ float cylinder(float d, float v) { return 1.0 - smoothstep(0.95 * v, 1.05 * v + 
 // 1 when a is not behind b.
 float in_front(float a, float b) { return clamp(1.0 - (a - b) / max(min(a, b) * 0.05, 1.0), 0.0, 1.0); }
 
+// The closest texel around a place. Near the edge of the gun the colour holds some gun, as wide as a texel of the rendered size once
+// the picture is enlarged. It must not count as wall there: that would draw streaks of gun on the wall.
+ivec2 closest(vec2 at, ivec2 last) {
+  ivec2 best = clamp(ivec2(at), ivec2(0), last);
+  float z = FETCH(F.img.gb_viewz, best).r;
+  for (int i = 0; i < 4; i++) {
+    ivec2 q = clamp(ivec2(floor(at + (vec2(i & 1, i >> 1) * 2.0 - 1.0) * 1.25)), ivec2(0), last);
+    float zq = FETCH(F.img.gb_viewz, q).r;
+    if (zq < z * 0.9) { z = zq; best = q; }
+  }
+  return best;
+}
+
 void main() {
   ivec2 px = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(px, ivec2(pc.size)))) return;
@@ -43,7 +56,7 @@ void main() {
     vec2 off = dir * (k * side);
     vec2 at = vec2(px) + 0.5 + off;
     if (any(lessThan(at, vec2(0))) || any(greaterThanEqual(at, vec2(pc.size)))) continue;
-    ivec2 q = clamp(ivec2(at * back), ivec2(0), last);
+    ivec2 q = closest(at * back, last);
     float zs = FETCH(F.img.gb_viewz, q).r;
     float theirs = length(velocity(q, pc.gain, vec2(pc.size), float(pc.tile)));
     float d = length(off);

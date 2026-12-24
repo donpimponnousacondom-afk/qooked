@@ -83,7 +83,8 @@ Liquid liquid_of(uint kind, vec3 average, float alpha) {
   q.absorb += body;
   q.milk = color * body;
   q.calm = 1.0; q.speed = 1.0; q.rough = 0.02; q.waves = 13;
-  q.glow = vec3(0);
+  // Quake never lit its liquids. A trace of that light stays, or a pool in a dim room is a black hole; blood keeps more of it.
+  q.glow = average * mix(0.22, 0.55, smoothstep(2.0, 4.0, average.r / max(average.g, 1e-4)));
   if (kind == KIND_SLIME) {
     q.absorb = q.absorb * 4.0 + 0.020;
     q.milk = hue * clamp(top * 3.0, 0.05, 0.25) * q.absorb;
