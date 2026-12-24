@@ -1,0 +1,9 @@
+// Particles, explosions, sprites and lightning. Owner: the fx job (with effects_*.blood, fx_*).
+namespace render
+
+pub struct Effects {}
+
+pub fn Effects.new(mut cx: q.Ctx, mut sh: Shaders) -> Effects needs { gpu.Vk, Pod } fails { RenderError } { Effects {} }
+pub fn Effects.update(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: model.Models, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// Draws into `hdr`, tested against gb_viewz and fr_viewz.
+pub fn Effects.draw(mut e: Effects, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}

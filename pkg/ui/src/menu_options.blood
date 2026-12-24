@@ -205,6 +205,7 @@ priv fn rows_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
     }
     m_char(mut out, k, if main { 100.0 } else { LABEL_END + 3.0 }, ROW_Y + step * (n - top).to_f32(), arrow(cx))
     more_marks(mut out, k, top, end, count, ROW_Y, ROW_Y + step * (ROWS_SHOWN - 1).to_f32())
+    shade_strip(u, mut out, k, 176.0, 24.0)
     if n < count { help_lines(mut out, k, u.menu.rows[n.to_u64()].help) }
 }
 
@@ -334,7 +335,8 @@ priv fn keys_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
 
 /// M_Keys_Draw
 priv fn keys_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
-    m_title(mut cx, mut u, mut out, k, "gfx/ttl_cstm.lmp", 4.0)
+    shade_strip(u, mut out, k, 28.0, 168.0)
+    m_title(mut cx, mut u, mut out, k, "gfx/ttl_cstm.lmp", 0.0)
     if u.menu.grab { m_print(mut out, k, 12.0, 32.0, "Press a key or button for this action") }
     else { m_print(mut out, k, 18.0, 32.0, "Enter to change, backspace to clear") }
     let rows: Vec<(str, str)> = bind_rows()

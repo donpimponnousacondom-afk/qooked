@@ -95,7 +95,6 @@ pub enum Cv {
     VKickroll
     VKickpitch
     VGunkick
-    ClGunside
     VIdlescale
     VIyawCycle
     VIrollCycle
@@ -171,6 +170,7 @@ pub enum Cv {
     RScale
     RRt
     RSoftrt
+    RReference
     RShadows
     RContact
     RAo
@@ -315,7 +315,6 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.VKickroll, "v_kickroll", "0.6", false, false)
         cvar_def(.VKickpitch, "v_kickpitch", "0.6", false, false)
         cvar_def(.VGunkick, "v_gunkick", "2", true, false)
-        cvar_def(.ClGunside, "cl_gunside", "0", true, false)
         cvar_def(.VIdlescale, "v_idlescale", "0", false, false)
         cvar_def(.VIyawCycle, "v_iyaw_cycle", "2", false, false)
         cvar_def(.VIrollCycle, "v_iroll_cycle", "0.5", false, false)
@@ -391,6 +390,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RScale, "r_scale", "0", true, false)
         cvar_def(.RRt, "r_rt", "1", true, false)
         cvar_def(.RSoftrt, "r_softrt", "0", false, false)
+        cvar_def(.RReference, "r_reference", "0", false, false)
         cvar_def(.RShadows, "r_shadows", "1", true, false)
         cvar_def(.RContact, "r_contact", "1", true, false)
         cvar_def(.RAo, "r_ao", "1", true, false)

@@ -10,6 +10,7 @@ pub fn Ui.new(mut cx: q.Ctx) -> Ui {
     cx.cv.add("scr_conwidth", "0", true, false)
     cx.cv.add("scr_conalpha", "0.75", true, false)
     cx.cv.add("con_logcenterprint", "1", false, false)
+    cx.cv.add("cfg_unbindall", "1", true, false)
     load_first_pics(mut cx, mut u)
     resize(mut cx, mut u, 1280.0, 720.0)
     sbar_init(mut cx, mut u)
@@ -33,6 +34,7 @@ pub fn resize(mut cx: q.Ctx, mut u: Ui, w: f32, h: f32) {
 priv fn fit(cx: q.Ctx, mut u: Ui) {
     u.scale = menu_scale(cx, u)
     let columns: u64 = (u.w / con_scale(cx, u) / 8.0).to_u64()
+    u.con.unbind_first = cx.cv.value_of("cfg_unbindall") != 0.0
     con_resize(mut u.con, if columns > 6 { columns - 2 } else { 4 })
 }
 
@@ -64,10 +66,10 @@ priv fn toggle_menu(mut cx: q.Ctx, mut u: Ui, c: cl.Client) {
 }
 
 /// toggleconsole, clear, condump, bind, unbind, unbindall, bindlist, messagemode, messagemode2, sizeup, sizedown, screenshot,
-/// menu_*, togglemenu, help, +showscores, -showscores, +zoom, -zoom: true if it was one of them.
+/// menu_*, togglemenu, help, +showscores, -showscores: true if it was one of them.
 pub fn command(mut cx: q.Ctx, mut u: Ui, c: cl.Client, a: q.Args) -> bool {
     if a.len() == 0 { return false }
-    let name: str = a.at(0)
+    let name: str = std.text.ascii_lower_str(a.at(0))
     match name {
         "toggleconsole" => toggle_console(mut cx, mut u, c)
         "togglemenu" => toggle_menu(mut cx, mut u, c)
@@ -82,18 +84,18 @@ pub fn command(mut cx: q.Ctx, mut u: Ui, c: cl.Client, a: q.Args) -> bool {
         }
         "sizeup" => cx.cv.set_f(.Viewsize, std.f32.min(cx.cv.f(.Viewsize) + 10.0, 120.0))
         "sizedown" => cx.cv.set_f(.Viewsize, std.f32.max(cx.cv.f(.Viewsize) - 10.0, 30.0))
-        "screenshot" => u.wants_shot = true
+        "screenshot" => if a.len() > 1 && std.text.ascii_lower_str(a.at(1)) != "png" {
+            cx.print("usage: screenshot : write a picture of the screen, always as png\n")
+        } else { u.wants_shot = true }
         "+showscores" => u.con.showscores = true
         "-showscores" => u.con.showscores = false
-        "+zoom" => u.con.zoom_on = true
-        "-zoom" => u.con.zoom_on = false
         "bind" | "unbind" | "unbindall" | "bindlist" => { let _ = bind_command(mut cx, mut u, a) }
         _ => return (name == "help" || name.starts_with("menu_")) && menu_open(mut cx, mut u, c, name)
     }
     true
 }
 
-/// SCR_CalcRefdef: which part of the window shows the world, with fov_x and fov_y for it.
+/// SCR_CalcRefdef: which part of the window shows the world, with fov_x and fov_y for it. +zoom comes later, in cl.build_scene.
 pub fn view_of(cx: q.Ctx, u: Ui, c: cl.Client) -> q.View {
     let size: f32 = std.f32.clamp(cx.cv.f(.Viewsize), 30.0, 100.0) / 100.0
     let bar: f32 = std.f32.floor(sbar_lines(cx, u, c))
@@ -101,10 +103,6 @@ pub fn view_of(cx: q.Ctx, u: Ui, c: cl.Client) -> q.View {
     let w: f32 = std.f32.floor(std.f32.min(std.f32.max(u.w * size, 96.0), u.w))
     let h: f32 = std.f32.max(std.f32.min(std.f32.floor(u.h * size), u.h - bar), 1.0)
     let fov: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
-    if u.con.zoom > 0.0 {
-        let near: f32 = std.f32.clamp(cx.cv.f(.ZoomFov), 10.0, 170.0)
-        fov += (near - fov) * std.f32.smoothstep(0.0, 1.0, u.con.zoom)
-    }
     let fov_x: f32 = if cx.cv.on(.FovAdapt) { adapt_fovx(fov, u.w, u.h) } else { fov }
     q.View {
         x: std.f32.floor((u.w - w) / 2.0), y: std.f32.floor((u.h - bar - h) / 2.0), w, h
@@ -185,8 +183,8 @@ pub fn draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
     u.con.forced = is_forced(c)
     update_dest(mut u, c)
     move_console(cx, mut u)
-    let zoom_step: f32 = cx.frametime.to_f32() * 8.0
-    u.con.zoom = std.f32.clamp(if u.con.zoom_on { u.con.zoom + zoom_step } else { u.con.zoom - zoom_step }, 0.0, 1.0)
+    // CL_ParseServerInfo: a new map may say the same again.
+    if u.con.forced { u.con.last_center = "" }
     if c.st.center != u.con.seen_center || c.st.center_start != u.con.seen_center_start {
         u.con.seen_center = c.st.center.clone()
         u.con.seen_center_start = c.st.center_start

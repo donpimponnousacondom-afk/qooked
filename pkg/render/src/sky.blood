@@ -1,0 +1,10 @@
+// The sky as a picture and as a light: a cube with high dynamic range, blurred for rough surfaces. Owner: the air job (with sky.glsl, sky_*.comp).
+namespace render
+
+pub struct Sky {}
+
+pub fn Sky.new(mut cx: q.Ctx, mut sh: Shaders) -> Sky needs { gpu.Vk, Pod } fails { RenderError } { Sky {} }
+/// The map's sky texture, or the .hdr panorama that belongs to it.
+pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// Moves the clouds. Sets env, env_mips and sky_average... in `fr.d` at load time: they must not change after `send`.
+pub fn Sky.update(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {}

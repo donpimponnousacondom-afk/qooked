@@ -38,6 +38,11 @@ pub struct ViewState {
     /// +zoom is held; 0 normal, 1 zoomed in.
     pub zoom_on: bool = false
     pub zoom: f32 = 0.0
+    /// The interface may zoom by itself, in the view it passes in: the widest view it gave with the settings in `wide_for`, as the
+    /// tangent of half the angle, and the view of the last frame compared with it.
+    pub wide: f32 = 0.0
+    pub wide_for: [f32; 4] = [0.0; 4]
+    pub narrowed: f32 = 1.0
 
     /// What the last frame showed, to notice cuts.
     pub last_org: q.Vec3 = q.Vec3 {}
@@ -199,11 +204,13 @@ priv fn update_blend(cx: q.Ctx, mut c: Client, contents: i32, mut out: q.Scene) 
 }
 
 /// V_AddIdle: the slow sway of a drunk or of the intermission camera.
-priv fn idle(cx: q.Ctx, time: f64, scale: f32) -> q.Vec3 {
-    let x: f64 = std.f64.sin(time * cx.cv.f(.VIpitchCycle).to_f64()) * cx.cv.f(.VIpitchLevel).to_f64()
-    let y: f64 = std.f64.sin(time * cx.cv.f(.VIyawCycle).to_f64()) * cx.cv.f(.VIyawLevel).to_f64()
-    let z: f64 = std.f64.sin(time * cx.cv.f(.VIrollCycle).to_f64()) * cx.cv.f(.VIrollLevel).to_f64()
-    q.v3(x.to_f32(), y.to_f32(), z.to_f32()).scale(scale)
+priv fn idle(cx: q.Ctx, time: f64, scale: f32, v: q.Vec3) -> q.Vec3 {
+    let k: f64 = scale.to_f64()
+    let x: f64 = k * std.f64.sin(time * cx.cv.f(.VIpitchCycle).to_f64()) * cx.cv.f(.VIpitchLevel).to_f64()
+    let y: f64 = k * std.f64.sin(time * cx.cv.f(.VIyawCycle).to_f64()) * cx.cv.f(.VIyawLevel).to_f64()
+    let z: f64 = k * std.f64.sin(time * cx.cv.f(.VIrollCycle).to_f64()) * cx.cv.f(.VIrollLevel).to_f64()
+    // Rounded once, after the sum, as in C.
+    q.v3((v.x.to_f64() + x).to_f32(), (v.y.to_f64() + y).to_f32(), (v.z.to_f64() + z).to_f32())
 }
 
 /// The kicks of V_CalcViewRoll.
@@ -229,17 +236,14 @@ priv fn approach(from: f32, to: f32, step: f32) -> f32 {
 /// computes here is always 0: it subtracts the view angles from themselves.
 priv fn gun_angle(cx: q.Ctx, mut c: Client) {
     let at: q.Vec3 = c.v.angles
-    let sway: q.Vec3 = idle(cx, c.st.time, cx.cv.f(.VIdlescale))
-    c.v.gun_angles.y = at.y - sway.y
-    c.v.gun_angles.x = 0.0 - at.x - sway.x
-    c.v.gun_angles.z -= sway.z
+    c.v.gun_angles = idle(cx, c.st.time, -1.0 * cx.cv.f(.VIdlescale), q.v3(-1.0 * at.x, at.y, c.v.gun_angles.z))
 }
 
 /// V_CalcIntermissionRefdef
 priv fn intermission_view(cx: q.Ctx, mut c: Client) {
     let e: Ent = view_ent(c)
     c.v.org = e.origin
-    c.v.angles = e.angles.add(idle(cx, c.st.time, 1.0))
+    c.v.angles = idle(cx, c.st.time, 1.0, e.angles)
 }
 
 /// The kick of the weapon: at once (1) or over a tenth of a second (2).
@@ -276,14 +280,17 @@ priv fn player_view(mut cx: q.Ctx, mut c: Client) {
     drift_pitch(mut cx, mut c)
     let e: Ent = view_ent(c)
     // The body faces where the player looks. Entity pitch is the other way round.
-    let body: q.Vec3 = q.v3(0.0 - c.st.viewangles.x, c.st.viewangles.y, e.angles.z)
+    let body: q.Vec3 = q.v3(-1.0 * c.st.viewangles.x, c.st.viewangles.y, e.angles.z)
+    // It keeps these angles: `damage` measures the next hit against them, before the server's next angles arrive.
+    let own: i32 = c.st.viewentity
+    if own >= 0 && own.to_u64() < c.ents.len() { c.ents[own.to_u64()].angles = body }
     let bob: f32 = calc_bob(cx, c.st.time, c.st.velocity)
 
     // 1/32 more, so that the eye never lies exactly on the surface of water.
     c.v.org = e.origin.add(q.v3(0.03125, 0.03125, c.st.viewheight + bob + 0.03125))
     c.v.angles = c.st.viewangles
     view_roll(cx, mut c, body)
-    c.v.angles = c.v.angles.add(idle(cx, c.st.time, cx.cv.f(.VIdlescale)))
+    c.v.angles = idle(cx, c.st.time, cx.cv.f(.VIdlescale), c.v.angles)
 
     let axes: q.Axes = q.angle_vectors(q.v3(c.st.viewangles.x, body.y, body.z))
     if c.st.maxclients <= 1 {
@@ -320,8 +327,22 @@ priv fn player_view(mut cx: q.Ctx, mut c: Client) {
     if cx.cv.on(.ChaseActive) { chase_view(cx, mut c) }
 }
 
-/// How far the view is zoomed in: 1 normal, less while +zoom is held. Tangents of half the field of view, new by old.
-pub fn zoom_ratio(cx: q.Ctx, c: Client) -> f32 {
+/// How far the view is zoomed in: 1 normal, less while +zoom is held. Tangents of half the field of view, new by old. The mouse and the
+/// sticks turn slower by it.
+pub fn zoom_ratio(cx: q.Ctx, c: Client) -> f32 { own_zoom(cx, c) * c.v.narrowed }
+
+/// Notices a view that is narrower than the widest one with the same settings: then the interface zooms.
+priv fn watch_view(cx: q.Ctx, mut c: Client, view: q.View) {
+    let now: f32 = std.f64.tan(std.f32.clamp(view.fov_x, 1.0, 179.0).to_f64() * std.f64.PI / 360.0).to_f32()
+    let what: [f32; 4] = [cx.cv.f(.Fov), cx.cv.f(.FovAdapt), view.w, view.h]
+    if what != c.v.wide_for || now > c.v.wide {
+        c.v.wide_for = what
+        c.v.wide = now
+    }
+    c.v.narrowed = now / c.v.wide
+}
+
+priv fn own_zoom(cx: q.Ctx, c: Client) -> f32 {
     if c.v.zoom <= 0.0 { return 1.0 }
     let t: f32 = c.v.zoom * c.v.zoom * (3.0 - 2.0 * c.v.zoom)
     let from: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
@@ -343,7 +364,8 @@ priv fn camera(cx: q.Ctx, mut c: Client, view: q.View, contents: i32) -> q.View 
     let out: q.View = view
     out.org = c.v.org
     out.angles = c.v.angles
-    let kx: f64 = zoom_ratio(cx, c).to_f64()
+    watch_view(cx, mut c, view)
+    let kx: f64 = own_zoom(cx, c).to_f64()
     let ky: f64 = kx
     let wet: bool = contents == q.CONTENTS_WATER || contents == q.CONTENTS_SLIME || contents == q.CONTENTS_LAVA
     if wet && cx.cv.on(.RWaterwarp) {

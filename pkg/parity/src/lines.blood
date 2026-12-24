@@ -138,3 +138,36 @@ pub fn ClientFrame.line(c: ClientFrame) -> str {
     hex32(mut s, c.seed)
     s
 }
+
+/// An X line of calls.txt: a QuakeC function begins. `time` is the QuakeC global.
+pub fn call_line(frame: u64, function: str, self_entity: u32, other: u32, time: f32, seed: u32) -> str {
+    let s: str = "X $frame $function $self_entity $other"
+    hex_f32(mut s, time)
+    s.push(" ")
+    hex32(mut s, seed)
+    s
+}
+
+/// The result of an SV_Move as calls.txt shows it. An entity of -1 is none.
+@derive(Copy)
+pub struct Move { pub fraction: f32, pub endpos: q.Vec3, pub normal: q.Vec3, pub allsolid: bool, pub startsolid: bool, pub inopen: bool, pub inwater: bool, pub entity: i32 }
+
+/// A V line of calls.txt.
+pub fn move_line(frame: u64, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, kind: i32, pass: i32, r: Move) -> str {
+    let s: str = "V $frame"
+    hex_vec(mut s, start)
+    hex_vec(mut s, mins)
+    hex_vec(mut s, maxs)
+    hex_vec(mut s, end)
+    s.push(" $kind $pass")
+    hex_f32(mut s, r.fraction)
+    hex_vec(mut s, r.endpos)
+    hex_vec(mut s, r.normal)
+    let flags: u32 = 0
+    if r.allsolid { flags += 1 }
+    if r.startsolid { flags += 2 }
+    if r.inopen { flags += 4 }
+    if r.inwater { flags += 8 }
+    s.push(" $flags ${r.entity}")
+    s
+}

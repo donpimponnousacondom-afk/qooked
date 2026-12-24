@@ -57,7 +57,7 @@ priv fn pics(mut cx: q.Ctx, mut u: Ui, names: [str]) -> Vec<Option<u32>> {
     out
 }
 
-/// Sbar_Init, Sbar_LoadPics: the pictures of gfx.wad, also those of the mission packs and of the chainsaw if they exist.
+/// Sbar_Init, Sbar_LoadPics: the pictures of gfx.wad, also those of the mission packs, and those of the chainsaw (assets/qooked/gfx) if they exist.
 pub fn sbar_init(mut cx: q.Ctx, mut u: Ui) {
     let s = Sbar {}
     for color in ["num", "anum"] {
@@ -67,7 +67,7 @@ pub fn sbar_init(mut cx: q.Ctx, mut u: Ui) {
     s.colon = pic(mut cx, mut u, "num_colon")
     s.slash = pic(mut cx, mut u, "num_slash")
     for state in STATES { for w in SBAR_WEAPONS { s.weapons.push(pic(mut cx, mut u, "$state$w")) } }
-    for state in STATES { s.saw.push(quiet_pic(mut cx, mut u, "${state}saw")) }
+    for state in STATES { s.saw.push(quiet_pic(mut cx, mut u, "gfx/${state}saw.lmp")) }
     s.ammo = pics(mut cx, mut u, ["sb_shells", "sb_nails", "sb_rocket", "sb_cells"])
     s.armor = pics(mut cx, mut u, ["sb_armor1", "sb_armor2", "sb_armor3"])
     s.items = pics(mut cx, mut u, ["sb_key1", "sb_key2", "sb_invis", "sb_invuln", "sb_suit", "sb_quad"])
@@ -332,7 +332,7 @@ pub fn sbar_draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
     if c.st.intermission != 0 {
         if u.dest != .Game { return }
         if c.st.intermission == 1 { draw_intermission(mut cx, mut u, c, mut out) }
-        if c.st.intermission == 2 { m_title(mut cx, mut u, mut out, menu_canvas(cx, u), "gfx/finale.lmp", 16.0) }
+        if c.st.intermission == 2 && quiet_pic(mut cx, mut u, "gfx/finale.lmp").is_some() { m_title(mut cx, mut u, mut out, menu_canvas(cx, u), "gfx/finale.lmp", 16.0) }
         return
     }
     let whole: Canvas = sbar_canvas(cx, u, c)

@@ -77,6 +77,8 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
         q.SVC_NOP => {}
         q.SVC_TIME => {
             let t: f64 = r.float().to_f64()
+            // Everything counts from this, also in whole numbers.
+            if !(t >= 0.0 && t < 1.0e8) { fail bad(c, "svc_time: the time is broken") }
             c.st.mtime[1] = c.st.mtime[0]
             c.st.mtime[0] = t
         }
@@ -262,27 +264,13 @@ fn stuff_text(mut cx: q.Ctx, s: str) {
     }
 }
 
-/// SCR_CenterPrint and Con_LogCenterPrint.
+/// SCR_CenterPrint. The console's log of these texts is the interface's work.
 fn center_print(mut cx: q.Ctx, mut c: Client, s: str) {
     c.st.center = s.clone()
     c.st.center_start = c.st.time
     c.st.center_off = c.st.time + cx.cv.f(.ScrCentertime).to_f64()
-    if s == c.p.last_center || c.st.gametype == q.GAME_DEATHMATCH { return }
-    c.p.last_center = s.clone()
-    // Nobody may take the log: keep it small.
-    if c.p.center_log.len() > 8000 { c.p.center_log = "" }
-    c.p.center_log.push(quakebar())
-    for line in s.split("\n") {
-        let n: u64 = q.to_bytes(line).len()
-        if n < 40 { c.p.center_log.push(std.text.repeat(" ", (40 - n) / 2)) }
-        c.p.center_log.push(line)
-        c.p.center_log.push("\n")
-    }
-    c.p.center_log.push(quakebar())
+    c.p.center_new = true
 }
-
-/// Centre texts since the last call, for the console's log but not for the lines at the top of the screen.
-pub fn take_center_log(mut c: Client) -> str { std.mem.take(mut c.p.center_log) }
 
 /// Con_Quakebar(40)
 fn quakebar() -> str {
@@ -310,6 +298,8 @@ fn name_list(c: Client, mut r: q.MsgReader, max: i32, what: str) -> Vec<str> fai
 fn parse_serverinfo(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) fails { q.Stop } {
     cx.dprint("Serverinfo packet received.\n")
     clear_state(mut c)
+    // Host_ClearMemory. In a demo nothing else says that a new level starts; `head` stays, it holds this message already.
+    c.cls.signon = 0
     let protocol: i32 = r.long()
     check_protocol(c, protocol)?
     c.st.protocol = protocol

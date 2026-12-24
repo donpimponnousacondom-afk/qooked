@@ -1,0 +1,225 @@
+// The status bar in many states: where its pieces are, by the numbers of sbar.c, and pictures to look at.
+namespace ui
+
+/// The quad that shows a picture, in units of the bar (line 0 is the top of the lower bar).
+priv fn placed(cx: q.Ctx, u: Ui, c: cl.Client, quads: Vec<q.Quad>, name: str) -> Option<(f32, f32)> {
+    let k: Canvas = sbar_canvas(cx, u, c)
+    let .Some(found) = u.con.pic_at.lookup(name) else { return .None }
+    let .Some(p) = found else { return .None }
+    for d in quads { if d.pic == p { return .Some(((d.x - k.x) / k.s, (d.y - k.y) / k.s - 24.0)) } }
+    .None
+}
+priv fn bar(mut cx: q.Ctx, mut u: Ui, c: cl.Client) -> Vec<q.Quad> {
+    let out: Vec<q.Quad> = []
+    u.dest = .Game
+    sbar_draw(mut cx, mut u, c, mut out)
+    out
+}
+/// A player with a bit of everything.
+priv fn rich_client() -> cl.Client {
+    let c = playing_client()
+    c.st.time = 100.0
+    c.st.items = q.IT_SHOTGUN | q.IT_SUPER_SHOTGUN | q.IT_NAILGUN | q.IT_ROCKET_LAUNCHER | q.IT_LIGHTNING | q.IT_AXE | q.IT_NAILS | q.IT_ARMOR2
+        | q.IT_KEY1 | q.IT_QUAD | q.IT_SIGIL1 | q.IT_SIGIL3
+    c.st.stats[q.STAT_HEALTH.to_u64()] = 76
+    c.st.stats[q.STAT_ARMOR.to_u64()] = 143
+    c.st.stats[q.STAT_AMMO.to_u64()] = 87
+    c.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] = q.IT_NAILGUN
+    c.st.stats[q.STAT_SHELLS.to_u64()] = 25
+    c.st.stats[q.STAT_NAILS.to_u64()] = 87
+    c.st.stats[q.STAT_ROCKETS.to_u64()] = 5
+    c.st.stats[q.STAT_CELLS.to_u64()] = 100
+    c.st.stats[q.STAT_MONSTERS.to_u64()] = 12
+    c.st.stats[q.STAT_TOTALMONSTERS.to_u64()] = 31
+    c.st.stats[q.STAT_SECRETS.to_u64()] = 1
+    c.st.stats[q.STAT_TOTALSECRETS.to_u64()] = 6
+    c.st.levelname = "The Slipgate Complex"
+    c.st.mapname = "lq_e1m1"
+    c.st.completed_time = 754
+    c
+}
+priv fn with_players(mut c: cl.Client) {
+    c.st.gametype = q.GAME_DEATHMATCH
+    c.st.maxclients = 8
+    c.st.viewentity = 3
+    c.st.scores = [
+        cl.Score { name: "grunt", frags: 7, colors: 4 * 16 + 4 }
+        cl.Score {}
+        cl.Score { name: "ranger", frags: 12, colors: 13 * 16 + 1 }
+        cl.Score { name: "shambler", frags: -2, colors: 0 }
+        cl.Score { name: "ogre", frags: 12, colors: 3 * 16 + 11 }
+        cl.Score { name: "fiend", frags: 31, colors: 12 * 16 + 5 }
+    ]
+}
+
+test "the bar has everything where sbar.c puts it" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        // No warnings about pictures that only other games have.
+        assert !cx.out.contains("inv_laser") && !cx.out.contains("saw")
+        assert !u.sbar.hipnotic && !u.sbar.rogue
+        let c = rich_client()
+        let b = bar(mut cx, mut u, c)
+        assert placed(cx, u, c, b, "sbar") == .Some((0.0, 0.0))
+        assert placed(cx, u, c, b, "ibar") == .Some((0.0, -24.0))
+        assert placed(cx, u, c, b, "sb_armor2") == .Some((0.0, 0.0))
+        assert placed(cx, u, c, b, "sb_nails") == .Some((224.0, 0.0))
+        assert placed(cx, u, c, b, "face_quad") == .Some((112.0, 0.0))
+        assert placed(cx, u, c, b, "inv_shotgun") == .Some((0.0, -16.0))
+        assert placed(cx, u, c, b, "inv2_nailgun") == .Some((48.0, -16.0))
+        assert placed(cx, u, c, b, "inv_srlaunch") == .Some((120.0, -16.0))
+        assert placed(cx, u, c, b, "inv_lightng") == .Some((144.0, -16.0))
+        assert placed(cx, u, c, b, "sb_key1") == .Some((192.0, -16.0))
+        assert placed(cx, u, c, b, "sb_quad") == .Some((272.0, -16.0))
+        assert placed(cx, u, c, b, "sb_sigil3") == .Some((304.0, -16.0))
+        assert placed(cx, u, c, b, "inv_snailgun") is .None
+        // 143, 76 and 87: the first digits.
+        assert placed(cx, u, c, b, "num_1") == .Some((24.0, 0.0))
+        assert placed(cx, u, c, b, "num_7") == .Some((160.0, 0.0))
+        assert placed(cx, u, c, b, "num_8") == .Some((272.0, 0.0))
+        // The bar is see-through, so the world goes to the bottom of the window.
+        assert sbar_lines(cx, u, c) == 0.0
+        cx.cv.set(.ScrSbaralpha, "1")
+        assert sbar_lines(cx, u, c) == 96.0
+        cx.cv.set(.Viewsize, "110")
+        assert sbar_lines(cx, u, c) == 48.0
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "ibar") is .None
+        cx.cv.set(.Viewsize, "120")
+        assert sbar_lines(cx, u, c) == 0.0 && bar(mut cx, mut u, c).len() == 0
+        cx.cv.set(.Viewsize, "100")
+
+        // A weapon flashes for a second after it was found; pain shows for a moment.
+        c.st.item_gettime[2] = 99.75
+        c.st.faceanimtime = 100.1
+        c.st.items &= ~q.IT_QUAD
+        let f = bar(mut cx, mut u, c)
+        assert placed(cx, u, c, f, "inva3_nailgun") == .Some((48.0, -16.0))
+        assert placed(cx, u, c, f, "face_p2") == .Some((112.0, 0.0))
+        // Low numbers are red, invulnerability shows 666.
+        c.st.stats[q.STAT_HEALTH.to_u64()] = 25
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "anum_2") == .Some((160.0, 0.0))
+        c.st.items |= q.IT_INVULNERABILITY
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "anum_6") == .Some((24.0, 0.0))
+        // Nothing at all without a game.
+        c.cls.signon = 2
+        assert bar(mut cx, mut u, c).len() == 0
+    }
+}
+
+test "faces for all kinds of health" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        for (health, name) in [(250i32, "face1"), (100, "face1"), (99, "face1"), (80, "face1"), (79, "face2"), (45, "face3"), (20, "face4"), (1, "face5")] {
+            let c = playing_client()
+            c.st.stats[0] = health
+            assert placed(cx, u, c, bar(mut cx, mut u, c), name) == .Some((112.0, 0.0))
+        }
+        let c = playing_client()
+        c.st.items = q.IT_INVISIBILITY | q.IT_INVULNERABILITY | q.IT_QUAD
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "face_inv2") is .Some(_)
+        c.st.items = q.IT_QUAD | q.IT_INVISIBILITY
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "face_quad") is .Some(_)
+    }
+}
+
+test "scores: order, brackets, broken numbers" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = rich_client()
+        with_players(mut c)
+        // Equals keep their order.
+        assert sort_frags(c) == [5, 2, 4, 0, 3]
+        for size in ["100", "110", "120"] {
+            cx.cv.set(.Viewsize, size)
+            assert bar(mut cx, mut u, c).len() > 0 || size == "120"
+        }
+        // A server can send anything.
+        c.st.viewentity = -5
+        for i in 0..32u64 { c.st.stats[i] = std.i32.MIN }
+        c.st.items = -1
+        c.st.time = -1.0e30
+        c.st.completed_time = -7
+        c.st.scores[0].frags = std.i32.MIN
+        c.st.scores[0].colors = -1
+        u.con.showscores = true
+        for flags in [(false, false), (true, false), (false, true)] {
+            u.sbar.hipnotic = flags.0
+            u.sbar.rogue = flags.1
+            for style in ["0", "1", "2"] {
+                cx.cv.set(.ScrHudstyle, style)
+                cx.cv.set(.Viewsize, "100")
+                for i in 0i32..4 {
+                    c.st.intermission = i
+                    let _ = bar(mut cx, mut u, c)
+                }
+                c.st.stats[0] = 50
+            }
+        }
+    }
+}
+
+test "pictures of the bar" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = rich_client()
+        save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_classic")?
+        cx.cv.set(.ScrSbaralpha, "1")
+        c.st.faceanimtime = 101.0
+        c.st.item_gettime[5] = 99.75
+        save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_solid")?
+        cx.cv.set(.ScrSbaralpha, "0.75")
+        for style in ["1", "2"] {
+            cx.cv.set(.ScrHudstyle, style)
+            save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_style$style")?
+        }
+        cx.cv.set(.ScrHudstyle, "0")
+        u.con.showscores = true
+        save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_scores")?
+        u.con.showscores = false
+        c.st.intermission = 1
+        save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_intermission")?
+        c.st.intermission = 2
+        save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_finale")?
+        c.st.intermission = 0
+        with_players(mut c)
+        save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_deathmatch")?
+        c.st.stats[0] = 0
+        save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_ranking")?
+    }
+}
+
+test "the chainsaw beside the bar" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        for i in 0..STATES.len() {
+            let name: str = "gfx/${STATES[i]}saw.lmp"
+            if std.sys.Fs.exists("assets/qooked/$name")? { cx.files.add_file(name, std.sys.Fs.read("assets/qooked/$name")?); continue }
+            // Without the real one a grey box, 24 x 16, whose shade says which it is.
+            let data: Vec<u8> = [24, 0, 0, 0, 16, 0, 0, 0]
+            for _ in 0u32..384 { data.push((2 + i).to_u8()) }
+            cx.files.add_file(name, data)
+        }
+        let u = Ui.new(mut cx)
+        let c = rich_client()
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "gfx/inv_saw.lmp") is .None
+        c.st.items |= IT_CHAINSAW
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "gfx/inv_saw.lmp") == .Some((-24.0, -16.0))
+        c.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] = IT_CHAINSAW
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "gfx/inv2_saw.lmp") == .Some((-24.0, -16.0))
+        // Just picked up: one of the five glowing pictures.
+        c.st.item_gettime[7] = 99.75
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "gfx/inv2_saw.lmp") is .None
+        save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_saw_new")?
+        with_players(mut c)
+        c.st.item_gettime[7] = 0.0
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "gfx/inv2_saw.lmp") == .Some((0.0, -40.0))
+        for style in ["1", "2"] {
+            cx.cv.set(.ScrHudstyle, style)
+            save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_saw_style$style")?
+        }
+    }
+}

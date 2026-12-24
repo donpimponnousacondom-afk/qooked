@@ -1,0 +1,21 @@
+// What stands where: maps, doors, monsters and the gun as triangles for drawing and for rays, and the images of the nearest surface.
+// Owner: the scene job (with geometry_*.blood, camera.blood, gbuffer.*, front.*, pose.comp, rays.glsl).
+namespace render
+
+pub struct Geometry {}
+
+pub fn Geometry.new(mut cx: q.Ctx, mut sh: Shaders) -> Geometry needs { gpu.Vk, Pod } fails { RenderError } { Geometry {} }
+/// Camera, jitter, settings and sizes of this frame into `fr`; keeps the last camera. Sets `fr.cut_size` when images must be made anew.
+pub fn Geometry.begin(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene, w: u32, h: u32) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// Makes the gb_, prev_ and fr_ images for `fr.d.size`.
+pub fn Geometry.resize(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// Corners, faces, light maps and ray structures of a map and its doors.
+pub fn Geometry.load_map(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// The table of things of this frame, poses of models, the structure for rays.
+pub fn Geometry.update(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: model.Models, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// Sends `fr.d` to the GPU and sets `fr.addr`. After this nobody may change `fr.d` in this frame, except for images that shaders do not look up.
+pub fn Geometry.send(mut g: Geometry, mut fr: Frame) needs { gpu.Vk, Pod } {}
+/// Fills the gb_ images, then the fr_ images.
+pub fn Geometry.draw(mut g: Geometry, fr: Frame) needs { gpu.Vk, Pod } {}
+/// Turns this frame into the last one.
+pub fn Geometry.end(mut g: Geometry, mut fr: Frame) needs { gpu.Vk } {}

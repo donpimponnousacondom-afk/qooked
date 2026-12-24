@@ -1,0 +1,10 @@
+// Light that comes straight from lamps, sun and flashes, with traced soft shadows. Owner: the direct job (with direct_*.comp, lights.glsl,
+// noise.glsl).
+namespace render
+
+pub struct Direct {}
+
+pub fn Direct.new(mut cx: q.Ctx, mut sh: Shaders) -> Direct needs { gpu.Vk, Pod } fails { RenderError } { Direct {} }
+pub fn Direct.resize(mut d: Direct, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// Fills direct_diff and direct_spec.
+pub fn Direct.run(mut d: Direct, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}

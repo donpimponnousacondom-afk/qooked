@@ -182,14 +182,16 @@ priv fn join_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
     for i in 0..3u64 { hot(mut u, k, 72.0, JOIN_Y[i] - 6.0, 232.0, 20.0, i.to_i32()) }
 }
 
-/// M_Menu_Search_f: the host looks for servers while `wants_servers` is set and clears it when it is done.
+/// How long servers have to answer. The net asks twice within its 1.5 seconds.
+const SEARCH_SECONDS: f64 = 2.5
+/// M_Menu_Search_f: the host sees `wants_servers`, clears it and puts everyone who answers into `servers`. The first answer
+/// opens the list, later ones join it there.
 priv fn start_search(mut cx: q.Ctx, mut u: Ui) {
     show(mut u, .Search)
     u.menu.entersound = false
     u.servers.clear()
     u.wants_servers = true
     u.menu.search_start = cx.realtime
-    u.menu.search_done = 0.0
 }
 
 /// M_Search_Draw, which also decides what comes next.
@@ -197,17 +199,15 @@ priv fn search_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
     m_title(mut cx, mut u, mut out, k, "gfx/p_multi.lmp", 4.0)
     m_box(mut cx, mut u, mut out, k, 108.0, 32.0, 12, 1)
     m_print(mut out, k, 116.0, 40.0, "Searching...")
-    // Nobody may answer for ever.
-    if cx.realtime - u.menu.search_start > 5.0 { u.wants_servers = false }
-    if u.wants_servers { return }
     if !u.servers.is_empty() {
         show(mut u, .Servers)
         put_at(mut u, 0)
         return
     }
-    if u.menu.search_done == 0.0 { u.menu.search_done = cx.realtime }
+    if cx.realtime - u.menu.search_start < SEARCH_SECONDS { return }
+    u.wants_servers = false
     m_white(mut out, k, 72.0, 64.0, "No Quake servers found")
-    if cx.realtime - u.menu.search_done >= 3.0 { show(mut u, .Join) }
+    if cx.realtime - u.menu.search_start >= SEARCH_SECONDS + 3.0 { show(mut u, .Join) }
 }
 
 /// The first `n` letters, filled up with blanks ("%-15.15s").

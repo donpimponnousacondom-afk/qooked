@@ -1,0 +1,13 @@
+// From light to a picture: antialiasing over time, motion blur, bloom, exposure, tone mapping, grading, HDR output.
+// Owner: the post job (with post_*.blood, post_*.comp, png.blood).
+namespace render
+
+pub struct Post {}
+
+pub fn Post.new(mut cx: q.Ctx, mut sh: Shaders) -> Post needs { gpu.Vk, Pod } fails { RenderError } { Post {} }
+/// Makes history and result for `fr.d.out_size`.
+pub fn Post.resize(mut p: Post, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// From `hdr` to `result`.
+pub fn Post.run(mut p: Post, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// The finished picture: width, height, RGBA.
+pub fn Post.picture(mut p: Post, fr: Frame) -> (u32, u32, Vec<u8>) needs { gpu.Vk } fails { RenderError } { (0, 0, []) }

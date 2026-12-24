@@ -1,0 +1,27 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Uses every header once, so that tools/shaders.sh finds mistakes in them. The game never runs it.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint dst;)
+#include "view.glsl"
+#include "brdf.glsl"
+#include "noise.glsl"
+#include "material.glsl"
+#include "lights.glsl"
+#include "rays.glsl"
+#include "sky.glsl"
+#include "fog.glsl"
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  Pixel p = read_pixel(px);
+  vec4 u = blue(px, 0u);
+  vec3 dir = sample_cosine(p.n, u.xy);
+  Hit h = trace(ray_start(p.pos, p.ng, F.eye), dir, 0.0, 1e4, MASK_SEEN | MASK_SKY);
+  vec3 c = diffuse_color(p) * hit_light(h, p.pos, dir, 2.0) + specular_color(p) * env_brdf(p.rough, max(dot(p.n, p.v), 0.01)).x;
+  vec3 L; float d;
+  uvec2 list = light_list(p.pos, p.ng);
+  for (uint i = 0u; i < list.y; i++) c += light_arrives(F.lights.at[F.light_items.at[list.x + i]], p.pos, L, d);
+  if (occluded(p.pos, p.ng, 0.1, 100.0, MASK_SHADOW)) c *= 0.5;
+  imageStore(img2d[pc.dst], px, vec4(fog_apply(c + sky_color(dir), px_uv(px), p.viewz), 1.0));
+}
