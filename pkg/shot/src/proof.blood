@@ -120,7 +120,7 @@ priv fn open_proof(o: ShotOptions, sets: Vec<str>) -> Proof needs { std.sys.Fs, 
     shot_files(mut cx, o)?
     for s in sets {
         let w: Vec<str> = s.split(" ")
-        let _ = cx.cv.set_name(w[0], w[1])
+        if !cx.cv.set_name(w[0], w[1]) { fail ShotError { why: "there is no setting ${w[0]}" } }
     }
     for s in o.sets {
         let w: Vec<str> = s.trim().split(" ")
