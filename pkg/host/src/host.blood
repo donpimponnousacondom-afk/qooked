@@ -58,6 +58,9 @@ pub struct Game {
     /// The program outside limits the rate itself, exactly: every call of `frame` is a frame.
     pub paced: bool = false
 
+    /// quake.rc has run, so settings and keys are those of the player. Before that they are defaults, which must not replace his.
+    settled: bool = false
+
     oldrealtime: f64 = 0.0
     /// Time that the server has not simulated yet (host_netinterval of vkQuake).
     accum: f64 = 0.0
@@ -144,8 +147,20 @@ pub fn Game.shutdown(mut g: Game) {
     if g.quit { return }
     g.disconnect()
     g.shutdown_server(false)
-    if !g.dedicated { g.write("config.cfg", g.config()) }
+    g.save_recording()
+    g.save_settings()
     g.quit = true
+}
+
+/// Host_WriteConfiguration. A server on a terminal has not read config.cfg, so it does not write it either.
+fn Game.save_settings(mut g: Game) { if g.settled && !g.dedicated { g.write("config.cfg", g.config()) } }
+
+/// A demo whose recording has ended goes to the program, which writes it.
+fn Game.save_recording(mut g: Game) {
+    if cl.take_recording(mut g.cl) is .Some(rec) {
+        let (name, data): (str, Vec<u8>) = rec
+        g.write_bytes(name, move data)
+    }
 }
 
 fn Game.write(mut g: Game, path: str, text: str) { g.write_bytes(path, q.to_bytes(text)) }
@@ -178,6 +193,7 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     g.disconnect()
     g.shutdown_server(true)
     g.asked = false
+    g.settled = false
     g.cx.files = move files
     g.cl = cl.Client.new()
     let seats: u32 = g.sv.maxclients
@@ -188,10 +204,10 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     g.cx.cv.serial += 1
     g.cx.cmd = q.CmdBuf {}
     if seats > 1 { g.cx.cv.set(.Deathmatch, "1") }
-    let w: f32 = g.ui.w
-    let h: f32 = g.ui.h
-    g.ui = ui.Ui.new(mut g.cx)
-    ui.resize(mut g.cx, mut g.ui, w, h)
+    let fresh: ui.Ui = ui.Ui.new(mut g.cx)
+    let old: ui.Ui = std.mem.replace(mut g.ui, move fresh)
+    ui.keep_console(mut g.ui, old)
+    ui.resize(mut g.cx, mut g.ui, old.w, old.h)
     g.cx.print("\"game\" is now \"${g.cx.files.game}\"\n")
     g.cx.cmd.insert(if g.dedicated { "exec autoexec.cfg\nmap start\n" } else { "exec quake.rc\n" })
 }

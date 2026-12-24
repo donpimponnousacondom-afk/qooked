@@ -82,6 +82,7 @@ pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk,
     if d.o.bench { d.bench = qooked.bench.Bench.new(d.o.demos) }
     d.g.mods = qooked.folders.games(base)
     if game != "id1" { plat.Host.set_title("Qooked: $game") ?? () }
+    d.recall()
     let failed: str = try {
         d.play()?
         ""
@@ -131,8 +132,6 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
     if d.setup.own.is_empty() { d.g.cx.warn("our own files (assets/qooked) were not found: there is no chainsaw\n") }
     d.start_sound(i)
     d.start_renderer()?
-    let old: str = q.from_bytes(std.sys.Fs.read("${d.setup.save}/history.txt") ?? [])
-    ui.load_history(mut d.g.ui, old)
     d.settle = plat.Host.now_ns() + HALF_SECOND
     d.last = plat.Host.now_ns()
     let first: bool = true
@@ -173,8 +172,16 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
     }
 }
 
+/// The lines that were typed at the console: one file for all games, above their folders (History_Init of keys.c).
+priv fn Desk.history_file(d: Desk) -> str { "${d.share}/history.txt" }
+/// Before anything can fail, or the end of the program would write an empty history over the old one.
+fn Desk.recall(mut d: Desk) needs { std.sys.Fs } {
+    let old: str = q.from_bytes(std.sys.Fs.read(d.history_file()) ?? [])
+    ui.load_history(mut d.g.ui, old)
+}
+
 /// Saves the settings and closes everything, whatever happened before.
-priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
+fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
     let report: str = if d.bench.on { d.report() } else { "" }
     if d.alive { d.r.close() }
     d.alive = false
@@ -184,10 +191,12 @@ priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
     net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
     d.sock.close()
     if report.len() > 0 {
-        qooked.gamedir.write(mut d.g, "bench.txt", std.bytes.of_str(report))
-        std.sys.Stdio.write_out("\n$report\nThis report is also in ${d.g.cx.files.save_dir}/bench.txt\n") ?? ()
+        let kept: bool = qooked.gamedir.write(mut d.g, "bench.txt", std.bytes.of_str(report))
+        std.sys.Stdio.write_out("\n$report\n") ?? ()
+        if kept { std.sys.Stdio.write_out("This report is also in ${d.g.cx.files.save_dir}/bench.txt\n") ?? () }
     }
-    qooked.gamedir.write(mut d.g, "history.txt", q.to_bytes(ui.history_text(d.g.ui)))
+    let typed: str = ui.history_text(d.g.ui)
+    if typed.len() > 0 { let _ = qooked.gamedir.write_to(mut d.g, d.history_file(), q.to_bytes(typed)) }
     let _ = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
     d.g.log = d.g.cx.take_out()
     d.say()
@@ -421,12 +430,12 @@ priv fn Desk.shot(mut d: Desk, name: str) needs { std.sys.Fs, gpu.Vk } {
         if !(std.sys.Fs.exists("${d.g.cx.files.save_dir}/$next") ?? false) || n > 8999 { file = next }
         n += 1
     }
-    let done: bool = try {
+    try {
         let (w, h, px) = d.r.picture()?
-        qooked.gamedir.write(mut d.g, file, render.png(w, h, px))
-        true
-    } catch { render.RenderError { .. } => false }
-    if done { d.g.cx.print("Wrote ${d.g.cx.files.save_dir}/$file\n") } else { d.g.cx.print("Couldn't take a picture\n") }
+        // If it fails the console says why.
+        let done: bool = qooked.gamedir.write(mut d.g, file, render.png(w, h, px))
+        if done { d.g.cx.print("Wrote ${d.g.cx.files.save_dir}/$file\n") }
+    } catch { render.RenderError { .. } => d.g.cx.print("Couldn't take a picture\n") }
 }
 
 // Sound -----------------------------------------------------------------------------------------------------------------------------

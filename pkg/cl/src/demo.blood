@@ -82,7 +82,7 @@ fn finish_timedemo(mut cx: q.Ctx, mut c: Client) {
 }
 
 /// CL_Stop_f: ends the recording with a goodbye.
-fn stop_recording(mut cx: q.Ctx, mut c: Client) {
+pub fn stop_recording(mut cx: q.Ctx, mut c: Client) {
     let bye: Vec<u8> = [q.SVC_DISCONNECT.to_u8()]
     write_message(mut c.p.rec, c.st.viewangles, bye)
     c.cls.recording = false

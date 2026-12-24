@@ -111,7 +111,7 @@ pub fn serve(mut g: host.Game, mut s: Setup, share: str) -> Left needs { std.sys
     let wants: Vec<host.Want> = std.mem.take(mut g.wants)
     for w in wants {
         match w {
-            .Write { path, data } => write(mut g, path, data)
+            .Write { path, data } => { let _ = write(mut g, path, data) }
             .Load { path } => {
                 let data: Option<Vec<u8>> = read_saved(g, s, path)
                 g.loaded(path, data)
@@ -134,8 +134,9 @@ pub fn serve(mut g: host.Game, mut s: Setup, share: str) -> Left needs { std.sys
     left
 }
 
-pub fn write(mut g: host.Game, path: str, data: Vec<u8>) needs { std.sys.Fs } {
-    let to: str = "${g.cx.files.save_dir}/$path"
+/// Writes a file into the folder of the game. False if that failed; the console says so.
+pub fn write(mut g: host.Game, path: str, data: Vec<u8>) -> bool needs { std.sys.Fs } { write_to(mut g, "${g.cx.files.save_dir}/$path", data) }
+pub fn write_to(mut g: host.Game, to: str, data: Vec<u8>) -> bool needs { std.sys.Fs } {
     let ok: bool = try {
         std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
         // First beside it: a full disk or a crash must not cost an old saved game.
@@ -144,6 +145,7 @@ pub fn write(mut g: host.Game, path: str, data: Vec<u8>) needs { std.sys.Fs } {
         true
     } catch { std.sys.IoError { .. } => false }
     if !ok { g.cx.print("ERROR: couldn't write $to\n") }
+    ok
 }
 
 priv fn change(mut g: host.Game, mut s: Setup, share: str, name: str) -> bool needs { std.sys.Fs } {

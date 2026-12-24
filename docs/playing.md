@@ -29,7 +29,7 @@ Everything that the program writes goes to `~/.local/share/qooked/id1`, or the n
 | `config.cfg` | settings and keys |
 | `*.sav`, `*.dem` | saved games, recorded demos |
 | `qooked0000.png` | pictures (`screenshot`, F12) |
-| `history.txt` | the last lines of the console |
+| `history.txt` | the lines typed at the console, one file for all games in the folder above |
 | `qconsole.log` | the text of the console, with `-condebug` |
 | `bench.txt` | the last report of `--bench` |
 

@@ -33,6 +33,8 @@ fn Game.run_commands(mut g: Game) fails { q.Stop } {
     let apart: bool = g.apart()
     // With many pictures for each server frame, `wait` lasts until the next one of those.
     if apart && g.cx.cmd.wait && (g.sv.active || g.cl.cls.state == .Connected) { return }
+    // quake.rc waits in front of everything else.
+    g.settled = true
     g.cx.cmd.wait = false
     g.calls = 0
     while !g.asked && !g.quit {
@@ -98,6 +100,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "version" => g.cx.print("Qooked, a port of Quake 1.09 to Blood\n")
         "quit" => g.ask_quit()?
         "writeconfig" => {
+            if a.len() < 2 && g.dedicated { g.cx.print("writeconfig <filename> : a server has no settings of a player\n"); return true }
             let path: str = if a.len() > 1 { with_extension(a.at(1), ".cfg") } else { "config.cfg" }
             if good_path(path) { g.write(path, g.config()) }
         }
@@ -320,7 +323,10 @@ priv fn Game.game(mut g: Game, a: q.Args) {
     let known: bool = q.same_nocase(name, "id1")
     for m in g.mods { if q.same_nocase(m, name) { known = true; name = m.clone() } }
     if !known { g.cx.print("No such game directory \"$name\"\n"); return }
-    g.write("config.cfg", g.config())
+    // Both belong into the folder of this game, so they have to be written before the program goes over to the other one.
+    if g.cl.cls.recording { cl.stop_recording(mut g.cx, mut g.cl) }
+    g.save_recording()
+    g.save_settings()
     g.asked = true
     g.wants.push(Want.Game { name })
 }
