@@ -6,3 +6,5 @@ struct FxItem {
   uint kind; uint seed; uint a; uint b;
 };
 layout(buffer_reference, scalar, buffer_reference_align = 4) buffer FxItems { FxItem at[]; };
+// noise: fx_noise.comp's 3D image. copy: the picture before the effects, for FX_HEAT.
+#define FX_PUSH PUSH(FxItems items; uint noise; uint copy;)

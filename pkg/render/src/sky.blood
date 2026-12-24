@@ -31,6 +31,12 @@ pub struct Sky {
     pub keys: SkyKeys = SkyKeys {}
 }
 
+/// The sun and the sky's light as the lights job found them. Before `load_map`.
+pub fn Sky.lit_by(mut s: Sky, dome: q.Vec3, lamps: [Lamp]) {
+    s.keys = SkyKeys { dome: sky_lum(dome) }
+    for l in lamps { if l.sun { s.keys = SkyKeys { dome: sky_lum(dome), sun: true, sun_dir: l.org, sun_color: l.color } } }
+}
+
 pub fn Sky.new(mut cx: q.Ctx, mut sh: Shaders) -> Sky needs { gpu.Vk, Pod } fails { RenderError } {
     let s: Sky = Sky {}
     s.p_draw = sh.compute(cx, "sky_draw.comp")?
@@ -60,7 +66,6 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
     let .Some(at) = models.bsp_of(world) else { return }
     let tex: Option<u64> = .None
     for i in 0..models.bsps[at].textures.len() { if models.bsps[at].textures[i].kind == .Sky && tex.is_none() { tex = .Some(i) } }
-    s.keys = sky_keys(models.bsps[at].entities)
     let ground: q.Vec3 = map_light(models.bsps[at]).scale(0.35)
     let pal: Vec<q.Vec3> = if cx.files.find("gfx/palette.lmp") is .Some(p) { sky_palette(cx.files.view(p)) } else { sky_palette([]) }
     let b: SkyLayer = SkyLayer {}
@@ -72,6 +77,8 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
         if name == "" { name = models.bsps[at].textures[t].name.clone() }
     }
     let look: SkyLook = look_of(mut b, f, s.keys, ground)
+    // Even a white sky is no wall: a trace of cloud in it.
+    look.detail = std.f32.max(look.detail, 0.07)
     if s.pano != 0 {
         gpu.Vk.img_free(s.pano)
         s.pano = 0
@@ -89,7 +96,10 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
     s.draw_all(fr)
     let average: q.Vec3 = s.average()?
     // Too dark or too bright for what the mapper set: now that the average is known, set the cube right.
-    if s.keys.dome > 0.0 && s.seen && s.pano == 0 {
+    if s.keys.dome == 0.0 && s.pano == 0 {
+        // The mapper gave the sky no light. It still shines a little.
+        look.gain = 0.5
+    } else if s.seen && s.pano == 0 {
         let is: f32 = sky_lum(average)
         if is > 0.0001 {
             look.gain = std.f32.clamp(s.keys.dome / is, 0.2, 60.0)

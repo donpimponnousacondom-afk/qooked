@@ -1,0 +1,86 @@
+// The part of shot that takes pictures of a running game: real monsters, particles, lights, the weapon and the status bar.
+// Only the frames before a picture are drawn, the game runs through all others without a look.
+namespace shot
+
+/// "120 impulse 9; 130 +attack": commands with the frame they are given in.
+struct Cue { frame: u64, text: str }
+
+priv fn cues_of(text: str) -> Vec<Cue> {
+    let out: Vec<Cue> = []
+    for l in text.replace(";", "\n").lines() {
+        let line: str = l.trim().clone()
+        if line.is_empty() { continue }
+        let at: u64 = 0
+        if line.byte(0) >= '0' && line.byte(0) <= '9' {
+            let gap: u64 = line.find(" ") ?? continue
+            at = q.atoi(line[..gap]).to_u64()
+            line = line[gap + 1..].trim().clone()
+        }
+        out.push(Cue { frame: at, text: line })
+    }
+    out
+}
+
+/// Plays `o.map` (or the demo in --demo) and draws the frames in --pics, by default only the last one.
+fn shot_play(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    let base: str = if o.data == "data" { "/var/tmp/qooked-dev/data/librequake/full" } else { o.data.clone() }
+    let files: q.Files = q.Files.new()
+    for n in ["pak0.pak", "pak1.pak"] {
+        let path: str = "$base/id1/$n"
+        if !(std.sys.Fs.exists(path) ?? false) { continue }
+        let d: Vec<u8> = std.sys.Fs.read(path) catch { _ => fail ShotError { why: "cannot read $path" } }
+        try { files.add_pack(path, d)? } catch { q.BadPack { why } => fail ShotError { why } }
+    }
+    let g: host.Game = host.Game.new(files, [])
+    for d in ["shaders", "gfx", "gfx/env", "env", "materials"] { read_folder(mut g.cx, "assets/qooked", d)? }
+    g.exact = true
+    g.cl.cls.demonum = -1
+    g.ui.dest = .Game
+    g.ui.w = o.w.to_f32()
+    g.ui.h = o.h.to_f32()
+    g.cx.cmd.add("skill 2\nr_quality 3\nfov ${o.fov}\n")
+    if o.demo.len() > 0 { g.cx.cmd.add("playdemo ${o.demo}\n") } else { g.cx.cmd.add("map ${o.map}\n") }
+    let cues: Vec<Cue> = cues_of(o.script)
+    let r: render.Renderer = start_renderer(mut g.cx, o)?
+    let pics: Vec<u64> = o.pics.clone()
+    if pics.len() == 0 { pics.push(o.frames.to_u64()) }
+    let last: u64 = 0
+    for p in pics { last = std.num.max(last, p) }
+    let set: bool = false
+    let frame: u64 = 0
+    let drawn: bool = false
+    let start: u64 = std.sys.Clock.now()
+    while frame <= last && !g.quit {
+        // Settings come after config files have been read.
+        if frame == 2 && !set {
+            for s in o.sets { g.cx.cmd.add("$s\n") }
+            set = true
+        }
+        for c in cues { if c.frame == frame { g.cx.cmd.add("${c.text}\n") } }
+        let _ = g.frame(o.dt.to_f64())
+        // Nothing is written, and saved games are not there.
+        for w in std.mem.take(mut g.wants) { if w is .Load { path } { g.loaded(path, .None) } }
+        if g.halted { continue }
+        if g.log.len() > 0 && o.speeds { std.sys.Stdio.eprintln(g.log) }
+        let near: bool = false
+        for p in pics { if frame <= p && frame + o.warm > p { near = true } }
+        if near {
+            if !drawn { g.scene.cut = true }
+            let st: u32 = r.frame(mut g.cx, g.cl.models, g.scene, g.quads, g.ui.pics, o.w, o.h)?
+            if st != gpu.FRAME_OK { fail ShotError { why: "frame $frame: state $st" } }
+        }
+        drawn = near
+        if pics.contains(frame) {
+            let name: str = if pics.len() == 1 { o.out.clone() } else { o.out.replace(".png", "_$frame.png") }
+            save_picture(mut r, name)?
+            let e: q.Vec3 = g.cl.eye
+            std.sys.Stdio.eprintln("$name: frame $frame, time ${g.scene.time}, eye ${e.x} ${e.y} ${e.z}, ${g.scene.ents.len()} things, ${g.scene.parts.len()} particles, ${g.scene.lights.len()} lights")
+        }
+        frame += 1
+    }
+    if o.speeds { print_speeds() }
+    let ms: u64 = (std.sys.Clock.now() - start) / 1_000_000
+    std.sys.Stdio.eprintln("$ms ms for $frame frames, ${g.errors} errors of the game")
+    g.shutdown()
+    end_renderer(mut r)?
+}

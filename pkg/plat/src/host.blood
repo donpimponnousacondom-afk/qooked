@@ -1,0 +1,169 @@
+// What the game sees of the machine. Code asks for `needs { plat.Host }` and never for SDL, so a test can
+// run it on `Host.Null` without a window, a sound card or C.
+namespace plat
+
+/// Why the system refused, in words for a person.
+@derive(Show)
+pub struct HostError { pub why: str }
+
+pub service Host {
+    /// Waiting input, oldest first. A result as long as `out` means that there may be more.
+    fn poll(mut out: [HostEvent]) -> u64
+    fn info() -> HostInfo
+    /// Address of the QvkHooks struct for pkg/gpu, 0 when there is no window that Vulkan can draw into.
+    fn vk_hooks() -> u64
+
+    /// Nanoseconds since the start. Never goes back.
+    fn now_ns() -> u64
+    /// Exact to a few microseconds, for a frame limiter.
+    fn sleep_ns(ns: u64)
+
+    /// Hides and holds the pointer and reports raw motion without an edge. The mouse is let go while the
+    /// window has no focus, and caught again when it returns.
+    fn grab_mouse(on: bool) fails { HostError }
+    fn show_cursor(on: bool) fails { HostError }
+    /// Turns `Text` events on, for the console, a name or a chat line.
+    fn set_text_input(on: bool) fails { HostError }
+    /// The gamepad that was used last; `id` 0 if there is none.
+    fn pad() -> PadState
+    /// Strength of the slow and the fast motor, 0..1. False if that pad cannot.
+    fn rumble(pad: u32, low: f32, high: f32, ms: u32) -> bool
+
+    /// Queues f32 samples, left and right in turns. Does nothing without a sound card.
+    fn play(pcm: [f32]) fails { HostError }
+    /// Pairs of samples queued and not yet played.
+    fn queued() -> u64
+    /// Drops what is queued.
+    fn clear_sound() fails { HostError }
+    fn mute_unfocused(on: bool)
+
+    fn set_title(title: str) fails { HostError }
+    /// `side * side` pixels, 0xAARRGGBB. `icon` draws Qooked's own.
+    fn set_icon(argb: [u32], side: u32) fails { HostError }
+    /// Borderless, at the resolution of the desktop.
+    fn set_fullscreen(on: bool) fails { HostError }
+    /// In window units, for a window that is not fullscreen.
+    fn set_size(w: u32, h: u32) fails { HostError }
+    /// Only remembered, and shown in `info`: the renderer owns the swapchain.
+    fn set_vsync(vsync: i32)
+
+    fn clipboard() -> str
+    fn set_clipboard(text: str) fails { HostError }
+    /// The player's folder for saves and settings, made if missing, with a `/` at the end. On Linux
+    /// `$XDG_DATA_HOME/org/app/`. `org` may be empty.
+    fn save_dir(org: str, app: str) -> str fails { HostError }
+    /// The folder the program lies in, with a `/` at the end.
+    fn program_dir() -> str fails { HostError }
+    /// What SDL chose for video and sound, such as `x11/pipewire`.
+    fn drivers() -> str
+}
+
+/// The real window. It opens where `provide` starts and closes however the block ends. `app_id` is a
+/// reversed domain name: Linux desktops use it to find the .desktop file of the program.
+pub layer Host.Sdl(move title: str, move app_id: str, config: HostConfig): Host needs { Sdl } fails { HostError } {
+    let opened: bool = sdl_open(title, app_id, config)?
+    defer sdl_close()
+
+    fn poll(mut out: [HostEvent]) -> u64 { sdl_poll(mut out) }
+    fn info() -> HostInfo { sdl_info() }
+    fn vk_hooks() -> u64 { Sdl.vk_hooks() }
+    fn now_ns() -> u64 { Sdl.now_ns() }
+    fn sleep_ns(ns: u64) { Sdl.sleep_ns(ns) }
+    fn grab_mouse(on: bool) fails { HostError } { sdl_ok(Sdl.grab_mouse(on))? }
+    fn show_cursor(on: bool) fails { HostError } { sdl_ok(Sdl.show_cursor(on))? }
+    fn set_text_input(on: bool) fails { HostError } { sdl_ok(Sdl.set_text_input(on))? }
+    fn pad() -> PadState { sdl_pad() }
+    fn rumble(pad: u32, low: f32, high: f32, ms: u32) -> bool { Sdl.rumble(pad, low, high, ms) }
+    fn play(pcm: [f32]) fails { HostError } { sdl_ok(Sdl.audio_push(pcm))? }
+    fn queued() -> u64 { Sdl.audio_queued() }
+    fn clear_sound() fails { HostError } { sdl_ok(Sdl.audio_clear())? }
+    fn mute_unfocused(on: bool) { Sdl.mute_unfocused(on) }
+    fn set_title(title: str) fails { HostError } { sdl_ok(Sdl.set_title(title))? }
+    fn set_icon(argb: [u32], side: u32) fails { HostError } { sdl_ok(Sdl.set_icon(argb, side))? }
+    fn set_fullscreen(on: bool) fails { HostError } { sdl_ok(Sdl.set_fullscreen(on))? }
+    fn set_size(w: u32, h: u32) fails { HostError } { sdl_ok(Sdl.set_size(w, h))? }
+    fn set_vsync(vsync: i32) { Sdl.set_vsync(vsync) }
+    fn clipboard() -> str { sdl_text(Sdl.clipboard()) }
+    fn set_clipboard(text: str) fails { HostError } { sdl_ok(Sdl.set_clipboard(text))? }
+    fn save_dir(org: str, app: str) -> str fails { HostError } { sdl_dir(Sdl.save_dir(org, app))? }
+    fn program_dir() -> str fails { HostError } { sdl_dir(Sdl.program_dir())? }
+    fn drivers() -> str { "${sdl_text(Sdl.driver(0))}/${sdl_text(Sdl.driver(1))}" }
+}
+
+/// No window and no C: nobody types, nothing sounds, and the clock stands still.
+pub layer Host.Null: Host {
+    fn poll(mut _out: [HostEvent]) -> u64 { 0 }
+    fn info() -> HostInfo { HostInfo {} }
+    fn vk_hooks() -> u64 { 0 }
+    fn now_ns() -> u64 { 0 }
+    fn sleep_ns(_ns: u64) {}
+    fn grab_mouse(_on: bool) fails { HostError } {}
+    fn show_cursor(_on: bool) fails { HostError } {}
+    fn set_text_input(_on: bool) fails { HostError } {}
+    fn pad() -> PadState { PadState {} }
+    fn rumble(_pad: u32, _low: f32, _high: f32, _ms: u32) -> bool { false }
+    fn play(_pcm: [f32]) fails { HostError } {}
+    fn queued() -> u64 { 0 }
+    fn clear_sound() fails { HostError } {}
+    fn mute_unfocused(_on: bool) {}
+    fn set_title(_title: str) fails { HostError } {}
+    fn set_icon(_argb: [u32], _side: u32) fails { HostError } {}
+    fn set_fullscreen(_on: bool) fails { HostError } {}
+    fn set_size(_w: u32, _h: u32) fails { HostError } {}
+    fn set_vsync(_vsync: i32) {}
+    fn clipboard() -> str { "" }
+    fn set_clipboard(_text: str) fails { HostError } {}
+    fn save_dir(_org: str, _app: str) -> str fails { HostError } { "" }
+    fn program_dir() -> str fails { HostError } { "" }
+    fn drivers() -> str { "none/none" }
+}
+
+/// A message in a window of its own, for an error that ends the program. Works without `Host`, also
+/// after its window closed. False if there is no display.
+pub fn alert(title: str, text: str) -> bool needs { Sdl } { Sdl.alert(title, text) }
+
+priv fn sdl_poll(mut out: [HostEvent]) -> u64 needs { Sdl } {
+    let n: u64 = Sdl.poll(mut out)
+    for i in 0..n { out[i].key = event_key(out[i]) }
+    n
+}
+
+priv fn sdl_info() -> HostInfo needs { Sdl } {
+    let out = HostInfo {}
+    Sdl.info(mut out)
+    out
+}
+
+priv fn sdl_pad() -> PadState needs { Sdl } {
+    let out = PadState {}
+    let _ = Sdl.pad(mut out)
+    out
+}
+
+priv fn sdl_text(s: Option<std.ffi.CStr>) -> str {
+    let .Some(c) = s else { return "none" }
+    c.to_str() ?? "?"
+}
+
+priv fn sdl_dir(s: Option<std.ffi.CStr>) -> str needs { Sdl } fails { HostError } {
+    let .Some(c) = s else { fail sdl_error() }
+    c.to_str() ?? fail HostError { why: "the name of the folder is not UTF-8 text" }
+}
+
+priv fn sdl_error() -> HostError needs { Sdl } {
+    HostError { why: Sdl.error().to_str() ?? "the reason is not UTF-8 text" }
+}
+
+priv fn sdl_ok(ok: bool) needs { Sdl } fails { HostError } {
+    if !ok { fail sdl_error() }
+}
+
+priv fn sdl_open(title: str, app_id: str, config: HostConfig) -> bool needs { Sdl } fails { HostError } {
+    sdl_ok(Sdl.open(title, app_id, config))?
+    let side: u32 = 64
+    // A window without its picture is still a window.
+    let _ = Sdl.set_icon(icon(side), side)
+    true
+}
+
+priv fn sdl_close() needs { Sdl } { Sdl.close() }

@@ -1,5 +1,5 @@
-// qooked.shot: draws pictures of a map without a window, for tests and for people who write shaders. docs/rendering.md shows how.
-namespace qooked
+// Draws pictures of a map without a window, for tests and for people who write shaders. docs/rendering.md shows how.
+namespace shot
 
 struct ShotOptions {
     map: str = "start"
@@ -15,6 +15,12 @@ struct ShotOptions {
     out: str = "out/shot.png"
     dump: str = ""
     light: str = ""
+    /// A running game: --play, --demo.
+    play: bool = false
+    demo: str = ""
+    script: str = ""
+    pics: Vec<u64> = []
+    warm: u64 = 12
     data: str = "data"
     gun: str = ""
     move_by: q.Vec3 = q.Vec3 {}
@@ -25,6 +31,10 @@ struct ShotOptions {
     ents: bool = true
     validate: bool = false
     speeds: bool = false
+    fx: str = ""
+    fx_at: q.Vec3 = q.Vec3 {}
+    has_fx_at: bool = false
+    fx_time: f32 = 0.2
 }
 
 struct ShotError { why: str }
@@ -39,10 +49,21 @@ shot --map lq_e1m1 --at "x y z" --angles "pitch yaw roll" --size 640x360 --frame
   --move "dx dy dz"         the camera moves so far in each frame and ends at --at
   --turn "dp dy dr"         and turns
   --gun progs/v_shot.mdl    a weapon in the hands
+  --fx NAME                 an effect: explosion, blood, sparks, lightning, trail, teleport, tar, muzzle, marks, fight
+  --fx-at "x y z"           where, otherwise 160 units before the eye
+  --fx-time T               its age in the last frame, 0.2
   --no-ents                 only the map
   --dump FILE               view depth of each pixel as numbers of 32 bits, for comparisons
   --light-out FILE          the light before exposure and tone curve: four half floats for each pixel of the window
   --also "lq_e1m2 start"    load these maps first, one after the other, and tell what stays in memory
+
+A running game, with everything that moves, instead of a map in which time stands still:
+  --play                    starts --map and lets --frames frames pass (--dt each), then takes the picture
+  --demo demo1              plays a demo instead
+  --script "god; 60 give all; 90 impulse 1; 100 +attack"   commands, with the frame they are given in
+  --pics "100 110 120"      pictures of these frames: out/x_100.png and so on
+  --warm N                  frames that are drawn before each picture, so that light and antialiasing settle (12)
+
   --speeds                  milliseconds of each pass
   --validate                with the validation layer; any message makes it fail
   --data DIR                game files, "data"
@@ -67,6 +88,10 @@ priv fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
         i += 1
         if a == "--no-ents" {
             o.ents = false
+            continue
+        }
+        if a == "--play" {
+            o.play = true
             continue
         }
         if a == "--validate" {
@@ -103,6 +128,17 @@ priv fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
             o.dt = q.atof(v).to_f32()
         } else if a == "--out" {
             o.out = v
+        } else if a == "--demo" {
+            o.demo = v
+            o.play = true
+        } else if a == "--script" {
+            o.script = v
+            o.play = true
+        } else if a == "--pics" {
+            for n in numbers(v) { o.pics.push(n.to_u64()) }
+            o.play = true
+        } else if a == "--warm" {
+            o.warm = std.num.max(1, q.atoi(v).to_u64())
         } else if a == "--dump" {
             o.dump = v
         } else if a == "--light-out" {
@@ -111,6 +147,13 @@ priv fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
             o.also = v.trim().split(" ")
         } else if a == "--data" {
             o.data = v
+        } else if a == "--fx" {
+            o.fx = v
+        } else if a == "--fx-at" {
+            o.fx_at = vec_of(v)
+            o.has_fx_at = true
+        } else if a == "--fx-time" {
+            o.fx_time = q.atof(v).to_f32()
         } else if a == "--gun" {
             o.gun = v
         } else if a == "--move" {
@@ -151,7 +194,7 @@ priv fn read_into(mut cx: q.Ctx, root: str, name: str) needs { std.sys.Fs } fail
     let d: Vec<u8> = std.sys.Fs.read(path) catch { _ => fail ShotError { why: "cannot read $path" } }
     cx.files.add_file(name, d)
 }
-priv fn read_folder(mut cx: q.Ctx, root: str, folder: str) needs { std.sys.Fs } fails { ShotError } {
+fn read_folder(mut cx: q.Ctx, root: str, folder: str) needs { std.sys.Fs } fails { ShotError } {
     let path: str = "$root/$folder"
     if !(std.sys.Fs.exists(path) ?? false) { return }
     let list: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) catch { _ => fail ShotError { why: "cannot list $path" } }
@@ -173,9 +216,7 @@ priv fn shot_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         let v: str = if w.len() > 1 { w[1].clone() } else { "" }
         if !cx.cv.set_name(w[0], v) { fail ShotError { why: "there is no setting ${w[0]}" } }
     }
-    if o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
-    let r: render.Renderer = render.Renderer.new(mut cx, render.Config { width: o.w, height: o.h, validate: if o.validate { 1 } else { 0 } })?
-    if o.validate && r.info.validation == 0 { fail ShotError { why: "the validation layer is not there" } }
+    let r: render.Renderer = start_renderer(mut cx, o)?
     let models: model.Models = model.Models {}
     for i in 0..o.also.len() { try_map(mut cx, mut r, mut models, o, o.also[i], i + 1)? }
     let .Some(world) = models.load_world(mut cx, "maps/${o.map}.bsp") else { fail ShotError { why: "no map ${o.map} in ${o.data}: ${cx.out}" } }
@@ -191,6 +232,7 @@ priv fn shot_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     let gun: u32 = if o.gun.len() > 0 { models.load(mut cx, o.gun) } else { 0 }
 
     let start: u64 = std.sys.Clock.now()
+    let things_only: u64 = sc.ents.len()
     for n in 0..o.frames {
         let back: f32 = (o.frames - 1 - n).to_f32()
         sc.time = o.time - (back * o.dt).to_f64()
@@ -203,27 +245,55 @@ priv fn shot_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         sc.styles = q_styles(sc.time)
         sc.contents = contents_at(models.bsps[bsp], v.org)
         for e in mut sc.ents { animate_thing(models, mut e, sc.time) }
+        if o.fx.len() > 0 { shot_effect(mut cx, mut models, o, things_only, o.fx_time - back * o.dt, mut sc) }
         if o.gun.len() > 0 {
             sc.gun = .Some(q.DrawEnt { id: 300000, model: gun, org: q.v3(v.org.x, v.org.y, v.org.z + 2.0), angles: q.v3(0.0 - v.angles.x, v.angles.y, v.angles.z) })
         }
         let st: u32 = r.frame(mut cx, models, sc, [], [], o.w, o.h)?
         if st != gpu.FRAME_OK { fail ShotError { why: "frame $n: state $st" } }
     }
-    let (w, h, px) = r.picture()?
     let ms: u64 = (std.sys.Clock.now() - start) / 1_000_000 / o.frames.to_u64()
     if o.speeds { print_speeds() }
     if o.dump.len() > 0 { dump_depth(r, o.dump)? }
     if o.light.len() > 0 { dump_light(r, o.light)? }
-    let bytes: Vec<u8> = render.png(w, h, px)
-    std.sys.Fs.make_dir_all(std.path.parent(o.out) ?? ".") catch { _ => {} }
-    std.sys.Fs.write(o.out, bytes) catch { _ => fail ShotError { why: "cannot write ${o.out}" } }
+    save_picture(mut r, o.out)?
+    let notes: str = cx.take_out()
+    std.sys.Stdio.eprintln("$notes${o.out}: ${o.w} x ${o.h}, ${o.frames} frames, $ms ms each, ${sc.ents.len()} things")
+    end_renderer(mut r)?
+}
+
+fn start_renderer(mut cx: q.Ctx, o: ShotOptions) -> render.Renderer needs { gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    if o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
+    let r: render.Renderer = render.Renderer.new(mut cx, render.Config { width: o.w, height: o.h, validate: if o.validate { 1 } else { 0 } })?
+    if o.validate && r.info.validation == 0 { fail ShotError { why: "the validation layer is not there" } }
+    r
+}
+/// Ends, and fails if a call failed or the validation layer said something.
+fn end_renderer(mut r: render.Renderer) needs { gpu.Vk } fails { ShotError } {
     r.close()
     let stats: gpu.Stats = gpu.Stats {}
     gpu.Vk.stats(mut stats)
-    let notes: str = cx.take_out()
-    std.sys.Stdio.eprintln("$notes${o.out}: $w x $h, ${o.frames} frames, $ms ms each, ${sc.ents.len()} things")
     if stats.errors > 0 { fail ShotError { why: "${stats.errors} calls failed: ${gpu.error_text()}" } }
     if stats.validation > 0 { fail ShotError { why: "${stats.validation} messages of the validation layer: ${gpu.Vk.validation().to_str() ?? "?"}" } }
+}
+fn save_picture(mut r: render.Renderer, name: str) needs { std.sys.Fs, gpu.Vk } fails { ShotError, render.RenderError } {
+    let (w, h, px) = r.picture()?
+    std.sys.Fs.make_dir_all(std.path.parent(name) ?? ".") catch { _ => {} }
+    std.sys.Fs.write(name, render.png(w, h, px)) catch { _ => fail ShotError { why: "cannot write $name" } }
+}
+
+/// Puts the demo of an effect behind the first `things` entities of the scene.
+priv fn shot_effect(mut cx: q.Ctx, mut models: model.Models, o: ShotOptions, things: u64, time: f32, mut sc: q.Scene) {
+    sc.ents.truncate(things)
+    sc.parts.clear()
+    sc.lights = o.lights.clone()
+    if time < 0.0 { return }
+    let way: q.Vec3 = q.angle_vectors(q.v3(0.0, o.angles.y, 0.0)).forward
+    let at: q.Vec3 = if o.has_fx_at { o.fx_at } else { sc.view.org.ma(160.0, q.angle_vectors(o.angles).forward) }
+    let d: render.FxDemo = render.effects_demo(mut cx, mut models, o.fx, time, at, way)
+    for e in d.ents { sc.ents.push(e) }
+    for p in d.parts { sc.parts.push(p) }
+    for l in d.lights { sc.lights.push(l) }
 }
 
 /// Loads a map and draws two small frames from where the player starts.
@@ -257,6 +327,10 @@ priv fn dump_depth(r: render.Renderer, file: str) needs { gpu.Vk, std.sys.Fs } f
     for _i in 0..n { z.push(0.0) }
     // The frame is over: its images are the last frame's now.
     if gpu.Vk.img_get_f32(r.fr.d.img.prev_viewz, 0, 0, mut z) != 0 { fail ShotError { why: gpu.error_text() } }
+    // With the nearest see-through surface in front.
+    let near: Vec<f32> = z.clone()
+    if gpu.Vk.img_get_f32(r.fr.d.img.fr_viewz, 0, 0, mut near) != 0 { fail ShotError { why: gpu.error_text() } }
+    for i in 0..n { if near[i] < z[i] { z[i] = near[i] } }
     let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n * 4)
     for v in z { b.push_u32_le(v.to_bits()) }
     std.sys.Fs.write(file, std.bytes.Bytes.into_vec(move b)) catch { _ => fail ShotError { why: "cannot write $file" } }
@@ -269,7 +343,7 @@ priv fn dump_light(r: render.Renderer, file: str) needs { gpu.Vk, std.sys.Fs } f
     std.sys.Fs.write(file, raw) catch { _ => fail ShotError { why: "cannot write $file" } }
 }
 
-priv fn print_speeds() needs { gpu.Vk, std.sys.Stdio } {
+fn print_speeds() needs { gpu.Vk, std.sys.Stdio } {
     let ms: [f32; 60] = [0.0; 60]
     let names: [u32; 60] = [0; 60]
     let n: u32 = gpu.Vk.marks(mut ms)
@@ -277,11 +351,12 @@ priv fn print_speeds() needs { gpu.Vk, std.sys.Stdio } {
     for i in 0..n.to_u64() { std.sys.Stdio.eprintln("  ${render.PASS_NAMES[names[i]]}: ${ms[i]} ms") }
 }
 
-/// The program: `blood build qooked.shot.main -o build/shot`.
-pub fn shot.main() -> u8 {
+/// The program.
+pub fn main() -> u8 {
     provide { std.sys.Host, gpu.Vk, render.Pod } {
         try {
-            shot_run(shot_options(std.os.args())?)?
+            let o: ShotOptions = shot_options(std.os.args())?
+            if o.play { shot_play(o)? } else { shot_run(o)? }
             0
         } catch {
             ShotError { why } => {

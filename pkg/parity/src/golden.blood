@@ -1,0 +1,66 @@
+// Reads the golden files of tools/parity and finds the first difference.
+namespace parity
+
+/// A file of tools/parity that is missing or damaged.
+pub struct BadGolden { pub why: str }
+
+/// The bytes of a file; one that ends in `.gz` is unpacked.
+pub fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { BadGolden } {
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail BadGolden { why: "cannot read $path" } }
+    if !path.ends_with(".gz") { return raw }
+    std.compress.gzip.decompress(raw, 200_000_000) catch { _ => fail BadGolden { why: "$path is damaged" } }
+}
+
+pub fn read_lines(path: str) -> Vec<str> needs { std.sys.Fs } fails { BadGolden } {
+    let data = read(path)?
+    let lines = q.from_bytes(data).lines()
+    lines
+}
+
+/// The first line that differs, in words; `.None` if all are the same. Only lines whose first letter is in `only` count: "MS" for the
+/// server alone. `mine` may stop early, for a test that runs fewer frames.
+pub fn first_difference(mine: Vec<str>, golden: Vec<str>, only: str) -> Option<str> {
+    let g: u64 = 0
+    let compared: u64 = 0
+    for m in mine {
+        if m.is_empty() || !only.contains(m[0..1]) { continue }
+        while g < golden.len() && (golden[g].is_empty() || !only.contains(golden[g][0..1])) { g += 1 }
+        if g >= golden.len() { return .Some("more lines than the golden file: $m") }
+        if m != golden[g] { return .Some("after $compared equal lines:\n  mine:   $m\n  golden: ${golden[g]}") }
+        g += 1
+        compared += 1
+    }
+    if compared == 0 { return .Some("nothing to compare") }
+    .None
+}
+
+/// A message from the client to the server, for a test of the server without a client. `frame`: the server frame that reads it.
+pub struct ClientMessage { pub frame: u64, pub reliable: bool, pub data: Vec<u8> }
+
+/// clc.txt
+pub fn read_messages(path: str) -> Vec<ClientMessage> needs { std.sys.Fs } fails { BadGolden } {
+    let out: Vec<ClientMessage> = []
+    for line in read_lines(path)? {
+        let w = line.split(" ")
+        if w.len() != 3 { continue }
+        let frame = std.num.parse_u64(w[1]) catch { _ => fail BadGolden { why: "$path: $line" } }
+        let data = std.text.from_hex(w[2]) catch { _ => fail BadGolden { why: "$path: $line" } }
+        out.push(ClientMessage { frame, reliable: w[0] == "R", data })
+    }
+    out
+}
+
+/// A console command to execute in a frame.
+pub struct ScriptLine { pub frame: u64, pub text: str }
+
+/// tools/parity/scripts
+pub fn read_script(path: str) -> Vec<ScriptLine> needs { std.sys.Fs } fails { BadGolden } {
+    let out: Vec<ScriptLine> = []
+    for line in read_lines(path)? {
+        let at = line.find(" ") ?? 0
+        if at == 0 { continue }
+        let frame = std.num.parse_u64(line[0..at]) catch { _ => continue }
+        out.push(ScriptLine { frame, text: line[at + 1..].clone() })
+    }
+    out
+}

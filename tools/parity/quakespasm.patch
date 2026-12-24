@@ -1,0 +1,58 @@
+diff -ru a/host.c b/host.c
+--- a/host.c	2026-12-24 18:12:26.368401395 +0100
++++ b/host.c	2026-12-24 18:12:26.384401582 +0100
+@@ -577,7 +577,13 @@
+ {
+ 	float maxfps; //johnfitz
+ 
+-	realtime += time;
++	{ /* parity: every frame has the same length, given in full precision */
++	extern double parity_dt;
++	oldrealtime = realtime;
++	realtime += parity_dt;
++	host_frametime = parity_dt;
++	return true;
++	}
+ 
+ 	//johnfitz -- max fps cvar
+ 	maxfps = CLAMP (10.f, host_maxfps.value, 1000.f);
+@@ -888,10 +894,10 @@
+ 
+ 	if (cls.state != ca_dedicated)
+ 	{
+-		Cbuf_InsertText ("exec quake.rc\n");
++		/* parity: no config files, every cvar keeps its default */
+ 	// johnfitz -- in case the vid mode was locked during vid_init, we can unlock it now.
+ 		// note: two leading newlines because the command buffer swallows one of them.
+-		Cbuf_AddText ("\n\nvid_unlock\n");
++		/* parity */
+ 	}
+ 
+ 	if (cls.state == ca_dedicated)
+diff -ru a/pr_edict.c b/pr_edict.c
+--- a/pr_edict.c	2026-12-24 18:12:26.368401395 +0100
++++ b/pr_edict.c	2026-12-24 18:12:26.384401582 +0100
+@@ -1420,3 +1420,13 @@
+ 	return -1 - i;
+ }
+ 
++
++/* parity: PR_GetString that never ends the game */
++const char *Parity_String (int num)
++{
++	if (num >= 0 && num < pr_stringssize)
++		return pr_strings + num;
++	if (num < 0 && num >= -pr_numknownstrings && pr_knownstrings[-1 - num])
++		return pr_knownstrings[-1 - num];
++	return "";
++}
+diff -ru a/r_part.c b/r_part.c
+--- a/r_part.c	2026-12-24 18:12:26.368401395 +0100
++++ b/r_part.c	2026-12-24 18:12:26.384401582 +0100
+@@ -1018,3 +1018,6 @@
+ 	}
+ }
+ 
++
++/* parity */
++particle_t *Parity_Particles (void) { return active_particles; }

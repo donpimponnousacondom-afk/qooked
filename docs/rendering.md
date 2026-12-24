@@ -94,8 +94,16 @@ with the exact sum. Flickering lamps therefore flicker at once.
 sees the sky. One ray into the shine of the surface for all that is smoother than `mirror_rough`; rougher surfaces take `env` and the bounces. Both are
 denoised over time and space.
 
-**Water** bends what lies behind it, takes light away with depth, mirrors with Fresnel's law and moves with waves that keep Quake's rhythm. Lava glows and
-lights its room. Slime and teleporters are their own materials.
+**Compose** works in three steps. `compose_solid.comp` puts light and solid surfaces together in a picture of its own. `water_prep.comp` finds out, once for 8 x 8
+pixels, what a liquid must know about its surroundings: the light on it, how far the walls are, its average colour, and where lava heats the air. `water_front.comp`
+looks through liquids and glass at the solid picture, adds the air and writes `hdr`. `hdr.a` tells antialiasing how much a pixel changes by itself: 0 not at all, 1 so
+much that its past is worthless.
+
+**Water** bends what lies behind it, takes light away with depth in the colour of its texture, scatters some, mirrors with Fresnel's law and gathers light in moving lines
+on the ground. Its waves (`water_wave()` in `water.glsl`) keep Quake's swing of 8 units, 128 units long, 6.4 seconds; waves finer than a pixel become roughness. A pixel of
+water costs a ray through it (from r_quality 2 on; else it searches the picture), one mirrored ray and one for each of at most two lamps that glint. How clear it is: `r_wateralpha`
+if that is below 1, else the map's `_wateralpha`, `_slimealpha`, else 0.6 and 0.85. In maps whose visibility data was not made for clear water it is opaque and belongs to the
+solid surfaces. Lava glows and lights its room: its glow is changed by a drifting crust. Slime is thick and slow, teleporters are windows into a deep place.
 
 **Post** keeps Quake's darkness: exposure moves within narrow limits, bloom only comes from what is really bright, motion blur is short and never touches the gun
 while the camera rests. Settings can turn each part off. With HDR output, paper white stays at `r_sdr_white` nits and only highlights go up to `r_hdr_peak`.

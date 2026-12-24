@@ -1,0 +1,109 @@
+// Whole courses of events: level changes, recordings after them, and time that stands still.
+namespace cl
+
+/// A client with both maps of multi.dem, and that demo.
+fn two_maps() -> Rig needs { std.sys.Fs } fails { std.sys.IoError } {
+    let g: Rig = play_rig("multi", "lq_e1m1")?
+    for end in ["bsp", "lit"] { g.cx.files.add_file("maps/lq_e1m2.$end", std.sys.Fs.read("data/maps/lq_e1m2.$end")?) }
+    g
+}
+
+test "a demo goes on over a level change as in QuakeSpasm" { provide { std.sys.Host } { let g: Rig = two_maps()?; same_trace(mut g, "multi", 0xdd7db85299ca2bae)? } }
+
+test "a recording after a level change holds only the new level" {
+    provide { std.sys.Host } {
+        let g: Rig = two_maps()?
+        let (line, list): (str, Vec<DemoMsg>) = split_demo(std.sys.Fs.read("pkg/cl/testdata/multi.dem")?)
+        begin(mut g.cx, mut g.c, 1)
+        feed(mut g, list, 0, 201)
+        assert g.c.cls.signon == 4
+        // The host's "reconnect" knows only this number.
+        g.c.cls.signon = 0
+        feed(mut g, list, 201, 300)
+        assert g.c.cls.signon == 4
+        assert g.c.st.mapname == "lq_e1m2"
+        command(mut g, "record late")?
+        feed(mut g, list, 300, 400)
+        command(mut g, "stop")?
+        let time: f64 = g.c.st.mtime[0]
+        let .Some(done) = take_recording(mut g.c) else { assert false; return }
+        let (name, bytes): (str, Vec<u8>) = done
+        assert name == "late.dem"
+        g.cx.files.add_file(name, bytes)
+        command(mut g, "playdemo late")?
+        let _ = frame(mut g)
+        assert g.c.st.mapname == "lq_e1m2"
+        let s: Seen = watch(mut g)
+        assert s.why == "end: Server disconnected\n"
+        assert g.c.st.mtime[0] == time
+    }
+}
+
+test "the name of a demo gets .dem unless it has it" {
+    assert with_dem("run") == "run.dem"
+    assert with_dem("run.dem") == "run.dem"
+    assert with_dem("run1.2") == "run1.2.dem"
+    assert with_dem("a.dem/run") == "a.dem/run.dem"
+}
+
+test "lightning stands still while the time does" {
+    let g: Rig = bare(666, 0)
+    set_local(mut g.c, true)
+    assert arrive(mut g, msg(g, 0.99), 1.0 / 72.0) == ""
+    let m: q.Msg = msg(g, 1.0)
+    m.byte(q.SVC_TEMP_ENTITY); m.byte(q.TE_LIGHTNING2); m.short(9); m.coord3(q.v3(50.0, 0.0, 10.0)); m.coord3(q.v3(0.0, 200.0, 10.0))
+    assert arrive(mut g, m, 1.0 / 72.0) == ""
+    // The menu is open: messages come, but the server's time stands.
+    assert arrive(mut g, msg(g, 1.0), 1.0 / 72.0) == ""
+    let n: u64 = g.c.p.temps.len()
+    assert n == 7
+    let before: Vec<Ent> = g.c.p.temps.clone()
+    let seed: u32 = g.cx.rng.seed
+    assert arrive(mut g, msg(g, 1.0), 1.0 / 72.0) == ""
+    for i in 0..n { assert g.c.p.temps[i].angles.same(before[i].angles) }
+    assert g.cx.rng.seed == seed
+    // And it flickers again when the time goes on.
+    assert arrive(mut g, msg(g, 1.02), 1.0 / 72.0) == ""
+    assert g.cx.rng.seed != seed
+}
+
+test "a centre text of a game that runs since long is seen for two seconds" {
+    let g: Rig = bare(666, 0)
+    g.c.cls.signon = 2
+    let m: q.Msg = q.Msg.new(1000)
+    m.byte(q.SVC_CENTERPRINT); m.string("welcome back")
+    assert arrive(mut g, m, 0.01) == ""
+    // The first entities come with a time far away.
+    g.c.cls.signon = 3
+    let first: q.Msg = msg(g, 500.0)
+    first.byte(128); first.byte(1)
+    assert arrive(mut g, first, 0.01) == ""
+    assert g.c.cls.signon == 4
+    assert g.c.st.time > 499.0
+    assert about((g.c.st.center_off - g.c.st.time).to_f32(), 2.0)
+    assert arrive(mut g, msg(g, 500.1), 0.1) == ""
+    assert g.c.st.center_off - g.c.st.time < 1.95
+}
+
+test "between two messages things move evenly, in as many pictures as there are" {
+    let g: Rig = bare(666, 0)
+    // The server runs here, but only at every fourth picture.
+    set_local(mut g.c, false)
+    let _ = entity_num(mut g.c, 2)?
+    g.c.ents[2].baseline = q.EntityState { modelindex: 3 }
+    let dt: f64 = 1.0 / 240.0
+    let last: f32 = 0.0
+    for i in 0..200 {
+        let now: f64 = 1.0 + i.to_f64() * dt
+        let m: q.Msg = q.Msg.new(100)
+        if i % 4 == 0 {
+            m = msg(g, now.to_f32())
+            m.byte(128 | q.U_ORIGIN1); m.byte(2); m.coord((i.to_f64() * dt * 480.0).to_f32())
+        }
+        assert arrive(mut g, m, dt) == ""
+        let x: f32 = g.c.ents[2].origin.x
+        // 480 units a second are 2 in each picture.
+        if i > 12 { assert std.f32.abs(x - last - 2.0) < 0.02 }
+        last = x
+    }
+}

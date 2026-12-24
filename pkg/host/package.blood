@@ -1,6 +1,6 @@
 Package {
     name: "host"
     src: "src"
-    deps: [Dep { name: "q" }, Dep { name: "model" }, Dep { name: "progs" }, Dep { name: "sv" }, Dep { name: "cl" }, Dep { name: "ui" }]
-    test_caps: [.Fs]
+    deps: [Dep { name: "parity" }, Dep { name: "q" }, Dep { name: "model" }, Dep { name: "progs" }, Dep { name: "sv" }, Dep { name: "cl" }, Dep { name: "ui" }, Dep { name: "net", allow_ffi: true }, Dep { name: "snd" }]
+    test_caps: [.Fs, .Stdio, .Net]
 }
