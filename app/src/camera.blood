@@ -1,0 +1,207 @@
+// qooked.camera: a camera for films that flies along a curve. A text file gives its key positions, one on each line:
+//
+//   # picture   x y z   pitch yaw roll   [field of view across]
+//   48    968 -2568 1288   15 150 0   90
+//   -     900 -2400 1250   12 140 0
+//   240   700 -2300 1200   10 120 0   70
+//   ease 24 48
+//
+// The curve goes smoothly through all keys (Catmull-Rom), angles turn the short way round. A key with "-" for its picture gets its time
+// from the length of the way, which keeps the speed even. `ease A B` says in how many pictures the camera gets going and comes to
+// rest; without the line it is a quarter of the way at each end, at most two seconds of 24 pictures.
+namespace qooked.camera
+
+pub struct BadCamera { pub why: str }
+
+
+
+
+@derive(Copy)
+priv struct Key { at: f32, timed: bool, v: [f32; 7] }
+
+/// The camera has come `way` far at picture `at`, and is `speed` fast there.
+@derive(Copy)
+priv struct Mark { at: f32, way: f32, speed: f32 }
+
+pub struct Path {
+    keys: Vec<Key> = []
+    /// Where on the curve each key lies.
+    knots: Vec<f32> = []
+    /// Length of the way up to each of STEPS points on each piece of the curve.
+    ways: Vec<f32> = []
+    marks: Vec<Mark> = []
+}
+
+/// Points on each piece of the curve that measure its length.
+priv const STEPS: u64 = 64
+/// A turn by one degree counts as much as a way of so many units.
+priv const TURN: f32 = 4.0
+
+pub fn read(text: str) -> Path fails { BadCamera } {
+    let p: Path = Path {}
+    let ease: [f32; 2] = [-1.0, -1.0]
+    for l in text.lines() {
+        let words: Vec<str> = []
+        for w in l.replace("\t", " ").replace(",", " ").split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+        if words.is_empty() || words[0].starts_with("#") { continue }
+        if words[0] == "ease" {
+            if words.len() > 1 { ease[0] = q.atof(words[1]).to_f32() }
+            ease[1] = if words.len() > 2 { q.atof(words[2]).to_f32() } else { ease[0] }
+            continue
+        }
+        if words.len() < 7 { fail BadCamera { why: "a key needs picture, x y z, pitch yaw roll: $l" } }
+        let k: Key = Key { at: q.atof(words[0]).to_f32(), timed: words[0] != "-", v: [0.0; 7] }
+        for i in 0..6u64 { k.v[i] = q.atof(words[i + 1]).to_f32() }
+        k.v[6] = if words.len() > 7 { q.atof(words[7]).to_f32() } else if p.keys.is_empty() { 90.0 } else { p.keys[p.keys.len() - 1].v[6] }
+        if !p.keys.is_empty() {
+            // The short way round.
+            let last: Key = p.keys[p.keys.len() - 1]
+            for i in 3..6u64 { k.v[i] = last.v[i] + turn(k.v[i] - last.v[i]) }
+        }
+        p.keys.push(k)
+    }
+    if p.keys.is_empty() { fail BadCamera { why: "the camera has no key" } }
+    if !p.keys[0].timed || !p.keys[p.keys.len() - 1].timed { fail BadCamera { why: "the first and the last key need a picture" } }
+    let before: f32 = -1.0
+    for k in p.keys {
+        if !k.timed { continue }
+        if k.at <= before { fail BadCamera { why: "pictures must go up: ${k.at} after $before" } }
+        before = k.at
+    }
+    p.measure()
+    p.time(ease)
+    p
+}
+
+/// Between -180 and 180.
+priv fn turn(d: f32) -> f32 { d - 360.0 * std.f32.floor((d + 180.0) / 360.0) }
+
+priv fn between(a: [f32; 7], b: [f32; 7]) -> f32 {
+    let s: f32 = 0.0
+    for i in 0..7u64 {
+        let d: f32 = if i < 3 { b[i] - a[i] } else { (b[i] - a[i]) * TURN }
+        s += d * d
+    }
+    std.f32.sqrt(s)
+}
+
+/// Knots after the square root of the distance keep the curve free of loops; then the length of the way.
+priv fn Path.measure(mut p: Path) {
+    p.knots.push(0.0)
+    for i in 1..p.keys.len() {
+        let far: f32 = std.f32.sqrt(between(p.keys[i - 1].v, p.keys[i].v))
+        let last: f32 = p.knots[i - 1]
+        p.knots.push(last + std.f32.max(far, 0.001))
+    }
+    p.ways.push(0.0)
+    let sum: f32 = 0.0
+    for i in 1..p.keys.len() {
+        let old: [f32; 7] = p.keys[i - 1].v
+        for s in 1..=STEPS {
+            let now: [f32; 7] = p.curve(i - 1, s.to_f32() / STEPS.to_f32())
+            sum += between(old, now)
+            old = now
+            p.ways.push(sum)
+        }
+    }
+}
+
+/// The direction of the curve at a key, per unit of the knots.
+priv fn Path.slope(p: Path, i: u64, c: u64) -> f32 {
+    let n: u64 = p.keys.len()
+    if n < 2 { return 0.0 }
+    if i == 0 { return (p.keys[1].v[c] - p.keys[0].v[c]) / (p.knots[1] - p.knots[0]) }
+    if i == n - 1 { return (p.keys[i].v[c] - p.keys[i - 1].v[c]) / (p.knots[i] - p.knots[i - 1]) }
+    let a: f32 = p.knots[i] - p.knots[i - 1]
+    let b: f32 = p.knots[i + 1] - p.knots[i]
+    let before: f32 = (p.keys[i].v[c] - p.keys[i - 1].v[c]) / a
+    let after: f32 = (p.keys[i + 1].v[c] - p.keys[i].v[c]) / b
+    (before * b + after * a) / (a + b)
+}
+
+/// The piece of the curve after key `i`, `x` from 0 to 1.
+priv fn Path.curve(p: Path, i: u64, x: f32) -> [f32; 7] {
+    let out: [f32; 7] = p.keys[i].v
+    if i + 1 >= p.keys.len() { return out }
+    let h: f32 = p.knots[i + 1] - p.knots[i]
+    for c in 0..7u64 { out[c] = hermite(p.keys[i].v[c], p.keys[i + 1].v[c], p.slope(i, c) * h, p.slope(i + 1, c) * h, x) }
+    out
+}
+
+priv fn hermite(a: f32, b: f32, ta: f32, tb: f32, x: f32) -> f32 {
+    let x2: f32 = x * x
+    let x3: f32 = x2 * x
+    a * (2.0 * x3 - 3.0 * x2 + 1.0) + b * (3.0 * x2 - 2.0 * x3) + ta * (x3 - 2.0 * x2 + x) + tb * (x3 - x2)
+}
+
+/// Which way the camera has come at which picture.
+priv fn Path.time(mut p: Path, ease: [f32; 2]) {
+    let at: Vec<f32> = []
+    let way: Vec<f32> = []
+    for i in 0..p.keys.len() {
+        if !p.keys[i].timed { continue }
+        at.push(p.keys[i].at)
+        way.push(p.ways[i * STEPS])
+    }
+    let n: u64 = at.len()
+    if n == 1 {
+        p.marks.push(Mark { at: at[0], way: 0.0, speed: 0.0 })
+        return
+    }
+    let whole: f32 = at[n - 1] - at[0]
+    let a: f32 = if ease[0] < 0.0 { std.f32.min(whole * 0.25, 48.0) } else { ease[0] }
+    let b: f32 = if ease[1] < 0.0 { std.f32.min(whole * 0.25, 48.0) } else { ease[1] }
+    a = std.f32.min(a, (at[1] - at[0]) * (if n == 2 { 0.5 } else { 0.9 }))
+    b = std.f32.min(b, (at[n - 1] - at[n - 2]) * (if n == 2 { 0.5 } else { 0.9 }))
+    // The speed between two keys with pictures, as it must be to make up for a slow start and end.
+    let v: Vec<f32> = []
+    for i in 0..n - 1 {
+        let long: f32 = at[i + 1] - at[i]
+        if i == 0 { long -= a * 0.5 }
+        if i == n - 2 { long -= b * 0.5 }
+        v.push((way[i + 1] - way[i]) / long)
+    }
+    p.marks.push(Mark { at: at[0], way: 0.0, speed: if a > 0.0 { 0.0 } else { v[0] } })
+    if a > 0.0 { p.marks.push(Mark { at: at[0] + a, way: v[0] * a * 0.5, speed: v[0] }) }
+    for i in 1..n - 1 {
+        // Never back, never past the next key.
+        let s: f32 = if v[i - 1] <= 0.0 || v[i] <= 0.0 { 0.0 } else { 2.0 * v[i - 1] * v[i] / (v[i - 1] + v[i]) }
+        p.marks.push(Mark { at: at[i], way: way[i], speed: s })
+    }
+    let end: f32 = way[n - 1]
+    let last: f32 = v[n - 2]
+    if b > 0.0 { p.marks.push(Mark { at: at[n - 1] - b, way: end - last * b * 0.5, speed: last }) }
+    p.marks.push(Mark { at: at[n - 1], way: end, speed: if b > 0.0 { 0.0 } else { last } })
+}
+
+pub fn Path.first(p: Path) -> f32 { p.marks[0].at }
+pub fn Path.last(p: Path) -> f32 { p.marks[p.marks.len() - 1].at }
+
+/// Where the camera is at picture `at`: x, y, z, pitch, yaw, roll, field of view. Before the first key and after the last it stands still.
+pub fn Path.at(p: Path, at: f32) -> [f32; 7] {
+    let n: u64 = p.marks.len()
+    if at <= p.marks[0].at || n == 1 { return p.keys[0].v }
+    if at >= p.marks[n - 1].at { return p.keys[p.keys.len() - 1].v }
+    let i: u64 = 0
+    while i + 2 < n && at >= p.marks[i + 1].at { i += 1 }
+    let a: Mark = p.marks[i]
+    let b: Mark = p.marks[i + 1]
+    let long: f32 = b.at - a.at
+    let way: f32 = hermite(a.way, b.way, a.speed * long, b.speed * long, (at - a.at) / long)
+    // The point of the curve with this length before it.
+    let lo: u64 = 0
+    let hi: u64 = p.ways.len() - 1
+    while hi - lo > 1 {
+        let mid: u64 = (lo + hi) / 2
+        if p.ways[mid] <= way { lo = mid } else { hi = mid }
+    }
+    let step: f32 = p.ways[lo + 1] - p.ways[lo]
+    let part: f32 = if step > 0.0 { std.f32.clamp((way - p.ways[lo]) / step, 0.0, 1.0) } else { 0.0 }
+    p.curve(lo / STEPS, ((lo % STEPS).to_f32() + part) / STEPS.to_f32())
+}
+
+/// The eye for a picture of w by h pixels.
+pub fn Path.view(p: Path, at: f32, w: f32, h: f32) -> q.View {
+    let k: [f32; 7] = p.at(at)
+    q.View { org: q.v3(k[0], k[1], k[2]), angles: q.v3(k[3], k[4], k[5]), fov_x: k[6], fov_y: ui.calc_fovy(k[6], w, h), w, h }
+}
