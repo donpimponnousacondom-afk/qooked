@@ -85,6 +85,26 @@ test "without a graphics card nothing of the player is overwritten, and the cons
     }
 }
 
+test "settings, saved games and typed lines are on the disk before the graphics card is asked to stop" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-keep")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        let f: q.Files = q.Files.new()
+        f.save_dir = "$root/id1"
+        f.add_file("quake.rc", std.bytes.of_str("sensitivity 7\n"))
+        // The renderer runs, and whoever touched it here would need gpu.Vk.
+        let d: Desk = Desk { g: host.Game.new(move f, []), o: qooked.Options {}, setup: qooked.gamedir.Setup { save: "$root/id1", share: root.clone() }, alive: true }
+        ui.load_history(mut d.g.ui, "map start\n")
+        provide { Script([], plat.HostInfo {}, plat.PadState {}) } {
+            let _ = d.g.frame(0.1)
+            d.keep()
+        }
+        assert d.alive && d.g.quit && q.from_bytes(std.sys.Fs.read("$root/id1/config.cfg")?).contains("sensitivity \"7\"")
+        assert std.sys.Fs.read("$root/history.txt")? == q.to_bytes("map start\n")
+    }
+}
+
 /// A frame of the window that has this size and mode now.
 fn Desk.sees(mut d: Desk, move events: Vec<plat.HostEvent>, i: plat.HostInfo) needs { std.sys.Host, gpu.Vk, render.Pod } fails { Broken } {
     provide { Script(move events, i, plat.PadState {}) } {
