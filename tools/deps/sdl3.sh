@@ -78,8 +78,9 @@ cd "$work/src/x/SDL3-$ver"
 {
   echo "SDL $ver holds parts by others. These are their notices."
   for f in src/video/yuv2rgb/LICENSE src/events/imKStoUCS.c src/video/x11/edid-parse.c src/video/x11/xsettings-client.c src/libm/e_pow.c \
-    wayland-protocols/*.xml; do
+    src/filesystem/unix/SDL_sysfilesystem.c wayland-protocols/*.xml; do
     case $f in
+      */SDL_sysfilesystem.c) notice=$(sed -n '/Copyright (c) 2007 Red Hat/,/\*\//p' "$f") ;;   # in the middle of the file
       *.c) notice=$(awk '/\/\*/ { on = 1 } on { print } on && /\*\// { exit }' "$f") ;;
       *.xml) notice=$(sed -n '/<copyright>/,/<\/copyright>/{/copyright>/!p}' "$f") ;;
       *) notice=$(cat "$f") ;;

@@ -1,0 +1,39 @@
+// How often the server runs on screens of every speed.
+namespace host
+
+/// Turns of the server in two seconds of play, and the shortest and the longest time between two of them, counted in pictures.
+priv fn turns(mut g: Game, hz: f64) -> (u64, u64, u64) {
+    let from: u64 = g.ticks
+    let last: u64 = g.ticks
+    let (gap, least, most): (u64, u64, u64) = (0, 1000, 0)
+    for i in 0..(hz * 2.0).to_u64() {
+        // The clock of a real screen is never exact.
+        let _ = g.frame(1.0 / hz + (if i % 3 == 0 { 0.00004 } else { -0.00002 }))
+        gap += 1
+        if g.ticks == last { continue }
+        last = g.ticks
+        if i > 8 { least = std.num.min(least, gap); most = std.num.max(most, gap) }
+        gap = 0
+    }
+    (g.ticks - from, least, most)
+}
+
+test "the server keeps an even pace near 72 turns a second on screens of every speed" {
+    provide { std.sys.Host } {
+        let g: Game = game_with(["lq_e1m1"], [])?
+        g.cx.cmd.text = ""
+        g.cl.cls.demonum = -1
+        g.exact = false
+        g.paced = true
+        g.cx.cmd.add("host_maxfps 1000; map lq_e1m1\n")
+        for _ in 0..300 { let _ = g.frame(1.0 / 75.0) }
+        assert g.cl.cls.signon == 4 && g.errors == 0
+        let uneven: str = ""
+        for hz in [60.0f64, 75.0, 90.0, 100.0, 120.0, 144.0, 165.0, 180.0, 240.0, 280.0, 360.0, 500.0] {
+            let (n, least, most): (u64, u64, u64) = turns(mut g, hz)
+            if n < 108 || n > 204 || least != most { uneven.push("$hz Hz: $n turns in two seconds, $least to $most pictures for each\n") }
+        }
+        assert uneven == ""
+        assert g.errors == 0
+    }
+}
