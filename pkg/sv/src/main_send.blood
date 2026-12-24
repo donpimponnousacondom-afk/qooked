@@ -85,25 +85,6 @@ pub fn start_sound(mut cx: q.Ctx, mut sv: Server, e: u32, channel: i32, sample: 
     sv.datagram.coord3(middle)
 }
 
-/// SV_LocalSound, a builtin of the 2021 release: a sound in one player's head.
-pub fn local_sound(mut cx: q.Ctx, mut sv: Server, c: u32, sample: str) {
-    let num: i32 = sound_index(sv, sample).to_i32()
-    if num == 0 {
-        cx.print("SV_LocalSound: $sample not precached\n")
-        return
-    }
-    if num >= 256 && sv.protocol == q.PROTOCOL_NETQUAKE { return }
-    if sv.clients[c].message.room() < 4 { return }
-    sv.clients[c].message.byte(q.SVC_LOCALSOUND)
-    if num >= 256 {
-        sv.clients[c].message.byte(q.SND_LARGESOUND)
-        sv.clients[c].message.short(num)
-    } else {
-        sv.clients[c].message.byte(0)
-        sv.clients[c].message.byte(num)
-    }
-}
-
 /// The middle of an entity's box.
 fn center(vm: progs.Vm, e: u32) -> q.Vec3 {
     let org = vm.v(e, progs.E_ORIGIN)
@@ -246,7 +227,7 @@ fn in_fat_pvs(pvs: [u8], ent: Ent) -> bool {
 fn write_entities(mut cx: q.Ctx, mut sv: Server, me: u32, mut m: q.Msg) {
     look_from(mut sv, me)
     let wide: bool = sv.protocol != q.PROTOCOL_NETQUAKE
-    let mask: i32 = sv.main.effects_mask
+    let mask: i32 = sv.vm.effects_mask
     for e in 1..sv.vm.num_edicts {
         let modelindex: i32 = sv.vm.f(e, progs.E_MODELINDEX).to_i32()
         // The player itself always goes out.

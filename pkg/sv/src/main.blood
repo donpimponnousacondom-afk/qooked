@@ -14,8 +14,6 @@ pub struct Main {
     pub dedicated: bool = false
     /// The map was started with `nomonsters`: it can't be saved.
     pub nomonsters: bool = false
-    /// The effects that this program and the clients agree on (pr_effects_mask).
-    effects_mask: i32 = 0
     /// When each client connected, in real time.
     connected_at: Vec<f64> = []
     /// The string_t of each client's name.
@@ -118,7 +116,6 @@ pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {
     set_message_flags(mut sv)
 
     load_progs(mut cx, mut sv)?
-    sv.main.effects_mask = effects_mask(sv.vm)
     let most: i32 = cx.cv.value_of("max_edicts").to_i32()
     if most == 0 { most = DEFAULT_MAX_EDICTS }
     most = std.num.clamp(most, q.MIN_EDICTS, q.MAX_EDICTS)
@@ -198,18 +195,6 @@ pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {
 
     for c in 0..sv.maxclients { if sv.clients[c].active { send_serverinfo(mut cx, mut sv, c) } }
     cx.dprint("Server spawned.\n")
-}
-
-/// PR_FindSupportedEffects: the bits of the 2021 release mean something else in other games, so clients only see them from a program
-/// that knows them.
-fn effects_mask(vm: progs.Vm) -> i32 {
-    let quad: bool = has_global(vm, "EF_QUADLIGHT", 16.0)
-    let penta: bool = has_global(vm, "EF_PENTLIGHT", 32.0) || has_global(vm, "EF_PENTALIGHT", 32.0)
-    if quad && penta { 0 - 1 } else { ~(16 | 32 | 64) }
-}
-fn has_global(vm: progs.Vm, name: str, value: f32) -> bool {
-    let .Some(at) = vm.global(name) else { return false }
-    vm.gf(at) == value
 }
 
 /// SV_SaveSpawnparms: before a change of map.
