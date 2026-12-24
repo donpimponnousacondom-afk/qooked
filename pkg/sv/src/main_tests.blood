@@ -304,6 +304,70 @@ test "hostile messages" {
     }
 }
 
+/// A packet that says the same thing `n` times.
+fn chorus(line: str, n: u32) -> q.Packet {
+    let m = q.Msg.new(64000)
+    for _ in 0..n {
+        m.byte(q.CLC_STRINGCMD)
+        m.string(line)
+    }
+    q.Packet { reliable: true, data: std.mem.take(mut m.data) }
+}
+
+test "nobody can end the game of others with a flood of commands" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        cx.cv.set(.Deathmatch, "1")
+        let sv = Server.new()
+        sv.maxclients = 4
+        spawn_server(mut cx, mut sv, "start")?
+        let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", false)?, join(mut cx, mut sv, "grunt", true)?]
+        play(mut cx, mut sv, mut who, 30)?
+        assert sv.clients[0].spawned && sv.clients[1].spawned
+        // Before `begin`, in one packet and in many
+        for packets in [1u32, 20] {
+            let c: u32 = connect_client(mut cx, mut sv, 9, "10.0.0.9:1", false)? ?? 99
+            for _ in 0..packets { sv.clients[c].inbox.push(chorus("spawn", 9000 / packets)) }
+            tick(mut cx, mut sv, mut who)?
+            assert !sv.clients[c].active && sv.vm.num_edicts < 1000
+            sv.clients[c].conn = 0
+        }
+        // In the game. The one who listens has a connection that stands still.
+        for line in ["say x", "say ${std.text.repeat("x", 900)}", "tell ranger ${std.text.repeat("x", 900)}", "name x", "color 1", "pause", "kill", "status", "ping"] {
+            let c: u32 = connect_client(mut cx, mut sv, 9, "10.0.0.9:1", false)? ?? 99
+            for l in ["name foe", "spawn", "begin"] { let _ = client_command(mut cx, mut sv, c, l)? }
+            tick(mut cx, mut sv, mut who)?
+            assert sv.clients[c].spawned
+            for i in 0..100u32 {
+                if sv.clients[c].active { sv.clients[c].inbox.push(chorus(line, if i == 50 { 60 } else { 1 })) }
+                cx.realtime += 0.015625
+                frame(mut cx, mut sv)?
+                sv.clients[0].can_send = false
+            }
+            assert sv.clients[0].active && sv.clients[0].spawned
+            if sv.clients[c].active {
+                sv.clients[c].inbox.push(chorus(line, 60000 / (line.len() + 2).to_u32()))
+                frame(mut cx, mut sv)?
+            }
+            assert !sv.clients[c].active && sv.vm.num_edicts < 1000
+            sv.clients[c].conn = 0
+            sv.clients[c].closing = false
+            assert sv.clients[0].active && !sv.clients[0].message.overflowed
+            sv.clients[0].can_send = true
+            sv.paused = false
+            play(mut cx, mut sv, mut who, 5)?
+        }
+        assert who[0].printed.contains("foe: x")
+        // At this machine everything is allowed, but `kill` counts once in a moment.
+        for _ in 0..3 {
+            sv.clients[1].inbox.push(chorus("kill", 9000))
+            tick(mut cx, mut sv, mut who)?
+        }
+        assert sv.clients[1].active && sv.vm.num_edicts < 1000
+    }
+}
+
 test "a change of map takes players along, a restart too, and shutdown says goodbye" {
     provide { std.sys.Host } {
         let cx = q.Ctx.new()

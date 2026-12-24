@@ -2,7 +2,8 @@
 """Somebody who wants to break a Quake server on 127.0.0.1.
    hostile.py PORT SECONDS KIND...
 garbage: random datagrams, and control messages with nonsense in them. crowd: connections that never say anything.
-player: connects properly, comes into the game and then sends commands that he may not use, broken messages and floods of talk.
+player: connects properly, comes into the game and then sends commands that he may not use, broken messages and floods of talk, up to
+one message with thousands of the same command, before he is in the game or later.
 Prints what the server answered; ends with 0 unless the server stopped answering."""
 import random
 import socket
@@ -93,11 +94,11 @@ def player():
         return
     began = time.monotonic()
     p.listen(0.5)
-    for line in (b"prespawn", b"name \"foe\"", b"color 3 4", b"spawn ", b"begin"):
-        p.reliable(b"\x04" + line + b"\0")
-        p.listen(0.25)
     global manner
-    manner = (manner + 1) % 4
+    manner = (manner + 1) % 6
+    for line in (b"prespawn", b"name \"foe\"", b"color 3 4", b"spawn ", b"begin"):
+        p.reliable((b"\x04" + line + b"\0") * (4000 if manner == 5 and line == b"spawn " else 1))
+        p.listen(0.25)
     life = r.uniform(1.5, 4)
     while time.monotonic() - began < life and time.monotonic() < end and time.monotonic() - p.heard < 2:
         if manner == 0:         # commands he may not use
@@ -106,6 +107,9 @@ def player():
             p.reliable(b"".join(b"\x04" + r.choice([b"say flood " + noise(20).replace(b"\0", b"a"), b"status", b"ping", b"kill", b"name foe%d" % r.randrange(99)]) + b"\0" for _ in range(12)))
         elif manner == 2:       # movement with nonsense numbers
             p.loose(b"\x03" + noise(4) + noise(6 + 6 + 2) if r.random() < 0.5 else b"\x03" + struct.pack("<f", r.choice([float("nan"), float("inf"), -1e38])) + noise(14))
+        elif manner > 3:        # as much of one command as a message holds
+            line = b"\x04" + r.choice([b"kill", b"say x", b"say " + b"y" * 1000, b"pause", b"name foe", b"color 1", b"spawn"]) + b"\0"
+            p.reliable(line * (60000 // len(line)))
         else:                   # no message at all
             (p.loose if r.random() < 0.7 else p.reliable)(noise(r.choice([1, 3, 20, 400, 1024])))
         p.listen(0.02)

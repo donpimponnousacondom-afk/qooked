@@ -141,6 +141,8 @@ fn send_serverinfo(mut cx: q.Ctx, mut sv: Server, c: u32) {
     sv.clients[c].sendsignon = .Flush
     sv.clients[c].signonidx = 0
     sv.clients[c].spawned = false
+    sv.clients[c].entered = false
+    sv.clients[c].killed_at = -1.0
 }
 
 /// SV_CreateBaseline: how every entity looks at the start. Updates say only what differs from it.

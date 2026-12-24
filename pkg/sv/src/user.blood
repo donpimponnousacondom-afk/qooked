@@ -258,6 +258,20 @@ fn read_client_move(mut sv: Server, c: u32, mut r: q.MsgReader) {
     if impulse != 0 { sv.vm.set_f(e, progs.E_IMPULSE, impulse.to_f32()) }
 }
 
+/// Text commands that a client over the network may send at once, and how many more in every second. Nobody who plays comes near. C has
+/// no limit, and there one message full of `say` throws all others out, because their buffers overflow.
+const MOST_COMMANDS: f64 = 100.0
+const MORE_COMMANDS: f64 = 20.0
+
+/// Counts a text command of client `c`. False if they are too many.
+fn may_talk(cx: q.Ctx, mut sv: Server, c: u32) -> bool {
+    if sv.clients[c].local { return true }
+    let quiet: f64 = cx.realtime - sv.clients[c].talked_at
+    sv.clients[c].talked_at = cx.realtime
+    sv.clients[c].talk = std.num.max(sv.clients[c].talk - quiet * MORE_COMMANDS, 0.0) + 1.0
+    sv.clients[c].talk <= MOST_COMMANDS
+}
+
 /// One packet of client `c`. False if the client has to go.
 fn read_client_packet(mut cx: q.Ctx, mut sv: Server, c: u32, move data: Vec<u8>) -> bool fails { q.Stop } {
     let r = q.MsgReader.new(move data, sv.protocolflags)
@@ -280,6 +294,11 @@ fn read_client_packet(mut cx: q.Ctx, mut sv: Server, c: u32, move data: Vec<u8>)
             let line: str = r.string()
             // A text without its end is not a command: C would run what is left in its buffer.
             if r.bad { continue }
+            if !may_talk(cx, mut sv, c) {
+                sys_print(mut cx, sv, "${sv.clients[c].name} sends too many commands\n")
+                client_print(mut sv, c, "Too many commands at once\n")
+                return false
+            }
             let _ = client_command(mut cx, mut sv, c, line)?
         } else {
             sys_print(mut cx, sv, "SV_ReadClientMessage: unknown command char\n")
