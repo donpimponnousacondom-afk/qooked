@@ -235,6 +235,59 @@ test "a lost acceptance is repeated and makes one connection" {
     assert a.accept() is .Some && a.accept() is .None
 }
 
+test "a goodbye arrives although other messages are still on their way" {
+    for loss in [0i32, 30] {
+        let w: Wire = Wire { rng: q.Rand { seed: 5 }, loss, delay: 0.05 }
+        let a: Net = serving()
+        let b: Net = Net.new()
+        let c: u32 = b.connect(0.0, "10.0.0.1") ?? 0
+        let now: f64 = 0.0
+        let s: u32 = 0
+        while b.status(c) != .Open || s == 0 {
+            w.step(now, mut a, mut b)
+            if a.accept() is .Some(x) { s = x }
+            now += 0.02
+        }
+        // Five pieces; where many get lost only one, because each of them may take seconds.
+        a.send(now, s, num(1, if loss == 0 { 5000 } else { 500 }))
+        a.send(now, s, num(2, 4))
+        a.send(now, s, num(3, 4))
+        a.close(now, s)
+        // For the server it is gone at once.
+        assert a.status(s) == .Closed && a.recv(s) is .None && a.is_leaving()
+        let until: f64 = now + LINGER
+        let got: Vec<u32> = []
+        while now < until && a.is_leaving() {
+            w.step(now, mut a, mut b)
+            b.send_unreliable(now, c, num(9, 100))
+            while b.recv(c) is .Some(p) { got.push(value(p.data)) }
+            now += 0.02
+        }
+        assert got.len() > 0 && got[0] == 1
+        if loss == 0 { assert got == [1, 2, 3] && !a.is_leaving() }
+    }
+    // Nobody is there any more: it gives up and closes its socket. Whoever comes back gets a new place at once.
+    let a: Net = serving()
+    let from: Addr = Addr { ip: 0x0a00_0002, port: 5001 }
+    a.incoming(0.0, VIA_SERVER, from, connect_request())
+    let old: u32 = a.accept() ?? 0
+    a.send(0.0, old, num(1, 5))
+    a.close(1.0, old)
+    a.listen(false, 4, "Test")
+    assert a.is_leaving() && a.wants(3.0).len() == 1
+    a.tick(4.1)
+    assert !a.is_leaving() && a.wants(4.2).len() == 0
+    a.listen(true, 4, "Test")
+    a.incoming(5.0, VIA_SERVER, from, connect_request())
+    let s: u32 = a.accept() ?? 0
+    a.send(5.0, s, num(1, 5))
+    a.close(5.0, s)
+    assert a.is_leaving()
+    a.incoming(5.1, VIA_SERVER, from, connect_request())
+    let again: u32 = a.accept() ?? 0
+    assert !a.is_leaving() && again != 0 && a.status(again) == .Open
+}
+
 test "two players behind one router, and a ghost" {
     let a: Net = serving()
     let ask: Vec<u8> = connect_request()
@@ -333,7 +386,7 @@ test "addresses" {
         assert parse_addr(bad, near, 26000) is .None
     }
     let n: Net = Net.new()
-    assert n.connect(0.0, "") is .None && n.connect(0.0, "no spaces") is .None && n.connect(0.0, "999.1.1.1") is .None
+    assert n.connect(0.0, "no.good name") is .None && n.connect(0.0, "999.1.1.1") is .None
     let c: u32 = n.connect(0.0, "quake.example.org:27000") ?? 0
     assert n.status(c) == .Connecting && n.outgoing().len() == 0
     let .Some(ask) = n.unresolved() else { assert false; return }

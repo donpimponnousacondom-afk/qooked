@@ -165,7 +165,9 @@ A later layer wins. Inside of a folder `pak` files win over loose files, as in Q
 
 ## Threads
 
-There is one. Game, renderer and mixer run after each other in the same thread, and the graphics card works on up to two frames beside it. That keeps runs repeatable and the code simple. When a map loads, two seconds of sound are mixed ahead.
+Game, renderer and mixer run after each other in one thread, and the graphics card works on up to two frames beside it. That keeps runs repeatable and the code simple. When a map loads, two seconds of sound are mixed ahead.
+
+Only the start has helpers: up to 16 threads have the graphics driver translate the shaders (`pkg/gpu/c/pipe.c`). Whoever uses a shader waits until it is there, so nothing depends on their order. The result stays in `~/.local/share/qooked/shaders.bin` for the next start.
 
 ## How we know that it works
 

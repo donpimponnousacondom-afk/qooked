@@ -134,6 +134,22 @@ test "the saw comes along to the next map, into a saved game and back out of it"
     }
 }
 
+test "the Ring of Shadows hides the saw too, and its end shows it again" {
+    provide { std.sys.Host } {
+        let g: Game = saw_game(["lq_e1m1"], [], "map lq_e1m1")?
+        g.cx.cmd.add("notarget; impulse 1\n")
+        let _ = frames(mut g, 90, false)
+        assert holds_saw(g)
+        g.sv.vm.set_f(1, progs.E_ITEMS, g.sv.vm.f(1, progs.E_ITEMS) + 524288.0)
+        g.sv.vm.set_f(1, g.sv.vm.field("invisible_finished") ?? 0, g.sv.time.to_f32() + 1.0)
+        let _ = frames(mut g, 3, false)
+        // His own hands are empty too, as with every weapon.
+        assert !holds_saw(g) && g.scene.saws.is_empty()
+        let _ = frames(mut g, 90, false)
+        assert holds_saw(g) && g.scene.saws.len() == 1 && g.errors == 0
+    }
+}
+
 test "death stops the saw, a new life starts it again, and water only wets it" {
     provide { std.sys.Host } {
         let g: Game = saw_game(["lq_e1m4"], [], "map lq_e1m4")?

@@ -135,16 +135,18 @@ pub fn fmt_short(v: f64) -> str {
 }
 
 /// COM_Parse as a cursor: words, quoted strings, the single characters `{}()':`, `//` and `/* */` comments.
-pub struct Parser { pub src: Vec<u8>, pub at: u64 = 0 }
+/// `quoted`: the last token stood in quotation marks, so a `}` in it is a letter and not the end of something.
+pub struct Parser { pub src: Vec<u8>, pub at: u64 = 0, pub quoted: bool = false }
 
-pub fn Parser.new(text: str) -> Parser { Parser { src: to_bytes(text), at: 0 } }
-pub fn Parser.of(move src: Vec<u8>) -> Parser { Parser { src, at: 0 } }
+pub fn Parser.new(text: str) -> Parser { Parser { src: to_bytes(text) } }
+pub fn Parser.of(move src: Vec<u8>) -> Parser { Parser { src } }
 
 priv fn is_single(c: u8) -> bool { c == '{' || c == '}' || c == ')' || c == '(' || c == '\'' || c == ':' }
 
 /// The next token, `.None` at the end of the text (a NUL ends it too).
 pub fn Parser.next(mut p: Parser) -> Option<str> {
     let n: u64 = p.src.len()
+    p.quoted = false
     loop {
         while p.at < n && p.src[p.at] <= ' ' {
             if p.src[p.at] == 0 { return .None }
@@ -165,6 +167,7 @@ pub fn Parser.next(mut p: Parser) -> Option<str> {
     }
     let c: u8 = p.src[p.at]
     if c == '"' {
+        p.quoted = true
         p.at += 1
         let from: u64 = p.at
         while p.at < n && p.src[p.at] != '"' && p.src[p.at] != 0 { p.at += 1 }

@@ -4,6 +4,7 @@ namespace gpu
 
 extern service Kit {
     fn fill(mut c: Config, mut i: Info, mut s: Stats, mut d: ImageDesc, mut r: RasterDesc, mut p: PassDesc, mut q: Geom, mut t: Instance) = "qvk_test_fill"
+    fn window(w: u32, h: u32) = "qvk_test_window"
 }
 
 /// Starts with validation, and complains if the layer is missing.

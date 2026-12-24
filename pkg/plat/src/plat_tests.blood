@@ -5,10 +5,13 @@ const TEST_CFG: HostConfig = HostConfig { win_w: 640, win_h: 400, headless: true
 
 fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.001 }
 
+/// One frame with the settings as they come.
+fn Input.frame(mut i: Input, in_game: bool) needs { Host } { i.pump(in_game, q.Cvars.new()) }
+
 /// A window's first events (shown, resized) are not what a test is about.
 fn settle(mut i: Input) needs { Host } {
-    i.pump(true, 0.2)
-    i.pump(true, 0.2)
+    i.frame(true)
+    i.frame(true)
 }
 
 test "Blood and C agree on every field" {
@@ -58,17 +61,39 @@ test "events become keys, characters and motion" {
             Host.grab_mouse(true)?
             assert TestKit.key(26, true)
             assert TestKit.button(3, true)
-            assert TestKit.wheel(-1.0)
+            assert TestKit.wheel(-1.0, -1)
             assert TestKit.motion(5.0, -7.0, 0)
             assert TestKit.motion(1.5, 0.0, 0)
             assert TestKit.key(26, false)
-            i.pump(true, 0.2)
+            i.frame(true)
             assert i.dx == 6.5 && i.dy == -7.0
             assert "${i.acts}" == "[Action.Key { key: 119, down: true, sym: 119 }, Action.Key { key: 201, down: true, sym: 0 }, Action.Key { key: 240, down: true, sym: 0 }, Action.Key { key: 240, down: false, sym: 0 }, Action.Key { key: 119, down: false, sym: 119 }]"
             assert i.is_down(q.K_MOUSE2) && !i.is_down('w')
             assert TestKit.text()
-            i.pump(true, 0.2)
+            i.frame(true)
             assert "${i.acts}" == "[Action.Char { 0: 97 }, Action.Char { 0: 233 }, Action.Char { 0: 8364 }, Action.Char { 0: 128512 }, Action.Char { 0: 122 }]"
+        }
+    }
+}
+
+test "a wheel with fine steps is one key for each whole step" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let i = Input {}
+            settle(mut i)
+            // Two notches of a mouse that reports each one in eight parts.
+            let keys: u64 = 0
+            for n in 1..=16 {
+                assert TestKit.wheel(0.125, if n % 8 == 0 { 1 } else { 0 })
+                i.frame(true)
+                keys += i.acts.len()
+                assert i.acts.is_empty() == (n % 8 != 0)
+            }
+            assert keys == 4
+            // A quick turn is one event with several steps, and one key as in C.
+            assert TestKit.wheel(-3.0, -3)
+            i.frame(true)
+            assert "${i.acts}" == "[Action.Key { key: 240, down: true, sym: 0 }, Action.Key { key: 240, down: false, sym: 0 }]"
         }
     }
 }
@@ -81,9 +106,9 @@ test "without focus the mouse is free, keys are up and the sound is off" {
             Host.grab_mouse(true)?
             assert Host.info().grabbed && Sdl.audio_gain() == 1.0
             assert TestKit.button(1, true)
-            i.pump(true, 0.2)
+            i.frame(true)
             assert TestKit.focus(false)
-            i.pump(true, 0.2)
+            i.frame(true)
             assert !i.focused && !i.is_down(q.K_MOUSE1) && i.acts.len() == 1
             assert !Host.info().grabbed && Sdl.audio_gain() == 0.0
             // Asking for the mouse now must not take it from another program.
@@ -92,7 +117,7 @@ test "without focus the mouse is free, keys are up and the sound is off" {
             Host.mute_unfocused(false)
             assert Sdl.audio_gain() == 1.0
             assert TestKit.focus(true)
-            i.pump(true, 0.2)
+            i.frame(true)
             assert i.focused && Host.info().grabbed
         }
     }
@@ -134,11 +159,11 @@ test "a tap that X11 reports twice is one click" {
                 assert TestKit.button(1, true)
                 assert TestKit.button(1, false)
             }
-            i.pump(true, 0.2)
+            i.frame(true)
             assert i.acts.len() == 2 && !i.is_down(q.K_MOUSE1)
             Host.sleep_ns(12_000_000)
             assert TestKit.button(1, true)
-            i.pump(true, 0.2)
+            i.frame(true)
             assert i.is_down(q.K_MOUSE1)
         }
     }
@@ -150,23 +175,46 @@ test "a gamepad comes, works and goes" {
             let i = Input {}
             settle(mut i)
             assert Host.pad().id == 0 && i.acts.is_empty()
-            let id: u32 = TestKit.pad_attach()
-            i.pump(true, 0.2)
+            let id: u32 = TestKit.pad_attach(true)
+            i.frame(true)
             assert id != 0 && i.pad.id == id
             assert TestKit.pad_button(0, true)
             assert TestKit.pad_axis(0, -32768)
             assert TestKit.pad_axis(5, 32767)
-            i.pump(true, 0.2)
+            i.frame(true)
             assert i.is_down(q.K_ABUTTON) && i.is_down(q.K_RTRIGGER) && !i.is_down(q.K_LEFTARROW)
             assert i.pad.lx == -1.0 && near(i.pad.rt, 1.0)
-            i.pump(false, 0.2)
+            i.frame(false)
             assert i.is_down(q.K_LEFTARROW)
             assert Host.rumble(id, 0.5, 1.0, 100)
             assert TestKit.pad_rumbled() == 0x7fff_ffff
             assert !Host.rumble(999, 0.5, 1.0, 100)
             TestKit.pad_detach()
-            i.pump(false, 0.2)
+            i.frame(false)
             assert i.pad.id == 0 && !i.is_down(q.K_LEFTARROW) && !i.is_down(q.K_ABUTTON) && !i.is_down(q.K_RTRIGGER)
+        }
+    }
+}
+
+test "a gamepad that SDL does not know works once a gamecontrollerdb.txt has it" {
+    provide { Sdl, TestKit, std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-pads")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let file: str = "${t.path()}/gamecontrollerdb.txt"
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let i = Input {}
+            settle(mut i)
+            assert TestKit.pad_attach(false) != 0
+            i.frame(true)
+            assert i.pad.id == 0 && Host.pad_mappings(file) == 0
+            // The lower of the four buttons is number 3 here. Lines for other systems do not count.
+            let line: str = "${TestKit.pad_guid().to_str() ?? "?"},Old pad,a:b3,leftx:a2,platform:"
+            std.sys.Fs.write(file, std.bytes.of_str("# comment\n${line}Linux,\n${line}Windows,\nnonsense\n"))?
+            assert Host.pad_mappings(file) == 1
+            assert TestKit.pad_button(3, true) && TestKit.pad_axis(2, 32767)
+            i.frame(true)
+            assert i.pad.id != 0 && i.is_down(q.K_ABUTTON) && i.pad.lx == 1.0
+            TestKit.pad_detach()
         }
     }
 }
@@ -218,7 +266,7 @@ test "an icon that is not square is refused with a reason" {
 test "the game runs without a window and without C" {
     provide { Host.Null } {
         let i = Input {}
-        i.pump(true, 0.2)
+        i.frame(true)
         assert i.acts.is_empty() && !i.quit
         assert Host.vk_hooks() == 0 && Host.info().px_w == 0
     }
@@ -238,22 +286,6 @@ test "a held button repeats like in DarkPlaces" {
     assert i.acts.len() == 3
     i.take_pad(PadState { id: 1 }, 600_002_000, false, 0.2)
     assert i.acts.len() == 4 && !i.is_down(q.K_DOWNARROW)
-}
-
-test "dead zone and easing of the sticks" {
-    let zero: Stick = Stick { x: 0.1, y: 0.1 }.deadzone(0.175, 0.02)
-    assert zero.x == 0.0 && zero.y == 0.0
-    let full: Stick = Stick { x: 0.0, y: -0.985 }.deadzone(0.175, 0.02)
-    assert near(full.y, -1.0)
-    let half: Stick = Stick { x: 0.3, y: 0.4 }.deadzone(0.0, 0.0).easing(2.0)
-    assert near(half.x, 0.15) && near(half.y, 0.2)
-    let cv = q.Cvars.new()
-    let look: Stick = look_stick(PadState { rx: 1.0 }, cv)
-    assert near(look.x, 240.0) && look.y == 0.0
-    let walk: Stick = walk_stick(PadState { ly: -1.0 }, cv)
-    assert near(walk.y, -1.0)
-    cv.set(.JoyEnable, "0")
-    assert walk_stick(PadState { ly: -1.0 }, cv).y == 0.0
 }
 
 test "keys of the C table" {

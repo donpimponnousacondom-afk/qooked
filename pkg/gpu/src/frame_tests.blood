@@ -230,6 +230,29 @@ test "frames go to a window's images, through resizes" {
     }
 }
 
+test "a window that changed since the frame was laid out gets images of the size that it has now" {
+    provide { Vk, Kit } {
+        let info = start(HOOKS_HEADLESS)
+        let img = Vk.img_new(ImageDesc { w: 320, h: 200, format: FMT_RGBA8, usage: USE_TARGET | USE_STORAGE })
+        for grown in [true, false] {
+            let w: u32 = if grown { 640 } else { 200 }
+            let h: u32 = if grown { 400 } else { 100 }
+            Kit.window(w, h)
+            assert Vk.frame_begin() == FRAME_RESIZE
+            assert Vk.resize(320, 200, 1, 0, mut info) == 0
+            assert info.swap_w == w && info.swap_h == h
+            assert Vk.frame_begin() == FRAME_OK
+            Vk.img_clear(img, [0.0, 0.5, 1.0, 1.0])
+            assert Vk.frame_end(img) == FRAME_OK
+        }
+        // Minimised at that moment.
+        Kit.window(0, 0)
+        assert Vk.resize(320, 200, 1, 0, mut info) == 0
+        assert info.swap_w == 0 && Vk.frame_begin() == FRAME_HIDDEN
+        finish(0)
+    }
+}
+
 fn cache_round(path: str) needs { Vk, std.sys.Fs } fails { std.sys.IoError } {
     start(0)
     // Missing, then rubbish: both are fine.

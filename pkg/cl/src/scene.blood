@@ -1,15 +1,20 @@
 // Everything the renderer sees of a frame (V_RenderView, the client's half of gl_rmain.c and r_alias.c).
 namespace cl
 
-/// The first frame of a map (R_NewMap): forgets the view of the last one, reads fog, sky and liquids from the map.
-priv fn new_map(cx: q.Ctx, mut c: Client) {
-    c.v.fresh = false
-    c.v.part_step = c.st.time
+/// Fog, sky and liquids as a new map wants them (R_NewMap). They are read as soon as the server has named the map, because its own wishes
+/// about them may come in the next message.
+fn read_map(cx: q.Ctx, mut c: Client) {
     c.v.map.serial += 1
     c.v.map.world = c.st.worldmodel
     c.v.map.name = c.st.mapname.clone()
     let text: Option<u32> = if c.st.worldmodel is .Some(w) { c.models.bsp_of(w) } else { .None }
     if text is .Some(b) { read_worldspawn(cx, mut c.v.map, c.models.bsps[b.to_u64()].entities) } else { read_worldspawn(cx, mut c.v.map, "") }
+}
+
+/// The first frame of a map: forgets the view of the last one.
+priv fn new_map(mut c: Client) {
+    c.v.fresh = false
+    c.v.part_step = c.st.time
     c.v.have_view = false
     c.v.dmg_time = 0.0
     c.v.punch = q.Vec3 {}
@@ -291,16 +296,11 @@ pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene)
         c.v.cut = true
         return
     }
-    if c.v.map.world != c.st.worldmodel || c.v.map.name != c.st.mapname { c.v.fresh = true }
-    if c.v.fresh { new_map(cx, mut c) }
-    if c.p.sky is .Some(name) {
-        set_sky(mut c, name)
-        c.p.sky = .None
+    if c.v.map.world != c.st.worldmodel || c.v.map.name != c.st.mapname {
+        read_map(cx, mut c)
+        c.v.fresh = true
     }
-    if c.p.fog is .Some(f) {
-        fog_update(mut c, f[0], f[1], f[2], f[3], f[4])
-        c.p.fog = .None
-    }
+    if c.v.fresh { new_map(mut c) }
     update_looks(mut c)
     saw_step(cx, mut c)
 

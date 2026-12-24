@@ -176,6 +176,76 @@ test "quit asks in the game and ends it at the console, with the settings saved"
     }
 }
 
+/// Names of the files that the program is asked to write, and `game x` for another game, in their order.
+priv fn wanted(mut g: Game) -> str {
+    let out: Vec<str> = []
+    for w in std.mem.take(mut g.wants) {
+        match w {
+            .Write { path, .. } => out.push(path.clone())
+            .Game { name, .. } => out.push("game $name")
+            _ => {}
+        }
+    }
+    std.text.join(out, ", ")
+}
+
+test "settings are saved only after those of the player were read" {
+    provide { std.sys.Host } {
+        // No graphics card, or the window closes before the first frame: the defaults must not replace his settings.
+        let g: Game = game_with([], [])?
+        g.shutdown()
+        assert wanted(mut g) == ""
+        g = game_with([], [])?
+        g.cx.files.add_file("config.cfg", q.to_bytes("sensitivity 7\n"))
+        let _ = g.frame(1.0 / 72.0)
+        g.shutdown()
+        assert wanted(mut g) == "config.cfg"
+        // The same right after `game`: the files of the other game are not read yet.
+        g = game_with([], [])?
+        g.mods = ["other"]
+        let _ = g.frame(1.0 / 72.0)
+        g.cx.cmd.add("game other\n")
+        let _ = g.frame(1.0 / 72.0)
+        assert wanted(mut g) == "config.cfg, game other"
+        g.change_game(q.Files.new())
+        g.shutdown()
+        assert wanted(mut g) == ""
+        // A server on a terminal has not read config.cfg.
+        let s: Game = game_with(["start"], ["-dedicated", "2"])?
+        s.mods = ["other"]
+        let _ = s.frame(1.0 / 72.0)
+        s.cx.cmd.add("writeconfig; writeconfig mine; game other\n")
+        let _ = s.frame(1.0 / 72.0)
+        assert wanted(mut s) == "mine.cfg, game other"
+        s.shutdown()
+        assert wanted(mut s) == ""
+    }
+}
+
+test "a recording is not lost when the window closes or another game begins" {
+    provide { std.sys.Host } {
+        for other in [false, true] {
+            let g: Game = game_with(["lq_e1m1"], [])?
+            g.cx.cmd.text = ""
+            g.cl.cls.demonum = -1
+            g.mods = ["other"]
+            g.cx.cmd.add("map lq_e1m1\n")
+            let _ = frames(mut g, 30, false)
+            g.cx.cmd.add("record run\n")
+            let _ = frames(mut g, 30, false)
+            assert g.cl.cls.recording && wanted(mut g) == ""
+            if other {
+                g.cx.cmd.add("game other\n")
+                let _ = g.frame(1.0 / 72.0)
+                assert wanted(mut g) == "run.dem, config.cfg, game other"
+            } else {
+                g.shutdown()
+                assert wanted(mut g) == "run.dem, config.cfg"
+            }
+        }
+    }
+}
+
 test "a missing saved game is only a message" {
     provide { std.sys.Host } {
         let g: Game = at_console()?

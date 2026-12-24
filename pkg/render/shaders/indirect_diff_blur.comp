@@ -64,6 +64,6 @@ void main() {
     float old = smoothstep(4.0, 16.0, n);
     imageStore(img2d[pc.past_a], lo, to_half(mix(A, FETCH(pc.kept_a, lo), old)));
     imageStore(img2d[pc.past_b], lo, to_half(mix(B, FETCH(pc.kept_b, lo), old)));
-    imageStore(img2d[pc.past_c], lo, to_half(mix(C, FETCH(pc.kept_c, lo), old)));
+    imageStore(img2d[pc.past_c], lo, to_half(mix(C, FETCH(pc.kept_c, lo), old * 0.7)));
   }
 }

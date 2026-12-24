@@ -63,6 +63,8 @@ struct Conn {
     addr: Addr = Addr { ip: 0, port: 0 }
     /// A name that socket.blood has to look up first.
     host: str = ""
+    /// What to look for among the servers nearby as soon as the search is over. "" takes the only one there is.
+    seek: Option<str> = .None
     tries: u32 = 0
     connect_time: f64 = 0.0
     last_message: f64 = 0.0
@@ -119,6 +121,7 @@ pub struct Net {
     priv found: Vec<ServerInfo> = []
     priv search_start: f64 = -1000.0
     priv search_sends: u32 = 0
+    priv search_port: u16 = 0
     priv query: Addr = Addr { ip: 0, port: 0 }
     priv query_until: f64 = -1000.0
 }
@@ -189,28 +192,37 @@ fn Net.new_id(mut n: Net) -> u32 {
 /// NET_Connect. "local" is open at once; anything else starts as Connecting. `.None`: not an address.
 pub fn Net.connect(mut n: Net, now: f64, host: str) -> Option<u32> {
     let want: str = host.trim().clone()
-    for f in n.found { if q.same_nocase(f.name.trim(), want) { want = f.address.clone(); break } }
+    // The word comes before the list: a server on another machine can have this name, too.
+    if !want.is_empty() && !q.same_nocase(want, "local") { want = n.listed(want) ?? want }
     if q.same_nocase(want, "local") { return .Some(n.connect_local(now)) }
-    let conn: Conn = Conn { id: 0, status: .Connecting, connect_time: now, last_message: now, address: want.clone() }
-    match n.host_address(want) {
-        .Some(a) => { conn.addr = a; conn.address = a.text() }
-        .None => {
-            let (name, port): (str, u16) = split_port(want, n.port)
-            if !is_host_name(name) {
-                n.text.push("Could not resolve $want\n")
-                return .None
-            }
-            conn.host = name
-            conn.addr.port = port
-        }
-    }
     let id: u32 = n.new_id()
-    conn.id = id
-    conn.via = id
-    n.text.push("trying...\n")
-    if conn.host.is_empty() { conn.ask(mut n.out) }
+    let conn: Conn = Conn { id, via: id, status: .Connecting, connect_time: now, last_message: now, address: want.clone() }
+    if want.contains(".") || want.contains(":") || n.host_address(want) is .Some {
+        let .Some(to) = n.destination(want) else {
+            n.text.push("Could not resolve $want\n")
+            return .None
+        }
+        n.text.push("trying...\n")
+        conn.go(mut n.out, to)
+    } else {
+        // It may be the name of a server nearby that nobody has searched for yet. `sought` goes on.
+        conn.seek = .Some(want)
+        n.search(now)
+    }
     n.conns.push(move conn)
     .Some(id)
+}
+
+/// Where a name leads: an address, or a port and a name for socket.blood to look up.
+fn Net.destination(n: Net, want: str) -> Option<(Addr, str)> {
+    if n.host_address(want) is .Some(a) { return .Some((a, "")) }
+    let (name, port): (str, u16) = split_port(want, n.port)
+    if is_host_name(name) { .Some((Addr { ip: 0, port }, name)) } else { .None }
+}
+fn Conn.go(mut k: Conn, mut out: Vec<Datagram>, to: (Addr, str)) {
+    k.addr = to.0
+    k.host = to.1.clone()
+    if k.host.is_empty() { k.address = k.addr.text(); k.ask(mut out) }
 }
 
 fn Net.host_address(n: Net, host: str) -> Option<Addr> {
@@ -248,6 +260,8 @@ pub fn Net.accept(mut n: Net) -> Option<u32> {
     while n.fresh.len() > 0 {
         let .Some(id) = n.fresh.try_remove(0) else { return .None }
         if n.status(id) == .Open { return .Some(id) }
+        // It ended before anybody took it, and nobody else knows its number.
+        if n.slot(id) is .Some(i) { let _ = n.conns.try_remove(i) }
     }
     .None
 }

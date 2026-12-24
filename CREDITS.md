@@ -55,7 +55,7 @@ They come from [Poly Haven](https://polyhaven.com) and are in the downloads, but
 
 ## The trailer
 
-`tools/film` makes it out of pictures and sounds of our own engine. Maps, monsters, sounds and the music (`track02`) are LibreQuake's: BSD-3-Clause, copyright (c) 2019-2023 contributors to the LibreQuake project. Its credits name Futuretime23, Markie Music and John S. Weekley (PRIMEVAL) as musicians, but not who made which track. The letters are [Cantarell](https://gitlab.gnome.org/GNOME/cantarell-fonts), SIL Open Font License 1.1; the font is not part of this repository.
+`tools/film` makes it out of pictures and sounds of our own engine. Maps, monsters, sounds and the music (`track02`) are LibreQuake's: BSD-3-Clause, copyright (c) 2019-2023 contributors to the LibreQuake project. Its credits name Futuretime23, Markie Music and John S. Weekley (PRIMEVAL) as musicians, but not who made which track. The letters are [Cantarell](https://gitlab.gnome.org/GNOME/cantarell-fonts), SIL Open Font License 1.1; the font is not part of this repository. The sky over the castle is `moon` from the table above.
 
 ## In the program
 

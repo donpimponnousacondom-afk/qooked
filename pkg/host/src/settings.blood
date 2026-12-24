@@ -1,6 +1,9 @@
 // Commands for scripts and settings (cmd.c, the commands of cvar.c).
 namespace host
 
+/// "-70" on the command line is a value and no option.
+pub fn below_zero(word: str) -> bool { word.len() > 1 && word.byte(0) == '-' && (word.byte(1) == '.' || (word.byte(1) >= '0' && word.byte(1) <= '9')) }
+
 /// Cmd_StuffCmds_f: "+map start +skill 2" becomes "map start; skill 2". A word with "-" ends a command.
 fn command_line(args: Vec<str>) -> str {
     let out: str = ""
@@ -11,7 +14,7 @@ fn command_line(args: Vec<str>) -> str {
             if out.len() > 0 { out.push("; ") }
             // Whoever writes +quit has decided already: no question in a menu that a script cannot answer.
             out.push(if a == "+quit" { "quit now" } else { a[1..].clone() })
-        } else if a.starts_with("-") && !(a.len() > 1 && a.byte(1) >= '0' && a.byte(1) <= '9') { on = false }
+        } else if a.starts_with("-") && !below_zero(a) { on = false }
         else if on {
             out.push(" ")
             if a.contains(" ") { out.push("\"$a\"") } else { out.push(a) }
@@ -74,14 +77,14 @@ fn Game.unalias(mut g: Game, a: q.Args) {
 
 fn Game.cmdlist(mut g: Game, a: q.Args) {
     let n: u64 = 0
-    for c in q.cmd_names() { if c.name.starts_with(a.at(1)) { g.cx.print("   ${c.name}\n"); n += 1 } }
+    for c in q.cmd_names() { if c.name.starts_with(a.at(1)) { g.cx.print("   ${c.name}: ${c.help}\n"); n += 1 } }
     g.cx.print("$n commands\n")
 }
 fn Game.find(mut g: Game, a: q.Args) {
     if a.len() != 2 { g.cx.print("find <text> : commands, aliases and cvars with this text in their name\n"); return }
     let what: str = std.text.ascii_lower_str(a.at(1))
     let n: u64 = 0
-    for c in q.cmd_names() { if c.name.contains(what) { g.cx.print("command ${c.name}\n"); n += 1 } }
+    for c in q.cmd_names() { if c.name.contains(what) { g.cx.print("command ${c.name}: ${c.help}\n"); n += 1 } }
     for x in g.cx.cmd.aliases { if std.text.ascii_lower_str(x.name).contains(what) { g.cx.out.push("alias ${x.name}: ${x.text}"); n += 1 } }
     for v in g.cx.cv.list { if std.text.ascii_lower_str(v.name).contains(what) { g.cx.out.push("cvar ${v.name} \"${v.text}\"\n"); n += 1 } }
     g.cx.print("$n found\n")

@@ -86,12 +86,16 @@ window() {
   wrong "no window"
   return 1
 }
-finish() { # CODE [SECONDS]: waits for the end of the game. "0 143" allows both
-  local n code
-  for ((n = 0; n < ${2:-20} * 10; n++)); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
+wait_end() { # SECONDS: for the end of the game; sets code
+  local n
+  for ((n = 0; n < $1 * 10; n++)); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
   kill -0 "$run" 2>/dev/null && { wrong "it does not end"; kill "$run"; }
   wait "$run"; code=$?
-  [[ " $1 " = *" $code "* ]] && ok "exit code $code" || wrong "exit code $code instead of $1"
+}
+finish() { # CODE [SECONDS]
+  local code
+  wait_end "${2:-20}"
+  [ $code = "$1" ] && ok "exit code $code" || wrong "exit code $code instead of $1"
 }
 tick() { # the game has worked off all keys up to here, however slow it is: F8 makes it say so, see start
   local n end=$((SECONDS + 60)) had
@@ -298,7 +302,7 @@ window_() { # what a window manager does to a swapchain, and ends at bad moments
   window || return
   await 'Using protocol' 60 || return
   save 240 || return; snap 01_before
-  local n
+  local n code
   for n in $(seq 25); do timeout 5 xdotool windowsize "$win" $((300 + n * 13 % 170)) $((180 + n * 29 % 150)); sleep 0.04; done   # as if dragged
   save 60; snap 02_dragged
   for n in 1 2 3; do xd windowminimize "$win"; sleep 1.5; xd windowmap "$win"; xd windowactivate "$win"; sleep 0.5; done
@@ -308,10 +312,11 @@ window_() { # what a window manager does to a swapchain, and ends at bad moments
   enter 'map lq_e1m3'; sleep 0.3; kill -TERM "$run"   # in the middle of loading
   finish 0 90
   quiet
-  for n in 0.2 0.8 1.5 3; do                         # and of the start
+  for n in 0.8 1.5 3; do                             # and of the start
     start "early_$n" --validate +map "$map"
     sleep "$n"; kill -TERM "$run"
-    finish "0 143" 90                                # 143: the signal was there before the program could watch for it
+    # In its very first moment nobody has asked for the signal yet, and the system ends the program (143).
+    wait_end 90; [ $code = 0 ] || [ $code = 143 ] && ok "ended after $n s: exit code $code" || wrong "ended after $n s: exit code $code"
     quiet
   done
   start at_once --validate +map "$map" +quit

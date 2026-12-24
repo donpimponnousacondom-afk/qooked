@@ -130,6 +130,8 @@ pub struct State {
     pub model_precache: Vec<str> = []
     pub model_at: Vec<u32> = []
     pub sound_precache: Vec<str> = []
+    /// The saw in the hands of others, progs/g_saw.mdl, if the server has it: only then do its particles and its effect bit exist.
+    pub saw_model: Option<u32> = .None
     pub mapname: str = ""
     pub levelname: str = ""
     pub viewentity: i32 = 0
