@@ -297,6 +297,8 @@ test "hostile messages" {
         let _ = client_command(mut cx, mut sv, 0, "say $long")?
         let _ = client_command(mut cx, mut sv, 0, "name $long")?
         assert cx.cv.f(.SvGravity) == 800.0
+        let _ = client_command(mut cx, mut sv, 0, "name \"a\n\rb\"")?
+        assert sv.clients[0].name == "a  b"
         play(mut cx, mut sv, mut who, 5)?
         assert sv.clients[0].active
     }

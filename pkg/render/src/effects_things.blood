@@ -99,6 +99,7 @@ pub fn Effects.add_things(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: 
 pub fn Effects.forget(mut e: Effects) {
     e.booms.clear()
     e.flashes.clear()
+    e.saw_forget()
     e.marks_forget()
 }
 

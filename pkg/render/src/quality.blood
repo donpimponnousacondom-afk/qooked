@@ -1,4 +1,4 @@
-// What the settings (r_ cvars, pkg/q/src/cvar.blood) mean for a frame. `r_quality` chooses; r_scale and the switches of the
+// What the settings (r_ cvars, pkg/q/src/cvar.blood) mean for a frame. `r_quality` chooses; r_renderscale and the switches of the
 // single passes refine. Passes read their own cvars themselves.
 namespace render
 

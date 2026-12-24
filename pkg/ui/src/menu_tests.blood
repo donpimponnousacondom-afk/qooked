@@ -413,3 +413,22 @@ test "pictures of every page" {
         }
     }
 }
+
+test "a menu that opens under the resting pointer starts on its first line" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = offline()
+        assert menu_open(mut cx, mut u, c, "menu_main")
+        let _ = page_text(mut cx, mut u, c)
+        let h: Hot = u.menu.hot[3].clone()
+        menu_close(mut u)
+        menu_mouse(mut cx, mut u, h.x + 2.0, h.y + 2.0, false)
+        assert menu_open(mut cx, mut u, c, "menu_main")
+        let _ = page_text(mut cx, mut u, c)
+        menu_mouse(mut cx, mut u, h.x + 2.0, h.y + 2.0, false)
+        assert at(u) == 0
+        menu_mouse(mut cx, mut u, h.x + 3.0, h.y + 2.0, false)
+        assert at(u) == h.item
+    }
+}

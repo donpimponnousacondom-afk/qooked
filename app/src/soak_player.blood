@@ -1,0 +1,158 @@
+// A player who does everything at random, for hours: walks, swims, shoots, dies, saves, loads, opens menus, leaves in the middle.
+namespace qooked.soak
+
+/// How long the frames are.
+@derive(Copy, Eq, Show)
+pub enum Pace { Exact, Jumpy, Fast }
+
+pub struct Habits {
+    pub pace: Pace = .Exact
+    /// Goes to other maps by itself: changelevel, map, restart. Without it it stays on one.
+    pub maps: Vec<str> = []
+    pub saves: bool = true
+    pub menus: bool = true
+    /// Nothing but playing: no cheats, no other maps.
+    pub plain: bool = false
+}
+
+pub struct Player {
+    turn: q.Vec3 = q.Vec3 {}
+    held: Vec<str> = []
+    noclip_until: u64 = 0
+    back_to_game: u64 = 0
+    pause_until: u64 = 0
+}
+
+priv const HOLD: [str; 13] = ["forward", "forward", "forward", "back", "left", "right", "moveleft", "moveright", "jump", "attack", "attack", "moveup", "movedown"]
+
+pub fn Pace.next(p: Pace, mut r: Rig) -> f64 {
+    match p {
+        .Exact => 1.0 / 72.0
+        .Fast => 1.0 / 250.0
+        .Jumpy => {
+            // Mostly short frames, sometimes a stutter of up to 0.2 seconds.
+            if r.once_in(4) { r.between(0.02, 0.2).to_f64() } else { r.between(0.001, 0.02).to_f64() }
+        }
+    }
+}
+
+/// One frame of the random player.
+pub fn Player.play(mut p: Player, mut r: Rig, h: Habits) {
+    let me_there: bool = r.g.sv.active && r.g.cl.cls.signon == 4
+    let dead: bool = me_there && r.g.sv.vm.f(ME, progs.E_HEALTH) <= 0.0
+    // Somebody else opened it, or an error did.
+    if r.g.ui.dest != .Game && p.back_to_game == 0 { p.back_to_game = r.frames + 1 + r.pick(100) }
+    if p.back_to_game > 0 {
+        if r.once_in(3) { r.poke_ui() }
+        if r.frames >= p.back_to_game { r.leave_ui(); p.back_to_game = 0 }
+    }
+    if p.pause_until > 0 && r.frames >= p.pause_until {
+        p.pause_until = 0
+        if r.g.sv.paused { r.say("pause") }
+    }
+    if p.noclip_until > 0 && r.frames >= p.noclip_until { p.noclip_until = 0; r.land() }
+
+    // Looks around.
+    if r.once_in(30) { p.turn = q.v3(r.between(-12.0, 12.0), r.between(-40.0, 40.0), 0.0) }
+    if r.once_in(60) { p.turn = q.Vec3 {} }
+    r.g.mouse(p.turn.y, p.turn.x)
+
+    if r.once_in(12) { p.buttons(mut r) }
+    if r.once_in(90) {
+        let n: u64 = r.pick(12)
+        // The saw more often than the others: 1 changes between it and the axe.
+        r.say("impulse ${if n < 4 { 1 } else { n - 2 }}")
+        if n == 1 { r.say("impulse 1") }
+    }
+    if dead && r.once_in(20) { r.say("+attack"); r.say("-attack") }
+    if me_there && r.g.cl.st.intermission != 0 && r.once_in(20) { r.say("+jump"); r.say("-jump") }
+    if h.plain { return }
+
+    if r.once_in(700) { r.go_somewhere() }
+    if r.once_in(900) { p.trick(mut r) }
+    if h.saves && r.once_in(1100) { r.say("save s${r.pick(4)}") }
+    if h.saves && r.once_in(2600) { r.say("load s${r.pick(4)}") }
+    if r.once_in(4000) { r.say("kill") }
+    if h.menus && r.once_in(1500) {
+        r.say(["togglemenu", "toggleconsole", "messagemode", "menu_options", "menu_save", "menu_load", "help", "menu_multiplayer"][r.pick(8)])
+        p.back_to_game = r.frames + 5 + r.pick(200)
+    }
+    if r.once_in(3000) { r.say("pause"); p.pause_until = r.frames + 1 + r.pick(200) }
+    if r.once_in(6000) {
+        if h.maps.len() > 1 {
+            let m: str = h.maps[r.pick(h.maps.len())].clone()
+            if r.once_in(3) { r.say("map $m") } else { r.say("changelevel $m") }
+        } else { r.say("restart") }
+    }
+}
+
+fn Player.buttons(mut p: Player, mut r: Rig) {
+    if p.held.len() > 0 && (p.held.len() > 4 || r.once_in(3)) {
+        let b: str = p.held.remove(r.pick(p.held.len())) ?? return
+        r.say("-$b")
+        return
+    }
+    let b: str = HOLD[r.pick(13)].clone()
+    if p.held.contains(b) { return }
+    r.say("+$b")
+    p.held.push(b)
+}
+
+/// Cheats, but only for a while: a game with `god` all the time never dies.
+fn Player.trick(mut p: Player, mut r: Rig) {
+    match r.pick(9) {
+        0 => { r.say("god") }
+        1 => { r.say("notarget") }
+        2 => { r.say("noclip"); p.noclip_until = r.frames + 10 + r.pick(300) }
+        3 => { r.say("fly") }
+        4 | 5 => r.say("impulse 9")
+        6 => r.say("impulse 255")
+        7 => { r.say("give h ${r.pick(250)}"); r.say("give a ${r.pick(250)}"); r.say("give r ${r.pick(120)}") }
+        _ => r.say("impulse ${r.pick(256)}")
+    }
+}
+
+/// Whether a player fits there.
+pub fn Rig.fits(r: Rig, at: q.Vec3) -> bool {
+    let t: sv.Trace = sv.move_box(r.g.sv, at, q.v3(-16.0, -16.0, -24.0), q.v3(16.0, 16.0, 32.0), at, 0, ME)
+    !t.startsolid && !t.allsolid && sv.point_contents(r.g.sv, at) != q.CONTENTS_SOLID
+}
+
+/// Puts the player next to something of the map, on his own feet.
+pub fn Rig.go_somewhere(mut r: Rig) {
+    if !r.g.sv.active || r.g.cl.cls.signon != 4 { return }
+    for _ in 0..40 {
+        let e: u32 = r.pick(r.g.sv.vm.num_edicts.to_u64()).to_u32()
+        if e <= ME || r.g.sv.vm.free[e] { continue }
+        let mid: q.Vec3 = r.g.sv.vm.v(e, progs.E_ABSMIN).add(r.g.sv.vm.v(e, progs.E_ABSMAX)).scale(0.5)
+        let at: q.Vec3 = mid.add(q.v3(r.between(-80.0, 80.0), r.between(-80.0, 80.0), r.between(-8.0, 60.0)))
+        if r.fits(at) { r.put(at); return }
+    }
+}
+pub fn Rig.put(mut r: Rig, at: q.Vec3) {
+    r.say("setpos ${at.x} ${at.y} ${at.z}")
+    r.say("noclip 0")
+}
+/// After flying through walls: back to where a player can be.
+fn Rig.land(mut r: Rig) {
+    r.say("noclip 0")
+    if r.g.sv.active && !r.fits(r.g.sv.vm.v(ME, progs.E_ORIGIN)) { r.go_somewhere() }
+}
+
+/// Keys and letters for a menu, the console or a chat line.
+pub fn Rig.poke_ui(mut r: Rig) {
+    let keys: [i32; 14] = [q.K_ENTER, q.K_UPARROW, q.K_DOWNARROW, q.K_LEFTARROW, q.K_RIGHTARROW, q.K_BACKSPACE, q.K_TAB, q.K_PGUP, q.K_PGDN, q.K_HOME, q.K_END, q.K_DEL, q.K_ESCAPE, q.K_MWHEELUP]
+    if r.once_in(2) {
+        let k: i32 = keys[r.pick(14)]
+        r.g.key(k, true)
+        r.g.key(k, false)
+    } else { r.g.char(32 + r.pick(95).to_i32()) }
+}
+fn Rig.leave_ui(mut r: Rig) {
+    for _ in 0..12 {
+        if r.g.ui.dest == .Game { return }
+        if r.g.ui.dest == .Console && r.g.cl.cls.state != .Connected { return }
+        r.g.key(q.K_ESCAPE, true)
+        r.g.key(q.K_ESCAPE, false)
+    }
+}

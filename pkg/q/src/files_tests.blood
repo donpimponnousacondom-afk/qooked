@@ -1,0 +1,23 @@
+namespace q
+
+test "a loose file that is written again replaces itself" {
+    let f = Files.new()
+    f.add_file("Config.cfg", to_bytes("one"))
+    for i in 0..100 { f.add_file("config.cfg", to_bytes("number $i")) }
+    assert f.packs.len() == 1
+    assert from_bytes(f.load("config.cfg") ?? []) == "number 99"
+    // The file of a mod goes over it and leaves it alone.
+    f.layer += 1
+    f.add_file("config.cfg", to_bytes("mod"))
+    assert f.packs.len() == 2 && from_bytes(f.load("config.cfg") ?? []) == "mod"
+}
+
+test "command text has an end" {
+    let b = CmdBuf {}
+    let line: str = "echo 0123456789012345678901234567890123456789\n"
+    for _ in 0..10000 { b.add(line) }
+    assert b.overflow && b.text.len() < 262144 && b.text.ends_with("\n")
+    b.overflow = false
+    b.insert(line)
+    assert b.overflow
+}

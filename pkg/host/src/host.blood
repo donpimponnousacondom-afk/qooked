@@ -61,6 +61,8 @@ pub struct Game {
     oldrealtime: f64 = 0.0
     /// Time that the server has not simulated yet (host_netinterval of vkQuake).
     accum: f64 = 0.0
+    /// Aliases and files that ran in this frame, against endless loops.
+    calls: u64 = 0
     /// Commands wait for a file.
     asked: bool = false
     /// The last call of `frame` stopped to wait for a file: serve `wants`, then the next call finishes that frame.
@@ -71,6 +73,8 @@ pub struct Game {
     /// Every connection that a client of our server has.
     guests: Vec<u32> = []
     searching: bool = false
+    /// The command `slist` waits for the end of the search to print what was found.
+    listing: bool = false
     /// When `Net` was last told about players and rules.
     told_at: f64 = -1.0
     fps_time: f64 = 0.0

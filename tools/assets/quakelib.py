@@ -56,10 +56,11 @@ def vertex_normals(pos, tris):
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
 
 
-def write_mdl(path, skins, st, tris, frames, flags=0, skin_interval=0.1):
+def write_mdl(path, skins, st, tris, frames, flags=0, skin_interval=0.1, single_skins=False):
     """Write an MDL 6.
 
-    skins   list of h x w uint8 pictures: one is a plain skin, several are one group that plays by itself
+    skins   list of h x w uint8 pictures: one is a plain skin, several are one group that plays by itself,
+            or with single_skins as many plain skins
     st      n x 2 ints; every vertex has one place in the skin, so seams double their vertexes
     tris    m x 3, clockwise seen from outside (Quake's way round)
     frames  list of (name, interval, [(positions n x 3, normals n x 3), ...]); one pose is a plain frame
@@ -71,9 +72,10 @@ def write_mdl(path, skins, st, tris, frames, flags=0, skin_interval=0.1):
     size = np.linalg.norm(allpos[tris[:, 1]] - allpos[tris[:, 0]], axis=1).mean() if len(tris) else 1
     an = anorms()
     f = bytearray(struct.pack("<4si3f3ff3f8if", b"IDPO", 6, *scale, *lo, np.linalg.norm(allpos, axis=1).max(), 0, 0, 0,
-                              1, w, h, len(st), len(tris), len(frames), 0, flags, size))
-    if len(skins) == 1:
-        f += struct.pack("<i", 0) + skins[0].tobytes()
+                              len(skins) if single_skins else 1, w, h, len(st), len(tris), len(frames), 0, flags, size))
+    if len(skins) == 1 or single_skins:
+        for s in skins:
+            f += struct.pack("<i", 0) + s.tobytes()
     else:
         f += struct.pack("<2i", 1, len(skins)) + struct.pack("<%df" % len(skins), *[skin_interval * (i + 1) for i in range(len(skins))])
         for s in skins:

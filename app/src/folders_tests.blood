@@ -26,6 +26,11 @@ test "the base folder: orders first, then beside the program, the player's folde
         assert base(p).base == "$root/order"
         p.given = "$root/wrong"
         assert base(p).base.is_empty() && base(p).looked.len() == 1
+        // A link in the middle: the system follows it, the text of the path does not tell where ".." leads.
+        make(root, ["far/full/id1/pak0.pak", "far/maps/x", "near/y"])?
+        std.sys.Fs.symlink("$root/far/maps", "$root/near/link")?
+        p.given = "$root/near/link/../full/"
+        assert base(p).base == "$root/near/link/../full"
         // The folder of id1 itself.
         p.given = "$root/flat"
         assert base(p).base == "$root/flat" && game("$root/flat", "id1") == .Some("$root/flat")

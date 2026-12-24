@@ -52,9 +52,17 @@ pub fn Files.add_pack(mut f: Files, name: str, move data: Vec<u8>) fails { BadPa
     f.packs.push(Pack { name: name.clone(), data: data, count, layer: f.layer })
 }
 
-/// Adds one loose file. It wins over everything added before.
+/// Adds one loose file. It wins over everything added before. A loose file of the same name goes: a game that writes its settings
+/// or records a demo again and again must not keep every version.
 pub fn Files.add_file(mut f: Files, name: str, move data: Vec<u8>) {
     let len: u64 = data.len()
+    if f.find(name) is .Some(old) {
+        if f.packs[old.pack].count == 1 && f.packs[old.pack].layer == f.layer && file_key(f.packs[old.pack].name) == file_key(name) {
+            f.packs[old.pack].data = data
+            f.index.insert(file_key(name), FileAt { pack: old.pack, at: 0, len })
+            return
+        }
+    }
     f.index.insert(file_key(name), FileAt { pack: f.packs.len(), at: 0, len })
     f.packs.push(Pack { name: name.clone(), data: data, count: 1, layer: f.layer })
 }

@@ -5,6 +5,7 @@
 
 #define BLOCK_SIZE (64ull << 20)
 #define HOST_BLOCK (16ull << 20)
+#define NEAR_MOST (8ull << 20)
 
 typedef struct { uint64_t at, size; } Range;
 typedef struct {
@@ -41,6 +42,7 @@ static uint32_t pick_type(uint32_t bits, uint32_t kind, uint32_t skip) {
             if (kind != KIND_GPU && (f & (vis | coh)) != (vis | coh)) continue;
             int s = kind == KIND_GPU      ? (f & local ? 8 : 0) + (f & vis ? 0 : 2)
                     : kind == KIND_UPLOAD ? (f & local ? 0 : 4) + (f & cached ? 0 : 1)
+                    : kind == KIND_NEAR   ? (f & local ? 8 : 0) + (f & cached ? 0 : 1)
                                           : (f & cached ? 8 : 0) + (f & local ? 0 : 2);
             if (s > best) best = s, at = i;
         }
@@ -238,9 +240,15 @@ uint32_t qvk_buf_new(uint64_t size, uint32_t kind) {
     if (kind > KIND_READBACK) return gk_fail("buf_new: unknown kind %u", kind);
     uint32_t h = 0;
     while (h < nbufs && bufs[h].live) h++;
-    if (!gk_grow(&bufs, &bufs_cap, h + 1, sizeof(Buf)) || !gk_gbuf(size, kind, 0, &bufs[h].b)) return 0;
+    /* Tables of the frame are read by every pixel: over the bus that would cost more than the shader itself. Only 256 MB of a
+     * card may be open to the CPU, so large ones stay in its own memory. */
+    uint32_t where = kind == KIND_UPLOAD && size <= NEAR_MOST ? KIND_NEAR : kind;
+    if (!gk_grow(&bufs, &bufs_cap, h + 1, sizeof(Buf)) || !gk_gbuf(size, where, 0, &bufs[h].b)) return 0;
     if (h == nbufs) nbufs++;
     bufs[h].kind = kind, bufs[h].live = true;
+    /* A card gives memory with whatever was in it. Nobody shall depend on that. */
+    if (kind != KIND_GPU) memset(bufs[h].b.m.map, 0, bufs[h].b.size);
+    else if (!g.in_pass) qvk_buf_fill(h + 1, 0, bufs[h].b.size, 0);
     return h + 1;
 }
 
