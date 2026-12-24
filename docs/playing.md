@@ -346,7 +346,7 @@ It reads `autoexec.cfg`, too, but not `config.cfg`: what you have set for yourse
 
 ## Saved games, demos and pictures
 
-- `save name` and `load name`, the menu with its 20 places, or F6 and F9. QuakeSpasm can read the files, and the other way around, as long as both have the same game data.
+- `save name` and `load name`, the menu with its 20 places, or F6 and F9. It also loads what QuakeSpasm saved, as long as both have the same game data.
 - `record name` writes everything from now on into `name.dem`, piece by piece while you play, `record name lq_e1m1` starts that map first, `stop` ends it. `playdemo name` plays it, `timedemo name` plays it as fast as possible and tells the frame rate. Demos of Quake and QuakeSpasm work.
 - `screenshot` or F12 writes a PNG file.
 
@@ -362,7 +362,7 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 
 `history.txt`, what you typed in the console, lies one folder higher, because all games share it.
 
-If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too.
+If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too. The other way round does not work well: in a game that Qooked saved, another Quake shows wrong models.
 
 ## Mods
 
