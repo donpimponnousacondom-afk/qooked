@@ -86,12 +86,35 @@ fn stop_recording(mut cx: q.Ctx, mut c: Client) {
     let bye: Vec<u8> = [q.SVC_DISCONNECT.to_u8()]
     write_message(mut c.p.rec, c.st.viewangles, bye)
     c.cls.recording = false
-    c.p.finished = .Some((c.p.rec_name.clone(), std.mem.take(mut c.p.rec)))
+    c.p.finished.push((c.p.rec_name.clone(), std.mem.take(mut c.p.rec)))
     cx.print("Completed demo\n")
 }
+/// The same for the host, before it leaves this game. Nothing happens if none is running.
+pub fn end_recording(mut cx: q.Ctx, mut c: Client) { if c.cls.recording { stop_recording(mut cx, mut c) } }
 
-/// The finished recording as file name ("run.dem") and bytes. The host writes it, and adds it to `cx.files` so that it can be played.
-pub fn take_recording(mut c: Client) -> Option<(str, Vec<u8>)> { std.mem.replace(mut c.p.finished, .None) }
+/// The next finished recording as file name ("run.dem") and bytes. The host writes it, and adds it to `cx.files` so that it can be played.
+pub fn take_recording(mut c: Client) -> Option<(str, Vec<u8>)> { (try c.p.finished.remove(0)).ok() }
+
+/// Part of the recording that is running.
+pub struct Piece {
+    pub name: str
+    pub data: Vec<u8>
+    /// The file begins with it.
+    pub first: bool
+}
+/// What came to the recording since the last piece: at once when it begins, then once a second. The host writes it, for a crash or a power
+/// cut must not cost everything.
+pub fn next_piece(mut c: Client, now: f64) -> Option<Piece> {
+    let from: u64 = c.p.rec_out
+    if !c.cls.recording || c.p.rec_kept || from >= c.p.rec.len() || (from > 0 && now - c.p.rec_at < 1.0) { return .None }
+    let data: Vec<u8> = []
+    data.push_bytes(c.p.rec.view_of()[from..c.p.rec.len()])
+    c.p.rec_out = c.p.rec.len()
+    c.p.rec_at = now
+    .Some(Piece { name: c.p.rec_name.clone(), data, first: from == 0 })
+}
+/// The host cannot write pieces: from now on the recording waits for its end.
+pub fn keep_pieces(mut c: Client) { c.p.rec_kept = true }
 
 /// COM_AddExtension
 fn with_dem(name: str) -> str { if name.ends_with(".dem") { name.clone() } else { "$name.dem" } }
@@ -119,6 +142,8 @@ fn start_recording(mut cx: q.Ctx, mut c: Client, name: str, track: i32) {
     c.cls.forcetrack = track
     c.cls.recording = true
     c.p.rec = std.bytes.of_str("$track\n")
+    c.p.rec_out = 0
+    c.p.rec_kept = false
     if c.cls.state != .Connected { return }
     // What came before the full connection.
     for m in c.p.head { write_message(mut c.p.rec, c.st.viewangles, m) }
@@ -272,7 +297,7 @@ fn print_tracepos(mut cx: q.Ctx, c: Client) {
 }
 
 /// record, stop, playdemo, timedemo, startdemos, demos, stopdemo, entities, tracepos, viewpos, reconnect: true if it was one of them.
-/// A finished recording leaves in `take_recording`; the host writes it. playdemo, timedemo, demos and stopdemo leave the game: if a
+/// Finished recordings leave in `take_recording`; the host writes them. playdemo, timedemo, demos and stopdemo leave the game: if a
 /// server runs in this program and `cls.playing` is set or `cls.state` is `.Disconnected` afterwards, the host shuts it down.
 pub fn demo_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool fails { q.Stop } {
     if a.len() == 0 { return false }
@@ -280,7 +305,12 @@ pub fn demo_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool fails { q.S
     match name {
         "record" => record(mut cx, mut c, a)
         // Private: the second half of "record name map".
-        "record_now" => { if a.len() == 3 && c.cls.state == .Connected { start_recording(mut cx, mut c, a.argv[1], q.atoi(a.argv[2])) } }
+        "record_now" => {
+            if a.len() == 3 && c.cls.state == .Connected {
+                end_recording(mut cx, mut c)
+                start_recording(mut cx, mut c, a.argv[1], q.atoi(a.argv[2]))
+            }
+        }
         "stop" => { if c.cls.recording { stop_recording(mut cx, mut c) } else { cx.print("Not recording a demo.\n") } }
         "playdemo" => {
             if a.len() == 2 { let _ = play_demo(mut cx, mut c, a.argv[1]) } else { cx.print("playdemo <demoname> : plays a demo\n") }

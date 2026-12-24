@@ -38,7 +38,7 @@ fn Desk.during(mut d: Desk, move events: Vec<plat.HostEvent>) {
 }
 
 test "typing, holding a key, pasting and the mouse reach the console, the menu and the game" {
-    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {} }
     d.g.resize(640.0, 480.0)
     d.g.ui.dest = .Console
     // Two letters, then Backspace held until it repeats.
@@ -51,7 +51,7 @@ test "typing, holding a key, pasting and the mouse reach the console, the menu a
 }
 
 test "without focus no key stays down" {
-    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {} }
     d.g.ui.dest = .Game
     d.g.cx.cmd.add("bind w +forward\n")
     d.during([])
@@ -75,7 +75,7 @@ fn Desk.sees(mut d: Desk, move events: Vec<plat.HostEvent>, i: plat.HostInfo) ne
 
 test "drawing the window larger is remembered in its settings, and the whole screen does not change them" {
     provide { std.sys.Host, gpu.Vk, render.Pod } {
-        let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+        let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {} }
         d.vsync = d.g.cx.cv.i(.VidVsync)
         let resized: plat.HostEvent = plat.HostEvent { kind: .Resized }
         d.sees([resized], plat.HostInfo { win_w: 900, win_h: 500, px_w: 900, px_h: 500 })?

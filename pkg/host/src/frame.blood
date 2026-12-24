@@ -239,10 +239,7 @@ priv fn Game.show(mut g: Game) {
         g.cx.print(g.net.found_text())
     }
     if g.sv.active == false { g.cx.cv.notices.clear() }
-    if cl.take_recording(mut g.cl) is .Some(rec) {
-        let (name, data): (str, Vec<u8>) = rec
-        g.write_bytes(name, move data)
-    }
+    if cl.next_piece(mut g.cl, g.cx.realtime) is .Some(p) { g.wants.push(Want.Append { path: p.name.clone(), data: p.data.clone(), first: p.first }) }
     let text: str = g.cx.take_out()
     if text.len() > 0 { g.log.push(text) }
     if g.dedicated { return }

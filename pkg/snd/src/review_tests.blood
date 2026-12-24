@@ -55,7 +55,12 @@ test "another game brings its own sounds" {
     assert start(mut m, mut cx, 5, 2, "new.wav") == 9999
     let i: u64 = m.find("a.wav")
     let before: u64 = m.sfx[i].data.len()
-    cx.files.game = "mod"
+    cx.files.add_file("music/track05.wav", make_wav(sine(4000, 100.0, 4000, 0.5), 4000, 16, 0 - 1))
+    m.frame(mut cx, [.Music { track: 5, looping: true }], Listener {}, 0.01)
+    assert m.music.playing
+    m.forget_files()
+    // Nobody else ends the music of the old game: a mod that has none is silent.
+    assert !m.music.playing
     cx.files.add_file("sound/a.wav", make_wav(sine(1000, 441.0, 11025, 0.5), 11025, 16, 0 - 1))
     cx.files.add_file("sound/new.wav", make_wav(sine(1000, 441.0, 11025, 0.5), 11025, 16, 0 - 1))
     m.frame(mut cx, [], Listener {}, 0.01)

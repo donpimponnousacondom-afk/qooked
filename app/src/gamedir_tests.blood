@@ -11,7 +11,7 @@ priv fn say(mut g: host.Game, mut s: Setup, line: str) -> str needs { std.sys.Fs
     for _ in 0..5 {
         let _ = g.frame(0.02)
         said.push(g.log)
-        let _ = serve(mut g, mut s, "")
+        let _ = serve(mut g, mut s)
     }
     said
 }
@@ -43,5 +43,91 @@ test "a game whose folder is missing, went away or is broken leaves the old one 
         // And the way is still open for one that works.
         let _ = say(mut g, mut s, "game good")
         assert g.cx.files.game == "good" && say(mut g, mut s, "exec there.cfg").contains("it is there")
+    }
+}
+
+/// The files of three games and a player who has set something in id1.
+priv fn player(root: str) -> Setup needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("$root/data/id1/quake.rc", "exec config.cfg\n")?
+    put("$root/data/id1/progs.dat", "x")?
+    put("$root/data/id1/config.cfg", "sensitivity 1\n")?
+    put("$root/data/good/progs.dat", "x")?
+    put("$root/data/hipnotic/progs.dat", "x")?
+    put("$root/data/hipnotic/pack.txt", "x")?
+    put("$root/me/id1/config.cfg", "sensitivity 7\n")?
+    Setup { base: "$root/data", save: "$root/me/id1", share: "$root/me" }
+}
+
+test "a mod starts with the settings of id1 until it has its own" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = player(t.path())?
+        assert load(s)?.load_text("config.cfg") == .Some("sensitivity 7\n")
+        s.games = ["good"]
+        s.save = "${s.share}/good"
+        let f: q.Files = load(s)?
+        assert f.load_text("config.cfg") == .Some("sensitivity 7\n") && f.save_dir == s.save
+        put("${s.save}/config.cfg", "sensitivity 9\n")?
+        assert load(s)?.load_text("config.cfg") == .Some("sensitivity 9\n")
+    }
+}
+
+test "a mission pack is one whatever its capitals and also under another mod" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = player(t.path())?
+        let g: host.Game = host.Game.new(load(s)?, [])
+        g.mods = qooked.folders.games(s.base)
+        assert say(mut g, mut s, "game good -hipnosis").contains("invalid mission pack argument")
+        assert say(mut g, mut s, "game id1 -hipnotic").contains("no mission pack arguments")
+        assert say(mut g, mut s, "game good -rogue").contains("No such game directory \"rogue\"")
+        assert g.cx.files.game == "id1" && !g.cx.files.hipnotic
+        let _ = say(mut g, mut s, "game HIPNOTIC")
+        assert g.cx.files.game == "hipnotic" && g.cx.files.hipnotic && !g.cx.files.rogue
+        let _ = say(mut g, mut s, "game good")
+        assert g.cx.files.game == "good" && !g.cx.files.hipnotic && !g.cx.files.has("pack.txt")
+        // The same game over a mission pack is another one.
+        let _ = say(mut g, mut s, "game good -hipnotic")
+        assert g.cx.files.game == "good" && g.cx.files.hipnotic && g.cx.files.has("pack.txt")
+        assert g.cx.files.save_dir == "${s.share}/good"
+        assert say(mut g, mut s, "game good -hipnotic").contains("is already \"good\"")
+    }
+}
+
+test "what the player typed stays in the history when the game changes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = player(t.path())?
+        let g: host.Game = host.Game.new(load(s)?, [])
+        g.mods = ["good"]
+        ui.load_history(mut g.ui, "map start\ngod\n")
+        let _ = say(mut g, mut s, "game good")
+        assert g.cx.files.game == "good" && ui.history_text(g.ui) == "map start\ngod\n"
+    }
+}
+
+test "a recorded demo grows on the disk, and a disk that takes nothing is told once" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = player(t.path())?
+        let g: host.Game = host.Game.new(load(s)?, [])
+        let to: str = "${s.save}/run.dem"
+        put(to, "an older demo of the same name")?
+        // What a game without pictures complains about.
+        let _ = g.cx.take_out()
+        for (data, first) in [("-1\n", true), ("two", false), ("three", false)] {
+            g.wants.push(host.Want.Append { path: "run.dem", data: std.bytes.of_str(data), first })
+            let _ = serve(mut g, mut s)
+        }
+        assert std.sys.Fs.read(to)? == std.bytes.of_str("-1\ntwothree") && g.cx.take_out() == ""
+        // A folder stands where the file should go.
+        std.sys.Fs.make_dir_all("${s.save}/bad.dem")?
+        g.wants.push(host.Want.Append { path: "bad.dem", data: std.bytes.of_str("-1\n"), first: true })
+        let _ = serve(mut g, mut s)
+        assert g.cx.take_out().starts_with("ERROR: couldn't write ${s.save}/bad.dem")
     }
 }

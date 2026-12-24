@@ -11,7 +11,6 @@ pub struct Desk {
     pub g: host.Game
     o: qooked.Options
     setup: qooked.gamedir.Setup
-    share: str
     input: plat.Input = plat.Input.new()
     sock: net.Socket = net.Socket.new()
     pub r: render.Renderer = render.Renderer {}
@@ -75,9 +74,9 @@ pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk,
     let vsync: i32 = if r.o.bench { 0 } else { stored(r.files).i(.VidVsync) }
     let base: str = r.setup.base.clone()
     let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
-    let qooked.Ready { o, setup, share, files } = move r
+    let qooked.Ready { o, setup, files } = move r
     let args: Vec<str> = o.args.clone()
-    let d: Desk = Desk { g: host.Game.new(move files, args), o: move o, setup: move setup, share: move share, mode, vsync, log }
+    let d: Desk = Desk { g: host.Game.new(move files, args), o: move o, setup: move setup, mode, vsync, log }
     d.g.paced = true
     if d.o.bench { d.bench = qooked.bench.Bench.new(d.o.demos) }
     d.g.mods = qooked.folders.games(base)
@@ -131,7 +130,8 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
     if d.setup.own.is_empty() { d.g.cx.warn("our own files (assets/qooked) were not found: there is no chainsaw\n") }
     d.start_sound(i)
     d.start_renderer()?
-    let old: str = q.from_bytes(std.sys.Fs.read("${d.setup.save}/history.txt") ?? [])
+    // One for all games, as in C.
+    let old: str = q.from_bytes(std.sys.Fs.read("${d.setup.share}/history.txt") ?? [])
     ui.load_history(mut d.g.ui, old)
     d.settle = plat.Host.now_ns() + HALF_SECOND
     d.last = plat.Host.now_ns()
@@ -156,7 +156,7 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
             d.guess_quality()
         }
         d.say()
-        let left: qooked.gamedir.Left = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
+        let left: qooked.gamedir.Left = qooked.gamedir.serve(mut d.g, mut d.setup)
         if left.changed { d.new_game(); first = true; d.restart_renderer()? }
         if d.g.quit { return }
         if d.g.halted { continue }
@@ -187,8 +187,8 @@ priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
         qooked.gamedir.write(mut d.g, "bench.txt", std.bytes.of_str(report))
         std.sys.Stdio.write_out("\n$report\nThis report is also in ${d.g.cx.files.save_dir}/bench.txt\n") ?? ()
     }
-    qooked.gamedir.write(mut d.g, "history.txt", q.to_bytes(ui.history_text(d.g.ui)))
-    let _ = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
+    qooked.gamedir.write_to(mut d.g, "${d.setup.share}/history.txt", q.to_bytes(ui.history_text(d.g.ui)))
+    let _ = qooked.gamedir.serve(mut d.g, mut d.setup)
     d.g.log = d.g.cx.take_out()
     d.say()
 }

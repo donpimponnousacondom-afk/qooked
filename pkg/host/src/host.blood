@@ -6,6 +6,9 @@ namespace host
 pub enum Want {
     /// Write a file in the folder of the game, `cx.files.save_dir`: config.cfg, a saved game, a demo, console text.
     Write { path: str, data: Vec<u8> }
+    /// The next piece of a demo that is being recorded, in the same folder. An old file goes with the `first` one. The whole demo comes as
+    /// a `Write` in the end. If it cannot be written, call `pieces_failed`.
+    Append { path: str, data: Vec<u8>, first: bool }
     /// Host_Loadgame_f: read this file from the same folder and answer with `loaded`. Commands wait until then.
     Load { path: str }
     /// The menu lists saved games: read s0.sav to s19.sav and answer with `saves`.
@@ -14,8 +17,9 @@ pub enum Want {
     Shot { path: str }
     /// VID_Restart: give the window the size and mode of the vid_ settings.
     Video
-    /// COM_Game_f: read the files of this game (id1 stays beneath) and answer with `change_game`.
-    Game { name: str }
+    /// COM_Game_f: read the files of this game and answer with `change_game`. id1 stays beneath, and so does the mission pack `pack` if
+    /// it is not empty.
+    Game { name: str, pack: str }
 }
 
 /// The answer to `Want.Load`.
@@ -155,6 +159,16 @@ fn Game.write_bytes(mut g: Game, path: str, move data: Vec<u8>) {
     g.wants.push(Want.Write { path: path.clone(), data: data })
 }
 
+/// Every recording that has ended becomes a file at once, so that the next command can play it.
+fn Game.write_recordings(mut g: Game) {
+    while cl.take_recording(mut g.cl) is .Some(rec) {
+        let (name, data): (str, Vec<u8>) = rec
+        g.write_bytes(name, move data)
+    }
+}
+/// `Want.Append` cannot be done, for example because the disk is full. The recording goes on and is written when it ends.
+pub fn Game.pieces_failed(mut g: Game) { cl.keep_pieces(mut g.cl) }
+
 /// The answer to `Want.Load`: the file, or `.None` if it cannot be read.
 pub fn Game.loaded(mut g: Game, path: str, move data: Option<Vec<u8>>) {
     if !g.asked { return }
@@ -179,6 +193,7 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     g.shutdown_server(true)
     g.asked = false
     g.cx.files = move files
+    g.mixer.forget_files()
     g.cl = cl.Client.new()
     let seats: u32 = g.sv.maxclients
     g.sv = sv.Server.new()
@@ -190,8 +205,11 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     if seats > 1 { g.cx.cv.set(.Deathmatch, "1") }
     let w: f32 = g.ui.w
     let h: f32 = g.ui.h
+    let typed: str = ui.history_text(g.ui)
     g.ui = ui.Ui.new(mut g.cx)
     ui.resize(mut g.cx, mut g.ui, w, h)
+    // What the player typed is his, not the game's.
+    ui.load_history(mut g.ui, typed)
     g.cx.print("\"game\" is now \"${g.cx.files.game}\"\n")
     g.cx.cmd.insert(if g.dedicated { "exec autoexec.cfg\nmap start\n" } else { "exec quake.rc\n" })
 }

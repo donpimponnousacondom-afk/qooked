@@ -206,6 +206,7 @@ priv fn Game.demo_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         g.cl.cls.demonum = next
     }
     let done: bool = cl.demo_command(mut g.cx, mut g.cl, a)?
+    g.write_recordings()
     if done && g.cl.cls.playing && (name == "playdemo" || name == "timedemo") {
         if g.ui.dest == .Console { g.ui.dest = .Game }
     }
@@ -316,13 +317,31 @@ priv fn Game.game(mut g: Game, a: q.Args) {
     if a.len() < 2 { g.cx.print("\"game\" is \"${g.cx.files.game}\"\n"); return }
     let name: str = a.at(1)
     if !good_path(name) || name.contains("/") { g.cx.print("gamedir should be a single directory name, not a path\n"); return }
-    if q.same_nocase(name, g.cx.files.game) { g.cx.print("\"game\" is already \"$name\"\n"); return }
-    let known: bool = q.same_nocase(name, "id1")
-    for m in g.mods { if q.same_nocase(m, name) { known = true; name = m.clone() } }
-    if !known { g.cx.print("No such game directory \"$name\"\n"); return }
+    let pack: str = a.at(2)
+    if pack.len() > 0 {
+        if pack != "-hipnotic" && pack != "-rogue" && pack != "-quoth" { g.cx.print("invalid mission pack argument to \"game\"\n"); return }
+        if q.same_nocase(name, "id1") { g.cx.print("no mission pack arguments to id1 game\n"); return }
+        pack = pack[1..].clone()
+        if q.same_nocase(name, pack) { pack = "" }
+    }
+    // The same game with a mission pack under it is another one.
+    let has_pack: bool = pack.is_empty() || (if pack == "rogue" { g.cx.files.rogue } else { g.cx.files.hipnotic })
+    if q.same_nocase(name, g.cx.files.game) && has_pack { g.cx.print("\"game\" is already \"$name\"\n"); return }
+    if !g.has_folder(mut name) || (pack.len() > 0 && !g.has_folder(mut pack)) { return }
+    // What belongs to this game goes into its folder, before the folder changes.
+    cl.end_recording(mut g.cx, mut g.cl)
+    g.write_recordings()
     g.write("config.cfg", g.config())
     g.asked = true
-    g.wants.push(Want.Game { name })
+    g.wants.push(Want.Game { name, pack })
+}
+
+/// Whether there is a folder of a game with this name, which then gets the capitals of the folder.
+priv fn Game.has_folder(mut g: Game, mut name: str) -> bool {
+    if q.same_nocase(name, "id1") { return true }
+    for m in g.mods { if q.same_nocase(m, name) { name = m.clone(); return true } }
+    g.cx.print("No such game directory \"$name\"\n")
+    false
 }
 
 priv fn Game.list_mods(mut g: Game) {
