@@ -150,7 +150,7 @@ priv fn moving_entry(d: q.DynLight, was: f32) -> Light {
     let x: f32 = d.radius / 300.0
     let color: q.Vec3 = d.color.scale(3.2 * 630.0 * x * x * x)
     let now: f32 = std.f32.max(d.radius, 1.0)
-    Light { org: d.org, radius: 8.0, color, range: d.radius * 1.5, kind: LIGHT_MOVING, falloff: pack_falloff(d.radius * 0.25, 0.25, false, 1.0), pad: std.f32.pow(was / now, 3.0) }
+    Light { org: d.org, radius: 8.0, color, range: d.radius * 1.5, kind: if d.own { LIGHT_OWN } else { LIGHT_MOVING }, falloff: pack_falloff(d.radius * 0.25, 0.25, false, 1.0), pad: std.f32.pow(was / now, 3.0) }
 }
 
 /// Brightness of this frame (light styles) and the moving lights. Sets the light fields of `fr.d`.
@@ -162,7 +162,12 @@ pub fn Lights.update(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) n
     fr.d.prev_styles = old
     let k: f32 = cx.cv.f(.RLightScale)
     l.list.clear()
-    for x in l.lamps { l.list.push(x.entry(style_light(l.styles[x.style]) * k, style_light(old[x.style]) * k)) }
+    for x in l.lamps {
+        let e: Light = x.entry(style_light(l.styles[x.style]) * k, style_light(old[x.style]) * k)
+        // Lamps hang in the air at any height: whoever walks through one must not darken the room.
+        if !x.sun && sc.body is .Some(b) { if q.in_body(b.org, e.org) { e.kind = LIGHT_OWN } }
+        l.list.push(e)
+    }
     let now: Vec<(u32, f32)> = []
     if cx.cv.on(.RDynamic) {
         for d in sc.lights {

@@ -18,7 +18,7 @@ float arrives(Light l, Pixel p, vec3 L, float d, vec2 u) {
   bool sun = l.kind == LIGHT_SUN;
   vec3 to = sun ? L + disc * tan(l.radius) : l.org + disc * l.radius - from;
   float len = length(to);
-  return light_gets(from, to / len, sun ? 3e4 : max(len - 0.5, 0.01), sun) ? 1.0 : 0.0;
+  return light_gets(from, to / len, sun ? 3e4 : max(len - 0.5, 0.01), sun, shadow_mask(l, p.flags)) ? 1.0 : 0.0;
 }
 
 uint lamp_count(uvec2 list) { return list.y + (F.num_lights - F.map_lights) + (F.sun != NONE ? 1 : 0); }

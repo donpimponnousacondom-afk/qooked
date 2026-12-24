@@ -147,7 +147,7 @@ Seen look_through(vec3 p, vec3 n, vec3 dir, vec2 uv, float front) {
 }
 Seen look_mirror(vec3 p, vec3 n, vec3 dir, vec3 light) {
   if (!has_rays()) return march_mirror(p, dir, light);
-  Hit h = trace(p + n * 0.1, dir, 0.0, 6000.0, MASK_SEEN | MASK_SKY);
+  Hit h = trace(p + n * 0.1, dir, 0.0, 6000.0, MASK_SEEN | MASK_SKY | MASK_BODY);
   return seen_by(h, p, dir, 1.0);
 }
 
@@ -164,6 +164,7 @@ bool shown(vec3 org, vec3 dir, float d) {
 vec3 glints(vec3 p, vec3 ng, vec3 n, vec3 v, float a) {
   vec3 best = vec3(0), next = vec3(0), best_l = ng, next_l = ng;
   float best_d = 0.0, next_d = 0.0;
+  uint best_m = MASK_SHADOW, next_m = MASK_SHADOW;
   float nov = max(dot(n, v), 0.02);
   uvec2 list = light_list(p, ng);
   uint map = min(list.y, 96u), sun = F.sun != NONE ? 1u : 0u;
@@ -180,8 +181,8 @@ vec3 glints(vec3 p, vec3 ng, vec3 n, vec3 v, float a) {
     vec3 h = half_way(L, v);
     float s = d_ggx(max(dot(n, h), 0.0), wide) * v_smith(nov, nol, wide) * fresnel(max(dot(v, h), 0.0), WATER_IOR) * nol * PI;
     vec3 c = e * min(s, 400.0);
-    if (max3(c) > max3(best)) { next = best; next_l = best_l; next_d = best_d; best = c; best_l = L; best_d = d - l.radius; }
-    else if (max3(c) > max3(next)) { next = c; next_l = L; next_d = d - l.radius; }
+    if (max3(c) > max3(best)) { next = best; next_l = best_l; next_d = best_d; next_m = best_m; best = c; best_l = L; best_d = d - l.radius; best_m = shadow_mask(l, 0u); }
+    else if (max3(c) > max3(next)) { next = c; next_l = L; next_d = d - l.radius; next_m = shadow_mask(l, 0u); }
   }
   if (!has_rays()) return best * float(shown(p, best_l, best_d)) + next * float(shown(p, next_l, next_d));
   vec3 sum = vec3(0);
@@ -189,7 +190,7 @@ vec3 glints(vec3 p, vec3 ng, vec3 n, vec3 v, float a) {
     vec3 c = i == 0 ? best : next, l = i == 0 ? best_l : next_l;
     float d = (i == 0 ? best_d : next_d) - 1.0;
     bool sure = max3(c) <= (i == 0 ? 0.003 : 0.02), far = d >= 5e4;   // far: the sun
-    if (sure || light_gets(p + ng * 0.2, l, far ? 1e5 : max(d, 0.1), far)) sum += c;
+    if (sure || light_gets(p + ng * 0.2, l, far ? 1e5 : max(d, 0.1), far, i == 0 ? best_m : next_m)) sum += c;
   }
   return sum;
 }
