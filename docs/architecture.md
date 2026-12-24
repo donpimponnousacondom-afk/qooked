@@ -75,7 +75,7 @@ sequenceDiagram
 
 `app/src/play.blood` is the outer loop, `Game.frame` in `pkg/host/src/frame.blood` the inner one. It keeps the order of `_Host_Frame` in the C source, because monsters, demos and random numbers depend on it.
 
-**Two rhythms.** Quake's physics change a little with the frame rate, even a jump gets higher. So the server runs at most 72 times a second. With `host_maxfps` above 72 the picture runs freely in between, and the client blends between the last two states of the world. Up to 72 there is one server frame for each picture, exactly as in the original. vkQuake does the same.
+**Two rhythms.** Quake's physics change a little with the frame rate, even a jump gets higher. So with `host_maxfps` above 72 the server does not follow every picture: it runs about 72 times a second, always at the picture that is nearest to that time (at 144 Hz every second one), and the client blends between the last two states of the world. Up to 72 there is one server frame for each picture, exactly as in the original. The idea is from vkQuake.
 
 In single player the world stands still while the menu or the console is open.
 
