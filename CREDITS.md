@@ -21,3 +21,13 @@ No code was copied for these.
 - Sky light blurred for each roughness: Brian Karis, "Real Shading in Unreal Engine 4", 2013; Jaroslav Křivánek and Mark Colbert, "GPU-Based Importance Sampling", GPU Gems 3, chapter 20
 - `.hdr` files: Greg Ward, "Real Pixels", Graphics Gems II, and the file format notes of Radiance
 - Sunlight in mist: L. G. Henyey and J. L. Greenstein, "Diffuse radiation in the galaxy", 1941
+
+## The trailer
+
+`tools/film` makes it out of pictures and sounds of our own engine.
+
+- Maps, monsters, sounds and music (`track02`): [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), BSD 3-clause licence, copyright
+  2019-2023 contributors to the LibreQuake project. Its credits name Futuretime23, Markie Music and John S. Weekley (PRIMEVAL) as
+  musicians, but not who made which track.
+- Letters: [Cantarell](https://gitlab.gnome.org/GNOME/cantarell-fonts), SIL Open Font License 1.1. The font is not part of this
+  repository. The name QOOKED is drawn by our own program.
