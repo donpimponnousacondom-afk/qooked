@@ -35,6 +35,10 @@ pub struct Desk {
     /// When the last picture was drawn, and the last frame began.
     drawn: u64 = 0
     last: u64 = 0
+    bench: qooked.bench.Bench = qooked.bench.Bench {}
+    /// For r_speeds: the passes since the last line, and when that was.
+    speeds: qooked.bench.Speeds = qooked.bench.Speeds {}
+    told: u64 = 0
     /// How often the device was lost without a good picture in between.
     lost: u32 = 0
 }
@@ -49,7 +53,7 @@ const SLOW: u64 = 33_333_333
 /// The window opens with the size that config.cfg says; the game reads that file only in its first frame.
 pub fn window_config(r: qooked.Ready) -> plat.HostConfig {
     let m: Mode = first_mode(r)
-    plat.HostConfig { win_w: m.w, win_h: m.h, fullscreen: m.full, vsync: stored(r.files).i(.VidVsync), audio: r.o.sound }
+    plat.HostConfig { win_w: m.w, win_h: m.h, fullscreen: m.full, vsync: stored(r.files).i(.VidVsync), audio: r.o.sound && !r.o.bench }
 }
 priv fn first_mode(r: qooked.Ready) -> Mode {
     let m: Mode = mode_of(stored(r.files))
@@ -63,13 +67,14 @@ priv fn first_mode(r: qooked.Ready) -> Mode {
 pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } {
     let game: str = r.files.game.clone()
     let mode: Mode = first_mode(r)
-    let vsync: i32 = stored(r.files).i(.VidVsync)
+    let vsync: i32 = if r.o.bench { 0 } else { stored(r.files).i(.VidVsync) }
     let base: str = r.setup.base.clone()
     let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
     let qooked.Ready { o, setup, share, files } = move r
     let args: Vec<str> = o.args.clone()
     let d: Desk = Desk { g: host.Game.new(move files, args), o: move o, setup: move setup, share: move share, mode, vsync, log }
     d.g.paced = true
+    if d.o.bench { d.bench = qooked.bench.Bench.new(d.o.demos) }
     d.g.mods = qooked.folders.games(base)
     if game != "id1" { plat.Host.set_title("Qooked: $game") ?? () }
     let failed: str = try {
@@ -137,6 +142,7 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
         net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
         let _ = d.g.frame(qooked.pace.step(past))
         net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
+        let played: u64 = plat.Host.now_ns() - now
         if first && !d.g.halted {
             // The settings files have been read: the command line has the last word.
             first = false
@@ -150,16 +156,27 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
         d.window(left.video)?
         d.picture(now, left.shots)?
         d.speaker.after(mut d.g)
+        if d.bench.on {
+            if d.input.hidden { fail Broken { why: "The window was hidden, so there is nothing to measure. Leave it in view while --bench runs." } }
+            if d.bench.step(mut d.g, past, played) { return }
+        } else if d.g.cx.cv.on(.RSpeeds) { d.tell_speeds(now) }
     }
 }
 
 /// Saves the settings and closes everything, whatever happened before.
 priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
+    let report: str = if d.bench.on { d.report() } else { "" }
     if d.alive { d.r.close() }
     d.alive = false
     d.g.shutdown()
+    // A measurement leaves the settings of the player alone.
+    if d.bench.on { d.g.wants.clear() }
     net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
     d.sock.close()
+    if report.len() > 0 {
+        qooked.gamedir.write(mut d.g, "bench.txt", std.bytes.of_str(report))
+        std.sys.Stdio.write_out("\n$report\nThis report is also in ${d.g.cx.files.save_dir}/bench.txt\n") ?? ()
+    }
     qooked.gamedir.write(mut d.g, "history.txt", q.to_bytes(ui.history_text(d.g.ui)))
     let _ = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
     d.g.log = d.g.cx.take_out()
@@ -180,6 +197,36 @@ priv fn Desk.say(mut d: Desk) needs { std.sys.Stdio, std.sys.Fs } {
     d.log.add(text)
 }
 
+/// r_speeds: once a second what the passes cost on average.
+priv fn Desk.tell_speeds(mut d: Desk, now: u64) needs { gpu.Vk } {
+    d.speeds.add()
+    if now - d.told < 1_000_000_000 { return }
+    d.told = now
+    if d.speeds.frames > 0 { d.g.cx.print(d.speeds.text(false)) }
+    d.speeds = qooked.bench.Speeds {}
+}
+
+/// What --bench writes. Empty if nothing was measured.
+priv fn Desk.report(d: Desk) -> str needs { plat.Host } {
+    if d.bench.done.is_empty() { return "" }
+    let i: plat.HostInfo = plat.Host.info()
+    let size: [u32; 2] = d.r.fr.d.size
+    let out: str = "Qooked ${ui.VERSION} benchmark\n\n"
+    out.push("Graphics card  ${text_of(d.r.info.name)}, ${d.r.info.memory_mb} MB\nDriver         ${text_of(d.r.info.driver)}\n")
+    out.push("Picture        ${d.w} x ${d.h}${if i.fullscreen { " fullscreen" } else { " in a window" }}, drawn at ${size[0]} x ${size[1]}\n")
+    out.push("Settings       r_quality ${d.g.cx.cv.i(.RQuality)}, r_scale ${d.g.cx.cv.text(.RScale)}, ${if d.r.fr.rays { "ray tracing" } else { "no ray tracing" }}, vsync off, ${plat.Host.drivers()}\n")
+    if d.o.validate { out.push("The validation layer was on: these numbers say nothing about speed.\n") }
+    out.push("\n${qooked.bench.table(d.bench.done)}")
+    out.push("\nThe first ${qooked.bench.WARM} pictures of each demo do not count. CPU is the time the main thread worked, without waiting for the card;\ngame is the part of it that is not the renderer.\n")
+    for r in d.bench.done {
+        let (mean, _): (f64, f64) = qooked.bench.rates(r.frames)
+        if i.refresh_hz > 0.0 && std.f64.abs(mean - i.refresh_hz.to_f64()) < i.refresh_hz.to_f64() * 0.02 {
+            out.push("${r.demo} ran at the rate of the screen (${i.refresh_hz} Hz): the desktop may have held it back.\n")
+        }
+    }
+    out
+}
+
 // Time ------------------------------------------------------------------------------------------------------------------------------
 
 /// Others may play on our server: then it goes on at full pace, whatever happens to the window.
@@ -187,7 +234,7 @@ priv fn Desk.hosting(d: Desk) -> bool { d.g.sv.active && d.g.sv.maxclients > 1 }
 
 /// Waits until the next frame is due.
 priv fn Desk.wait(mut d: Desk) needs { plat.Host } {
-    if d.g.cl.cls.timedemo { return }
+    if d.g.cl.cls.timedemo || d.bench.on { return }
     let each: u64 = qooked.pace.interval(d.g.cx.cv.f(.HostMaxfps))
     if (!d.input.focused || d.input.hidden) && !d.hosting() { each = std.num.max(each, SLOW) }
     let rest: u64 = d.pace.wait(plat.Host.now_ns(), each)
@@ -274,7 +321,7 @@ priv fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host,
     }
     let hdr: bool = wants_hdr(d.g.cx.cv, i)
     if hdr != d.hdr { d.restart_renderer()? }
-    else if d.g.cx.cv.i(.VidVsync) != d.vsync {
+    else if d.g.cx.cv.i(.VidVsync) != d.vsync && !d.bench.on {
         d.vsync = d.g.cx.cv.i(.VidVsync)
         d.r.cfg.vsync = vsync_of(d.vsync)
         if d.alive && gpu.Vk.resize(d.w, d.h, d.r.cfg.vsync, d.r.cfg.hdr, mut d.r.info) != 0 { fail Broken { why: gpu.error_text() } }
@@ -324,7 +371,7 @@ priv fn Desk.restart_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod
 /// Draws this frame, unless nobody can see it.
 priv fn Desk.picture(mut d: Desk, now: u64, shots: Vec<str>) needs { std.sys.Fs, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
     if d.input.hidden || d.w == 0 || d.h == 0 { return }
-    if !d.input.focused && shots.is_empty() && now - d.drawn < SLOW - 1_000_000 { return }
+    if !d.input.focused && !d.bench.on && shots.is_empty() && now - d.drawn < SLOW - 1_000_000 { return }
     d.drawn = now
     let st: u32 = d.r.frame(mut d.g.cx, d.g.cl.models, d.g.scene, d.g.quads, d.g.ui.pics, d.w, d.h) catch {
         render.RenderError { why } => {
