@@ -14,6 +14,9 @@ pub struct Main {
     pub dedicated: bool = false
     /// The map was started with `nomonsters`: it can't be saved.
     pub nomonsters: bool = false
+    /// What protocol 999 announces. QuakeSpasm asks for PRFL_INT32COORD, sixteenths of a unit; floats (16) and short
+    /// angles (2) keep slow movement smooth.
+    rmq_flags: u32 = 18
     /// When each client connected, in real time.
     connected_at: Vec<f64> = []
     /// The string_t of each client's name.
@@ -111,8 +114,7 @@ pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {
         fail q.Stop.Error("Bad protocol version request $wanted. Accepted values: ${q.PROTOCOL_NETQUAKE}, ${q.PROTOCOL_FITZQUAKE}, ${q.PROTOCOL_RMQ}.")
     }
     sv.protocol = wanted
-    // QuakeSpasm asks for PRFL_INT32COORD, sixteenths of a unit. Floats keep slow movement smooth.
-    sv.protocolflags = if wanted == q.PROTOCOL_RMQ { q.PRFL_FLOATCOORD | q.PRFL_SHORTANGLE } else { 0 }
+    sv.protocolflags = if wanted == q.PROTOCOL_RMQ { sv.main.rmq_flags } else { 0 }
     set_message_flags(mut sv)
 
     load_progs(mut cx, mut sv)?
@@ -354,12 +356,17 @@ pub fn frame(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
         cx.cv.notices.clear()
         return
     }
+    run_world(mut cx, mut sv)?
+    send_client_messages(mut cx, mut sv)?
+}
+
+/// The part of a frame before the messages to the clients.
+fn run_world(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     sv.vm.set_gf(progs.G_FRAMETIME, cx.frametime.to_f32())
     sv.datagram.clear()
     announce_cvars(mut cx, mut sv)
     run_clients(mut cx, mut sv)?
     if !sv.paused && !stands_still(sv) { physics(mut cx, mut sv)? }
-    send_client_messages(mut cx, mut sv)?
 }
 
 /// Host_ShutdownServer: says goodbye to everybody and empties the server. What waits in the outboxes still has to be carried; the

@@ -113,7 +113,7 @@ static void print_def (const char *owner, ddef_t *d, int *base)
 	int len = strlen (name);
 
 	if (!len || type == ev_void || type >= NUM_TYPE_SIZES) return;
-	if (len > 2 && name[len - 2] == '_' && strchr ("xyz", name[len - 1])) return;	/* part of a vector */
+	if (type == ev_float && len > 2 && name[len - 2] == '_' && strchr ("xyz", name[len - 1])) return;	/* part of a vector */
 	for (i = 0; i < type_size[type] && !v[i]; i++) ;
 	if (i == type_size[type]) return;
 	if (type == ev_string && !*Parity_String (*v)) return;
@@ -139,7 +139,10 @@ static void detail_server (void)
 	{
 		ddef_t *d = &GlobalDefs ()[i];
 		if (d->ofs >= RESERVED_OFS && d->ofs < progs->numglobals && global_kind[d->ofs] != K_SKIP)
-			print_def ("g", d, (int *)pr_globals);
+		{	/* with the cell, because functions have locals of the same name */
+			sprintf (owner, "g%d", d->ofs);
+			print_def (owner, d, (int *)pr_globals);
+		}
 	}
 	for (i = 0; i < sv.num_edicts; i++)
 	{
