@@ -176,16 +176,18 @@ fn Rig.press(mut r: Rig, target: str) needs { std.sys.Stdio } {
     }
 }
 
-/// Chthon: both pillars down, then the lightning, as often as it takes.
+/// Chthon. The first lightning opens the cage of the rune, the rune wakes the boss, the next ones kill.
+/// Who takes the rune through the bars finds the buttons covered for good, so the order matters.
 fn Rig.fight_boss(mut r: Rig) -> str needs { std.sys.Stdio } {
-    for round in 0..12 {
-        for name in ["pillar1", "pillar2", "shock"] {
-            let left: Vec<u32> = r.all("monster_boss")
-            if left.len() == 0 || r.g.sv.vm.f(left[0], progs.E_HEALTH) <= 0.0 { return "boss dead after $round rounds" }
-            r.press(name)
-        }
+    r.say("god")
+    for round in 0..8 {
+        for name in ["pillar1", "pillar2", "shock"] { r.press(name) }
         r.steps(400)
+        if round == 0 { for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }; r.steps(300) }
+        let left: Vec<u32> = r.all("monster_boss")
+        if left.len() == 0 || r.g.sv.vm.f(left[0], progs.E_HEALTH) <= 0.0 { return "boss dead after $round strikes" }
     }
+    r.fault("the boss of ${r.g.sv.name} survives everything")
     "BOSS ALIVE"
 }
 
@@ -232,6 +234,9 @@ fn Rig.count(r: Rig, mut v: Visit) {
 pub fn Rig.visit(mut r: Rig, map: str, to: str) -> Visit needs { std.sys.Stdio } {
     let v = Visit { map: map.clone(), exit: to.clone() }
     let from: f64 = r.played
+    if r.all("monster_boss").len() > 0 { v.note = r.fight_boss() }
+    // The rune first: some exits are so near that the tour falls into them.
+    for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }
     if map != "start" { r.tour() }
     // The way through the map may lead into the exit.
     if !r.playing() || r.g.sv.name != map || r.g.cl.st.intermission != 0 {
@@ -241,7 +246,6 @@ pub fn Rig.visit(mut r: Rig, map: str, to: str) -> Visit needs { std.sys.Stdio }
         v.seconds = r.played - from
         return v
     }
-    if r.all("monster_boss").len() > 0 { v.note = r.fight_boss() }
     r.count(mut v)
     let field: u32 = r.g.sv.vm.field("map") ?? 0
     let left: bool = false
@@ -282,7 +286,7 @@ fn Rig.pockets(r: Rig) -> str {
 fn Rig.walls(r: Rig, class: str) -> i32 {
     let out: i32 = 0
     for e in r.all(class) {
-        if r.g.sv.vm.f(e, progs.E_SOLID).to_i32() == q.SOLID_BSP { out = out | std.num.max(r.g.sv.vm.f(e, progs.E_SPAWNFLAGS).to_i32(), 1) }
+        if r.g.sv.vm.f(e, progs.E_SOLID).to_i32() == q.SOLID_BSP { out = out | std.num.max(r.g.sv.vm.f(e, progs.E_SPAWNFLAGS).to_i32() & 15, 1) }
     }
     out
 }
