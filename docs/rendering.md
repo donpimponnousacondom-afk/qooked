@@ -160,7 +160,6 @@ come from the map's `sky` key, from the server (`svc_skybox`) or from the comman
 
 `r_fog 0` takes away the haze, but not the fog of a map and not the colour of the water around the eye. `r_slimealpha` between 0 and 1 is for slime what `r_wateralpha`
 is for water. These settings of QuakeSpasm can be set, but change nothing: `r_lavaalpha` (lava is never clear), `r_telealpha`, `r_skyfog` (see Balance).
-`r_fullbright` and `r_lightmap` do not exist; `r_debug 1` and `r_debug 11` show the same.
 
 `r_debug` shows one image instead of the picture (1 base colour, 2 normal, 3 roughness and metal, 4 motion, 5 depth, 6 direct light, 7 indirect light, 8 mirrors, 9 fog,
 10 glow, 11 light map, 12 number of lamps, 20 colour times light map, 21 normal of the face, 22 what a ray through the pixel hits, 23 its error in depth, 24 the front
