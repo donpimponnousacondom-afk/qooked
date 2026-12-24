@@ -113,7 +113,7 @@ void main() {
     float all = mix(m.y, m2, k);
     float noise = sqrt(max(all - m.w * m.w, 0.0) / (7.0 * max(n1, 1.0))) + 0.25 * spread / sqrt(max(n1, 1.0));
     float off = max(0.0, abs(quick - m.w) - 2.0 * noise) / max(max(quick, m.w), 1e-4);
-    n *= 1.0 - smoothstep(0.08, 0.35, off);
+    n *= 1.0 - smoothstep(0.06, 0.22, off);
     k = 1.0 / (n + 1.0);
     square = mix(m.y, m2, k);
     slow = mix(m.w, m1, k);

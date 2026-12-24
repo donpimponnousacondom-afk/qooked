@@ -58,12 +58,62 @@ pub struct LightGrid {
     pub min: q.Vec3 = q.Vec3 {}
     pub cell: f32 = 64.0
     pub dim: [u32; 3] = [0; 3]
-    /// First item and number of items of each cell.
+    /// First item of each cell; number of items (8 bits) and the light that no lamp explains (three times 8 bits, pack_rest()).
     pub cells: Vec<u32> = []
     pub items: Vec<u32> = []
     /// Longest list, before and after it was cut.
     pub most: u32 = 0
 }
+/// The number of the cell a place lies in.
+pub fn LightGrid.cell_at(g: LightGrid, p: q.Vec3) -> Option<u64> {
+    let c: q.Vec3 = p.sub(g.min).scale(1.0 / g.cell)
+    if c.x < 0.0 || c.y < 0.0 || c.z < 0.0 || c.x >= g.dim[0].to_f32() || c.y >= g.dim[1].to_f32() || c.z >= g.dim[2].to_f32() { return .None }
+    .Some(c.x.to_u64() + g.dim[0].to_u64() * (c.y.to_u64() + g.dim[1].to_u64() * c.z.to_u64()))
+}
+
+/// Puts light that no lamp explains (the mapper's bounces, minimum light, lamps that stand in walls) into the cells. The picture is to be
+/// as bright as the light map. Cells without places of their own take the mean of twice as large ones around them, and so on.
+pub fn LightGrid.add_rest(mut g: LightGrid, rest: [Rest]) {
+    let levels: Vec<(u64, u64, u64)> = []
+    let sums: Vec<Vec<q.Vec3>> = []
+    let counts: Vec<Vec<f32>> = []
+    for l in 0u32..5 {
+        let d: (u64, u64, u64) = ((g.dim[0].to_u64() >> l) + 1, (g.dim[1].to_u64() >> l) + 1, (g.dim[2].to_u64() >> l) + 1)
+        let sum: Vec<q.Vec3> = Vec.filled(d.0 * d.1 * d.2, q.Vec3 {})
+        let count: Vec<f32> = Vec.filled(d.0 * d.1 * d.2, 0.0)
+        let size: f32 = g.cell * (1u32 << l).to_f32()
+        for r in rest {
+            let c: q.Vec3 = r.pos.sub(g.min).scale(1.0 / size).max(q.Vec3 {})
+            let i: u64 = std.num.min(c.x.to_u64(), d.0 - 1) + d.0 * (std.num.min(c.y.to_u64(), d.1 - 1) + d.1 * std.num.min(c.z.to_u64(), d.2 - 1))
+            sum[i] = sum[i].add(r.light)
+            count[i] = count[i] + 1.0
+        }
+        levels.push(d)
+        sums.push(sum)
+        counts.push(count)
+    }
+    let zero: q.Vec3 = q.Vec3 {}
+    for z in 0..g.dim[2].to_u64() {
+        for y in 0..g.dim[1].to_u64() {
+            for x in 0..g.dim[0].to_u64() {
+                let v: q.Vec3 = zero
+                for k in 0u64..5 {
+                    let l: u64 = 4 - k
+                    let i: u64 = (x >> l) + levels[l].0 * ((y >> l) + levels[l].1 * (z >> l))
+                    let n: f32 = counts[l][i]
+                    // A few places know less than the many around them.
+                    if n > 0.0 { v = v.scale(3.0).add(sums[l][i]).scale(1.0 / (n + 3.0)) }
+                }
+                let i: u64 = (x + g.dim[0].to_u64() * (y + g.dim[1].to_u64() * z)) * 2 + 1
+                g.cells[i] = g.cells[i] & 255 | pack_rest(v.max(zero))
+            }
+        }
+    }
+}
+/// Bits 8 to 31: red, green and blue as (n / 255) ^ 2 * 4.
+priv fn pack_rest(c: q.Vec3) -> u32 { rest_bits(c.x) << 8 | rest_bits(c.y) << 16 | rest_bits(c.z) << 24 }
+priv fn rest_bits(x: f32) -> u32 { std.f32.clamp(std.f32.sqrt(x * 0.25) * 255.0 + 0.5, 0.0, 255.0).to_u32() }
+
 pub const MAX_CELLS: u64 = 300_000
 /// Lamps of one cell. What is weaker than the first so many is dropped.
 pub const MAX_IN_CELL: u64 = 64

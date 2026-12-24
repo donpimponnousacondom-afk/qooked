@@ -5,6 +5,7 @@ import argparse
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,11 +21,20 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 PROGRAMS = {"q": os.environ.get("MP", ROOT + "/build/mpcheck/mp"), "c": os.environ.get("MPREF", ROOT + "/build/mpcheck/mpref")}
 
 
-def bot(seed, begin, end, fight=True):
+def bot(seed, begin, end, fight=True, saw=False):
     """A player who runs around, shoots at whoever he sees and talks."""
     r = random.Random(seed)
     t = begin
     lines = [(t, "+forward"), (t, "aim 1" if fight else "aim 0")]
+    if saw:
+        lines += [(t + 0.5, "impulse 1"), (t + 1, "+attack")]
+        for _ in range(int(end - begin) // 2):
+            u = r.uniform(begin + 2, end)
+            lines += [(u, r.choice(["impulse 1", "impulse 2", "-attack", "-attack"])), (u + 1, "impulse 1"), (u + 1.1, "+attack")]
+        for _ in range(int(end - begin) // 5):
+            u = r.uniform(begin, end)
+            lines += [(u, "+moveleft"), (u + 0.6, "-moveleft"), (u + 0.8, "+jump"), (u + 1, "-jump")]
+        return sorted(lines)
     held = {"+forward"}
     n = 0
     while t < end:
@@ -52,10 +62,10 @@ def bot(seed, begin, end, fight=True):
 
 
 class Game:
-    """`server`: q or c. `players`: one letter for each, q or c. `extra`: {who: [(seconds, command)]}, who is "server" or a number."""
+    """`server`: q or c. `players`: one letter for each, q or c. `extra`: {who: [(seconds, command)]}, who is "server" or a number; @ is the address."""
 
     def __init__(self, server, players, map="lqdm1", protocol=999, seconds=12, listen=False, cvars="", extra=None, speed=1.0, fps=72,
-                 late=0.0, lag=2.0, bots=True, slots=None, smooth=False, relay=None, spread=0.05, expect=None, args=None, check=True):
+                 late=0.0, lag=2.0, bots=True, slots=None, smooth=False, relay=None, spread=0.05, expect=None, args=None, check=True, hostile=None, direct=(), saw=False):
         self.__dict__.update(locals())
         self.extra = extra or {}
         self.args = args or {}
@@ -70,6 +80,14 @@ def play(name, g, keep):
     os.makedirs(folder, exist_ok=True)
     port = next(PORTS)
     data = os.environ["DATA"]
+    if g.saw:       # our game program, in a folder beside id1; QuakeSpasm can play it too
+        base = f"{folder}/base"
+        os.makedirs(base, exist_ok=True)
+        if not os.path.exists(base + "/id1"):
+            os.symlink(data + "/id1", base + "/id1")
+        shutil.rmtree(base + "/qooked", ignore_errors=True)
+        shutil.copytree(ROOT + "/assets/qooked", base + "/qooked", ignore=shutil.ignore_patterns("shaders"))
+        data = base
     started = []
 
     def start(who, kind, words, script):
@@ -81,6 +99,8 @@ def play(name, g, keep):
                 "-savedir", path + ".save"]
         if "-fps" not in words:
             line += ["-fps", str(g.fps)]
+        if g.saw:
+            line += ["-game", "qooked"]
         line += words
         p = subprocess.Popen(line, stdin=subprocess.DEVNULL, stdout=open(path + ".log", "wb"), stderr=subprocess.STDOUT)
         started.append((who, p, time.time()))
@@ -112,13 +132,18 @@ def play(name, g, keep):
         relay = subprocess.Popen([sys.executable, "-I", HERE + "/relay.py", str(target), str(port)] + g.relay.split(),
                                  stdout=open(f"{folder}/relay.log", "wb"), stderr=subprocess.STDOUT)
         time.sleep(0.2)
+    foe = None
+    if g.hostile:
+        foe = subprocess.Popen([sys.executable, "-I", HERE + "/hostile.py", str(port), str(g.seconds / g.speed)] + g.hostile.split(),
+                               stdout=open(f"{folder}/hostile.log", "wb"), stderr=subprocess.STDOUT)
     begun = time.time()
     for i, kind in enumerate(g.players):
+        to = port if i in g.direct else target
         wait = g.late * i + g.spread * i
-        script = [(0.0, f"name bot{i}"), (0.0, f"color {i % 14} {(i // 2) % 14}"), (0.05, f"connect 127.0.0.1:{target}")]
+        script = [(0.0, f"name bot{i}"), (0.0, f"color {i % 14} {(i // 2) % 14}"), (0.05, f"connect 127.0.0.1:{to}")]
         if g.bots:
-            script += bot(f"{name}{i}", 1.5 * g.speed, g.seconds)
-        script += g.extra.get(i, [])
+            script += bot(f"{name}{i}", 1.5 * g.speed, g.seconds, saw=g.saw)
+        script += [(t, c.replace("@", f"127.0.0.1:{to}").replace("PORT", str(to))) for t, c in g.extra.get(i, [])]
         time.sleep(max(0, begun + wait - time.time()))
         smooth = ["-smooth"] if g.smooth else []
         start(f"client{i}", kind, ["-time", str(g.seconds + 2 * g.speed - wait * g.speed), "-seed", str(i + 1)] + smooth + g.args.get(i, []), script)
@@ -133,6 +158,8 @@ def play(name, g, keep):
             code = "hang"
         if code not in (0,):
             problems.append(f"{who} ended with {code}")
+    if foe and foe.wait(30) != 0:
+        problems.append("hostile.py failed")
     if relay:
         relay.terminate()
         relay.wait()
@@ -142,9 +169,13 @@ def play(name, g, keep):
 def judge(name, g, folder, problems):
     lines = []
     logs = {}
+    refused = [f"client{i}" for i in g.extra.get("refused", [])]    # a server that sends them away is an error to them
+    problems = [p for p in problems if not any(p == f"{who} ended with 1" for who in refused)]
     for who in ["server"] + [f"client{i}" for i in range(len(g.players))]:
         logs[who] = open(f"{folder}/{who}.log", encoding="latin-1").read()
         for bad in ("Host_Error", "Packet overflow", "ERROR:", "trap", "QUAKE ERROR", "Illegible", "Bad server message"):
+            if bad not in ("trap", "QUAKE ERROR") and who in refused:
+                continue
             if bad in logs[who] and "config.cfg" not in logs[who].split(bad)[1][:120]:
                 problems.append(f"{who}: {logs[who][logs[who].index(bad):][:160].splitlines()[0]}")
     server, _ = check.read(f"{folder}/server.report")
@@ -154,7 +185,7 @@ def judge(name, g, folder, problems):
         who = f"client{i}"
         mine, frames = check.read(f"{folder}/{who}.report")
         got = check.compare(server, mine, g.lag * g.speed)
-        if g.check:
+        if g.check and i not in g.extra.get("unchecked", []):
             for k, n in got.errors.items():
                 problems.append(f"{who} ({kind}): {n} x {k}, first: {got.first[k]}")
             if got.messages == 0 and i not in g.extra.get("absent", []):
@@ -163,7 +194,8 @@ def judge(name, g, folder, problems):
         spoken.append(chat)
         deaths = len(re.findall(r"^bot\d+ (?!entered|left|renamed)", logs[who], re.M))
         kills = max(kills, deaths)
-        lines.append(f"    {who} {kind}: {got.messages} messages, {got.others} views of players, worst place {got.worst_place:.3f}, maps {got.maps}")
+        lines.append(f"    {who} {kind}: {got.messages} messages, {got.others} views of players, worst place {got.worst_place:.3f}, maps {got.maps}"
+                     + (f", {got.saws} sounds of saws" if g.saw else ""))
         if g.smooth and mine and mine[-1].own:
             for ent, (n, share, mean, worst) in sorted(check.smoothness(frames, mine[-1].own[-1][1][0]).items(), key=str):
                 lines.append(f"      shown {ent}: {n} moving frames, {100 * share:.2f} % jump, mean miss {mean:.2f}, worst {worst:.1f}")
@@ -171,7 +203,7 @@ def judge(name, g, folder, problems):
     if g.bots and g.check and spoken:
         longest = max(spoken, key=len)
         for i, chat in enumerate(spoken):
-            if i in g.extra.get("absent", []) or not chat:
+            if i in g.extra.get("absent", []) + g.extra.get("unchecked", []) or not chat:
                 continue
             if longest[-len(chat):] != chat and chat != longest[:len(chat)] and " ".join(chat) not in " ".join(longest):
                 problems.append(f"client{i} heard other talk: {len(chat)} lines, the longest has {len(longest)}")

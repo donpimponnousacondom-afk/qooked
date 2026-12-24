@@ -1,9 +1,9 @@
-// qooked.proof: is the direct light right? Loads a view once, sums it up with one ray to every lamp, and measures the picked ray and the
+// proof: is the direct light right? Loads a view once, sums it up with one ray to every lamp, and measures the picked ray and the
 // denoiser against that. blood build proof.main -o build/proof, then build/proof with the options of shot (--frames: how many go into
 // the truth). --move and --turn: the camera ends at --at, as in shot. The sheet in --out shows the images that the numbers are about.
 namespace shot
 
-struct Proof { cx: q.Ctx, models: model.Models, sc: q.Scene, r: render.Renderer, o: ShotOptions, bsp: u32, gun: u32 }
+struct Proof { cx: q.Ctx, models: model.Models, sc: q.Scene, r: render.Renderer, o: ShotOptions, bsp: u32, gun: u32, ents: Vec<q.DrawEnt> }
 
 /// Diffuse light and shine of each pixel, three numbers each.
 struct Lit { diff: Vec<f32>, spec: Vec<f32> }
@@ -16,6 +16,7 @@ priv fn Proof.draw(mut l: Proof, back: f32, cut: bool, time: f64) needs { gpu.Vk
     l.sc.cut = cut
     l.sc.time = time
     l.sc.styles = q_styles(time)
+    for e in mut l.sc.ents { animate_thing(l.models, mut e, time) }
     if l.o.gun.len() > 0 {
         l.sc.gun = .Some(q.DrawEnt { id: 300000, model: l.gun, org: q.v3(v.org.x, v.org.y, v.org.z + 2.0), angles: q.v3(0.0 - v.angles.x, v.angles.y, v.angles.z) })
     }
@@ -33,6 +34,18 @@ priv fn Proof.read(l: Proof, img: u32) -> Vec<f32> needs { gpu.Vk } fails { Shot
 }
 priv fn Proof.lit(l: Proof) -> Lit needs { gpu.Vk } fails { ShotError } {
     Lit { diff: l.read(l.r.fr.d.img.direct_diff)?, spec: l.read(l.r.fr.d.img.direct_spec)? }
+}
+
+/// 24 frames in which everything but the eye moves and ends where the truth was taken: lamps flicker, flashes fly, monsters run.
+priv fn Proof.stir(mut l: Proof) needs { gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    for n in 0..24u32 {
+        let back: f32 = (23 - n).to_f32()
+        for i in 0..l.ents.len() {
+            if l.models.list[l.ents[i].model].what is .Alias { at: _ } { l.sc.ents[i].org = l.ents[i].org.ma(back, q.v3(3.0, 2.0, 0.0)) }
+        }
+        for i in 0..l.o.lights.len() { l.sc.lights[i].org = l.o.lights[i].org.ma(back, q.v3(-4.0, 3.0, 1.0)) }
+        l.draw(0.0, n == 0, l.o.time - (back * l.o.dt).to_f64())?
+    }
 }
 
 /// The mean of `n` frames that stand still.
@@ -126,11 +139,13 @@ priv fn proof_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     for e in mut sc.ents { animate_thing(models, mut e, sc.time) }
     let gun: u32 = if o.gun.len() > 0 { models.load(mut cx, o.gun) } else { 0 }
     let r: render.Renderer = render.Renderer.new(mut cx, render.Config { width: o.w, height: o.h, validate: 0 })?
-    let l: Proof = Proof { cx: cx, models: models, sc: sc, r: r, o: o.clone(), bsp, gun }
+    let l: Proof = Proof { cx: cx, models: models, sc: sc, r: r, o: o.clone(), bsp, gun, ents: [] }
+    l.ents = l.sc.ents.clone()
     let w: u64 = o.w.to_u64()
     let h: u64 = o.h.to_u64()
 
     let t0: u64 = std.sys.Clock.now()
+    l.r.direct.rest = false
     l.r.direct.test_mode = 1
     l.draw(0.0, true, o.time)?
     let t1: u64 = std.sys.Clock.now()
@@ -156,6 +171,9 @@ priv fn proof_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     still = l.mean(0, o.frames)?
     all.push(still)
     names.push("denoised, mean of ${o.frames}")
+    l.stir()?
+    all.push(l.lit()?)
+    names.push("denoised, things move and lamps flicker")
     if l.o.move_by.dot(l.o.move_by) + l.o.turn_by.dot(l.o.turn_by) == 0.0 { l.o.turn_by = q.v3(0.0, 0.75, 0.0) }
     for n in 0..24u32 { l.draw((23 - n).to_f32(), n == 0, o.time)? }
     all.push(l.lit()?)

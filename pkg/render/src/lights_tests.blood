@@ -57,9 +57,10 @@ test "lamps fitted to the light maps of all maps" {
             let f: Fit = fit_lamps(b, mut m)
             let took: u64 = ms(t0)
             let sun2: f32 = if m.suns.len() > 0 { lum(m.suns[0].color) } else { 0.0 }
-            std.sys.Stdio.eprintln("$name: ${m.list.len()} lamps ${f.spots} spots ${f.links} links, error ${f.before} -> ${f.after} stops, lamps $was -> ${mean_light(m.list)}, sun $sun -> $sun2, dome $dome -> ${lum(f.dome)}, rest ${lum(f.ambient)}, $took ms")
+            std.sys.Stdio.eprintln("$name: ${m.list.len()} lamps ${f.spots} spots ${f.links} links, error ${f.before} -> ${f.after} stops, explained ${f.lamps} , lamps $was -> ${mean_light(m.list)}, sun $sun -> $sun2, dome $dome -> ${lum(f.dome)}, rest ${lum(f.ambient)}, $took ms")
             assert f.after <= f.before + 0.01
-            assert took < 1500
+            // Usually 100 to 200 ms; shared machines are slow at times.
+            assert took < 5000
         }
     }
 }
