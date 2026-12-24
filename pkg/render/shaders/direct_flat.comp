@@ -54,9 +54,9 @@ void main() {
     float d;
     vec3 e = light_arrives(l, p.pos, L, d);
     // The light map of a model is that of the floor below it.
-    on_face += e * (model ? max(L.z, 0.35) : max(dot(p.ng, L), 0.0));
-    on_relief += e * max(dot(p.n, L), 0.0) * (model ? 1.0 : smoothstep(0.0, 0.06, dot(p.ng, L)));
+    on_face += e * lamp_angle(l, model ? max(L.z, 0.35) : dot(p.ng, L));
     lamp_on(l, p, f0, diff, spec, L, d);
+    on_relief += diff;
     shine += spec;
     float w = luminance(diff) + luminance(spec);
     if (w > best) { best = w; best_L = L; best_d = d; best_light = diff; best_shine = spec; }
@@ -90,6 +90,6 @@ void main() {
     diff -= best_light * (1.0 - way);
     spec -= best_shine * (1.0 - way);
   }
-  imageStore(img2d[F.img.direct_diff], px, vec4(diff, 1));
+  imageStore(img2d[F.img.direct_diff], px, vec4(diff, 0));
   imageStore(img2d[F.img.direct_spec], px, vec4(max(spec, vec3(0)), 1));
 }

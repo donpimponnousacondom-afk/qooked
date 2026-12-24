@@ -123,7 +123,7 @@ pub fn Indirect.run(mut d: Indirect, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, P
     over(fr, d.geom, w, h, [d.geo[now], step, w, h])
     let gi: f32 = if cx.cv.on(.RGi) { cx.cv.f(.RGiScale) } else { 0.0 }
     let first: u32 = if rays { d.diff } else { d.ao }
-    over(fr, first, w, h, [d.geo[now], step, w, h, d.raw_a, d.raw_b, d.change, std.num.max(fr.q.bounce_rays, 1), bits(gi)])
+    over(fr, first, w, h, [d.geo[now], step, w, h, d.raw_a, d.raw_b, d.change, std.num.max(fr.q.bounce_rays, 1), bits(gi), bits(cx.cv.f(.RBounceScale))])
     over(fr, d.diff_time, w, h, [d.geo[now], step, w, h, d.geo[old], d.raw_a, d.raw_b, d.change, d.a[old], d.b[old], d.m[old],
         d.tmp_a[0], d.tmp_b[0], d.m[now], past, changed, bits(31.0)])
     // The disc is measured in small pixels, but should be as large on any screen.

@@ -44,7 +44,8 @@ priv fn hull_check(b: model.Bsp, root: i32, num: i32, f1: f32, f2: f32, p1: q.Ve
     // The point may still be in the wall by rounding: step back until it is not.
     while hull_contents(b, root, mid) == q.CONTENTS_SOLID {
         frac -= 0.1
-        if frac < 0.0 { break }
+        // Written so that "not a number" ends it too.
+        if !(frac >= 0.0) { break }
         mid = p1.lerp(p2, frac)
     }
     h.end = mid
