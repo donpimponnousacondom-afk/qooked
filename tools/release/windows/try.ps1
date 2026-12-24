@@ -1,10 +1,11 @@
 # Starts the unpacked Qooked on a Windows computer without a graphics card, as a player does, and keeps what is to be seen.
 #
-#   tools/release/windows/try.ps1 -Part play|title|errors -Zip FILE -Out FOLDER
+#   tools/release/windows/try.ps1 -Part play|title|errors|measure -Zip FILE -Out FOLDER
 #
 #   play     loads a map, takes a picture, saves, ends by itself; then a second start that has to keep the settings
 #   title    a double click without any options, closed with the X of the window
 #   errors   no game data, and no Vulkan: a message has to appear
+#   measure  measure.bat in a small window until the first level is in the report, for the others take very long without a card
 #
 # Made for GitHub's runners: it registers Mesa's software driver for the whole computer, which needs an administrator.
 param([string]$Part, [string]$Zip, [string]$Out)
@@ -81,6 +82,21 @@ if ($Part -eq "title") {
     foreach ($s in 15, 25, 30) { Start-Sleep $s; if (!$p.HasExited) { $p.Refresh(); "after $s more seconds: '$($p.MainWindowTitle)', answers: $($p.Responding), $([int]($p.PeakWorkingSet64 / 1MB)) MB"; Desktop "title-$s" } }
     if ($p.HasExited) { Wrong "title: it ended by itself with $($p.ExitCode)" } else { $null = $p.CloseMainWindow(); Ends $p 60 0 "title" }
     Log "title"
+}
+if ($Part -eq "measure") {
+    $report = "$home_\id1\measure\report.txt"
+    $bat = Start-Process "$game\measure.bat" -ArgumentList "-window", "-width", "320", "-height", "200" -PassThru; $null = $bat.Handle
+    for ($s = 0; $s -lt 300 -and !(Test-Path $report) -and !$bat.HasExited; $s += 2) { Start-Sleep 2 }
+    "the first report after $s seconds"
+    Desktop "measure"
+    Get-Process qooked -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow() }
+    if (!$bat.WaitForExit(60000)) { Desktop "measure-hangs"; Wrong "measure: measure.bat does not end" }
+    Start-Sleep 3; Desktop "measure-folder"
+    Log "measure"
+    foreach ($f in "report.txt", "qooked.log") { if (!(Test-Path "$home_\id1\measure\$f")) { Wrong "measure: there is no $f in the folder" } }
+    if (Test-Path $report) { Get-Content $report }
+    Get-ChildItem "$home_\id1\measure" -ErrorAction SilentlyContinue | Format-Table Name, Length
+    Copy-Item "$home_\id1\measure" $Out -Recurse -ErrorAction SilentlyContinue
 }
 if ($Part -eq "errors") {
     function Message($what, $code, [string[]]$options) {

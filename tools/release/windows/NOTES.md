@@ -17,10 +17,14 @@ If Windows says that `VCRUNTIME140.dll` is missing, install <https://aka.ms/vs/1
 
 WASD and the mouse, Escape for the menu, the key left of 1 for the console, key 1 for the chainsaw and again for the axe. The picture quality is in the menu under Options, Graphics, Quality.
 
+### How fast is your card?
+
+`measure.bat` measures your card (about three minutes). Leave the window in front meanwhile, and send us the folder that it opens.
+
 ### Something is wrong?
 
 Please [report it](https://github.com/donpimponnousacondom-afk/qooked/issues) with the name of your graphics card and the file `qooked.log`. Press Windows+R and open `%APPDATA%\qooked`: it is there, with your settings and saved games in the folder `id1`.
 
 ### What was checked
 
-It was built on a Windows computer of GitHub and started there with a software driver for Vulkan, which draws on the processor. **It never ran on a real graphics card under Windows.** The test suites were not run on Windows. Servers without a window and games over the network were not tried on Windows.
+It was built on a Windows computer of GitHub and started there with a software driver for Vulkan, which draws on the processor: the title and its demos, a map, screenshots, a saved game, settings kept for the next start, the messages when something is missing, and the first level of `measure.bat` in a small window. Nobody listened to the sound. **We did not start it on a real graphics card under Windows ourselves.** The test suites were not run on Windows. Servers without a window and games over the network were not tried on Windows.

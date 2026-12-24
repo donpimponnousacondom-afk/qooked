@@ -35,6 +35,13 @@ Keys
   your card can do.
 
 
+How fast is your card?
+
+  Double click measure.bat. It measures your card (about three minutes): the game plays a demo at all five levels of quality.
+  Leave the window in front meanwhile. Send us the folder that it opens. Options may follow in a terminal, for example
+  measure.bat -width 1920 -height 1080
+
+
 Your files
 
   Press Windows+R and open  %APPDATA%\qooked
@@ -57,8 +64,10 @@ Something is wrong?
 
 What was checked
 
-  This version was built on a Windows computer of GitHub. There it was started once with a software driver for Vulkan, which
-  draws on the processor. It never ran on a real graphics card under Windows. The test suites were not run on Windows.
+  This version was built on a Windows computer of GitHub and started there with a software driver for Vulkan, which draws on
+  the processor: the title and its demos, a map, screenshots, a saved game, settings kept for the next start, the messages
+  when something is missing, and the first level of measure.bat in a small window. Nobody listened to the sound. We did not
+  start it on a real graphics card under Windows ourselves. The test suites were not run on Windows.
   Servers without a window (-dedicated) and games over the network were not tried on Windows.
 
 
