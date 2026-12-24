@@ -4,19 +4,21 @@ How to check a version of Qooked that you downloaded, and how to make a new one.
 
 ## Check a download
 
-Every [release](https://github.com/donpimponnousacondom-afk/qooked/releases) comes with a file `SHA256SUMS`. Put it beside the archive. This tells whether the download is complete:
+Every [release](https://github.com/donpimponnousacondom-afk/qooked/releases) for Linux comes with a file `SHA256SUMS`. Put it beside the archive. This tells whether the download is complete:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-GitHub also signs what it builds. This tells whether an archive was made from the code in this repository, by its release workflow and by nobody else:
+GitHub also signs these archives. This tells whether one was made from the code in this repository, by its release workflow and by nobody else:
 
 ```sh
 gh attestation verify qooked-0.1.0-linux-x86_64.tar.gz --repo donpimponnousacondom-afk/qooked
 ```
 
 It needs the [GitHub CLI](https://cli.github.com) and an account that is logged in (`gh auth login`). The answer names the tag.
+
+The alphas for Windows are not signed yet. Their checksum stands at the end of the text of the release, and `Get-FileHash NAME.zip` in PowerShell shows the one of your download.
 
 ## Versions
 
