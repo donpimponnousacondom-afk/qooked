@@ -177,6 +177,17 @@ fn Rig.press(mut r: Rig, target: str) needs { std.sys.Stdio } {
     }
 }
 
+/// The rune before anything else and without a walk: some exits are so near that the player would fall into them.
+fn Rig.take_rune(mut r: Rig) needs { std.sys.Stdio } {
+    for e in r.all("item_sigil") {
+        let bit: i32 = r.g.sv.vm.f(e, progs.E_SPAWNFLAGS).to_i32() & 15
+        let m: q.Vec3 = r.middle(e)
+        r.put(m)
+        r.steps(6)
+        if (r.g.sv.vm.gf(progs.G_SERVERFLAGS).to_i32() & bit) != bit { r.fault("the rune $bit of ${r.g.sv.name} is not given") }
+    }
+}
+
 /// Chthon. The first lightning opens the cage of the rune, the rune wakes the boss, the next ones kill.
 /// Who takes the rune through the bars finds the buttons covered for good, so the order matters.
 fn Rig.fight_boss(mut r: Rig) -> str needs { std.sys.Stdio } {
@@ -184,7 +195,7 @@ fn Rig.fight_boss(mut r: Rig) -> str needs { std.sys.Stdio } {
     for round in 0..8 {
         for name in ["pillar1", "pillar2", "shock"] { r.press(name) }
         r.steps(400)
-        if round == 0 { for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }; r.steps(300) }
+        if round == 0 { r.take_rune(); r.steps(300) }
         let left: Vec<u32> = r.all("monster_boss")
         if left.len() == 0 || r.g.sv.vm.f(left[0], progs.E_HEALTH) <= 0.0 { return "boss dead after $round strikes" }
     }
@@ -237,8 +248,7 @@ pub fn Rig.visit(mut r: Rig, map: str, to: str) -> Visit needs { std.sys.Stdio }
     let v = Visit { map: map.clone(), exit: to.clone() }
     let from: f64 = r.played
     if r.all("monster_boss").len() > 0 { v.note = r.fight_boss() }
-    // The rune first: some exits are so near that the tour falls into them.
-    for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }
+    r.take_rune()
     if map != "start" && !r.no_tour { r.tour() }
     // The way through the map may lead into the exit.
     if !r.playing() || r.g.sv.name != map || r.g.cl.st.intermission != 0 {
