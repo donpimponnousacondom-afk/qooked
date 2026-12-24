@@ -240,7 +240,7 @@ fn Game.load_answer(mut g: Game) fails { q.Stop } {
         return
     }
     let text: str = q.from_bytes(data)
-    // The game goes on when there is nothing to load. What is wrong further down in the file ends it, as in C.
+    // The game goes on when there is nothing to load. What only the map can tell, an unknown function for example, ends it, as in C.
     if sv.load_refused(g.cx, text) is .Some(why) {
         g.ui.loading = false
         g.cx.print("ERROR: $why\n")

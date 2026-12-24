@@ -42,15 +42,20 @@ test "a saved game loads whatever kind of game was played since" {
     }
 }
 
+/// The text of a game that is saved now.
+priv fn save_text(mut g: Game) -> str {
+    let _ = std.mem.take(mut g.wants)
+    g.cx.cmd.add("save x\n")
+    settle(mut g, 1)
+    for w in g.wants { if w is .Write { path, data } { if path == "x.sav" { return q.from_bytes(data) } } }
+    ""
+}
+
 test "a file that is no saved game, or one of a map that is not there, leaves the running game alone" {
     provide { std.sys.Host } {
         let g: Game = play("start")?
         settle(mut g, 30)
-        let _ = std.mem.take(mut g.wants)
-        g.cx.cmd.add("save x\n")
-        settle(mut g, 1)
-        let good: str = ""
-        for w in g.wants { if w is .Write { path, data } { if path == "x.sav" { good = q.from_bytes(data) } } }
+        let good: str = save_text(mut g)
         assert good.starts_with("5\n") && good.contains("\nstart\n")
         for row in [
             ("", "This is not a saved game")
@@ -78,6 +83,32 @@ test "a file that is no saved game, or one of a map that is not there, leaves th
         g.loaded("x.sav", .Some(q.to_bytes(good)))
         settle(mut g, 20)
         assert g.errors == 0 && g.cl.cls.signon == 4 && g.sv.name == "start"
+    }
+}
+
+test "a saved game that was cut off leaves the running game alone, wherever it ends" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 30)
+        let good: str = save_text(mut g)
+        assert sv.load_refused(g.cx, good).is_none()
+        for i in 0..100u64 {
+            // Behind an entity nothing tells that more were there.
+            let n: u64 = good.floor_char_boundary(good.len() * i / 100)
+            while n > 0 && good[..n].trim().ends_with("}") { n = good.floor_char_boundary(n - 1) }
+            assert sv.load_refused(g.cx, good[..n].clone()).is_some()
+        }
+        // Text of newer engines behind the last entity, and a brace in the name of a player, are no faults.
+        assert sv.load_refused(g.cx, "$good/*\n{ \"a\"\n*/\n").is_none()
+        assert sv.load_refused(g.cx, good.replace("\"netname\" \"player\"", "\"netname\" \"}\"")).is_none()
+        for part in [2u64, 3, 5] {
+            let time: f64 = g.sv.time
+            g.cx.cmd.add("load x\n")
+            settle(mut g, 1)
+            g.loaded("x.sav", .Some(q.to_bytes(good[..good.floor_char_boundary(good.len() * (part - 1) / part)].clone())))
+            settle(mut g, 10)
+            assert g.errors == 0 && g.sv.active && g.cl.cls.signon == 4 && g.sv.time > time
+        }
     }
 }
 
