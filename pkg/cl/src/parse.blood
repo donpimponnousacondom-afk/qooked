@@ -67,6 +67,8 @@ fn parse_message(mut cx: q.Ctx, mut c: Client, move data: Vec<u8>) fails { q.Sto
         let slot: u64 = c.p.history_len % 12
         c.p.history[slot] = kind
         c.p.history_len += 1
+        let known: u64 = std.num.min(kind.to_u64(), 128)
+        c.p.counts[known] = c.p.counts[known].wrapping_add(1)
     }
 }
 

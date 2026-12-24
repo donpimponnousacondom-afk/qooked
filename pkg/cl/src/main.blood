@@ -18,6 +18,8 @@ pub struct ParseState {
     /// Numbers of the last messages, for the text of an error. 128 is a fast update.
     pub history: [i32; 12] = [0; 12]
     pub history_len: u64 = 0
+    /// How many messages of each number since the program started.
+    pub counts: [u32; 129] = [0; 129]
     pub warn_nehahra: bool = true
     pub beam_warning: f64 = -1000.0
 
