@@ -27,6 +27,7 @@ priv const SUN_LEAST: f32 = 0.05
 pub const SUN_MOST: f32 = 6.0
 /// Nothing in the picture is brighter than so many times its average: the glow around the moon would fill the screen.
 priv const SHOWN_MOST: f32 = 60.0
+priv const SHOWN_CONTRAST: f32 = 1.5
 
 /// Direction of the middle of a texel; the same as sky_pano() in sky.glsl.
 fn pano_dir(x: u64, y: u64, w: u64, h: u64) -> q.Vec3 {
@@ -164,7 +165,7 @@ priv fn brightest(p: HdrPicture) -> q.Vec3 {
     dir
 }
 
-/// Takes the ground out of `p`, limits its brightest parts, and finds its light.
+/// Takes the ground out of `p`, finds its light, and makes `p` a picture to look at.
 pub fn pano_light(mut p: HdrPicture) -> PanoLight {
     fade_ground(mut p)
     let soft: HdrPicture = shrunk(p)
@@ -232,12 +233,17 @@ pub fn pano_light(mut p: HdrPicture) -> PanoLight {
     out
 }
 
+/// Only for the eye: a photo on a screen looks flatter than the sky did, so clouds get more contrast around the average. The light
+/// was measured before.
 priv fn limit_shown(mut p: HdrPicture, mean: q.Vec3) {
-    let most: f32 = SHOWN_MOST * sky_lum(mean)
+    let middle: f32 = sky_lum(mean)
+    let most: f32 = SHOWN_MOST * middle
     for i in 0..p.px.len() / 4 {
         let c: q.Vec3 = texel(p, i)
         let l: f32 = sky_lum(c)
-        if l > most { set_texel(mut p, i, c.scale(most / l)) }
+        if l <= 0.0 { continue }
+        let k: f32 = std.f32.clamp(std.f32.pow(l / middle, SHOWN_CONTRAST - 1.0), 0.3, 2.0)
+        set_texel(mut p, i, c.scale(std.f32.min(k, most / l)))
     }
 }
 

@@ -1,4 +1,5 @@
 // `qooked --bench`: plays demos as fast as the machine can and says what every part of a frame costs. `r_speeds 1` uses the same sums.
+// `qooked --measure` does it once for each level of quality and takes pictures on the way.
 namespace qooked.bench
 
 const PASSES: u64 = 12
@@ -41,6 +42,12 @@ pub fn Speeds.text(s: Speeds, lines: bool) -> str {
 /// What the frames of one demo took.
 pub struct Run {
     pub demo: str
+    /// Level of quality, -1 for the settings as they are.
+    pub level: i32 = -1
+    pub level_name: str = ""
+    /// The size it was drawn at, before it is enlarged to the window.
+    pub w: u32 = 0
+    pub h: u32 = 0
     /// Milliseconds from picture to picture.
     pub frames: Vec<f64> = []
     pub gpu: Speeds = Speeds {}
@@ -49,24 +56,42 @@ pub struct Run {
     pub cpu: f64 = 0.0
 }
 
+struct Job { demo: str, level: i32 = -1 }
+
 pub struct Bench {
     pub on: bool = false
-    waiting: Vec<str> = []
+    /// --measure: every level, with pictures.
+    pub all: bool = false
+    waiting: Vec<Job> = []
     pub done: Vec<Run> = []
     now: Run = Run { demo: "" }
     /// A demo plays, or is about to.
     running: bool = false
     /// Frames with the world in them so far.
     seen: u64 = 0
+    /// Seconds that this demo has played, and frames that do not count because a picture is saved.
+    spent: f64 = 0.0
+    pause: u64 = 0
     cpu_from: u64 = 0
 }
 
 /// Pictures at the start of a demo that do not count: the map comes to the card, the driver translates shaders.
 const WARM: u64 = 30
+/// --measure: a slow card stops after so many seconds of one level.
+const LONGEST: f64 = 45.0
+const LEVELS: i32 = 5
+/// Frames of a demo whose pictures are kept: the first at every level, the others only at the level "high".
+const PICTURES: [u64; 3] = [200, 1000, 1600]
 
-pub fn Bench.new(demos: Vec<str>) -> Bench {
-    let b: Bench = Bench { on: true, waiting: demos.clone() }
-    if b.waiting.is_empty() { b.waiting = ["demo1", "demo2", "demo3"] }
+pub fn Bench.new(demos: Vec<str>, all: bool) -> Bench {
+    let b: Bench = Bench { on: true, all }
+    if all {
+        for level in 0..LEVELS { for d in demos { b.waiting.push(Job { demo: d.clone(), level }) } }
+        if demos.is_empty() { for level in 0..LEVELS { b.waiting.push(Job { demo: "demo1", level }) } }
+        return b
+    }
+    for d in demos { b.waiting.push(Job { demo: d.clone() }) }
+    if demos.is_empty() { for d in ["demo1", "demo2", "demo3"] { b.waiting.push(Job { demo: d.clone() }) } }
     b
 }
 
@@ -91,6 +116,19 @@ pub fn Bench.step(mut b: Bench, mut g: host.Game, took: u64, game: u64) -> bool 
         b.seen += 1
         if b.seen == WARM { b.cpu_from = worked() }
         if b.seen <= WARM { return false }
+        if b.all {
+            b.spent += took.to_f64() / 1.0e9
+            if b.spent > LONGEST {
+                if g.cx.cmd.text.is_empty() { g.cx.cmd.text = "stopdemo\n" }
+                return false
+            }
+            if b.seen == PICTURES[0] || (b.now.level == 2 && (b.seen == PICTURES[1] || b.seen == PICTURES[2])) {
+                g.wants.push(host.Want.Shot { path: "measure/${b.now.demo}-${b.now.level_name}-${b.seen}.png" })
+                // This frame, the one that is saved, and the one that waited for it.
+                b.pause = 3
+            }
+            if b.pause > 0 { b.pause -= 1; return false }
+        }
         b.now.frames.push(took.to_f64() / 1.0e6)
         b.now.game += game.to_f64() / 1.0e6
         b.now.gpu.add()
@@ -103,13 +141,19 @@ pub fn Bench.step(mut b: Bench, mut g: host.Game, took: u64, game: u64) -> bool 
         b.done.push(one)
     }
     if b.waiting.is_empty() { return true }
-    let next: str = b.waiting.remove(0) ?? return true
+    let next: Job = b.waiting.remove(0) ?? return true
     b.seen = 0
-    b.now = Run { demo: next.clone() }
+    b.spent = 0.0
+    b.pause = 0
+    b.now = Run { demo: next.demo.clone(), level: next.level }
+    if next.level >= 0 {
+        ui.set_quality(mut g.cx, next.level, 0.0)
+        b.now.level_name = ui.quality_name(g.cx)
+    }
     b.running = true
     // The demo loop of quake.rc must not start one of its own.
     g.cl.cls.demonum = -1
-    g.cx.cmd.text = "timedemo $next\n"
+    g.cx.cmd.text = "timedemo ${next.demo}\n"
     false
 }
 
@@ -124,6 +168,31 @@ pub fn rates(frames: Vec<f64>) -> (f64, f64) {
     let slow: f64 = 0.0
     for i in 0..few { slow += sorted[i] }
     (1000.0 * sorted.len().to_f64() / sum, 1000.0 * few.to_f64() / slow)
+}
+
+/// What --measure found: a line for each level, then the passes with a column for each level.
+pub fn levels(runs: Vec<Run>) -> str {
+    let out: str = "level     drawn at        frames   average   1 % low   frame ms   GPU ms   CPU ms   game ms\n"
+    for r in runs {
+        out.push(wide(r.level_name, 10))
+        out.push(wide("${r.w} x ${r.h}", 14))
+        out.push(numbers(r))
+    }
+    out.push("\nMilliseconds of the graphics card for each pass:\n")
+    out.push(wide("", 20))
+    for r in runs { out.push(q.pad_left(r.level_name, 9)) }
+    for i in 1..PASSES {
+        out.push("\n")
+        out.push(wide("${render.PASS_NAMES[i]}", 20))
+        for r in runs { out.push(q.fmt_f(if r.gpu.frames == 0 { 0.0 } else { r.gpu.ms[i] / r.gpu.frames.to_f64() }, 9, 2)) }
+    }
+    out.push("\n")
+    out
+}
+priv fn wide(s: str, n: u64) -> str {
+    let out: str = s.clone()
+    while out.len() < n { out.push(" ") }
+    out
 }
 
 /// The table: one line for each demo and one for all.
@@ -143,12 +212,11 @@ pub fn table(runs: Vec<Run>) -> str {
     out.push(all.gpu.text(true))
     out
 }
-priv fn line(r: Run) -> str {
+priv fn line(r: Run) -> str { "${wide(r.demo, 13)}${numbers(r)}" }
+priv fn numbers(r: Run) -> str {
     let (mean, low): (f64, f64) = rates(r.frames)
     let n: f64 = std.f64.max(r.frames.len().to_f64(), 1.0)
-    let name: str = r.demo.clone()
-    while name.len() < 13 { name.push(" ") }
     let count: str = q.pad_left("${r.frames.len()}", 8)
     let ms: f64 = if mean > 0.0 { 1000.0 / mean } else { 0.0 }
-    "$name$count${q.fmt_f(mean, 10, 1)}${q.fmt_f(low, 10, 1)}${q.fmt_f(ms, 11, 2)}${q.fmt_f(r.gpu.total(), 9, 2)}${q.fmt_f(r.cpu / n, 9, 2)}${q.fmt_f(r.game / n, 10, 2)}\n"
+    "$count${q.fmt_f(mean, 10, 1)}${q.fmt_f(low, 10, 1)}${q.fmt_f(ms, 11, 2)}${q.fmt_f(r.gpu.total(), 9, 2)}${q.fmt_f(r.cpu / n, 9, 2)}${q.fmt_f(r.game / n, 10, 2)}\n"
 }

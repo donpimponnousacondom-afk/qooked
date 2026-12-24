@@ -18,6 +18,10 @@ ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 
 
+# Everything that draws leaves the computer to its owner first.
+CALM = ["nice", "-n", str(max(0, 15 - os.nice(0)))]
+
+
 def run(cmd, **kw):
     r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, cwd=ROOT, **kw)
     if r.returncode != 0:
@@ -29,7 +33,7 @@ class Shot:
     """One shot: `first` is its first picture in the film, `n` how many it shows, `lead` how many more it needs before them for a dissolve."""
 
     def __init__(self, d, fps, settings=()):
-        self.d, self.name, self.settings = d, d["name"], list(settings)
+        self.d, self.name, self.settings, self.fps = d, d["name"], list(settings), fps
         self.every = d.get("every", 1)              # only each Nth picture is drawn, those between are mixed: for very slow pictures
         self.first = self.n = 0
         self.lead = round(d.get("dissolve", 0) * fps)
@@ -43,18 +47,25 @@ class Shot:
         return word
 
     def lines(self, key):
-        """A camera or a script: lines in the file, or the name of a file beside it."""
+        """A camera or a script: lines in the file, or the name of a file beside it. `script_fps` says how many pictures a second that file counts."""
         v = self.d.get(key)
         if not v:
             return []
-        if isinstance(v, str):
-            v = [l for l in (HERE / v).read_text().splitlines() if l.strip() and not l.startswith("#")]
+        file = isinstance(v, str)
+        if file:
+            v = [l.strip() for l in (HERE / v).read_text().splitlines() if l.strip()[:1].isdigit() or l.startswith("ease")]
         out = []
         for l in v:
             w = l.split(None, 1)
-            out.append(l if w[0] == "ease" else self.number(w[0]) + " " + w[1])
+            if w[0] == "ease":
+                out.append(l)
+                continue
+            at = self.number(w[0])
+            if key == "script" and "script_fps" in self.d:
+                at = round(int(at) * self.fps / self.d["script_fps"])
+            out.append(f"{at} {w[1]}")
         # The game takes the lines one after the other, so they must be in order.
-        return sorted(out, key=lambda l: int(l.split()[0])) if key == "script" else out
+        return sorted(out, key=lambda l: int(l.split()[0])) if key == "script" and not file else out
 
     def key(self):
         """Changes when the pictures would."""
@@ -108,7 +119,7 @@ class Film:
         out = []
         for s in self.d.get("settings", []):
             out += ["--set", s]
-        for s in ([f"r_quality {self.o.quality}", f"r_scale {self.o.scale:g}"] if not self.o.preview else ["r_rt 0"]) + self.o.set:
+        for s in ([f"r_quality {self.o.quality}", f"r_renderscale {self.o.scale:g}", "r_autoquality 0"] if not self.o.preview else ["r_rt 0"]) + self.o.set:
             out += ["--set", s]
         return out
 
@@ -171,7 +182,7 @@ class Film:
                     "--no-ui", "--out", folder, "--first", len(have)]
             if step > 1:
                 cmd += ["--skip", step]
-            run(["nice", "-n", "15"] + cmd)
+            run(CALM + cmd)
         n = len(list(folder.glob("*.png")))
         want = len(range(a, b, step))
         if n != want:
@@ -334,11 +345,11 @@ class Film:
                 d["script"] = next(s for s in self.shots if s.name == d["script"][6:]).lines("script")
             s = Shot({"from": d["picture"], **d}, self.fps, self.d.get("settings", []))
             cmd = s.files(out / "scripts")
-            for x in self.d.get("settings", []) + ["r_quality 4", "r_scale 1", "r_motionblur 0"] + self.o.set:
+            for x in self.d.get("settings", []) + ["r_quality 4", "r_renderscale 1", "r_autoquality 0", "r_motionblur 0"] + self.o.set:
                 cmd += ["--set", x]
             size = self.o.size if self.o.size != "1280x720" else "1920x1080"
             cmd += ["--fps", self.fps, "--size", size, "--from", d["picture"], "--to", d["picture"] + 1, "--warm", 32, "--quiet", "--out", out / d["name"]]
-            run(["nice", "-n", "15"] + cmd + ([] if d.get("ui") else ["--no-ui"]))
+            run(CALM + cmd + ([] if d.get("ui") else ["--no-ui"]))
             (out / d["name"] / "00000.png").rename(out / f"{d['name']}.png")
             (out / d["name"]).rmdir()
             print(out / f"{d['name']}.png", flush=True)
@@ -350,7 +361,7 @@ def main():
         a.add_argument("--" + what, action="store_true")
     a.add_argument("--scenes", default="scenes.json")
     a.add_argument("--size", default="1280x720")
-    a.add_argument("--scale", type=float, default=0.5, help="r_scale: the renderer draws so much of the width and height and scales up over time")
+    a.add_argument("--scale", type=float, default=0.5, help="r_renderscale: the renderer draws so much of the width and height and scales up over time")
     a.add_argument("--quality", type=int, default=3, help="r_quality")
     a.add_argument("--jobs", type=int, default=2, help="programs that draw at the same time")
     a.add_argument("--part", help="K/N or A-B/N: only this share of the work")

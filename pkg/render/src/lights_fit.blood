@@ -119,6 +119,10 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
         let r: Rest = Rest { pos: s.pos, light: q.Vec3 {} }
         // Only what does not flicker.
         if row_of(s, 0) == NO_ROW { continue }
+        // The ground of a pool of slime or lava is lit by its glowing surface as bright as day, and nobody sees it. In the same cell runs the
+        // walkway above the pool, which would shine green.
+        let inside: i32 = b.leafs[s.leaf].contents
+        if inside == q.CONTENTS_SLIME || inside == q.CONTENTS_LAVA { continue }
         let row: Row = rows[row_of(s, 0)]
         // In the colour of the light map: where lamps give too much red, blue is not what is missing.
         r.light = row.want.scale((lum(row.want) - lum(row.sum)) / std.f32.max(lum(row.want), 0.0005))

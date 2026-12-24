@@ -64,3 +64,33 @@ of the Windows drivers were not checked against a card: vulkan.gpuinfo.org refus
 - **Numbers that are none** (NaN, infinite) spread through pictures that are gathered over time and never go away. `sane()` in `common.glsl` stands before every write into the past.
 - **Shaders are written for registers.** A ray loop is several KB of machine code: a shader calls `trace()` and `light_gets()` in as few places as possible, writes results as
   soon as they are known, and holds nothing across a ray that it can fetch afterwards. The tool in [rendering.md](rendering.md) shows the numbers.
+
+## How fast it should be
+
+Calculated, not measured: Mesa's compiler says how many cycles each shader keeps a processor of the RX 6700 XT busy (Mesa 25.0, `RADV_FORCE_FAMILY=navi22`; 80 of them at
+2.42 GHz), and the size of the picture says how often. The compiler guesses that every loop runs eight times and that the caches always have what is asked for. A real card needs
+more, by experience one and a half to two times as much for the passes that read many images. Milliseconds at 1920 x 1080:
+
+| Pass | r_quality 2 (77 %) | r_quality 3 | 3 before the work on registers |
+|---|---|---|---|
+| Direct light: lamps, shadow ray, relief | 1.5 | 2.5 | 3.4 |
+| its denoiser (time, 4 blurs) | 0.4 | 0.6 | 0.7 |
+| Bounces, one ray at half size | 0.4 | 0.7 | 0.8 |
+| Mirrors, one ray at half size | 0.4 | 0.7 | 0.8 |
+| their denoisers, up to full size | 0.6 | 1.1 | 1.1 |
+| Fog, 160 x 90 x 64 cells | 1.1 | 1.1 | 1.4 |
+| Compose | 0.2 | 0.4 | 0.6 |
+| Post | 0.5 | 0.5 | 0.6 |
+| Together, without drawing the surfaces and building ray structures | 5 | 8 | 9 |
+| and where water fills the picture | 1.2 more | 2.0 more | 4.1 more |
+
+With drawing, ray structures, barriers and the caches that leaves 9 to 13 ms at `r_quality 2` and 13 to 20 ms at 3: the aim of 60 pictures a second at 1080p should be met at 2 and is open
+at 3. For comparison, Quake II RTX, which traces more rays for each pixel, reached 44 to 57 pictures a second at 1080p on this card in
+[a result that somebody uploaded](https://openbenchmarking.org/result/2311187-MVRK-RX6700X52).
+
+What costs most, and what would still help:
+
+1. **Direct light.** A third of it is the ray that finds the texture coordinates of the pixel again, for the shadows inside of the relief. If `gbuffer.frag` kept them (an image with two
+   16-bit numbers), that ray would go.
+2. **Water**, but only where it is seen. Up to four rays for each pixel. At `r_quality 2` the ray through the surface could stay away where the picture already shows what lies behind.
+3. **Fog.** Every one of 921600 cells adds up all its lamps in every picture. Half of them in turn would do, as the shares are gathered over time anyway.
