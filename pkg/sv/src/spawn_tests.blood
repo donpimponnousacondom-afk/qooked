@@ -21,12 +21,14 @@ pub fn boot_map(mut cx: q.Ctx, map: str, skill: i32, protocol: i32) -> Server ne
     sv.skill = skill
     load_progs(mut cx, mut sv)?
     sv.clients.push(Client {})
+    set_message_flags(mut sv)
     sv.vm.alloc_edicts(8192, 2)
     for _ in 0..8192 { sv.ents.push(Ent {}) }
     let _ = signon_room(mut sv, 0)
     sv.vm.loading = true
     sv.time = 1.0
     let file: str = "maps/$map.bsp"
+    sv.modelname = file.clone()
     let .Some(world) = sv.models.load_world(mut cx, file) else { fail q.Stop.Error("no map $map") }
     sv.worldmodel = world
     sv.world_bsp = sv.models.bsp_of(world) ?? 0
