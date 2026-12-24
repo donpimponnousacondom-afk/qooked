@@ -214,7 +214,10 @@ bare() {
   tell no_mod 3 env DISPLAY= "$bin" -game nosuchmod
   tell no_display 1 env -u DISPLAY -u SDL_VIDEO_DRIVER "$bin"
   desk 483
-  tell no_vulkan 1 env VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent SDL_VIDEO_DRIVER=x11 "$bin" -width 320 -height 200
+  # Without a terminal the message comes in a window of its own.
+  VK_DRIVER_FILES=/nonexistent start no_vulkan -width 320 -height 200
+  await 'draws with Vulkan' 20 && sleep 1; snap no_vulkan; xd key Return
+  finish 1
   SDL_AUDIO_DRIVER=nonsense start silent -width 320 -height 200 +r_quality 0
   window && await 'no sound card' 20 && await 'ray tracing' 30 && drawn silent && ok "plays without a sound card"
   kill -TERM "$run"
