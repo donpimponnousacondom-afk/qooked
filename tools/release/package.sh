@@ -9,7 +9,7 @@
 #   BLOOD=FOLDER             the unpacked Blood release, for its licences; by default the folder of `blood`
 #   SOURCE_DATE_EPOCH=TIME   date of all files; by default that of the last commit, so the same input gives the same bytes
 #
-# Run tools/shaders.sh and tools/deps/sdl3.sh first.
+# Run tools/shaders.sh, tools/deps/sdl3.sh and tools/get-skies.sh first. It works without the skies, and then says so.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 version=$1 program=$2 out=$3 id1=${4:-}
@@ -25,6 +25,7 @@ for s in "${shaders[@]}"; do
   [ -s "$root/assets/qooked/shaders/${s#"$root"/pkg/render/shaders/}.spv" ] || stop "$(basename "$s") is not compiled, run tools/shaders.sh"
 done
 
+compgen -G "$root/assets/qooked/gfx/env/*.hdr" > /dev/null || echo "package.sh: there are no photographs of skies, so the archives have none" >&2
 [ -s "$sdl/SDL3-PARTS.txt" ] || stop "the notices of SDL3 are missing, run tools/deps/sdl3.sh"
 
 mkdir -p "$out"
@@ -50,7 +51,7 @@ rm -f "$dir/assets/qooked/shaders/sources.sha256"
 install -m 755 "$root/tools/get-data.sh" "$files/add-to-menu.sh" "$dir/"
 cp "$files/$id.desktop" "$dir/"
 cp "$root/assets/icon.svg" "$dir/$id.svg"
-cp "$root/LICENSE" "$dir/"
+cp "$root/LICENSE" "$root/CREDITS.md" "$dir/"
 cp "$sdl/SDL3-LICENSE.txt" "$dir/licenses/SDL3.txt"
 cp "$sdl/SDL3-PARTS.txt" "$dir/licenses/SDL3-parts.txt"
 cp "$blood/LICENSE" "$dir/licenses/Blood.txt"

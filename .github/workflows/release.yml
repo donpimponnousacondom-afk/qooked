@@ -98,6 +98,9 @@ jobs:
         run: tools/shaders.sh
       - name: Get LibreQuake
         run: tools/get-data.sh /tmp/librequake
+      # They are an extra in the menu and the game runs without them, so a server that does not answer twice stops no release.
+      - name: Get the photographs of skies
+        run: tools/get-skies.sh || { sleep 30; tools/get-skies.sh; } || echo "::warning::Not all photographs of skies are in the archives"
       - name: Pack
         env: { VERSION: "${{ steps.version.outputs.version }}" }
         run: |

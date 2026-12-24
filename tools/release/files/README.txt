@@ -22,7 +22,7 @@ What you need
   - a graphics card whose driver knows Vulkan 1.3. Ray traced light needs "ray queries" as well, which NVIDIA RTX, AMD Radeon
     RX 6000, Intel Arc and newer cards have. Without them the game takes Quake's own light maps.
 
-  There is no version for Windows yet. It is planned.
+  This is the version for Linux. For Windows 11 there are trial versions at the address above, under Releases.
 
 
 Your files
@@ -36,8 +36,9 @@ Licences
   Quake, copyright (C) 1996-1997 Id Software, Inc., and of QuakeSpasm. The source of this version is at the address above, under
   the tag v@VERSION@. That includes the QuakeC of assets/qooked/progs.dat, in the folder qc.
 
-  assets/qooked/CREDITS says where the files there come from, shaders included. The folder licenses holds the terms of SDL 3 (zlib
-  licence, with parts by others) and of Blood's standard library (MIT, with parts by others), which are both inside the program.
+  CREDITS.md and assets/qooked/CREDITS say where the pictures, sounds and shaders come from. The folder licenses holds the terms of
+  SDL 3 (zlib licence, with parts by others) and of Blood's standard library (MIT, with parts by others), which are both inside the
+  program.
 
   LibreQuake is BSD-3-Clause, its game code progs.dat and pop.lmp are GPL-2.0-or-later. Its licences and credits are in id1/docs, its
   source is at https://github.com/lavenderdotpet/LibreQuake under the tag v0.09-beta.

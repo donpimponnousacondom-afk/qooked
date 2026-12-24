@@ -75,19 +75,27 @@ test "scene: maps leave nothing behind" {
         let _ = geo_fight(mut s, "1")?
         let _ = geo_draw(mut s, "lq_e0m4", q.v3(0.0, 0.0, 0.0), q.v3(0.0, 0.0, 0.0), GEO_THINGS, "1")?
         assert gpu.Vk.wait_idle() == 0
-        let before: gpu.Stats = gpu.Stats {}
-        gpu.Vk.stats(mut before)
-        let _ = geo_fight(mut s, "1")?
-        let _ = geo_draw(mut s, "lq_e0m4", q.v3(0.0, 0.0, 0.0), q.v3(0.0, 0.0, 0.0), GEO_THINGS, "1")?
-        assert gpu.Vk.wait_idle() == 0
-        let after: gpu.Stats = gpu.Stats {}
-        gpu.Vk.stats(mut after)
-        assert after.blases == before.blases
-        assert after.buffers == before.buffers
-        assert after.images == before.images
-        assert after.memory <= before.memory
-        assert after.validation == 0
-        assert after.errors == 0
+        // The buffers for uploads grow until they hold what a map needs, sooner or later depending on the driver. A leak grows with
+        // every map.
+        let grows: bool = true
+        for _ in 0..4 {
+            let before: gpu.Stats = gpu.Stats {}
+            gpu.Vk.stats(mut before)
+            let _ = geo_fight(mut s, "1")?
+            let _ = geo_draw(mut s, "lq_e0m4", q.v3(0.0, 0.0, 0.0), q.v3(0.0, 0.0, 0.0), GEO_THINGS, "1")?
+            assert gpu.Vk.wait_idle() == 0
+            let after: gpu.Stats = gpu.Stats {}
+            gpu.Vk.stats(mut after)
+            assert after.blases == before.blases
+            assert after.buffers == before.buffers
+            assert after.images == before.images
+            assert after.validation == 0
+            assert after.errors == 0
+            grows = after.memory > before.memory
+            if !grows { break }
+            std.sys.Stdio.eprintln("memory grew from ${before.memory} to ${after.memory} bytes, garbage ${before.garbage} and ${after.garbage}")
+        }
+        assert !grows
         s.r.close()
     }
 }
