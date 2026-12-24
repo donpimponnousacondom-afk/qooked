@@ -10,7 +10,7 @@ The first version: all of Quake, for Linux.
 
 - The complete game, ported from C to Blood: every map, monster and weapon, single player, saved games, demos, console and menus. In scripted games it does the same as QuakeSpasm, bit for bit.
 - Ray traced light from torches, lava, explosions and the sky, with soft shadows, bounced light and mirrors. Cards without ray queries use the light maps of the original.
-- Water, fog, sky, sparks and smoke made for that light, and relief for the old textures.
+- Water, fog, sky, sparks and smoke made for that light, and relief for the old textures. A photographed sky can take the place of the map's own.
 - HDR output for screens and desktops that can show it.
 - A chainsaw, next to the axe on key 1.
 - Sound with echo in halls and tunnels, dull under water. Music from `.ogg` and `.wav`.

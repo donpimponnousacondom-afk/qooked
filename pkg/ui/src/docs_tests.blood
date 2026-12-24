@@ -130,7 +130,7 @@ test "docs/playing.md: settings do something, except those of which it says that
     }
 }
 
-test "the documents for players: every setting in their text exists" {
+test "the documents: every setting in their text exists" {
     provide { std.sys.Host } {
         let cx: q.Ctx = q.Ctx.new()
         let _ = Ui.new(mut cx)
@@ -139,12 +139,17 @@ test "the documents for players: every setting in their text exists" {
         let starts: Vec<str> = ["r", "vid", "joy", "snd", "scr", "con", "host", "sv", "cl", "v", "m", "gl", "saw", "zoom"]
         let seen: u64 = 0
         let wrong: str = ""
-        for file in ["README.md", "CHANGELOG.md", "docs/playing.md", "docs/chainsaw.md", "docs/multiplayer.md", "docs/roadmap.md"] {
+        let files: Vec<str> = ["README.md", "CHANGELOG.md"]
+        for e in std.sys.Fs.list("docs")? {
+            // These two talk about names in the C code.
+            if e.name.ends_with(".md") && e.name != "parity.md" && e.name != "porting.md" { files.push("docs/${e.name}") }
+        }
+        for file in files {
             for line in docs_plain(std.sys.Fs.read_text(file)?).lines() {
                 for name in docs_names(line) {
                     let word: str = name.split(" ")[0].clone()
                     let start: str = word.split("_")[0].clone()
-                    if start == word || !starts.contains(start) { continue }
+                    if start == word || word.len() == start.len() + 1 || !starts.contains(start) { continue }
                     seen += 1
                     if cx.cv.find(word).is_none() && !known.contains("\"$word\"") { wrong.push("$file: there is no setting $word\n") }
                 }

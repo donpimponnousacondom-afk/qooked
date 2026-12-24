@@ -31,7 +31,7 @@ Ideas came from these papers and talks:
 
 - Brian Karis, "Real Shading in Unreal Engine 4" (2013) and "High Quality Temporal Supersampling" (2014); Dimitar Lazarov, "Getting More Physical in Call of Duty: Black Ops II" (2013)
 - Sébastien Lagarde and Charles de Rousiers, "Moving Frostbite to Physically Based Rendering" (2014)
-- Eric Heitz, "Sampling the GGX Distribution of Visible Normals" (2018)
+- Eric Heitz, "Sampling the GGX Distribution of Visible Normals" (2018); Jaroslav Křivánek and Mark Colbert, "GPU-Based Importance Sampling", GPU Gems 3 (2007)
 - Christoph Schied and others, "Spatiotemporal Variance-Guided Filtering" (2017)
 - Jorge Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare" (2014) and "Filmic SMAA" (2016); Jimenez and others, "Practical Realtime Strategies for Accurate Indirect Occlusion" (2016)
 - Morgan McGuire and others, "A Reconstruction Filter for Plausible Motion Blur" (2012)
@@ -39,6 +39,19 @@ Ideas came from these papers and talks:
 - Timothy Lottes, "FXAA" (2009); John Hable's film curve of Uncharted 2 (2010)
 - Robert Ulichney, "The void-and-cluster method for dither array generation" (1993)
 - Tom Duff and others, "Building an Orthonormal Basis, Revisited" (2017)
+- L. G. Henyey and J. L. Greenstein, "Diffuse radiation in the galaxy" (1941), for light in mist
+- Greg Ward, "Real Pixels", Graphics Gems II (1991), and the notes of Radiance on its file format `.hdr`
+
+### Photographed skies
+
+`tools/get-skies.sh` fetches them from [Poly Haven](https://polyhaven.com); they are not in this repository. Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+| Name in the game | Panorama | By |
+|---|---|---|
+| moon | [Kloppenheim 02 (Pure Sky)](https://polyhaven.com/a/kloppenheim_02_puresky) | Greg Zaal; sky edits by Jarod Guest |
+| night clouds | [Kloppenheim 07 (Pure Sky)](https://polyhaven.com/a/kloppenheim_07_puresky) | Greg Zaal; sky edits by Jarod Guest |
+| storm | [Overcast Soil (Pure Sky)](https://polyhaven.com/a/overcast_soil_puresky) | Sergej Majboroda; sky edits by Jarod Guest |
+| dusk | [Belfast Sunset (Pure Sky)](https://polyhaven.com/a/belfast_sunset_puresky) | Dimitrios Savva (photography), Greg Zaal (processing); sky edits by Jarod Guest |
 
 ## In the program
 

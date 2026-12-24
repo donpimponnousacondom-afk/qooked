@@ -13,7 +13,7 @@
 
 ## Start
 
-You need a 64-bit PC with Linux and a graphics card with a driver for Vulkan 1.3. For the full picture the card has to know ray queries: NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer ones do. On others Qooked uses the light that is stored in the maps. A version for Windows is on the [roadmap](roadmap.md).
+You need a 64-bit PC with Linux and a graphics card with a driver for Vulkan 1.3. For the full picture the card has to know ray queries: NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer ones do. On others Qooked uses the light that is stored in the maps. [Hardware](hardware.md) has a list of cards. A version for Windows is on the [roadmap](roadmap.md).
 
 Take one of the two archives from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases), unpack it and start the program:
 
@@ -164,6 +164,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_bounce_scale` | 0 | how much light the walls give back: 0 as they are painted, 1 as real stone does. Quake's textures are darker than that |
 | `r_reflections` | 1 | mirrors in water, metal and wet stone |
 | `r_ibl` | 1 | light and shine from the sky |
+| `r_skyhdr` | 0 | the name of a photographed sky for every map, see below; 0 keeps the sky of the map |
 | `r_fog`, `r_fog_density` | 1 | air that catches the light, and how thick it is |
 | `r_pom` | 1 | gaps between stones look deep |
 | `r_taa` | 1 | clean edges from several frames; needed for `r_renderscale` below 1 |
@@ -189,6 +190,8 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_dynamic` | 1 | explosions and muzzle flashes light the room |
 | `r_reference` | 0 | for still pictures: 1 follows the light along all its ways and gathers it while nothing moves and no lamp flickers (`pause` helps). Needs ray tracing, is slow |
 | `r_speeds` | 0 | 1 prints once a second how many milliseconds the graphics card needs for each part of the picture |
+
+**Photographed skies.** A panorama can take the place of the sky, and its sun or moon then lights the map. Put a file `NAME.hdr` (Radiance's format, twice as wide as high) into `~/.local/share/qooked/id1/gfx/env` and choose it under Options, Graphics, Sky. [Poly Haven](https://polyhaven.com/hdris) gives away many of them. In the source code, `tools/get-skies.sh` fetches four that we tried: moon, night clouds, storm and dusk.
 
 These have a name, and some have a row in the menu, but they change nothing yet:
 
