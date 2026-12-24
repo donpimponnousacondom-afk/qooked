@@ -11,6 +11,9 @@ pub const ENV_MIPS: u32 = 6
 priv const ROUND: u32 = 13
 priv const LAYER: u32 = 512
 priv const SKY_WORDS: u64 = 64
+/// Average radiance that a panorama is shown with at least and at most: brighter, and the film curve swallows its clouds.
+priv const SHOWN_LEAST: f32 = 0.02
+priv const SHOWN_AT_MOST: f32 = 0.2
 
 pub struct Sky {
     p_draw: u32 = 0
@@ -22,7 +25,17 @@ pub struct Sky {
     back: u32 = 0
     front: u32 = 0
     pub noise: u32 = 0
+    /// The panorama as one sees it, and without its sun for the cube. 0: the sky is drawn.
     pano: u32 = 0
+    soft: u32 = 0
+    /// What r_skyhdr said when the sky was chosen, and the name that the map gives its sky.
+    chosen: str = ""
+    own_name: str = ""
+    /// The drawn sky of this map, and its average radiance.
+    look: SkyLook = SkyLook {}
+    drawn: q.Vec3 = q.Vec3 {}
+    /// The sun of the panorama.
+    pub sun: Option<Lamp> = .None
     /// SkyRef of sky.glsl.
     buf: u32 = 0
     step: u32 = 0
@@ -61,7 +74,7 @@ pub fn made(handle: u32) -> u32 needs { gpu.Vk } fails { RenderError } {
     handle
 }
 
-/// The map's sky texture, or the .hdr panorama that belongs to it.
+/// The map's sky texture, and from it the drawn sky. choose() follows, and may put a panorama in its place.
 pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
     let .Some(at) = models.bsp_of(world) else { return }
     let tex: Option<u64> = .None
@@ -79,16 +92,11 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
     let look: SkyLook = look_of(mut b, f, s.keys, ground)
     // Even a white sky is no wall: a trace of cloud in it.
     look.detail = std.f32.max(look.detail, 0.07)
-    if s.pano != 0 {
-        gpu.Vk.img_free(s.pano)
-        s.pano = 0
-    }
-    if name != "" { s.load_pano(mut cx, name)? }
-    s.seen = b.n > 0 || s.pano != 0
-    if s.pano != 0 {
-        look.gain = 1.0
-        look.show = 1.0
-    }
+    s.no_pano()
+    s.own_name = name
+    s.seen = b.n > 0
+    // Asks choose() for a decision, whatever r_skyhdr says.
+    s.chosen = "\n"
     s.enlarge(b, s.back)?
     s.enlarge(f, s.front)?
     s.put_look(look)
@@ -99,23 +107,97 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
     // clouds, and that is its mood.
     if s.pano == 0 && look.paint > 0.0 { look.show = std.f32.clamp(look.paint / std.f32.max(sky_lum(average), 0.0001), 0.3, 1.5) }
     // Too dark or too bright for what the mapper set: now that the average is known, set the cube right.
-    if s.keys.dome == 0.0 && s.pano == 0 {
+    if s.keys.dome == 0.0 {
         // The mapper gave the sky no light. It still shines a little.
         look.gain = 0.5
-    } else if s.seen && s.pano == 0 {
+    } else if s.seen {
         let is: f32 = sky_lum(average)
         if is > 0.0001 {
             look.gain = std.f32.clamp(s.keys.dome / is, 0.2, 60.0) / look.show
         }
     }
     look.average = average.scale(look.show)
-    look.flat_light = if s.pano != 0 { 0.0 } else { 0.5 }
-    s.put_look(look)
-    s.draw_all(fr)
-    fr.d.sky_average = average.scale(look.gain * look.show)
+    look.flat_light = 0.5
+    s.look = look
+    s.drawn = average
     fr.d.img.env = if cx.cv.on(.RIbl) { s.env } else { 0 }
     fr.d.img.env_mips = ENV_MIPS
     fr.d.spare[3] = gpu.Vk.buf_addr(s.buf)
+}
+
+priv fn Sky.no_pano(mut s: Sky) needs { gpu.Vk } {
+    for i in [s.pano, s.soft] { if i != 0 { gpu.Vk.img_free(i) } }
+    s.pano = 0
+    s.soft = 0
+    s.sun = .None
+}
+
+/// Before the lights of a frame are sent: takes the sky that r_skyhdr names, or the one that belongs to the map. True: the sky is
+/// another one now, with another sun (`s.sun`, if `s.pano` is not 0).
+pub fn Sky.choose(mut s: Sky, mut cx: q.Ctx, mut fr: Frame) -> bool needs { gpu.Vk, Pod } fails { RenderError } {
+    let want: str = cx.cv.text(.RSkyhdr)
+    if want == s.chosen { return false }
+    s.chosen = want.clone()
+    s.no_pano()
+    let average: q.Vec3 = s.drawn.scale(s.look.gain * s.look.show)
+    fr.d.sky_average = average
+    let look: SkyLook = s.look
+    let light: Option<PanoLight> = .None
+    if s.seen && want != "" && want != "0" {
+        light = s.load_pano(mut cx, want)?
+        if light.is_none() { cx.warn("no sky gfx/env/$want.hdr\n") }
+    }
+    if light.is_none() && s.own_name != "" { light = s.load_pano(mut cx, s.own_name.clone())? }
+    if light is .Some(l) {
+        // As strong a light as the drawn sky and the map's sun are together, for a floor under the open sky.
+        let floor: f32 = sky_lum(average) + if s.keys.sun { sky_lum(s.keys.sun_color) * std.f32.max(s.keys.sun_dir.z, 0.0) } else { 0.0 }
+        let k: f32 = pano_scale(l, floor)
+        // And about as bright to look at, but never lost in the dark: somebody asked for this picture.
+        look.show = std.f32.clamp(sky_lum(s.drawn) * s.look.show, SHOWN_LEAST, SHOWN_AT_MOST) / std.f32.max(sky_lum(l.mean), 0.000001)
+        look.gain = k / look.show
+        look.average = l.mean.scale(look.show)
+        look.flat_light = 0.0
+        look.sun = 0.0
+        fr.d.sky_average = l.mean.scale(k)
+        cx.dprint("sky ${want}: light ${sky_lum(l.mean)} times $k, shown times ${look.show}, sun ${sky_lum(l.sun)} at ${l.sun_dir.z}, ${l.sun_size} wide\n")
+        if l.has_sun { s.sun = .Some(Lamp { org: l.sun_dir, color: l.sun.scale(k), radius: l.sun_size, sun: true }) }
+    }
+    s.put_look(look)
+    s.draw_all(fr)
+    true
+}
+
+/// The panorama gfx/env/<name>.hdr, if there is one that can be read. A broken one is told and left out.
+fn Sky.load_pano(mut s: Sky, mut cx: q.Ctx, name: str) -> Option<PanoLight> needs { gpu.Vk } fails { RenderError } {
+    let file: str = "gfx/env/$name.hdr"
+    let .Some(at) = cx.files.find(file) else { return .None }
+    let read: Result<HdrPicture, RenderError> = try read_hdr(cx.files.view(at))
+    match read {
+        .Err(e) => {
+            cx.warn("$file: ${e.why}\n")
+            .None
+        }
+        .Ok(p) => {
+            if p.w < 32 || p.h < 16 {
+                cx.warn("$file: too small for a sky\n")
+                return .None
+            }
+            let light: PanoLight = pano_light(mut p)
+            s.pano = put_pano(mut p)?
+            s.soft = put_pano(mut light.soft)?
+            light.soft.px.clear()
+            .Some(light)
+        }
+    }
+}
+
+priv fn put_pano(mut p: HdrPicture) -> u32 needs { gpu.Vk } fails { RenderError } {
+    // Half floats end at 65504.
+    for v in mut p.px { v = std.f32.min(v, 60000.0) }
+    let img: u32 = made(gpu.Vk.img_new(gpu.ImageDesc { w: p.w, h: p.h, mips: 0, format: gpu.FMT_RGBA16F, usage: gpu.USE_SAMPLED }))?
+    if gpu.Vk.img_put_f32(img, 0, 0, p.px.view_of()) != 0 { fail RenderError { why: gpu.error_text() } }
+    gpu.Vk.img_mips(img)
+    img
 }
 
 /// Uploads a layer and makes it larger with soft curves.
@@ -187,7 +269,8 @@ pub fn Sky.average(mut s: Sky) -> q.Vec3 needs { gpu.Vk } fails { RenderError } 
 pub fn Sky.update(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
     // Counts from the next frame on.
     fr.d.img.env = if cx.cv.on(.RIbl) { s.env } else { 0 }
-    if !s.seen { return }
+    // A photo does not move.
+    if !s.seen || s.pano != 0 { return }
     // The cube is drawn with the clouds of one moment per side; they move less than a texel in a round.
     s.put_shift(sc.time)
     s.advance(fr, s.step)

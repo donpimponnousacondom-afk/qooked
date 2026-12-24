@@ -1,0 +1,255 @@
+// What a photographed sky needs before it can light a map: haze instead of its ground, its sun or moon as a lamp of its own, and the
+// strength for which the map was made. No graphics card is needed for any of it. Owner: the air job.
+namespace render
+
+/// The light of a panorama. Radiance as in the file, `sun` as irradiance / pi of a surface that faces it.
+pub struct PanoLight {
+    /// The picture without the sun, at most 1024 wide: what the cube is drawn from.
+    pub soft: HdrPicture
+    /// Average of the upper half with and without the sun, and what the sky without the sun gives a floor, irradiance / pi.
+    pub all: q.Vec3 = q.Vec3 {}
+    pub mean: q.Vec3 = q.Vec3 {}
+    pub floor: q.Vec3 = q.Vec3 {}
+    pub has_sun: bool = false
+    pub sun_dir: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+    pub sun: q.Vec3 = q.Vec3 {}
+    /// Half the angle that it covers.
+    pub sun_size: f32 = 0.005
+}
+
+priv const SOFT_WIDTH: u64 = 1024
+/// The sun and its glow lie within this angle (10 degrees), the sky around them in a ring up to the second (14).
+priv const SUN_COS: f32 = 0.98481
+priv const RING_COS: f32 = 0.97030
+/// A bright spot that gives less than this part of the sky's light is only a brighter cloud.
+priv const SUN_LEAST: f32 = 0.05
+/// More than this many times the sky's light in one lamp is more than its shadows can take without noise.
+pub const SUN_MOST: f32 = 6.0
+/// Nothing in the picture is brighter than so many times its average: the glow around the moon would fill the screen.
+priv const SHOWN_MOST: f32 = 60.0
+priv const SHOWN_CONTRAST: f32 = 1.5
+
+/// Direction of the middle of a texel; the same as sky_pano() in sky.glsl.
+fn pano_dir(x: u64, y: u64, w: u64, h: u64) -> q.Vec3 {
+    let a: f32 = (0.5 - (x.to_f32() + 0.5) / w.to_f32()) * 6.2831853
+    let b: f32 = (0.5 - (y.to_f32() + 0.5) / h.to_f32()) * 3.1415927
+    q.v3(std.f32.cos(a) * std.f32.cos(b), std.f32.sin(a) * std.f32.cos(b), std.f32.sin(b))
+}
+/// Solid angle of a texel of row y.
+fn pano_texel(y: u64, w: u64, h: u64) -> f32 {
+    std.f32.cos((0.5 - (y.to_f32() + 0.5) / h.to_f32()) * 3.1415927) * (3.1415927 / h.to_f32()) * (6.2831853 / w.to_f32())
+}
+@inline
+priv fn texel(p: HdrPicture, i: u64) -> q.Vec3 { q.v3(p.px[i * 4], p.px[i * 4 + 1], p.px[i * 4 + 2]) }
+@inline
+priv fn set_texel(mut p: HdrPicture, i: u64, c: q.Vec3) {
+    p.px[i * 4] = c.x
+    p.px[i * 4 + 1] = c.y
+    p.px[i * 4 + 2] = c.z
+}
+
+/// Average radiance of the upper half (x), and what it gives a floor (y), irradiance / pi.
+priv fn upper(p: HdrPicture) -> (q.Vec3, q.Vec3) {
+    let w: u64 = p.w.to_u64()
+    let h: u64 = p.h.to_u64()
+    let mean: q.Vec3 = q.Vec3 {}
+    let floor: q.Vec3 = q.Vec3 {}
+    let all: f32 = 0.0
+    for y in 0..h / 2 {
+        let row: q.Vec3 = q.Vec3 {}
+        for x in 0..w { row = row.add(texel(p, y * w + x)) }
+        let d: f32 = pano_texel(y, w, h)
+        mean = mean.ma(d, row)
+        floor = floor.ma(d * pano_dir(0, y, w, h).z / 3.1415927, row)
+        all += d * w.to_f32()
+    }
+    (mean.scale(1.0 / all), floor)
+}
+
+/// Castles look down on the sky, and a photo has a ground there. Its horizon goes on below, blurred, and turns into one haze.
+pub fn fade_ground(mut p: HdrPicture) {
+    let w: u64 = p.w.to_u64()
+    let h: u64 = p.h.to_u64()
+    let half: u64 = h / 2
+    // The colour of each column up to 5 degrees above the horizon, where the sun counts little.
+    let band: u64 = std.num.max(h / 36, 1)
+    let (mean, _f) = upper(p)
+    let most: f32 = std.f32.max(8.0 * sky_lum(mean), 0.000001)
+    let col: Vec<q.Vec3> = Vec.with_capacity(w)
+    let one: q.Vec3 = q.Vec3 {}
+    for x in 0..w {
+        let c: q.Vec3 = q.Vec3 {}
+        for y in half - band..half {
+            let t: q.Vec3 = texel(p, y * w + x)
+            c = c.ma(std.f32.min(1.0, most / std.f32.max(sky_lum(t), 0.000001)) / band.to_f32(), t)
+        }
+        col.push(c)
+        one = one.ma(1.0 / w.to_f32(), c)
+    }
+    // Averages over 30 degrees around, from running sums.
+    let r: u64 = std.num.max(w / 24, 1)
+    let haze: Vec<q.Vec3> = Vec.with_capacity(w)
+    let sum: q.Vec3 = q.Vec3 {}
+    for i in 0..2 * r + 1 { sum = sum.add(col[(i + w - r) % w]) }
+    for x in 0..w {
+        haze.push(sum.scale(1.0 / (2 * r + 1).to_f32()))
+        sum = sum.add(col[(x + r + 1) % w]).sub(col[(x + w - r) % w])
+    }
+    for y in half - band..h {
+        let up: f32 = (0.5 - (y.to_f32() + 0.5) / h.to_f32()) * 180.0
+        // Above the horizon a thin veil, below it nothing of the photo is left.
+        let veil: f32 = if up > 0.0 { std.f32.exp(0.0 - up) } else { 1.0 }
+        let down: f32 = std.f32.clamp(0.0 - up / 30.0, 0.0, 1.0)
+        let even: f32 = down * down * (3.0 - 2.0 * down)
+        for x in 0..w {
+            let far: q.Vec3 = haze[x].scale(1.0 - even).ma(even * 0.6, one)
+            set_texel(mut p, y * w + x, texel(p, y * w + x).scale(1.0 - veil).ma(veil, far))
+        }
+    }
+}
+
+/// A smaller copy, at most SOFT_WIDTH wide, that keeps the light.
+priv fn shrunk(p: HdrPicture) -> HdrPicture {
+    let w: u64 = p.w.to_u64()
+    let h: u64 = p.h.to_u64()
+    let f: u64 = (w + SOFT_WIDTH - 1) / SOFT_WIDTH
+    while f > 1 && (w % f != 0 || h % (f * 2) != 0) { f -= 1 }
+    let sw: u64 = w / f
+    let sh: u64 = h / f
+    let out: HdrPicture = HdrPicture { w: sw.to_u32(), h: sh.to_u32(), px: Vec.with_capacity(sw * sh * 4) }
+    let part: f32 = 1.0 / (f * f).to_f32()
+    for y in 0..sh {
+        for x in 0..sw {
+            let c: q.Vec3 = q.Vec3 {}
+            for v in 0..f { for u in 0..f { c = c.add(texel(p, (y * f + v) * w + x * f + u)) } }
+            out.px.push(c.x * part)
+            out.px.push(c.y * part)
+            out.px.push(c.z * part)
+            out.px.push(1.0)
+        }
+    }
+    out
+}
+
+/// The middle of the brightest part of the upper half: first the brightest field of 4 x 4 degrees, then the middle of its light.
+priv fn brightest(p: HdrPicture) -> q.Vec3 {
+    let w: u64 = p.w.to_u64()
+    let h: u64 = p.h.to_u64()
+    let n: u64 = std.num.max(w / 90, 1)
+    let best: f32 = -1.0
+    let dir: q.Vec3 = q.v3(0.0, 0.0, 1.0)
+    let y0: u64 = 0
+    while y0 < h / 2 {
+        let x0: u64 = 0
+        while x0 < w {
+            let sum: f32 = 0.0
+            let at: q.Vec3 = q.Vec3 {}
+            for y in y0..std.num.min(y0 + n, h / 2) {
+                let d: f32 = pano_texel(y, w, h)
+                for x in x0..std.num.min(x0 + n, w) {
+                    let l: f32 = sky_lum(texel(p, y * w + x)) * d
+                    sum += l
+                    // The square: the disc counts more than its glow.
+                    at = at.ma(l * l, pano_dir(x, y, w, h))
+                }
+            }
+            if sum > best && at.length() > 0.0 {
+                best = sum
+                dir = at
+            }
+            x0 += n
+        }
+        y0 += n
+    }
+    let _ = dir.normalize()
+    dir
+}
+
+/// Takes the ground out of `p`, finds its light, and makes `p` a picture to look at.
+pub fn pano_light(mut p: HdrPicture) -> PanoLight {
+    fade_ground(mut p)
+    let soft: HdrPicture = shrunk(p)
+    let (all, floor) = upper(soft)
+    let out: PanoLight = PanoLight { soft, all, mean: all, floor }
+    let w: u64 = out.soft.w.to_u64()
+    let h: u64 = out.soft.h.to_u64()
+    let dir: q.Vec3 = brightest(out.soft)
+    // How bright the sky is around the spot: what lies above that near the spot is the sun.
+    let ring: f32 = 0.0
+    let ring_all: f32 = 0.0
+    for y in 0..h / 2 {
+        let d: f32 = pano_texel(y, w, h)
+        for x in 0..w {
+            let c: f32 = pano_dir(x, y, w, h).dot(dir)
+            if c < SUN_COS && c > RING_COS {
+                ring += d * sky_lum(texel(out.soft, y * w + x))
+                ring_all += d
+            }
+        }
+    }
+    let level: f32 = std.f32.max(if ring_all > 0.0 { ring / ring_all } else { 0.0 }, sky_lum(all))
+    let sun: q.Vec3 = q.Vec3 {}
+    let wide: f32 = 0.0
+    let middle: q.Vec3 = q.Vec3 {}
+    for y in 0..h / 2 {
+        let d: f32 = pano_texel(y, w, h) / 3.1415927
+        for x in 0..w {
+            let at: q.Vec3 = pano_dir(x, y, w, h)
+            let c: q.Vec3 = texel(out.soft, y * w + x)
+            let l: f32 = sky_lum(c)
+            if l <= level || at.dot(dir) < SUN_COS { continue }
+            let over: f32 = (1.0 - level / l) * d
+            sun = sun.ma(over, c)
+            // Square of the angle, from the chord: a cosine so close to 1 has no digits left.
+            let off: q.Vec3 = at.sub(dir)
+            wide += over * l * off.dot(off)
+            middle = middle.ma(over * l, off)
+        }
+    }
+    let power: f32 = sky_lum(sun)
+    if power < SUN_LEAST * sky_lum(all) || power <= 0.0 { limit_shown(mut p, all); return out }
+    out.has_sun = true
+    out.sun = sun
+    // From here on seen from the middle of its light, not from the first guess.
+    middle = middle.scale(1.0 / power)
+    wide = std.f32.max(wide / power - middle.dot(middle), 0.0)
+    out.sun_dir = dir.add(middle)
+    let _ = out.sun_dir.normalize()
+    // The root of the mean square of a disc is its radius / sqrt 2. Not smaller than the real sun, not a whole cloud bank.
+    out.sun_size = std.f32.clamp(std.f32.sqrt(2.0 * wide), 0.0047, 0.09)
+    for y in 0..h / 2 {
+        for x in 0..w {
+            let c: q.Vec3 = texel(out.soft, y * w + x)
+            let l: f32 = sky_lum(c)
+            if l > level && pano_dir(x, y, w, h).dot(dir) >= SUN_COS { set_texel(mut out.soft, y * w + x, c.scale(level / l)) }
+        }
+    }
+    let (mean, less) = upper(out.soft)
+    out.mean = mean
+    out.floor = less
+    let most: f32 = SUN_MOST * sky_lum(mean)
+    if power > most { out.sun = sun.scale(most / power) }
+    limit_shown(mut p, mean)
+    out
+}
+
+/// Only for the eye: a photo on a screen looks flatter than the sky did, so clouds get more contrast around the average. The light
+/// was measured before.
+priv fn limit_shown(mut p: HdrPicture, mean: q.Vec3) {
+    let middle: f32 = sky_lum(mean)
+    let most: f32 = SHOWN_MOST * middle
+    for i in 0..p.px.len() / 4 {
+        let c: q.Vec3 = texel(p, i)
+        let l: f32 = sky_lum(c)
+        if l <= 0.0 { continue }
+        let k: f32 = std.f32.clamp(std.f32.pow(l / middle, SHOWN_CONTRAST - 1.0), 0.3, 2.0)
+        set_texel(mut p, i, c.scale(std.f32.min(k, most / l)))
+    }
+}
+
+/// The factor that makes the panorama as strong a light as the drawn sky of the map: `floor` is what a floor under the open sky
+/// gets from that and the map's sun. A low sun counts as 15 degrees high, because walls get it.
+pub fn pano_scale(l: PanoLight, floor: f32) -> f32 {
+    let gives: f32 = sky_lum(l.floor) + sky_lum(l.sun) * std.f32.max(l.sun_dir.z, 0.26)
+    if gives > 0.000001 { floor / gives } else { 0.0 }
+}

@@ -65,7 +65,7 @@ pub fn saw_inst(mut i: Inst, mut cx: q.Ctx, a: model.Alias, sc: q.Scene, mut mat
     i.part[2] = bits(s.chain)
     // The runes breathe while the engine idles, burn when it bites; the pipes glow with their heat.
     let on: f32 = std.f32.min(s.rev / 0.12, 1.0)
-    let runes: f32 = 0.10 + 0.40 * on + 0.55 * std.f32.max(s.rev - 0.12, 0.0) + 1.5 * s.load
+    let runes: f32 = 0.03 + 0.47 * on * on + 0.55 * std.f32.max(s.rev - 0.12, 0.0) + 1.5 * s.load
     let pipes: f32 = 0.06 + 1.25 * s.heat * s.heat + 0.9 * s.pop
     i.part[3] = saw_u16(runes) | saw_u16(pipes) << 16
 }
@@ -143,14 +143,14 @@ priv fn Effects.saw_breath(mut e: Effects, s: q.Saw, dt: f32) {
         }
         return
     }
-    for _ in 0..e.saw_some(7.0 + 20.0 * s.rev + 14.0 * s.load, dt) {
+    for _ in 0..e.saw_some(12.0 + 34.0 * s.rev + 20.0 * s.load, dt) {
         let r: u32 = e.saw_seed()
         let way: q.Vec3 = s.up.scale(0.8).ma(-0.6, s.ahead).scale(16.0 + 34.0 * s.rev).add(fx_ball(r, 4).scale(5.0)).add(s.speed.scale(0.55))
         // Oil burns blue, work makes it darker.
-        let grey: f32 = 0.34 - 0.14 * s.load
+        let grey: f32 = 0.20 - 0.07 * s.load
         e.saw_put(SawBit {
-            item: FxItem { pos: s.pipe(r & 1), dir: way, size: 0.9 + 0.5 * fx_rnd(r, 7), color: q.v3(grey * 0.94, grey * 0.97, grey * 1.06), kind: FX_SAW_PUFF, seed: r, a: bits(0.10 + 0.10 * s.rev + 0.06 * s.load) }
-            lasts: 0.7 + 0.7 * fx_rnd(r, 8), falls: -34.0, drag: 2.0, grows: 7.0
+            item: FxItem { pos: s.pipe(r & 1), dir: way, size: 1.3 + 1.2 * fx_rnd(r, 7), color: q.v3(grey * 0.94, grey * 0.97, grey * 1.06), kind: FX_SAW_PUFF, seed: r, a: bits(0.05 + 0.07 * s.rev + 0.05 * s.load) }
+            lasts: 0.7 + 0.7 * fx_rnd(r, 8), falls: -34.0, drag: 2.0, grows: 11.0
         })
     }
 }
@@ -167,7 +167,7 @@ priv fn Effects.saw_bite(mut e: Effects, s: q.Saw, sc: q.Scene, dt: f32) {
     let hide: f32 = 0.30
     match s.stuff {
         .Flesh => {
-            for _ in 0..e.saw_some(330.0 * calm, dt) {
+            for _ in 0..e.saw_some(480.0 * calm, dt) {
                 let r: u32 = e.saw_seed()
                 // Three jets: down and back along the bar, up over the shoulder, and a fan to the side that it is held to.
                 let pick: f32 = fx_rnd(r, 1)
@@ -177,17 +177,17 @@ priv fn Effects.saw_bite(mut e: Effects, s: q.Saw, sc: q.Scene, dt: f32) {
                 let v: q.Vec3 = way.scale(70.0 + 230.0 * fx_rnd(r, 4) * fx_rnd(r, 5)).add(fx_ball(r, 6).scale(26.0))
                 let big: f32 = fx_rnd(r, 9)
                 e.saw_put(SawBit {
-                    item: FxItem { pos: s.at.add(fx_ball(r, 10).scale(1.8)), dir: v, size: 0.22 + 0.75 * big * big * big, color: q.v3(0.27, 0.008, 0.006), kind: FX_SAW_DROP, seed: r }
+                    item: FxItem { pos: s.at.add(fx_ball(r, 10).scale(1.8)), dir: v, size: 0.15 + 0.62 * big * big * big, color: q.v3(0.25, 0.0065, 0.005), kind: FX_SAW_DROP, seed: r }
                     lasts: 0.45 + 0.6 * fx_rnd(r, 13), falls: 620.0, drag: 0.6, hits: 1, stains: fx_rnd(r, 14) < 0.10
                 })
             }
             for _ in 0..e.saw_some(9.0, dt) {
                 let r: u32 = e.saw_seed()
                 let v: q.Vec3 = up.scale(60.0 + 120.0 * fx_rnd(r, 1)).ma(110.0 * fx_both(r, 2), left).ma(-70.0 * fx_rnd(r, 3), ahead)
-                e.saw_put(SawBit { item: FxItem { pos: s.at, dir: v, size: 0.7 + 1.1 * fx_rnd(r, 4), color: q.v3(0.30, 0.030, 0.022), kind: FX_SAW_CHIP, seed: r, a: 2 }, lasts: 0.9 + 0.5 * fx_rnd(r, 5), falls: 700.0, drag: 0.3, hits: 2, stains: true })
+                e.saw_put(SawBit { item: FxItem { pos: s.at, dir: v, size: 0.45 + 0.8 * fx_rnd(r, 4), color: q.v3(0.19, 0.016, 0.012), kind: FX_SAW_CHIP, seed: r, a: 2 }, lasts: 0.9 + 0.5 * fx_rnd(r, 5), falls: 700.0, drag: 0.3, hits: 2, stains: true })
             }
             puffs = 26.0
-            puff = q.v3(0.24, 0.012, 0.010)
+            puff = q.v3(0.16, 0.007, 0.006)
             hide = 0.30
         }
         .Wood => {
@@ -210,7 +210,7 @@ priv fn Effects.saw_bite(mut e: Effects, s: q.Saw, sc: q.Scene, dt: f32) {
                 let v: q.Vec3 = up.scale(with).ma(0.50 + 0.45 * fx_rnd(r, 3), n).ma(wide * fx_both(r, 4), left).ma(wide * fx_both(r, 5), up)
                 let fast: f32 = (if steel { 240.0 } else { 170.0 }) + (if steel { 330.0 } else { 240.0 }) * fx_rnd(r, 6)
                 e.saw_put(SawBit {
-                    item: FxItem { pos: s.at.ma(0.6, n).add(fx_ball(r, 7).scale(0.6)), dir: v.scale(fast), size: 0.10 + 0.13 * fx_rnd(r, 10), glow: (if steel { 34.0 } else { 22.0 }) * (0.4 + 1.1 * fx_rnd(r, 11)), kind: FX_SAW_SPARK, seed: r, a: if steel { 1 } else { 0 } }
+                    item: FxItem { pos: s.at.ma(0.6, n).add(fx_ball(r, 7).scale(0.6)), dir: v.scale(fast), size: 0.10 + 0.13 * fx_rnd(r, 10), glow: (if steel { 17.0 } else { 12.0 }) * (0.35 + 1.2 * fx_rnd(r, 11)), kind: FX_SAW_SPARK, seed: r, a: if steel { 1 } else { 0 } }
                     lasts: (if steel { 0.35 } else { 0.22 }) + (if steel { 0.65 } else { 0.42 }) * fx_rnd(r, 12), falls: 640.0, drag: 1.1, hits: if steel { 3 } else { 2 }
                 })
             }
@@ -295,7 +295,7 @@ priv fn Effects.saw_cut(mut e: Effects, s: q.Saw, time: f64, dt: f32) {
         if old.seed == e.saw.cut_seed && old.kind == MARK_CUT && old.dir.dot(s.normal) > 0.98 {
             let half: f32 = old.color.length()
             let along: q.Vec3 = old.color.scale(1.0 / half)
-            let off: q.Vec3 = s.at.sub(old.pos)
+            let off: q.Vec3 = s.wall.sub(old.pos)
             let y: f32 = off.dot(along)
             if off.ma(0.0 - y, along).length() < 2.6 && half < 26.0 {
                 // Both ends move towards a little beyond the teeth.
@@ -314,7 +314,7 @@ priv fn Effects.saw_cut(mut e: Effects, s: q.Saw, time: f64, dt: f32) {
         }
     }
     let seed: u32 = e.saw_seed() | 1
-    let m: FxMark = FxMark { item: FxItem { pos: s.at, dir: s.normal, size: 5.0, color: way, kind: MARK_CUT, seed, a: s.stuff.tag().to_u32() }, born: time, hot: time }
+    let m: FxMark = FxMark { item: FxItem { pos: s.wall, dir: s.normal, size: 5.0, color: way, kind: MARK_CUT, seed, a: s.stuff.tag().to_u32() }, born: time, hot: time }
     if e.marks.ring.len() < MARKS {
         e.saw.cut = e.marks.ring.len()
         e.marks.ring.push(m)

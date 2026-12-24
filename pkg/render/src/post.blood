@@ -25,6 +25,7 @@ struct PostImages {
     tile: u32 = 8
 }
 
+@derive(Copy)
 struct PostPipes {
     taa: u32 = 0
     fxaa: u32 = 0
@@ -248,7 +249,7 @@ priv fn Post.finish(mut p: Post, cx: q.Ctx, fr: Frame, sc: q.Scene, src: u32, bl
     let curve: u32 = std.f32.clamp(cx.cv.f(.RTonemap), 0.0, 4.0).to_u32()
     over(fr, p.pipes.tone, w, h, [
         gpu.lo(at), gpu.hi(at), src, bloom, p.img.toned, curve, w, h, bits(cx.cv.f(.RExposure)),
-        bits(std.f32.clamp(cx.cv.f(.RBloom), 0.0, 4.0) * 0.25), bits(std.f32.clamp(cx.cv.f(.RContrast), 0.5, 2.0)),
+        bits(std.f32.clamp(cx.cv.f(.RBloom) * 0.4, 0.0, 1.0)), bits(std.f32.clamp(cx.cv.f(.RContrast), 0.5, 2.0)),
         bits(std.f32.clamp(cx.cv.f(.RSaturation), 0.0, 2.0)), bits(std.f32.clamp(cx.cv.f(.RVignette), 0.0, 2.0)),
         bits(std.f32.clamp(cx.cv.f(.RAberration), 0.0, 5.0)), bits(cx.cv.f(.RWaterwarp)), bits(peak),
     ])

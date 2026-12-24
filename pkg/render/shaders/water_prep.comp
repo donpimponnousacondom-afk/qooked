@@ -31,8 +31,7 @@ vec3 lamps(vec3 p, vec3 n) {
     float c = dot(n, l.org);
     // The sun's rays end at the sky.
     if (c > 0.0 && (F.flags & FRAME_RAYS) != 0) {
-      Hit h = trace(p + n * 0.2, l.org, 0.0, 1e4, MASK_SHADOW | MASK_SKY);
-      if (!h.hit || h.part == PART_SKY) sum += l.color * c;
+      if (light_gets(p + n * 0.2, l.org, 1e4, true)) sum += l.color * c;
     }
   }
   return sum;

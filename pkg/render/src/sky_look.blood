@@ -105,7 +105,8 @@ fn Sky.put_look(s: Sky, o: SkyLook) needs { gpu.Vk } {
     w[24] = o.boost.to_bits()
     w[25] = o.bright.to_bits()
     w[26] = o.flat_light.to_bits()
-    w[27] = o.contrast.to_bits()
+    w[27] = s.soft
+    w[28] = o.contrast.to_bits()
     let _ = gpu.Vk.buf_put_u32(s.buf, 64, w.view_of())
 }
 

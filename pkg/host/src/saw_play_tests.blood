@@ -70,7 +70,8 @@ fn kills(map: str, class: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails
     assert holds_saw(g) && g.scene.saws.len() == 1 && g.scene.saws[0].own && g.scene.saws[0].rev > 0.05
     assert g.scene.saws[0].blood == 0.0
     for e in alive(g, class) {
-        if !stand_before(mut g, e, 44.0) { continue }
+        // Closer than that he would stand inside of an ogre, and the engine would put him back.
+        if !stand_before(mut g, e, if class == "monster_ogre" { 62.0 } else { 44.0 }) { continue }
         let _ = frames(mut g, 3, false)
         let took: Option<u64> = saw_on(mut g, e, 720)
         if took is .Some(t) {
@@ -162,6 +163,10 @@ test "death stops the saw, a new life starts it again, and water only wets it" {
             let mid: q.Vec3 = l.mins.add(l.maxs).scale(0.5)
             let size: q.Vec3 = l.maxs.sub(l.mins)
             if size.x < 100.0 || size.y < 100.0 || size.z < 90.0 || b.leafs[b.leaf_at(mid)].contents != q.CONTENTS_WATER { continue }
+            // Room for the whole player, water up to over his eyes.
+            let deep: bool = true
+            for x in [-20.0f32, 20.0] { for y in [-20.0f32, 20.0] { for z in [-28.0f32, 36.0] { deep = deep && b.leafs[b.leaf_at(mid.add(q.v3(x, y, z)))].contents == q.CONTENTS_WATER } } }
+            if !deep { continue }
             wet = .Some(mid)
             break
         }
