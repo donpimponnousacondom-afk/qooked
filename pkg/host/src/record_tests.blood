@@ -1,0 +1,110 @@
+// Recordings of demos: whatever ends one, its file is written, and written where it belongs.
+namespace host
+
+/// A game on lq_e1m1 that has recorded the demo "foo" for a while.
+fn recording() -> Game needs { std.sys.Fs } fails { std.sys.IoError } {
+    let g: Game = game_with(["lq_e1m1"], [])?
+    g.cx.cmd.text = ""
+    g.cl.cls.demonum = -1
+    g.cx.cmd.add("map lq_e1m1\n")
+    let _ = frames(mut g, 30, false)
+    g.ui.dest = .Game
+    g.cx.cmd.add("record foo\n")
+    let _ = frames(mut g, 20, false)
+    assert g.cl.cls.recording && g.errors == 0
+    g.wants.clear()
+    g
+}
+
+/// The file that the game asks to write under this name; empty if it does not ask.
+priv fn file_of(g: Game, name: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for w in g.wants { if w is .Write { path, data } { if path == name { out = data.clone() } } }
+    out
+}
+/// Whether a demo goes on to its end: its last message is the goodbye.
+fn is_whole(d: [u8]) -> bool { d.len() > 1000 && d[d.len() - 1].to_i32() == q.SVC_DISCONNECT && d[d.len() - 17] == 1 }
+
+test "closing the window while a demo is recorded keeps the demo" {
+    provide { std.sys.Host } {
+        let g: Game = recording()?
+        g.shutdown()
+        assert is_whole(file_of(g, "foo.dem")) && file_of(g, "config.cfg").len() > 0
+    }
+}
+
+test "changing the game while a demo is recorded writes it into the old folder" {
+    provide { std.sys.Host } {
+        for line in ["game other", "stop; game other"] {
+            let g: Game = recording()?
+            g.mods = ["other"]
+            g.cx.cmd.add("$line\n")
+            let _ = g.frame(1.0 / 72.0)
+            assert g.halted && is_whole(file_of(g, "foo.dem"))
+            // The program carries out the requests in their order, and the folder changes with this one.
+            assert g.wants[g.wants.len() - 1] is .Game { .. }
+        }
+    }
+}
+
+test "a demo can be played in the moment in which its recording ends" {
+    provide { std.sys.Host } {
+        for line in ["playdemo foo", "stop; playdemo foo", "timedemo foo"] {
+            let g: Game = recording()?
+            // An older one of the same name is not what the player means.
+            g.cx.files.add_file("foo.dem", q.to_bytes("no demo"))
+            g.cx.cmd.add("$line\n")
+            let _ = g.frame(1.0 / 72.0)
+            assert !g.log.contains("ERROR") && g.cl.cls.playing
+            assert is_whole(file_of(g, "foo.dem"))
+        }
+    }
+}
+
+test "two recordings that end in one frame are two files" {
+    provide { std.sys.Host } {
+        let g: Game = recording()?
+        g.cx.cmd.add("stop; record bar; stop; record last; stop\n")
+        let _ = g.frame(1.0 / 72.0)
+        for name in ["foo.dem", "bar.dem", "last.dem"] { assert is_whole(file_of(g, name)) }
+    }
+}
+
+test "a recording goes to the disk while it runs" {
+    provide { std.sys.Host } {
+        let g: Game = recording()?
+        // The helper threw the first requests away; a new recording shows them.
+        g.cx.cmd.add("stop; record bar\n")
+        let _ = g.frame(1.0 / 72.0)
+        let on_disk: Vec<u8> = []
+        let pieces: u64 = 0
+        for i in 0..300 {
+            for w in g.wants {
+                if w is .Append { path, data, first } {
+                    assert path == "bar.dem" && first == (pieces == 0)
+                    on_disk.push_bytes(data)
+                    pieces += 1
+                }
+            }
+            // The first one comes at once.
+            if i == 0 { assert pieces == 1 }
+            g.wants.clear()
+            let _ = g.frame(1.0 / 72.0)
+        }
+        // Then one a second.
+        assert pieces >= 4 && pieces <= 6
+        g.shutdown()
+        let whole: Vec<u8> = file_of(g, "bar.dem")
+        assert is_whole(whole) && on_disk.len() > 1000 && on_disk.len() < whole.len()
+        assert whole.view_of()[0..on_disk.len()] == on_disk.view_of()
+        // Without a disk that takes them, only the whole demo at the end is left.
+        let h: Game = recording()?
+        h.pieces_failed()
+        for _ in 0..200 {
+            let _ = h.frame(1.0 / 72.0)
+            for w in h.wants { assert !(w is .Append { .. }) }
+        }
+        h.shutdown()
+        assert is_whole(file_of(h, "foo.dem"))
+    }
+}

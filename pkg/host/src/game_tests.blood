@@ -2,7 +2,7 @@
 namespace host
 
 /// What waits to be written, by name.
-priv fn written(mut g: Game) -> Map<str, Vec<u8>> {
+priv fn all_written(mut g: Game) -> Map<str, Vec<u8>> {
     let saved: Map<str, Vec<u8>> = Map.new()
     answer(mut g, mut saved)
     saved
@@ -18,21 +18,21 @@ test "settings that have not been read are not written back" {
     provide { std.sys.Host } {
         let g: Game = Game.new(q.Files.new(), [])
         g.shutdown()
-        assert !written(mut g).contains("config.cfg")
+        assert !all_written(mut g).contains("config.cfg")
         // Nor by a game that has just been loaded, for its config.cfg is another one.
         let h: Game = at_console()?
         h.change_game(mod_files("other"))
         h.shutdown()
-        assert !written(mut h).contains("config.cfg")
+        assert !all_written(mut h).contains("config.cfg")
         let i: Game = at_console()?
         i.shutdown()
-        assert written(mut i).contains("config.cfg")
+        assert all_written(mut i).contains("config.cfg")
         // A loop of aliases that waits is no reason to forget them.
         let j: Game = Game.new(q.Files.new(), [])
         j.cx.cmd.text = "alias again \"wait; again\"; exec config.cfg; again\n"
         let _ = j.frame(1.0 / 72.0)
         j.shutdown()
-        assert written(mut j).contains("config.cfg")
+        assert all_written(mut j).contains("config.cfg")
     }
 }
 
@@ -80,17 +80,10 @@ test "another game: what was typed behind it runs, the lines of the console stay
         let after: u64 = text.find("after") ?? 1000000
         assert after < 1000000 && text.contains("alias \n") && after < (text.find("exec quake.rc") ?? 1000000)
         assert ui.history_text(g.ui) == "echo before\n"
+        // The mixer outlives the client whose sounds it plays, so a mod without music would go on with that of the old game.
+        g.mixer.music.playing = true
         g.change_game(mod_files("third"))
-        let _ = g.frame(1.0 / 72.0)
-        let stops: u64 = 0
-        for c in g.sounds {
-            match c {
-                .StopAll => stops += 1
-                .Music { .. } => stops += 10
-                _ => {}
-            }
-        }
-        assert stops == 11
+        assert !g.mixer.music.playing
     }
 }
 

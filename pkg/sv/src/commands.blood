@@ -176,10 +176,14 @@ fn rename(mut cx: q.Ctx, mut sv: Server, c: u32, a: q.Args) {
     sv.reliable.byte(c.to_i32())
     sv.reliable.string(name)
 }
-/// Fifteen letters. A line break in a name would let its owner write whole lines to the consoles of others; C allows it.
+/// Fifteen letters. A line break in a name would let its owner write whole lines to the consoles of others, and a quotation mark
+/// would end the name too early wherever it is written between two of them; C allows both.
 fn cut_name(s: str) -> str {
     let b: Vec<u8> = q.to_bytes(s)
-    for i in 0..b.len() { if b[i] == '\n' || b[i] == '\r' { b[i] = ' ' } }
+    for i in 0..b.len() {
+        if b[i] == '\n' || b[i] == '\r' { b[i] = ' ' }
+        if b[i] == '"' { b[i] = '\'' }
+    }
     q.from_bytes(b.view_of()[0..std.num.min(b.len(), 15)])
 }
 /// The string_t of a client's name.
@@ -207,13 +211,17 @@ fn chat_line(who: str, args: str) -> str {
     out
 }
 
+/// Whether client `i` gets a line of talk. One whose connection stands still misses it: when his buffer overflows he is thrown out, and
+/// the game itself has to go on writing into it.
+fn hears(sv: Server, i: u32) -> bool { sv.clients[i].active && sv.clients[i].spawned && sv.clients[i].message.room() > 32000 }
+
 /// Host_Say: from a client, or from the console of a dedicated server. The first byte makes the client beep.
 fn say(mut cx: q.Ctx, mut sv: Server, from: Option<u32>, a: q.Args, team: bool) {
     if a.len() < 2 { return }
     let who: str = if from is .Some(c) { "\u{1}${sv.clients[c].name}: " } else { "\u{1}<${cx.cv.text(.Hostname)}> " }
     let text: str = chat_line(who, a.args)
     for i in 0..sv.maxclients {
-        if !sv.clients[i].active || !sv.clients[i].spawned { continue }
+        if !hears(sv, i) { continue }
         if team && cx.cv.on(.Teamplay) && from is .Some(c) {
             if sv.vm.f(sv.clients[i].edict, progs.E_TEAM) != sv.vm.f(sv.clients[c].edict, progs.E_TEAM) { continue }
         }
@@ -227,8 +235,7 @@ fn tell(mut sv: Server, c: u32, a: q.Args) {
     if a.len() < 3 { return }
     let text: str = chat_line("${sv.clients[c].name}: ", a.args)
     for i in 0..sv.maxclients {
-        if !sv.clients[i].active || !sv.clients[i].spawned { continue }
-        if !q.same_nocase(sv.clients[i].name, a.at(1)) { continue }
+        if !hears(sv, i) || !q.same_nocase(sv.clients[i].name, a.at(1)) { continue }
         client_print(mut sv, i, text)
         return
     }
@@ -260,6 +267,10 @@ fn kill(mut cx: q.Ctx, mut sv: Server, c: u32) fails { q.Stop } {
         client_print(mut sv, c, "Can't suicide -- already dead!\n")
         return
     }
+    // Once until time goes on. In deathmatch every new life makes things that need a moment to go away, and the map has room for some
+    // thousands: in C one message full of `kill` ends the game for everybody.
+    if sv.clients[c].killed_at == sv.time { return }
+    sv.clients[c].killed_at = sv.time
     sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
     sv.vm.set_gu(progs.G_SELF, e)
     let func: u32 = sv.vm.gu(progs.G_CLIENTKILL)
@@ -291,10 +302,12 @@ fn prespawn(mut cx: q.Ctx, mut sv: Server, c: u32) {
 
 /// Host_Spawn_f: the player enters the map. Tells the client who else plays and how the map lights look.
 fn spawn(mut cx: q.Ctx, mut sv: Server, c: u32) fails { q.Stop } {
-    if sv.clients[c].spawned {
+    // C looks only at `spawned`, which comes with `begin`. Until then a client can fill the map with what a new player leaves behind.
+    if sv.clients[c].spawned || sv.clients[c].entered {
         cx.print("Spawn not valid -- already spawned\n")
         return
     }
+    sv.clients[c].entered = true
     let e: u32 = sv.clients[c].edict
     if sv.loadgame {
         // The player of a loaded game is complete. The world waited for the client.

@@ -532,6 +532,7 @@ test "stairs, death, teleport, pause" {
 
         // The same map again counts as a new one.
         clear_particles(mut g.c)
+        read_map(g.cx, mut g.c)
         tick(mut g, mut s)
         assert s.cut && s.map_serial == 2
     }

@@ -117,10 +117,9 @@ pub fn Effects.update(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: mode
     }
 }
 
-priv fn Effects.add_particles(mut e: Effects, sc: q.Scene) {
-    let most: u64 = std.num.min(sc.parts.len(), 8192)
-    for i in 0..most {
-        let p: q.Particle = sc.parts[i]
+fn Effects.add_particles(mut e: Effects, sc: q.Scene) {
+    // All of them: `sort` leaves out what is behind the eye, and the farthest if there are still too many.
+    for p in sc.parts {
         e.items.push(FxItem {
             pos: p.org, size: p.size, dir: p.vel, life: std.f32.clamp(p.life, 0.0, 1.0), color: e.palette[(p.color & 255).to_u64()]
             kind: p.kind.tag().to_u32(), seed: p.seed
@@ -129,7 +128,7 @@ priv fn Effects.add_particles(mut e: Effects, sc: q.Scene) {
 }
 
 /// Far things first, so that near ones lie over them. What is behind the eye goes.
-priv fn Effects.sort(mut e: Effects, fr: Frame) {
+fn Effects.sort(mut e: Effects, fr: Frame) {
     e.keys.clear()
     e.sorted.clear()
     let eye: q.Vec3 = fr.d.eye
@@ -156,12 +155,9 @@ priv fn Effects.sort(mut e: Effects, fr: Frame) {
 /// Light of the map around a place, packed for fx_unpack(). One look at the map for each cube of 32 units.
 pub fn Effects.still_light(e: Effects, p: q.Vec3) -> u32 { e.still.lookup(still_cell(p)) ?? 0 }
 
-priv fn still_cell(p: q.Vec3) -> u64 {
-    let x: u64 = (std.f32.floor(p.x / 32.0).to_i64() + 4096).to_u64() & 8191
-    let y: u64 = (std.f32.floor(p.y / 32.0).to_i64() + 4096).to_u64() & 8191
-    let z: u64 = (std.f32.floor(p.z / 32.0).to_i64() + 4096).to_u64() & 8191
-    x | y << 13 | z << 26
-}
+fn still_cell(p: q.Vec3) -> u64 { cube_of(p.x) | cube_of(p.y) << 13 | cube_of(p.z) << 26 }
+/// Which of 8192 cubes in a row. A thing may fly farther than any map reaches (`sv_gravity 1e25`), and then it counts as the last one.
+priv fn cube_of(x: f32) -> u64 { (std.f32.floor(std.f32.clamp(x / 32.0, -4096.0, 4095.0)).to_i64() + 4096).to_u64() }
 
 /// Gives every record that light falls on the light of the map at its place (R_LightPoint).
 priv fn Effects.find_light(mut e: Effects, models: model.Models, sc: q.Scene) {
