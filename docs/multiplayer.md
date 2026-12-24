@@ -5,7 +5,7 @@ program writes a report: the server what is true, each player what he was told a
 place, angles, model, frame, skin, colours, health, armour, items, weapon, ammunition, scores, names. It also reads the console texts.
 
 ```sh
-git clone --depth 1 https://github.com/sezero/quakespasm build/quakespasm      # once; only read
+# QuakeSpasm's source lies in build/quakespasm and is only read. docs/development.md says which version, and how to get it.
 DATA=<folder with LibreQuake's id1> tools/mpcheck.sh                           # everything, about five minutes
 DATA=... KEEP=build/mpcheck/out tools/mpcheck.sh mix saw talk-q                # groups or single games, reports are kept
 tools/mpcheck.sh --list
