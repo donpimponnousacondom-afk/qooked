@@ -107,7 +107,11 @@ pub fn options(args: Vec<str>) -> Options fails { Usage } {
             "-condebug" => o.condebug = true
             "-dedicated" => { o.dedicated = true; if value(args, i).is_some() { used = 2 } }
             "-listen" => { if value(args, i).is_some() { used = 2 } }
-            "-port" | "-skill" => { let _ = needed(args, i)?; used = 2 }
+            "-port" => {
+                if number(args, i)? > 65534 { fail Usage { why: "-port ${args[i + 1]} is out of range" } }
+                used = 2
+            }
+            "-skill" => { let _ = needed(args, i)?; used = 2 }
             "--bench" | "--measure" => {
                 o.bench = true
                 o.measure = a == "--measure"

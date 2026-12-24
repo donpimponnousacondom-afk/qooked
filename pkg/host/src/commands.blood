@@ -383,8 +383,7 @@ priv fn Game.mapname(mut g: Game) {
 /// ED_PrintEdict_f, ED_Count
 priv fn Game.edict(mut g: Game, e: i32) {
     if e < 0 || e.to_u32() >= g.sv.vm.num_edicts { g.cx.print("Bad edict number\n"); return }
-    g.cx.print("\nEDICT $e:\n")
-    if g.sv.vm.free[e.to_u64()] { g.cx.print("FREE\n") } else { g.cx.print(g.sv.vm.print_edict(e.to_u32())) }
+    g.cx.print(g.sv.vm.print_edict(e.to_u32()))
 }
 priv fn Game.edictcount(mut g: Game) {
     if !g.sv.active { return }
