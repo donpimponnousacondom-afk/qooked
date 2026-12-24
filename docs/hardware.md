@@ -22,7 +22,7 @@ with what drivers offer according to their source code and the Vulkan specificat
   left out or searched in the picture. `r_rt 0` gives the same on any card.
 - **Without an HDR screen** the picture is shown as usual. `vid_hdr` turns HDR on where the screen and the system offer it.
 - **Two cards**: the fast one is taken (a card of its own before one inside of the processor, with rays before without, more memory before less). `-gpu 2` takes the second.
-- **Memory**: about 1.5 GB at 1080p and `r_quality 2`. Below 4 GB take `r_quality 1`, whose textures are half as large as those of 3 and 4.
+- **Memory**: allow 1.5 GB at 1080p and `r_quality 2`. Below 4 GB take `r_quality 1`, whose textures are half as large as those of 3 and 4.
 - **Too slow?** `r_quality 1` or `r_renderscale 0.6`. `r_speeds 1` prints what each pass costs.
 
 ## What the program asks of Vulkan
@@ -82,8 +82,11 @@ validation layer had nothing to say, and the pictures look right. Milliseconds o
 | post | 1.1 | 1.0 | 1.1 | 1.3 | 1.2 |
 | **together** | **4.2** | **3.3** | **5.1** | **9.2** | **13.8** |
 
-That is one place in `lq_e1m4`. Five others, in the maps `lq_e1m1`, `lq_e1m7`, `lq_e3m1`, `lq_e3m2` and `lq_e4m3`, needed 7 to 10 ms at ultra. These views stand
-still, without sparks, smoke and monsters on the move; a fight costs more. Low is dearer than medium here because it computes every pixel: it is meant for cards without rays.
+That is one place in `lq_e1m4`. Five others, in the maps `lq_e1m1`, `lq_e1m7`, `lq_e3m1`, `lq_e3m2` and `lq_e4m3`, needed 7 to 10 ms at ultra. At 2560 x 1440 the
+same place took 9 ms at high, 14 at ultra and 26 at insane. After five maps the renderer held 0.6 GB of the card's memory at medium and 1.1 GB at ultra.
+
+These views stand still, without sparks, smoke and monsters on the move; a fight costs more. Low is dearer than medium here because it computes every pixel: it is meant for
+cards without rays.
 
 ## How fast it should be
 

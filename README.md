@@ -9,7 +9,7 @@ Qooked is Quake, the shooter from 1996, ported to the programming language [Bloo
 | | |
 |---|---|
 | ![A corridor with a burning torch on the wall](docs/images/torch.jpg)<br>A torch lights a corridor. The flame is a lamp of its own: its light flickers, bounces from the walls and throws soft shadows. | ![A pool in a stone hall](docs/images/water.jpg)<br>Water bends what lies below it, swallows light with depth and mirrors the hall. |
-| ![A courtyard under a dark sky](docs/images/sky.jpg)<br>A night sky. It is made from the colours of Quake's own sky picture, and it lights the yard below. | ![The chainsaw in the player's hands](docs/images/chainsaw.jpg)<br>The chainsaw. It needs no ammunition, pulls you towards what it cuts, and monsters hear it. |
+| ![A courtyard under a dark sky](docs/images/sky.jpg)<br>A night sky. It lights the yard below, and the menu has other ones. | ![The chainsaw in the player's hands](docs/images/chainsaw.jpg)<br>The chainsaw. It needs no ammunition, pulls you towards what it cuts, and monsters hear it. |
 
 -->
 
