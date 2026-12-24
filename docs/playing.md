@@ -99,6 +99,7 @@ There is no key for the zoom until you choose one: Options, Controls, "zoom".
 
 **Gamepad:** left stick walks, right stick looks. Right trigger attacks, left trigger, A and B jump. The shoulder buttons change the weapon, the directional pad picks a kind of weapon
 (up shotguns, right nail guns, left explosives, down lightning). Pressing the left stick walks slowly, pressing the right one hits with axe or chainsaw. Y saves, X loads.
+If it does nothing, SDL does not know it: put a `gamecontrollerdb.txt` with a line for it into the folder that holds `id1` or into `~/.local/share/qooked`. [This list](https://github.com/mdqinc/SDL_GameControllerDB) has most of them.
 
 With your own copy of Quake its `default.cfg` counts at the first start: Ctrl attacks, the arrow keys walk. Keys that you have used before stay as they are.
 
@@ -276,6 +277,7 @@ For HDR on Linux you need a Wayland desktop with HDR turned on in its settings, 
 | `joy_sensitivity_yaw` | 240 | degrees per second to the sides |
 | `joy_sensitivity_pitch` | 130 | and up and down |
 | `joy_deadzone_look`, `joy_deadzone_move` | 0.175 | how far a stick moves before it counts |
+| `joy_deadzone_trigger` | 0.2 | how far a trigger must go before it counts, for one that is worn |
 | `joy_outer_threshold_look`, `joy_outer_threshold_move` | 0.02 | the edge of the stick that counts as full |
 | `joy_exponent`, `joy_exponent_move` | 2 | higher values make small movements finer |
 | `joy_invert`, `joy_swapmovelook` | 0 | turn up and down around, swap the sticks |

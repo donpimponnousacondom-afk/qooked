@@ -26,6 +26,8 @@ pub service Host {
     fn set_text_input(on: bool) fails { HostError }
     /// The gamepad that was used last; `id` 0 if there is none.
     fn pad() -> PadState
+    /// Reads a gamecontrollerdb.txt: gamepads that SDL does not know by itself. How many are new, 0 without such a file.
+    fn pad_mappings(file: str) -> u32
     /// Strength of the slow and the fast motor, 0..1. False if that pad cannot.
     fn rumble(pad: u32, low: f32, high: f32, ms: u32) -> bool
 
@@ -73,6 +75,7 @@ pub layer Host.Sdl(move title: str, move app_id: str, config: HostConfig): Host 
     fn show_cursor(on: bool) fails { HostError } { sdl_ok(Sdl.show_cursor(on))? }
     fn set_text_input(on: bool) fails { HostError } { sdl_ok(Sdl.set_text_input(on))? }
     fn pad() -> PadState { sdl_pad() }
+    fn pad_mappings(file: str) -> u32 { Sdl.pad_mappings(file) }
     fn rumble(pad: u32, low: f32, high: f32, ms: u32) -> bool { Sdl.rumble(pad, low, high, ms) }
     fn play(pcm: [f32]) fails { HostError } { sdl_ok(Sdl.audio_push(pcm))? }
     fn queued() -> u64 { Sdl.audio_queued() }
@@ -101,6 +104,7 @@ pub layer Host.Null: Host {
     fn show_cursor(_on: bool) fails { HostError } {}
     fn set_text_input(_on: bool) fails { HostError } {}
     fn pad() -> PadState { PadState {} }
+    fn pad_mappings(_file: str) -> u32 { 0 }
     fn rumble(_pad: u32, _low: f32, _high: f32, _ms: u32) -> bool { false }
     fn play(_pcm: [f32]) fails { HostError } {}
     fn queued() -> u64 { 0 }
