@@ -47,6 +47,23 @@ pub fn read_hdr(d: [u8]) -> HdrPicture fails { RenderError } {
     out
 }
 
+/// The picture at half its size, four pixels to one.
+pub fn half_pano(p: HdrPicture) -> HdrPicture {
+    let w: u64 = p.w.to_u64()
+    let h: u64 = p.h.to_u64()
+    let out: HdrPicture = HdrPicture { w: std.num.max(p.w / 2, 1), h: std.num.max(p.h / 2, 1), px: [] }
+    out.px = Vec.with_capacity(out.w.to_u64() * out.h.to_u64() * 4)
+    for y in 0..out.h.to_u64() {
+        for x in 0..out.w.to_u64() {
+            let a: u64 = (y * 2 * w + x * 2) * 4
+            let right: u64 = if w > 1 { 4 } else { 0 }
+            let down: u64 = if h > 1 { w * 4 } else { 0 }
+            for k in 0u64..4 { out.px.push((p.px[a + k] + p.px[a + right + k] + p.px[a + down + k] + p.px[a + down + right + k]) * 0.25) }
+        }
+    }
+    out
+}
+
 priv fn hdr_line(d: [u8], mut at: u64) -> str {
     let from: u64 = at
     while at < d.len() && d[at] != '\n' { at += 1 }
