@@ -6,11 +6,12 @@
 layout(local_size_x = 64) in;
 struct Corner { uint vert; vec2 uv; };
 REF(Corner, Corners);
+layout(buffer_reference, scalar, buffer_reference_align = 4) writeonly buffer Posed { Vert at[]; };
 layout(push_constant, scalar) uniform PushBlock {
   Corners corners;     // of this model: number of the packed corner, place on the skin
   Uints poses;         // packed corners of all poses: x, y, z, number of the normal
   Floats normals;      // the table of 162
-  Verts to;
+  Posed to;
   uint pose_a, pose_b; // first packed corner of both poses
   uint count;
   float lerp;

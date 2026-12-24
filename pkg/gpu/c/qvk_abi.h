@@ -3,7 +3,7 @@
 #define QVK_ABI_H
 #include <stdint.h>
 
-typedef struct { uint64_t hooks; uint32_t width, height, vsync, hdr, validate; int32_t device; uint32_t frames, careful; } Config;
+typedef struct { uint64_t hooks; uint32_t width, height, vsync, hdr, validate; int32_t device; uint32_t frames, careful, dry; } Config;
 typedef struct {
     uint8_t name[256], driver[256];
     uint32_t vendor, device_type, driver_version, api_version, ray_query, position_fetch, swap_w, swap_h, swap_hdr, hdr_offered;
@@ -28,7 +28,7 @@ typedef struct {
 typedef struct { uint64_t vertex_addr, index_addr; uint32_t stride, vertices, triangles, is_opaque; } Geom;
 typedef struct { float transform[12]; uint32_t custom_and_mask, sbt_and_flags; uint64_t blas_addr; } Instance;
 
-enum { KIND_GPU, KIND_UPLOAD, KIND_READBACK };
+enum { KIND_GPU, KIND_UPLOAD, KIND_READBACK, KIND_NEAR /* the CPU writes straight into the card's memory */ };
 enum {
     FMT_NONE, FMT_R8, FMT_RG8, FMT_RGBA8, FMT_RGBA8_SRGB, FMT_BGRA8, FMT_R16F, FMT_RG16F, FMT_RGBA16F, FMT_R32F, FMT_RG32F,
     FMT_RGBA32F, FMT_R32U, FMT_RG32U, FMT_RGB10A2, FMT_RG11B10F, FMT_R16U, FMT_D32F, FMT_BC1, FMT_BC1_SRGB, FMT_BC3,

@@ -369,6 +369,7 @@ fn parse_sound(mut c: Client, mut r: q.MsgReader) fails { q.Stop } {
     let org: q.Vec3 = r.coord3()
     let name: str = sound_name(c, n)
     if name.is_empty() || r.bad { return }
+    if name.starts_with("weapons/saw_") { name = saw_sound(c, name) }
     c.sounds.push(.Start { ent, channel, name, org, volume: (volume.to_f64() / 255.0).to_f32(), atten })
 }
 

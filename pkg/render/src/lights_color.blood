@@ -17,6 +17,7 @@ pub fn tint_of_class(name: str) -> q.Vec3 {
 }
 
 /// A face whose texture is a lamp, with the colour of the pixels that glow and how far a lamp beside it goes to that colour.
+@derive(Copy)
 priv struct GlowFace { face: u64, n: q.Vec3, lo: q.Vec3, hi: q.Vec3, tint: q.Vec3, share: f32 }
 
 /// How much of a texture's colour the lamp beside it takes, by the part of the texture that glows. What its author called a light counts,

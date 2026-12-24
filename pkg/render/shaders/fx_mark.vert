@@ -14,7 +14,8 @@ void main() {
   vec2 c = CORNER[gl_VertexIndex % 6];
   // On walls y points up, because blood runs down. Elsewhere any turn will do.
   vec3 y;
-  if (abs(p.dir.z) < 0.7) y = normalize(vec3(0, 0, 1) - p.dir * p.dir.z);
+  if (p.kind != 51u && abs(p.dir.z) < 0.7) y = normalize(vec3(0, 0, 1) - p.dir * p.dir.z);
+  else if (p.kind == 51u) y = normalize(p.color);
   else { vec3 b; basis(p.dir, y, b); float a = float(p.seed & 1023u) * 0.00614; y = y * cos(a) + b * sin(a); }
   o_x = cross(y, p.dir);
   o_y = y;

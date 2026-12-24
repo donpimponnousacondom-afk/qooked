@@ -4,7 +4,7 @@ namespace cl
 /// What this package adds to a model: how it shines and which light it throws.
 @derive(Copy)
 pub struct Look {
-    /// MOD_NOLERP: flames and the chainsaw jump from pose to pose.
+    /// MOD_NOLERP: flames jump from pose to pose.
     pub nolerp: bool = false
     pub glow: f32 = 0.0
     pub bolt: bool = false
@@ -46,7 +46,7 @@ priv fn look_of(name: str, flags: u32) -> Look {
             l.glow = 0.8
             l.light = q.v3(1.0, 0.6, 0.28)
         }
-        "v_saw.mdl" | "v_xfist.mdl" | "h2stuff/newfire.mdl" => { l.nolerp = true }
+        "v_xfist.mdl" | "h2stuff/newfire.mdl" => { l.nolerp = true }
         "bolt.mdl" | "bolt2.mdl" | "bolt3.mdl" | "beam.mdl" => {
             l.glow = 1.0
             l.bolt = true

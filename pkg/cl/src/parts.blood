@@ -104,6 +104,8 @@ pub fn particle_effect(mut cx: q.Ctx, mut c: Client, org: q.Vec3, dir: q.Vec3, c
         particle_explosion(mut cx, mut c, org)
         return
     }
+    // The saw's sparks and blood are made by the renderer, as long as it bites.
+    if saw_note(mut c, org, dir, color) { return }
     let now: f64 = c.st.time
     c.v.parts.time = std.f64.max(c.v.parts.time, now)
     let kind: q.PartKind = effect_kind(color)

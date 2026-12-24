@@ -78,8 +78,13 @@ OWN = ["health", "armor", "items", "weapon", "ammo", "shells", "nails", "rockets
 LOOK = ["model", "frame", "skin", "effects", "colormap"]
 
 
-def compare(server, client, lag=2.0):
-    """`lag`: how much later than the server a client may know scores and names, in seconds of the game."""
+# A reliable message overtakes the clock if the unreliable one of the same frame is lost: he knows a name before "its" time.
+AHEAD = 0.25
+
+
+def compare(server, client, lag=2.0, who=""):
+    """`lag`: how much later than the server a client may know scores and names, in seconds of the game.
+    `who`: compare only the scores of names that begin like this; an attacker changes his own several times in a frame."""
     out = Result()
     at = 0
     for mine in client:
@@ -104,9 +109,13 @@ def compare(server, client, lag=2.0):
         narrow = truth.protocol == 15
         step = 0.1005 if truth.protocol == 999 else 0.17
         degrees = 0.02 if truth.protocol == 999 else 0.72
+        early = None
         for t, own in mine.own:
             out.messages += 1
             state = truth.states.get(t, {}).get(own[0] - 1)
+            if state is None and t == times[0]:
+                early = t       # the clock of the signon: the server counts him as a player from the next message on
+                continue
             if state is None:
                 out.error("time", f"client says time {t}, player {own[0]}: the server has no such state")
                 continue
@@ -122,7 +131,7 @@ def compare(server, client, lag=2.0):
                     out.error(name, f"time {t} player {own[0]}: {a}, server {b}")
         for t, n, place, angles in mine.ents:
             state = truth.states.get(t, {}).get(n[0] - 1)
-            if state is None:
+            if state is None or t == early:
                 # Somebody who has left stays as a body, or he is about to enter.
                 continue
             out.others += 1
@@ -144,11 +153,15 @@ def compare(server, client, lag=2.0):
             there = truth.told.get(slot, [])
             here = mine.told.get(slot, [])
             for i, (t, text) in enumerate(here):
+                if not text.split(" ")[-1].startswith(who):
+                    continue
                 until = here[i + 1][0] if i + 1 < len(here) else mine.own[-1][0]
                 for when in {t, until - 1e-3}:
                     if when < t:
                         continue
-                    known = {value_at(there, when)} | {x for u, x in there if when - lag <= u <= when} | {value_at(there, when - lag)}
+                    known = {value_at(there, when)} | {x for u, x in there if when - lag <= u <= when + AHEAD} | {value_at(there, when - lag)}
+                    if text == "0 0 unconnected" and any(x != "-" for x in known):
+                        continue        # somebody is just coming in and has not said his name
                     if text not in known and not any("unconnected" in x for x in known):
                         # Name, colour and score are three messages: they may arrive one by one.
                         parts = [set(z) for z in zip(*[(x.split(" ", 2) + ["", ""])[:3] for x in known | {"0 0 "}])]
@@ -161,7 +174,7 @@ def compare(server, client, lag=2.0):
 
 
 SAW = 128
-LOOPS = ("weapons/saw_idle.wav", "weapons/saw_rev.wav", "weapons/saw_wet.wav")
+LOOPS = tuple(f"weapons/saw_{x}.wav" for x in ("idle", "rev", "load", "back", "wet"))
 
 
 def saws(out, truth, mine):

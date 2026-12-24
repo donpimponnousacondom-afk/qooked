@@ -167,13 +167,27 @@ fn Rig.tour(mut r: Rig) needs { std.sys.Stdio } {
     }
 }
 
-/// Chthon: lower both pillars, then the lightning, as often as it takes.
-fn Rig.fight_boss(mut r: Rig) -> str needs { std.sys.Stdio } {
-    for round in 0..40 {
-        if r.all("monster_boss").len() == 0 { return "boss dead after $round rounds" }
-        for b in r.all("func_button") { if r.playing() { let _ = r.touch(b); r.steps(70) } }
-        r.steps(200)
+/// Steps on a button in the floor.
+fn Rig.press(mut r: Rig, target: str) needs { std.sys.Stdio } {
+    for e in r.all("func_button") {
+        if !r.playing() || r.g.sv.vm.s(e, progs.E_TARGET) != target { continue }
+        let m: q.Vec3 = r.middle(e)
+        for _ in 0..90 { if r.playing() { r.put(q.v3(m.x, m.y, r.hi(e).z + 26.0)); r.steps(4) } }
     }
+}
+
+/// Chthon. The first lightning opens the cage of the rune, the rune wakes the boss, the next ones kill.
+/// Who takes the rune through the bars finds the buttons covered for good, so the order matters.
+fn Rig.fight_boss(mut r: Rig) -> str needs { std.sys.Stdio } {
+    r.say("god")
+    for round in 0..8 {
+        for name in ["pillar1", "pillar2", "shock"] { r.press(name) }
+        r.steps(400)
+        if round == 0 { for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }; r.steps(300) }
+        let left: Vec<u32> = r.all("monster_boss")
+        if left.len() == 0 || r.g.sv.vm.f(left[0], progs.E_HEALTH) <= 0.0 { return "boss dead after $round strikes" }
+    }
+    r.fault("the boss of ${r.g.sv.name} survives everything")
     "BOSS ALIVE"
 }
 
@@ -202,10 +216,11 @@ fn Rig.leave(mut r: Rig, from: str, to: str, mut v: Visit) -> bool needs { std.s
         r.steps(1)
     }
     v.next = r.g.sv.name.clone()
-    // Weapons and ammunition come along, except to the start: there every episode begins with nothing.
+    // Weapons and ammunition come along, except to the start: who has a rune begins every episode with nothing.
     let now: str = r.pockets()
-    if to != "start" && now != before { r.fault("carried $before out of $from and $now into ${r.g.sv.name}") }
-    if to == "start" && now != "$FRESH" { r.fault("came to the start with $now") }
+    // On the way out a box or a shot may have changed the numbers in the last moment.
+    if to != "start" && v.how != "on the way" && now != before { r.fault("carried $before out of $from and $now into ${r.g.sv.name}") }
+    if to == "start" && r.g.sv.vm.gf(progs.G_SERVERFLAGS) != 0.0 && now != FRESH { r.fault("came to the start with $now") }
     if r.g.sv.name != to { r.fault("exit of $from leads to ${r.g.sv.name}, the map says $to") }
     r.g.sv.name == to
 }
@@ -219,6 +234,9 @@ fn Rig.count(r: Rig, mut v: Visit) {
 pub fn Rig.visit(mut r: Rig, map: str, to: str) -> Visit needs { std.sys.Stdio } {
     let v = Visit { map: map.clone(), exit: to.clone() }
     let from: f64 = r.played
+    if r.all("monster_boss").len() > 0 { v.note = r.fight_boss() }
+    // The rune first: some exits are so near that the tour falls into them.
+    for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }
     if map != "start" { r.tour() }
     // The way through the map may lead into the exit.
     if !r.playing() || r.g.sv.name != map || r.g.cl.st.intermission != 0 {
@@ -228,7 +246,6 @@ pub fn Rig.visit(mut r: Rig, map: str, to: str) -> Visit needs { std.sys.Stdio }
         v.seconds = r.played - from
         return v
     }
-    if r.all("monster_boss").len() > 0 { v.note = r.fight_boss() }
     r.count(mut v)
     let field: u32 = r.g.sv.vm.field("map") ?? 0
     let left: bool = false
@@ -265,6 +282,15 @@ fn Rig.pockets(r: Rig) -> str {
     "${vm.f(ME, progs.E_ITEMS).to_i32() & 4351} ${vm.f(ME, progs.E_AMMO_NAILS).to_i32()} ${vm.f(ME, progs.E_AMMO_ROCKETS).to_i32()} ${vm.f(ME, progs.E_AMMO_CELLS).to_i32()}"
 }
 
+/// The spawnflags of all things of this class that are solid, or 1 for a solid one without.
+fn Rig.walls(r: Rig, class: str) -> i32 {
+    let out: i32 = 0
+    for e in r.all(class) {
+        if r.g.sv.vm.f(e, progs.E_SOLID).to_i32() == q.SOLID_BSP { out = out | std.num.max(r.g.sv.vm.f(e, progs.E_SPAWNFLAGS).to_i32() & 15, 1) }
+    }
+    out
+}
+
 /// The whole game on one skill: a table row for each map.
 pub fn campaign(mut r: Rig, skill: i32) -> Vec<Visit> needs { std.sys.Stdio } {
     let rows: Vec<Visit> = []
@@ -298,8 +324,11 @@ pub fn campaign(mut r: Rig, skill: i32) -> Vec<Visit> needs { std.sys.Stdio } {
         if ep > 0 { runes = runes | (1i32 << (ep.to_i32() - 1)) }
         let flags: i32 = r.g.sv.vm.gf(progs.G_SERVERFLAGS).to_i32()
         if flags != runes { r.fault("runes $flags after episode $ep, expected $runes") }
-        let gates: u64 = r.all("func_bossgate").len()
-        std.sys.Stdio.eprintln("skill $skill: episode $ep done, runes $flags, boss gate ${if gates > 0 { "closed" } else { "open" }}, episode gates ${r.all("func_episodegate").len()}")
+        // A gate is a wall when it is shut. Those of the episodes shut behind the player, the last one opens with all runes.
+        let shut: i32 = r.walls("func_episodegate")
+        let last: bool = r.walls("func_bossgate") == 0
+        if shut != runes || last != (runes == 15) { r.fault("runes $runes, but episodes $shut are shut and the last gate is ${if last { "open" } else { "shut" }}") }
+        std.sys.Stdio.eprintln("skill $skill: episode $ep done, runes $flags, episodes shut $shut, last gate open $last")
     }
     note(mut rows, r.visit("start", "lq_end"))
     if r.arrive("lq_end") { note(mut rows, r.the_end()) } else { r.fault("lq_end does not start") }

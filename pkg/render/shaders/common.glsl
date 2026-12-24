@@ -7,7 +7,6 @@
 #extension GL_EXT_scalar_block_layout : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
-#extension GL_EXT_shader_image_load_formatted : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #ifdef RAYS
 #extension GL_EXT_ray_query : require
@@ -23,10 +22,11 @@ layout(set = 0, binding = 0) uniform utexture2D utex2d[];
 layout(set = 0, binding = 0) uniform texture2DArray tex2da[];
 layout(set = 0, binding = 0) uniform texture3D tex3d[];
 layout(set = 0, binding = 0) uniform textureCube texcube[];
-layout(set = 0, binding = 1) uniform image2D img2d[];
-layout(set = 0, binding = 1) uniform uimage2D uimg2d[];
-layout(set = 0, binding = 1) uniform image2DArray img2da[];
-layout(set = 0, binding = 1) uniform image3D img3d[];
+// Only for writing: some cards cannot load from an image whose format the shader does not name. Read it as a texture with FETCH.
+layout(set = 0, binding = 1) writeonly uniform image2D img2d[];
+layout(set = 0, binding = 1) writeonly uniform uimage2D uimg2d[];
+layout(set = 0, binding = 1) writeonly uniform image2DArray img2da[];
+layout(set = 0, binding = 1) writeonly uniform image3D img3d[];
 layout(set = 0, binding = 2) uniform sampler samplers[];
 #ifdef RAYS
 layout(set = 0, binding = 3) uniform accelerationStructureEXT accel[];
@@ -37,9 +37,9 @@ layout(set = 0, binding = 3) uniform accelerationStructureEXT accel[];
 #define NEAREST_CLAMP 3
 #define ANISO_REPEAT 4
 #define LINEAR_MIRROR 5
-#define S2D(img, smp) nonuniformEXT(sampler2D(tex2d[img], samplers[smp]))
-#define SCUBE(img, smp) nonuniformEXT(samplerCube(texcube[img], samplers[smp]))
-#define S3D(img, smp) nonuniformEXT(sampler3D(tex3d[img], samplers[smp]))
+#define S2D(img, smp) nonuniformEXT(sampler2D(tex2d[nonuniformEXT(img)], samplers[smp]))
+#define SCUBE(img, smp) nonuniformEXT(samplerCube(texcube[nonuniformEXT(img)], samplers[smp]))
+#define S3D(img, smp) nonuniformEXT(sampler3D(tex3d[nonuniformEXT(img)], samplers[smp]))
 #define FETCH(img, px) texelFetch(tex2d[nonuniformEXT(img)], ivec2(px), 0)
 
 // --- Tables --------------------------------------------------------------------------------------------------------------
@@ -140,7 +140,8 @@ struct Light {
 #define LIGHT_SUN 1
 #define LIGHT_MOVING 2     // muzzle flash, rocket, explosion
 
-#define REF(T, name) layout(buffer_reference, scalar, buffer_reference_align = 4) buffer name { T at[]; }
+// `readonly` lets drivers read a value once instead of again and again: a fifth less time in the passes with rays.
+#define REF(T, name) layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer name { T at[]; }
 REF(Vert, Verts);
 REF(Face, Faces);
 REF(Inst, Insts);
@@ -191,7 +192,7 @@ struct Images {
 #define GB_LIQUID 8       // lava and other opaque liquids
 #define GB_GLOWS 16
 
-layout(buffer_reference, scalar, buffer_reference_align = 8) buffer FrameRef {
+layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer FrameRef {
   Verts verts;             // corners of maps and small brush models
   Verts dyn_verts;         // corners of models in the pose of this frame
   Verts prev_dyn_verts;    // and of the last
@@ -260,6 +261,12 @@ layout(buffer_reference, scalar, buffer_reference_align = 8) buffer FrameRef {
 float sq(float x) { return x * x; }
 float max3(vec3 v) { return max(v.x, max(v.y, v.z)); }
 float min3(vec3 v) { return min(v.x, min(v.y, v.z)); }
+// For everything that the next frame reads again: NaN and infinity become 0, and nothing is larger than a half float holds. One bad pixel
+// would otherwise stay for ever and grow with every blur. Looks at the bits, since compilers may take isnan() for false.
+vec4 sane(vec4 v) {
+  uvec4 e = floatBitsToUint(v) & 0x7f800000u;
+  return any(equal(e, uvec4(0x7f800000u))) ? vec4(0) : clamp(v, vec4(-65000.0), vec4(65000.0));
+}
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 // Quake's colours are the 2.2 power of light, not sRGB.
 // How strongly a surface mirrors when seen from the front, 0 to 0.25, in 8 bits that are finest where it hardly does.

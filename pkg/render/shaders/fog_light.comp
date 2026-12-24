@@ -97,7 +97,7 @@ void main() {
     share.xyz = count < 0.5 ? now : mix(old.xyz, now, k);
     share.w = min(count + 1.0, FRAMES) / FRAMES;
   }
-  imageStore(img3d[pc.share], ivec3(c), share);
+  imageStore(img3d[pc.share], ivec3(c), sane(share));
 
   // Light that comes from all sides leaves in all directions: a quarter of what a surface facing the lamp gets. Mist throws sunlight
   // forward (Henyey and Greenstein, g = 0.6).
@@ -110,5 +110,5 @@ void main() {
   // The light a mapper gives his sky can be many times that of the clouds he shows: white rock under a dark sky. The air takes what one
   // sees, or it hangs as a white sheet in front of it.
   if (pc.sky != 0u) light += sky_light(vec3(0, 0, 1), 1.0) * (0.6 * share.z / max(1.0, SKY_DATA.gain));
-  imageStore(img3d[pc.light], ivec3(c), vec4(min(light, vec3(200.0)), 1.0));
+  imageStore(img3d[pc.light], ivec3(c), vec4(min(sane(vec4(light, 1.0)).rgb, vec3(200.0)), 1.0));
 }

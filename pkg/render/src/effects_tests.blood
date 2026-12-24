@@ -153,7 +153,10 @@ test "particles of every demo give light, and are numbers" {
         let s: FxStudio = fx_studio()?
         for name in ["explosion", "blood", "sparks", "teleport", "trail", "lightning", "muzzle"] {
             s.fx.forget()
+            // Fire takes its samples at other places in each frame, so both pictures are the same frame.
+            let frame: u32 = s.fr.d.frame
             let a: Vec<f32> = fx_moment(mut s, name, 0.05, true)?
+            s.fr.d.frame = frame
             let b: Vec<f32> = fx_moment(mut s, name, 0.05, true)?
             let most: f32 = 0.0
             for i in 0..a.len() {

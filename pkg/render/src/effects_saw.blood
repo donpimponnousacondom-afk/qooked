@@ -1,0 +1,330 @@
+// The chainsaw at work: its running chain, smoke and hot air, sparks, chips and blood, and the cuts it leaves. The client says what the
+// saw does (q.Saw); everything here is only to look at. Shaders: fx_saw.vert, fx_saw.frag, saw.glsl (the saw itself), fx_mark.frag (cuts).
+namespace render
+
+// Kinds of FxItem that fx_saw draws. All lie above the others.
+/// `glow` its brightness, `dir` its speed, `a` 1: steel, burns white.
+pub const FX_SAW_SPARK: u32 = 56
+/// Blood in the air.
+pub const FX_SAW_DROP: u32 = 57
+/// A piece of stone, wood or meat, `a` which.
+pub const FX_SAW_CHIP: u32 = 58
+/// Smoke, dust, a mist of blood: `a` how much it hides at first (bits of a float).
+pub const FX_SAW_PUFF: u32 = 59
+/// A piece of the running chain: `pos` the root of the bar, `dir` ahead, `color` up, `size` one unit to the left, `seed` which piece,
+/// `life` how much it hides, `glow` how hot, `a` where the chain is (bits of a float), `seed` above bit 8 how bloody, 0..255.
+pub const FX_SAW_CHAIN: u32 = 60
+/// The mark of a saw on a wall: `color` from its middle to its end, `a` q.SawStuff.
+pub const MARK_CUT: u32 = 51
+/// Flags of Inst: this is the saw in our hands (shaders/saw.glsl), and its bar goes into what it cuts.
+pub const INST_SAW: u32 = 32
+pub const INST_SINK: u32 = 64
+
+priv const SAW_BITS: u64 = 900
+priv const CHAIN_PIECES: u32 = 12
+
+@derive(Copy)
+priv struct SawBit {
+    pub item: FxItem
+    pub age: f32 = 0.0
+    pub lasts: f32 = 1.0
+    /// Units per second squared, down.
+    pub falls: f32 = 0.0
+    /// Share of its speed that the air takes in a second.
+    pub drag: f32 = 0.0
+    pub grows: f32 = 0.0
+    /// It may hit walls so many times.
+    pub hits: u32 = 0
+    /// Drops of blood leave a mark.
+    pub stains: bool = false
+}
+
+pub struct FxSaw {
+    pub bits: Vec<SawBit> = []
+    pub count: u32 = 0
+    pub pipe: u32 = 0
+    /// The cut that is being made: its place in the ring of marks and its seed, to know it again.
+    pub cut: u64 = 0
+    pub cut_seed: u32 = 0
+    pub cut_time: f64 = -1.0
+}
+
+pub fn Effects.new_saw(mut e: Effects, cx: q.Ctx, mut sh: Shaders) needs { gpu.Vk } fails { RenderError } {
+    e.saw.pipe = sh.raster(cx, fx_raster(), "fx_saw.vert", "fx_saw.frag")?
+}
+
+// --- The saw itself ----------------------------------------------------------------------------------------------------------------------
+
+/// What saw.glsl wants to know, in fields that the gun has no use for: the bloody skin, how much of it shows, the way of the chain, the glow.
+pub fn saw_inst(mut i: Inst, mut cx: q.Ctx, a: model.Alias, sc: q.Scene, mut mats: Materials) needs { gpu.Vk } {
+    if sc.saws.is_empty() || !sc.saws[0].own || a.name != "progs/v_saw.mdl" || a.skins.len() < 2 { return }
+    let s: q.Saw = sc.saws[0]
+    i.flags = i.flags | INST_SAW | (if s.bites { INST_SINK } else { 0 })
+    i.frame = mats.skin(mut cx, a, 1, sc.time, .None)
+    i.part[1] = bits(s.blood)
+    i.part[2] = bits(s.chain)
+    // The runes breathe while the engine idles, burn when it bites; the pipes glow with their heat.
+    let on: f32 = std.f32.min(s.rev / 0.12, 1.0)
+    let runes: f32 = 0.10 + 0.40 * on + 0.55 * std.f32.max(s.rev - 0.12, 0.0) + 1.5 * s.load
+    let pipes: f32 = 0.06 + 1.25 * s.heat * s.heat + 0.9 * s.pop
+    i.part[3] = saw_u16(runes) | saw_u16(pipes) << 16
+}
+/// 0..4 in 16 bits.
+priv fn saw_u16(v: f32) -> u32 { (std.f32.clamp(v / 4.0, 0.0, 1.0) * 65535.0 + 0.5).to_u32() }
+
+// --- One frame ---------------------------------------------------------------------------------------------------------------------------
+
+pub fn Effects.add_saws(mut e: Effects, models: model.Models, sc: q.Scene) {
+    let dt: f32 = if sc.paused { 0.0 } else { std.f32.clamp(sc.dt, 0.0, 0.05) }
+    for i in 0..sc.saws.len() {
+        let s: q.Saw = sc.saws[i]
+        e.saw_chain(s)
+        if dt > 0.0 {
+            e.saw_breath(s, dt)
+            if s.bites { e.saw_bite(s, sc, dt) }
+        }
+        if s.rev > 0.05 && !s.wet {
+            for k in 0u32..2 { e.items.push(FxItem { pos: s.pipe(k).ma(5.0, s.up).ma(-2.0, s.ahead), size: 8.0 + 5.0 * s.heat, glow: 0.22 + 0.5 * s.heat, kind: FX_HEAT, seed: k, a: 1 }) }
+        }
+        if s.pop > 0.0 {
+            for k in 0u32..2 {
+                let way: q.Vec3 = s.up.scale(0.75).ma(-0.65, s.ahead).ma(if k == 0 { 0.35 } else { 0.1 }, s.left)
+                e.items.push(FxItem { pos: s.pipe(k), dir: way.scale(3.0 + 5.5 * s.pop), size: 1.2, color: q.v3(1.0, 0.85, 0.7), glow: 9.0 * s.pop, kind: FX_JET, seed: e.saw.count + k })
+            }
+        }
+    }
+    e.saw_fly(models, sc, dt)
+}
+
+pub fn Effects.saw_forget(mut e: Effects) {
+    e.saw.bits.clear()
+    e.saw.cut_seed = 0
+}
+
+/// How many things of `rate` per second begin in this frame.
+priv fn Effects.saw_some(mut e: Effects, rate: f32, dt: f32) -> u32 {
+    e.saw.count = e.saw.count.wrapping_add(1)
+    std.f32.max(rate * dt + fx_rnd(e.saw.count, 77), 0.0).to_u32()
+}
+priv fn Effects.saw_seed(mut e: Effects) -> u32 {
+    e.saw.count = e.saw.count.wrapping_add(1)
+    fx_mix(e.saw.count, 0x5a3)
+}
+priv fn Effects.saw_put(mut e: Effects, b: SawBit) { if e.saw.bits.len() < SAW_BITS { e.saw.bits.push(b) } }
+
+/// Somewhere in a ball.
+priv fn fx_ball(seed: u32, n: u32) -> q.Vec3 { q.v3(fx_both(seed, n), fx_both(seed, n + 1), fx_both(seed, n + 2)) }
+
+/// The teeth run too fast to be seen: a band of steel around the bar.
+priv fn Effects.saw_chain(mut e: Effects, s: q.Saw) {
+    let blur: f32 = std.f32.clamp((s.pace - 5.0) / 28.0, 0.0, 1.0)
+    if blur <= 0.0 { return }
+    let hot: f32 = if s.bites && s.stuff != .Flesh { s.load } else { 0.0 }
+    for k in 0..CHAIN_PIECES {
+        e.items.push(FxItem { pos: s.root, dir: s.ahead, color: s.up, size: s.left.length(), life: blur, glow: hot, kind: FX_SAW_CHAIN, seed: k | (std.f32.clamp(s.blood, 0.0, 1.0) * 255.0).to_u32() << 8, a: bits(s.chain) })
+    }
+}
+
+/// Thin smoke from the pipes; under water bubbles, and the blood that comes off.
+priv fn Effects.saw_breath(mut e: Effects, s: q.Saw, dt: f32) {
+    if s.rev < 0.03 { return }
+    if s.wet {
+        for _ in 0..e.saw_some(10.0 + 34.0 * s.rev, dt) {
+            let r: u32 = e.saw_seed()
+            let from: q.Vec3 = s.pipe(r & 1).add(fx_ball(r, 1).scale(2.0))
+            e.saw_put(SawBit { item: FxItem { pos: from, dir: fx_ball(r, 4).scale(18.0).add(q.v3(0.0, 0.0, 55.0)), size: 0.35 + 1.1 * fx_rnd(r, 7) * fx_rnd(r, 8), kind: FX_BUBBLE, seed: r }, lasts: 0.9 + fx_rnd(r, 9), falls: -60.0, drag: 1.5 })
+        }
+        if s.blood > 0.03 {
+            for _ in 0..e.saw_some(26.0 * s.blood + 4.0, dt) {
+                let r: u32 = e.saw_seed()
+                let from: q.Vec3 = s.place(2.0 + 27.0 * fx_rnd(r, 1), 0.0, 4.0 * fx_both(r, 2))
+                e.saw_put(SawBit { item: FxItem { pos: from, dir: fx_ball(r, 4).scale(9.0), size: 2.2 + 2.0 * fx_rnd(r, 5), color: q.v3(0.22, 0.010, 0.008), kind: FX_SAW_PUFF, seed: r, a: bits(0.34) }, lasts: 1.3 + 0.8 * fx_rnd(r, 6), drag: 1.0, grows: 5.0 })
+            }
+        }
+        return
+    }
+    for _ in 0..e.saw_some(7.0 + 20.0 * s.rev + 14.0 * s.load, dt) {
+        let r: u32 = e.saw_seed()
+        let way: q.Vec3 = s.up.scale(0.8).ma(-0.6, s.ahead).scale(16.0 + 34.0 * s.rev).add(fx_ball(r, 4).scale(5.0)).add(s.speed.scale(0.55))
+        // Oil burns blue, work makes it darker.
+        let grey: f32 = 0.34 - 0.14 * s.load
+        e.saw_put(SawBit {
+            item: FxItem { pos: s.pipe(r & 1), dir: way, size: 0.9 + 0.5 * fx_rnd(r, 7), color: q.v3(grey * 0.94, grey * 0.97, grey * 1.06), kind: FX_SAW_PUFF, seed: r, a: bits(0.10 + 0.10 * s.rev + 0.06 * s.load) }
+            lasts: 0.7 + 0.7 * fx_rnd(r, 8), falls: -34.0, drag: 2.0, grows: 7.0
+        })
+    }
+}
+
+/// What flies where the teeth touch. At the tip the chain runs down and back, above the cut it throws forward and up.
+priv fn Effects.saw_bite(mut e: Effects, s: q.Saw, sc: q.Scene, dt: f32) {
+    let ahead: q.Vec3 = s.ahead.unit()
+    let up: q.Vec3 = s.up.unit()
+    let left: q.Vec3 = s.left.unit()
+    let n: q.Vec3 = s.normal
+    let calm: f32 = if s.wet { 0.25 } else { 1.0 }
+    let puffs: f32 = 0.0
+    let puff: q.Vec3 = q.v3(0.30, 0.27, 0.23)
+    let hide: f32 = 0.30
+    match s.stuff {
+        .Flesh => {
+            for _ in 0..e.saw_some(330.0 * calm, dt) {
+                let r: u32 = e.saw_seed()
+                // Three jets: down and back along the bar, up over the shoulder, and a fan to the side that it is held to.
+                let pick: f32 = fx_rnd(r, 1)
+                let way: q.Vec3 = if pick < 0.45 { up.scale(-0.75).ma(-0.55, ahead).ma(0.45 * fx_both(r, 2), left) }
+                    else if pick < 0.80 { up.scale(1.0).ma(0.15 - 0.5 * fx_rnd(r, 3), ahead).ma(0.6 * fx_both(r, 2), left) }
+                    else { left.scale(if fx_rnd(r, 2) < 0.6 { 0.9 } else { -0.9 }).ma(0.5 * fx_both(r, 3), up).ma(-0.2, ahead) }
+                let v: q.Vec3 = way.scale(70.0 + 230.0 * fx_rnd(r, 4) * fx_rnd(r, 5)).add(fx_ball(r, 6).scale(26.0))
+                let big: f32 = fx_rnd(r, 9)
+                e.saw_put(SawBit {
+                    item: FxItem { pos: s.at.add(fx_ball(r, 10).scale(1.8)), dir: v, size: 0.22 + 0.75 * big * big * big, color: q.v3(0.27, 0.008, 0.006), kind: FX_SAW_DROP, seed: r }
+                    lasts: 0.45 + 0.6 * fx_rnd(r, 13), falls: 620.0, drag: 0.6, hits: 1, stains: fx_rnd(r, 14) < 0.10
+                })
+            }
+            for _ in 0..e.saw_some(9.0, dt) {
+                let r: u32 = e.saw_seed()
+                let v: q.Vec3 = up.scale(60.0 + 120.0 * fx_rnd(r, 1)).ma(110.0 * fx_both(r, 2), left).ma(-70.0 * fx_rnd(r, 3), ahead)
+                e.saw_put(SawBit { item: FxItem { pos: s.at, dir: v, size: 0.7 + 1.1 * fx_rnd(r, 4), color: q.v3(0.30, 0.030, 0.022), kind: FX_SAW_CHIP, seed: r, a: 2 }, lasts: 0.9 + 0.5 * fx_rnd(r, 5), falls: 700.0, drag: 0.3, hits: 2, stains: true })
+            }
+            puffs = 26.0
+            puff = q.v3(0.24, 0.012, 0.010)
+            hide = 0.30
+        }
+        .Wood => {
+            for _ in 0..e.saw_some(150.0 * calm, dt) {
+                let r: u32 = e.saw_seed()
+                let v: q.Vec3 = up.scale(if fx_rnd(r, 1) < 0.7 { -0.9 } else { 0.7 }).ma(0.6 + 0.5 * fx_rnd(r, 2), n).ma(0.5 * fx_both(r, 3), left).scale(60.0 + 170.0 * fx_rnd(r, 4)).add(fx_ball(r, 6).scale(30.0))
+                let pale: f32 = 0.5 + 0.5 * fx_rnd(r, 9)
+                e.saw_put(SawBit { item: FxItem { pos: s.at.ma(1.0, n), dir: v, size: 0.3 + 0.7 * fx_rnd(r, 10), color: q.v3(0.42, 0.25, 0.11).scale(pale), kind: FX_SAW_CHIP, seed: r, a: 1 }, lasts: 0.7 + 0.6 * fx_rnd(r, 5), falls: 480.0, drag: 1.8, hits: 2 })
+            }
+            puffs = 26.0
+            puff = q.v3(0.40, 0.28, 0.16)
+        }
+        _ => {
+            let steel: bool = s.stuff == .Metal
+            for _ in 0..e.saw_some((if steel { 560.0 } else { 380.0 }) * calm, dt) {
+                let r: u32 = e.saw_seed()
+                // A narrow stream with the chain, and a wide thin fan around it.
+                let wide: f32 = if fx_rnd(r, 1) < 0.72 { 0.16 } else { 0.75 }
+                let with: f32 = if fx_rnd(r, 2) < 0.78 { -1.0 } else { 0.8 }
+                let v: q.Vec3 = up.scale(with).ma(0.50 + 0.45 * fx_rnd(r, 3), n).ma(wide * fx_both(r, 4), left).ma(wide * fx_both(r, 5), up)
+                let fast: f32 = (if steel { 240.0 } else { 170.0 }) + (if steel { 330.0 } else { 240.0 }) * fx_rnd(r, 6)
+                e.saw_put(SawBit {
+                    item: FxItem { pos: s.at.ma(0.6, n).add(fx_ball(r, 7).scale(0.6)), dir: v.scale(fast), size: 0.10 + 0.13 * fx_rnd(r, 10), glow: (if steel { 34.0 } else { 22.0 }) * (0.4 + 1.1 * fx_rnd(r, 11)), kind: FX_SAW_SPARK, seed: r, a: if steel { 1 } else { 0 } }
+                    lasts: (if steel { 0.35 } else { 0.22 }) + (if steel { 0.65 } else { 0.42 }) * fx_rnd(r, 12), falls: 640.0, drag: 1.1, hits: if steel { 3 } else { 2 }
+                })
+            }
+            if !steel {
+                for _ in 0..e.saw_some(55.0 * calm, dt) {
+                    let r: u32 = e.saw_seed()
+                    let v: q.Vec3 = up.scale(-0.6).ma(0.8, n).ma(0.6 * fx_both(r, 1), left).scale(50.0 + 120.0 * fx_rnd(r, 2)).add(fx_ball(r, 3).scale(35.0))
+                    e.saw_put(SawBit { item: FxItem { pos: s.at.ma(1.0, n), dir: v, size: 0.22 + 0.5 * fx_rnd(r, 6) * fx_rnd(r, 7), color: q.v3(0.24, 0.21, 0.18), kind: FX_SAW_CHIP, seed: r, a: 0 }, lasts: 0.6 + 0.5 * fx_rnd(r, 8), falls: 700.0, drag: 0.5, hits: 2 })
+                }
+            }
+            puffs = if steel { 7.0 } else { 34.0 }
+            if steel { puff = q.v3(0.22, 0.22, 0.23) }
+            // The white heart of the work.
+            let beat: f32 = 0.55 + 0.75 * fx_rnd(e.saw_seed(), 1)
+            if !s.wet {
+                e.items.push(FxItem { pos: s.at.ma(1.5, n), size: 13.0, color: q.v3(1.0, if steel { 0.72 } else { 0.50 }, if steel { 0.42 } else { 0.18 }), glow: 5.5 * beat * s.load, kind: FX_GLOW, seed: 3 })
+                e.items.push(FxItem { pos: s.at.ma(1.0, n), size: 6.0 + 4.0 * beat, life: 0.8, color: q.v3(1.0, 0.80, 0.55), glow: 12.0 * beat * s.load, kind: FX_STAR, seed: e.saw.count })
+            }
+        }
+    }
+    for _ in 0..e.saw_some(puffs * calm, dt) {
+        let r: u32 = e.saw_seed()
+        let v: q.Vec3 = n.scale(14.0 + 30.0 * fx_rnd(r, 1)).ma(-22.0 * fx_rnd(r, 2), up).add(fx_ball(r, 3).scale(14.0))
+        e.saw_put(SawBit { item: FxItem { pos: s.at.ma(1.5, n), dir: v, size: 1.6 + 1.6 * fx_rnd(r, 6), color: puff, kind: FX_SAW_PUFF, seed: r, a: bits(hide) }, lasts: 0.5 + 0.8 * fx_rnd(r, 7), falls: if s.stuff == .Flesh { 60.0 } else { 0.0 }, drag: 1.8, grows: 13.0 })
+    }
+    if s.stuff != .Flesh { e.saw_cut(s, sc.time, dt) }
+}
+
+/// Moves everything that flies and lists it.
+priv fn Effects.saw_fly(mut e: Effects, models: model.Models, sc: q.Scene, dt: f32) {
+    let bsp: Option<u32> = if sc.world is .Some(w) { models.bsp_of(w) } else { .None }
+    let live: u64 = 0
+    let n: u64 = e.saw.bits.len()
+    for i in 0..n {
+        let b: SawBit = e.saw.bits[i]
+        b.age += dt
+        if b.age >= b.lasts { continue }
+        let v: q.Vec3 = b.item.dir.scale(std.f32.max(1.0 - b.drag * dt, 0.0))
+        v.z -= b.falls * dt
+        let to: q.Vec3 = b.item.pos.ma(dt, v)
+        if b.hits > 0 && dt > 0.0 {
+            if bsp is .Some(at) {
+                if models.bsps[at].touch(0, b.item.pos, to) is .Some(t) {
+                    b.hits -= 1
+                    if b.stains {
+                        e.put_mark(MARK_BLOOD, t.at, t.normal, 2.5 + 5.5 * fx_rnd(b.item.seed, 40), sc.time)
+                        b.stains = false
+                    }
+                    if b.item.kind == FX_SAW_DROP || b.hits == 0 && b.item.kind == FX_SAW_SPARK { continue }
+                    // It jumps off, slower and never the way it came.
+                    let into: f32 = v.dot(t.normal)
+                    v = v.ma(-1.45 * into, t.normal).scale(0.55).add(fx_ball(b.item.seed, 41 + b.hits * 3).scale(22.0))
+                    to = t.at.ma(0.4, t.normal)
+                    if b.hits == 0 {
+                        b.falls = 0.0
+                        v = q.Vec3 {}
+                    }
+                }
+            }
+        }
+        b.item.pos = to
+        b.item.dir = v
+        b.item.size += b.grows * dt
+        b.item.life = 1.0 - b.age / b.lasts
+        e.saw.bits[live] = b
+        live += 1
+        e.items.push(b.item)
+    }
+    e.saw.bits.truncate(live)
+}
+
+// --- Cuts --------------------------------------------------------------------------------------------------------------------------------
+
+/// A line in the plane of the bar. It grows while the saw is held there, and follows when it is drawn along the wall.
+priv fn Effects.saw_cut(mut e: Effects, s: q.Saw, time: f64, dt: f32) {
+    let way: q.Vec3 = s.up.ma(0.0 - s.up.dot(s.normal), s.normal)
+    if way.length() < 0.1 { return }
+    way = way.unit()
+    let known: bool = e.saw.cut_seed != 0 && time - e.saw.cut_time < 0.6 && e.saw.cut < e.marks.ring.len()
+    if known {
+        let old: FxItem = e.marks.ring[e.saw.cut].item
+        if old.seed == e.saw.cut_seed && old.kind == MARK_CUT && old.dir.dot(s.normal) > 0.98 {
+            let half: f32 = old.color.length()
+            let along: q.Vec3 = old.color.scale(1.0 / half)
+            let off: q.Vec3 = s.at.sub(old.pos)
+            let y: f32 = off.dot(along)
+            if off.ma(0.0 - y, along).length() < 2.6 && half < 26.0 {
+                // Both ends move towards a little beyond the teeth.
+                let reach: f32 = 6.5
+                let top: f32 = grow(half, y + reach, dt)
+                let low: f32 = 0.0 - grow(half, reach - y, dt)
+                let long: f32 = (top - low) * 0.5
+                e.marks.ring[e.saw.cut].item.pos = old.pos.ma((top + low) * 0.5, along)
+                e.marks.ring[e.saw.cut].item.color = along.scale(long)
+                e.marks.ring[e.saw.cut].item.size = long + 4.0
+                e.marks.ring[e.saw.cut].born = time
+                e.marks.ring[e.saw.cut].hot = time
+                e.saw.cut_time = time
+                return
+            }
+        }
+    }
+    let seed: u32 = e.saw_seed() | 1
+    let m: FxMark = FxMark { item: FxItem { pos: s.at, dir: s.normal, size: 5.0, color: way, kind: MARK_CUT, seed, a: s.stuff.tag().to_u32() }, born: time, hot: time }
+    if e.marks.ring.len() < MARKS {
+        e.saw.cut = e.marks.ring.len()
+        e.marks.ring.push(m)
+    } else {
+        e.saw.cut = e.marks.next
+        e.marks.ring[e.marks.next] = m
+    }
+    e.marks.next = (e.marks.next + 1) % MARKS
+    e.saw.cut_seed = seed
+    e.saw.cut_time = time
+}
+/// An end of the cut goes on for 14 units in a second and never back.
+priv fn grow(half: f32, to: f32, dt: f32) -> f32 { std.f32.max(half, std.f32.min(to, half + 14.0 * dt)) }

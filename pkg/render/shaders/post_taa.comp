@@ -56,7 +56,7 @@ void main() {
   ivec2 at = clamp(c, ivec2(0), last);
   for (int i = 0; i < 9; i++) {
     ivec2 q = clamp(c + ivec2(i % 3, i / 3) - 1, ivec2(0), last);
-    vec4 s = FETCH(pc.src, q);
+    vec4 s = sane(FETCH(pc.src, q));
     vec3 t = to_ycocg(squeeze(clamp(s.rgb, vec3(0), vec3(4000))));
     around[i] = t;
     wants[i] = s.a;
@@ -144,6 +144,6 @@ void main() {
   }
   float total = had + amount;
   vec3 res = unsqueeze(clamp(from_ycocg(mix(now, old, had / total)), vec3(0), vec3(0.9998)));
-  imageStore(img2d[pc.dst], px, vec4(res, total));
+  imageStore(img2d[pc.dst], px, sane(vec4(res, total)));
   imageStore(img2d[pc.notes_new], px, vec4(min(doubt, 8.0) / 8.0, pack_motion(step_), 1.0));
 }

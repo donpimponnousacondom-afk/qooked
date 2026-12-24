@@ -20,10 +20,11 @@ void main() {
     seen += n;
     pc.st.bins[i] = 0u;
   }
+  if (sane(vec4(pc.st.level, pc.st.focus, 1, 1)).z == 0.0) pc.st.level = pc.st.focus = 0.0;
   float level = weight > 0.0 ? sum / weight : pc.st.level;
   float z = F.img.gb_viewz != 0 ? FETCH(F.img.gb_viewz, F.size / 2u).r : 512.0;
   z = clamp(z, 24.0, 4096.0);
-  if (pc.cut != 0u || isnan(pc.st.level) || isinf(pc.st.level)) {
+  if (pc.cut != 0u || pc.st.focus == 0.0) {
     pc.st.level = level;
     pc.st.focus = z;
   } else {
