@@ -37,7 +37,7 @@ static bool make(uint64_t size, VkAccelerationStructureTypeKHR type, GBuf *b, Vk
 static VkBuildAccelerationStructureFlagsKHR build_flags(uint32_t f) {
     return (f & BLAS_FAST_BUILD ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR) |
            (f & BLAS_UPDATABLE ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : 0) | (f & BLAS_COMPACT ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR : 0) |
-           ((f & BLAS_POSITIONS) && g.posfetch ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_BIT_KHR : 0);
+           ((f & BLAS_POSITIONS) && g.posfetch ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_KHR : 0);
 }
 
 static void translate(const Geom *in, size_t n, VkAccelerationStructureGeometryKHR *out) {

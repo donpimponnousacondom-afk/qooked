@@ -78,8 +78,9 @@ bool gk_alloc(VkMemoryRequirements r, uint32_t kind, bool linear, Mem *out) {
     for (uint32_t rank = 0;; rank++) {
         uint32_t type = pick_type(r.memoryTypeBits, kind, rank);
         if (type == UINT32_MAX) break;
+        /* On some devices all memory is of one type, but only some blocks are mapped. */
         for (uint32_t i = 0; i < nblocks; i++)
-            if (blocks[i].mem && blocks[i].type == type && blocks[i].linear == linear && take(i, r.size, r.alignment, out)) return true;
+            if (blocks[i].mem && blocks[i].type == type && blocks[i].linear == linear && !blocks[i].map == (kind == KIND_GPU) && take(i, r.size, r.alignment, out)) return true;
         uint32_t b = 0;
         while (b < nblocks && blocks[b].mem) b++;
         if (b == nblocks) {
@@ -130,7 +131,7 @@ void gk_mem_free(Mem *m) {
         bool spare = k->size > BLOCK_SIZE;
         for (uint32_t b = 0; b < nblocks && !spare; b++) {
             Block *o = &blocks[b];
-            spare = o != k && o->mem && o->type == k->type && o->linear == k->linear && o->nfree == 1 && o->free[0].size == o->size;
+            spare = o != k && o->mem && o->type == k->type && o->linear == k->linear && !o->map == !k->map && o->nfree == 1 && o->free[0].size == o->size;
         }
         if (spare) {
             vk.FreeMemory(g.dev, k->mem, NULL);
@@ -142,6 +143,7 @@ void gk_mem_free(Mem *m) {
 
 bool gk_gbuf(uint64_t size, uint32_t kind, VkBufferUsageFlags extra, GBuf *out) {
     memset(out, 0, sizeof *out);
+    if (size > g.max_buffer) return gk_fail("a buffer of %llu MB is too large for this graphics card", (unsigned long long)(size >> 20)) != 0;
     VkBufferCreateInfo bi = {
         VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = up(size ? size : 4, 4),
         .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |

@@ -1,4 +1,5 @@
 /* Opens Vulkan: library, instance, validation, device. */
+#define _POSIX_C_SOURCE 200809L
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -325,7 +326,8 @@ static bool make_device(const Config *c) {
 
 static void describe(void) {
     VkPhysicalDeviceAccelerationStructurePropertiesKHR as = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
-    VkPhysicalDeviceVulkan12Properties v12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES, .pNext = g.rt ? &as : NULL };
+    VkPhysicalDeviceVulkan13Properties v13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES, .pNext = g.rt ? &as : NULL };
+    VkPhysicalDeviceVulkan12Properties v12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES, .pNext = &v13 };
     VkPhysicalDeviceVulkan11Properties v11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES, .pNext = &v12 };
     VkPhysicalDeviceProperties2 pr = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &v11 };
     vk.GetPhysicalDeviceProperties2(g.phys, &pr);
@@ -334,6 +336,7 @@ static void describe(void) {
     memcpy(g.pipe_uuid, pr.properties.pipelineCacheUUID, VK_UUID_SIZE);
     g.scratch_align = as.minAccelerationStructureScratchOffsetAlignment;
     if (g.scratch_align < 256) g.scratch_align = 256;
+    g.max_buffer = v13.maxBufferSize < v11.maxMemoryAllocationSize ? v13.maxBufferSize : v11.maxMemoryAllocationSize;
     VkQueueFamilyProperties q[32];
     uint32_t n = 32;
     vk.GetPhysicalDeviceQueueFamilyProperties(g.phys, &n, q);
@@ -356,6 +359,18 @@ static void describe(void) {
     for (uint32_t h = 0; h < g.mem.memoryHeapCount; h++)
         if ((g.mem.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && g.mem.memoryHeaps[h].size > best) best = g.mem.memoryHeaps[h].size;
     i->memory_mb = (uint32_t)(best >> 20);
+}
+
+/* VK_ADD_LAYER_PATH adds to the places where the loader looks, it replaces none. */
+void qvk_layer_path(const uint8_t *folder, size_t n) {
+    char path[1000];
+    if (n >= sizeof path) return;
+    memcpy(path, folder, n), path[n] = 0;
+#ifdef _WIN32
+    SetEnvironmentVariableA("VK_ADD_LAYER_PATH", path);
+#else
+    setenv("VK_ADD_LAYER_PATH", path, 1);
+#endif
 }
 
 void qvk_quit(void) {

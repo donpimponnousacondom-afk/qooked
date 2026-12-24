@@ -290,6 +290,9 @@ pub extern service Vk {
     // Start and end
     fn init(cfg: Config, mut info: Info) -> u32 = "qvk_init"
     fn quit() = "qvk_quit"
+    /// Where the validation layer lies if it is not installed: a folder with its .json file. Call it before `init`.
+    /// `tools/deps/vulkan.sh` puts it into pkg/gpu/.deps/vulkan/layer.
+    fn layer_path(folder: [u8]) = "qvk_layer_path"
     /// Why the last call failed. `gpu.error_text()` gives it as `str`.
     fn error() -> std.ffi.CStr = "qvk_error"
     /// The first message of the validation layer, or "".
@@ -414,3 +417,17 @@ pub fn text_of(bytes: [u8; 256]) -> str {
     while n < 256 && bytes[n] != 0 { n += 1 }
     std.text.from_utf8_slice(bytes[0..n]) ?? ""
 }
+
+/// The words of a SPIR-V file, for `compute_new` and `raster_new`.
+pub fn spirv(file: [u8]) -> Vec<u32> {
+    let words: Vec<u32> = Vec.with_capacity(file.len() / 4)
+    for i in 0..file.len() / 4 {
+        let at = i * 4
+        words.push(file[at].to_u32() | file[at + 1].to_u32() << 8 | file[at + 2].to_u32() << 16 | file[at + 3].to_u32() << 24)
+    }
+    words
+}
+
+/// An address as two words of push constants, low word first.
+pub fn lo(addr: u64) -> u32 { (addr & 0xFFFFFFFF).to_u32() }
+pub fn hi(addr: u64) -> u32 { (addr >> 32).to_u32() }

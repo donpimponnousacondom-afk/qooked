@@ -1,0 +1,226 @@
+// Rays, frames, time stamps, the window's images. See gpu_tests.blood for what these need.
+namespace gpu
+
+/// Distance, custom index and primitive for each ray of a 4x4 grid over the unit square.
+fn trace(pipe: u32, scene: u32, mask: u32, keep: u32) -> [f32; 48] needs { Vk } {
+    let dst = Vk.buf_new(192, GPU)
+    let d = Vk.buf_addr(dst)
+    Vk.dispatch(pipe, 1, 1, 1, [lo(d), hi(d), 4, 4, scene, mask, keep])
+    let out: [f32; 48] = [0.0; 48]
+    assert Vk.buf_get_f32(dst, 0, mut out) == 0
+    Vk.buf_free(dst)
+    out
+}
+
+fn moved(addr: u64, z: f32, custom: u32, mask: u32) -> Instance {
+    let i = Instance { custom_and_mask: custom | mask << 24, blas_addr: addr }
+    i.transform[11] = z
+    i
+}
+
+test "rays hit built, updated and compacted structures" {
+    provide { Vk, std.sys.Host } {
+        let info = start(0)
+        assert info.ray_query == 1
+        let pipe = Vk.compute_new(shader("trace.comp")?)
+        // The unit square at z = 0, as two triangles with indices.
+        let verts = Vk.buf_new(256, GPU)
+        Vk.buf_put_f32(verts, 0, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0])
+        let index = Vk.buf_new(24, GPU)
+        Vk.buf_put_u32(index, 0, [0, 1, 2, 0, 2, 3])
+        let g = Geom { vertex_addr: Vk.buf_addr(verts), index_addr: Vk.buf_addr(index), stride: 12, vertices: 4, triangles: 2 }
+        let blas = Vk.blas_new([g], BLAS_UPDATABLE)
+        assert blas != 0 && Vk.blas_build(blas, [g], 0) == 0
+        let top = Vk.tlas_new(8)
+        // Nothing in it: every ray misses.
+        assert Vk.tlas_build(top, []) == 0
+        assert trace(pipe, top, 255, 1)[0] == -1.0
+        assert Vk.tlas_build(top, [moved(Vk.blas_addr(blas), 0.0, 5, 1), moved(Vk.blas_addr(blas), 2.0, 6, 2)]) == 0
+        // The nearest of the two, then the one that the mask leaves.
+        let near = trace(pipe, top, 255, 1)
+        let far = trace(pipe, top, 1, 1)
+        for i in 0..16 {
+            assert (near[i * 3] - 8.0).abs() < 0.001 && near[i * 3 + 1] == 6.0
+            assert (far[i * 3] - 10.0).abs() < 0.001 && far[i * 3 + 1] == 5.0
+        }
+        // Bottom right belongs to the first triangle, top left to the second.
+        assert far[3 * 3 + 2] == 0.0 && far[12 * 3 + 2] == 1.0
+        // Move the vertices up by 4 and update, in the same stream of commands.
+        Vk.buf_put_f32(verts, 0, [0.0, 0.0, 4.0, 1.0, 0.0, 4.0, 1.0, 1.0, 4.0, 0.0, 1.0, 4.0])
+        assert Vk.blas_build(blas, [g], 1) == 0
+        assert Vk.tlas_build(top, [moved(Vk.blas_addr(blas), 0.0, 5, 255)]) == 0
+        assert (trace(pipe, top, 255, 1)[0] - 6.0).abs() < 0.001
+        // Without indices, not opaque: the shader keeps only candidates left of the middle. Then compacted.
+        Vk.buf_put_f32(verts, 64, [0.0, 0.0, 1.0, 2.0, 0.0, 1.0, 0.0, 2.0, 1.0])
+        let soft = Geom { vertex_addr: Vk.buf_addr(verts) + 64, vertices: 3, triangles: 1, is_opaque: 0 }
+        let one = Vk.blas_new([soft], BLAS_COMPACT)
+        assert Vk.blas_build(one, [soft], 0) == 0
+        for round in 0..2 {
+            assert Vk.tlas_build(top, [moved(Vk.blas_addr(one), 0.0, 9, 255)]) == 0
+            let t = trace(pipe, top, 255, 0)
+            assert (t[0] - 9.0).abs() < 0.001 && t[1] == 9.0 && t[9] == -1.0
+            if round == 0 { assert Vk.blas_compact() == 0 }
+        }
+        // Mistakes.
+        assert Vk.blas_build(one, [soft], 0) == 1
+        assert Vk.blas_new([Geom { stride: 8 }], 0) == 0
+        assert Vk.tlas_build(3, []) == 1
+        Vk.blas_free(blas)
+        Vk.blas_free(one)
+        Vk.tlas_free(top)
+        finish(3)
+    }
+}
+
+/// A frame like the game's: moving vertices, structures, a dispatch, a pass, time stamps, and things made and freed.
+fn busy_frame(n: u32, add: u32, verts: u32, blas: u32, top: u32, target: u32, back: u32) -> u32 needs { Vk } {
+    let begun = Vk.frame_begin()
+    if begun != FRAME_OK { return begun }
+    let at = Vk.frame_index().to_u64() * 256
+    let old: [u32; 1] = [0]
+    // What this slot wrote last time is there without waiting.
+    if n >= 2 {
+        Vk.buf_peek_u32(back, at, mut old)
+        assert old[0] == (n - 2) * 3
+    }
+    let z = (n % 5).to_f32()
+    Vk.buf_put_f32(verts, 0, [0.0, 0.0, z, 1.0, 0.0, z, 0.0, 1.0, z])
+    let g = Geom { vertex_addr: Vk.buf_addr(verts), vertices: 3, triangles: 1 }
+    Vk.blas_build(blas, [g], if n % 4 == 0 { 0 } else { 1 })
+    Vk.tlas_build(top, [moved(Vk.blas_addr(blas), 0.0, 0, 255)])
+    Vk.mark(1)
+    let a = Vk.buf_new(4096, GPU)
+    let b = Vk.buf_new(4096, GPU)
+    let i = Vk.img_new(ImageDesc { w: 64, h: 64, mips: 0, format: FMT_RGBA8, usage: USE_SAMPLED | USE_TARGET })
+    Vk.buf_fill(a, 0, 4096, n)
+    let s = Vk.buf_addr(a)
+    let d = Vk.buf_addr(b)
+    Vk.dispatch(add, 64, 1, 1, [lo(s), hi(s), lo(d), hi(d), 1024, 3])
+    Vk.buf_copy(b, 0, back, at, 256)
+    Vk.mark(2)
+    let pass = PassDesc { colors: [i, 0, 0, 0, 0, 0], ncolors: 1, clear: 1 }
+    pass.clear_color[1] = 1.0
+    Vk.pass_begin(pass)
+    Vk.pass_end()
+    Vk.img_mips(i)
+    Vk.img_blit(i, target)
+    Vk.label("the end")
+    Vk.mark(3)
+    Vk.buf_free(a)
+    Vk.buf_free(b)
+    Vk.img_free(i)
+    Vk.frame_end(target)
+}
+
+test "200 frames leak nothing and are measured" {
+    provide { Vk, std.sys.Host } {
+        let info = start(0)
+        let add = Vk.compute_new(shader("add.comp")?)
+        let verts = Vk.buf_new(64, GPU)
+        let g = Geom { vertices: 3, triangles: 1 }
+        let blas = Vk.blas_new([g], BLAS_UPDATABLE | BLAS_FAST_BUILD)
+        let top = Vk.tlas_new(4)
+        let target = Vk.img_new(ImageDesc { w: 64, h: 64, format: FMT_BGRA8, usage: USE_STORAGE })
+        let back = Vk.buf_new(1024, READBACK)
+        let early = Stats {}
+        for n in 0..200u32 {
+            assert busy_frame(n, add, verts, blas, top, target, back) == FRAME_OK
+            if n == 20 { Vk.stats(mut early) }
+        }
+        let late = Stats {}
+        Vk.stats(mut late)
+        assert late.memory == early.memory && late.allocations == early.allocations && late.garbage == early.garbage
+        assert late.buffers == 2 && late.images == 1 && late.pipes == 1 && late.blases == 1 && late.tlases == 1
+        if info.timestamps == 1 {
+            let ms: [f32; 8] = [0.0; 8]
+            let names: [u32; 8] = [0; 8]
+            assert Vk.marks(mut ms) == 3 && Vk.mark_names(mut names) == 3
+            assert names[0] == 1 && names[1] == 2 && names[2] == 3
+            assert ms[0] > 0.0 && ms[1] > 0.0 && ms[2] > 0.0 && ms[0] + ms[1] + ms[2] < 1000.0
+        }
+        // Asking in the middle of a frame splits it and goes on.
+        assert Vk.frame_begin() == FRAME_OK
+        Vk.mark(1)
+        Vk.img_clear(target, [1.0, 0.0, 0.0, 1.0])
+        let px: Vec<u8> = Vec.with_capacity(16384)
+        for _i in 0..16384 { px.push(0) }
+        assert Vk.img_get_u8(target, 0, 0, mut px) == 0
+        assert px[2] == 255 && px[0] == 0
+        Vk.mark(2)
+        assert Vk.frame_end(0) == FRAME_OK
+        // Everything freed is really gone once the GPU is done.
+        assert Vk.wait_idle() == 0
+        Vk.stats(mut late)
+        assert late.garbage == 0
+        finish(0)
+    }
+}
+
+test "frames go to a window's images, through resizes" {
+    provide { Vk, std.sys.Host } {
+        let info = start(HOOKS_HEADLESS)
+        assert info.swap_w == 320 && info.swap_h == 200 && info.swap_hdr == 0
+        let img = Vk.img_new(ImageDesc { w: 160, h: 100, format: FMT_RGBA8, usage: USE_TARGET | USE_STORAGE })
+        for round in 0..12u32 {
+            for _n in 0..5 {
+                let r = Vk.frame_begin()
+                assert r == FRAME_OK
+                Vk.img_clear(img, [0.0, 0.5, 1.0, 1.0])
+                // Scaled, and once without a picture.
+                assert Vk.frame_end(if round == 3 { 0 } else { img }) == FRAME_OK
+            }
+            assert Vk.resize(100 + round * 50, 80 + round * 30, round % 3, round % 2, mut info) == 0
+            assert info.swap_w == 100 + round * 50
+        }
+        // Minimised: no picture, no failure, and back again.
+        assert Vk.resize(0, 0, 1, 0, mut info) == 0
+        assert info.swap_w == 0
+        assert Vk.frame_begin() == FRAME_HIDDEN
+        assert Vk.resize(160, 100, 1, 0, mut info) == 0
+        assert Vk.frame_begin() == FRAME_OK
+        assert Vk.frame_end(img) == FRAME_OK
+        finish(0)
+    }
+}
+
+fn cache_round(path: str) needs { Vk, std.sys.Fs } fails { std.sys.IoError } {
+    start(0)
+    // Missing, then rubbish: both are fine.
+    assert Vk.cache_load(path) == 0
+    std.sys.Fs.write(path, [1, 2, 3, 4, 5])?
+    assert Vk.cache_load(path) == 0
+    assert Vk.compute_new(shader("add.comp")?) != 0
+    assert Vk.cache_save(path) == 0
+    finish(0)
+    assert std.sys.Fs.read(path)?.len() > 32
+    start(0)
+    assert Vk.cache_load(path) == 0
+    assert Vk.compute_new(shader("add.comp")?) != 0
+    assert Vk.cache_save("/nowhere/at/all") == 1
+    finish(1)
+}
+
+test "the pipeline cache survives in a file" {
+    provide { Vk, std.sys.Host } {
+        let path = "/var/tmp/qooked-gpu-cache-${std.sys.Clock.now()}.bin"
+        cache_round(path)?
+        std.sys.Fs.remove(path)?
+    }
+}
+
+// Without this one, silence would prove nothing. The layer checks copies, passes and builds for missing barriers, but not what
+// shaders do through the bindless set or through addresses: a forgotten `barrier()` between two dispatches stays unnoticed.
+test "the validation layer speaks when something is wrong" {
+    provide { Vk } {
+        start(0)
+        let img = Vk.img_new(ImageDesc { w: 8, h: 8, usage: USE_TARGET })
+        Vk.pass_begin(PassDesc { colors: [img, 0, 0, 0, 0, 0], ncolors: 1 })
+        Vk.viewport(0.0, 0.0, -1.0, 8.0, 0.0, 1.0)
+        Vk.pass_end()
+        Vk.quit()
+        let s = Stats {}
+        Vk.stats(mut s)
+        assert s.validation > 0
+        assert (Vk.validation().to_str() ?? "").contains("width")
+    }
+}

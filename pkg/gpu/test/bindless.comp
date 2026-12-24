@@ -1,0 +1,23 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// Copies images through the bindless set: out image = sum of n sampled images whose handles stand in a buffer.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform P { U32s handles; F32s probes; uint n; uint dst; uint arr; uint vol; uint cube; } p;
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy), size = imageSize(img2d[p.dst]);
+    if (any(greaterThanEqual(at, size))) return;
+    vec2 uv = (vec2(at) + 0.5) / vec2(size);
+    vec4 sum = vec4(0);
+    // A different image for each pixel, then all of them.
+    uint own = p.handles.v[(at.x + at.y * 8) % p.n];
+    sum.a = textureLod(sampler2D(tex2d[nonuniformEXT(own)], smp[3]), uv, 0).r;
+    for (uint i = 0; i < p.n; i++) sum.rgb += textureLod(sampler2D(tex2d[nonuniformEXT(p.handles.v[i])], smp[3]), uv, 0).rgb;
+    imageStore(img2d[p.dst], at, sum);
+    if (at == ivec2(0)) {
+        p.probes.v[0] = textureLod(sampler2DArray(tex_array[p.arr], smp[1]), vec3(0.5, 0.5, 1), 0).r;
+        p.probes.v[1] = textureLod(sampler3D(tex3d[p.vol], smp[1]), vec3(0.5), 0).r;
+        p.probes.v[2] = textureLod(samplerCube(tex_cube[p.cube], smp[1]), vec3(0, 0, -1), 0).r; // face 5
+        p.probes.v[3] = textureLod(samplerCube(tex_cube[p.cube], smp[1]), vec3(1, 0, 0), 0).r;  // face 0
+    }
+}
