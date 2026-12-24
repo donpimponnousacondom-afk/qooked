@@ -7,7 +7,8 @@ priv fn bucket_of(k: model.FaceKind) -> u64 {
 }
 priv const PART_OF_BUCKET: [u64; 6] = [0, 1, 2, 2, 2, 3]
 
-/// Puts a map or small brush model on the GPU. `lit`: use its light map; small models take the light of the place they stand at.
+/// Puts a map or small brush model on the GPU. `lit`: it is the map, with a light map; small models take the light of the place they
+/// stand at. A map need not have more than one submodel: that only means no doors and no triggers.
 pub fn Geometry.add_bsp(mut g: Geometry, b: model.Bsp, tex: u32, lit: bool) -> BspMesh needs { gpu.Vk, Pod } fails { RenderError } {
     let nfaces: u64 = b.faces.len()
     // One corner per corner of each face, in the order of the file.
@@ -61,7 +62,7 @@ pub fn Geometry.add_bsp(mut g: Geometry, b: model.Bsp, tex: u32, lit: bool) -> B
     let index: Vec<u32> = Vec.with_capacity(b.face_verts.len() * 3)
     for m in b.submodels {
         // The map itself is large enough to be drawn in pieces.
-        if mesh.subs.len() == 0 && b.submodels.len() > 1 { mesh.subs.push(add_world(b, m, vert0.to_u32(), mut index, mut mesh.clusters, mut mesh.cluster_of)) } else { mesh.subs.push(add_submodel(b, m, vert0.to_u32(), mut index)) }
+        if mesh.subs.len() == 0 && lit { mesh.subs.push(add_world(b, m, vert0.to_u32(), mut index, mut mesh.clusters, mut mesh.cluster_of)) } else { mesh.subs.push(add_submodel(b, m, vert0.to_u32(), mut index)) }
     }
     let index0: u64 = g.indices.take(index.len())?
     let _ = gpu.Vk.buf_put_u32(g.indices.buf, index0 * 4, index)

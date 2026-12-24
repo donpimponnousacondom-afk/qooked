@@ -129,8 +129,10 @@ priv fn cell_range(lo: f32, hi: f32, min: f32, cell: f32, dim: u32) -> (u64, u64
 /// Sorts the lamps into the grid: a lamp belongs to every cell that a leaf in its sight touches, within its range.
 pub fn build_grid(b: model.Bsp, lamps: [Lamp]) -> LightGrid {
     let g: LightGrid = LightGrid {}
-    let lo: q.Vec3 = b.submodels[0].mins
-    let size: q.Vec3 = b.submodels[0].maxs.sub(lo)
+    // Nobody has checked the box that the file gives, and it may be larger than any number of cells.
+    let far: q.Vec3 = q.v3(1.0e6, 1.0e6, 1.0e6)
+    let lo: q.Vec3 = b.submodels[0].mins.max(far.neg()).min(far)
+    let size: q.Vec3 = b.submodels[0].maxs.max(lo).min(far).sub(lo)
     g.min = lo.sub(q.v3(8.0, 8.0, 8.0))
     loop {
         g.dim = [((size.x + 16.0) / g.cell).to_u32() + 1, ((size.y + 16.0) / g.cell).to_u32() + 1, ((size.z + 16.0) / g.cell).to_u32() + 1]
