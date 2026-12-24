@@ -3,7 +3,7 @@
 #
 #   blood build qooked.platdemo.main -o build/platdemo && tools/capped tools/plat-check.sh OUT_DIR
 #
-# Needs Xvfb, xdotool, openbox and lavapipe. Leaves the log and the recorded sound in OUT_DIR.
+# Needs Xvfb, xdotool, xwininfo, openbox and lavapipe. Leaves the log and the recorded sound in OUT_DIR.
 set -u
 out=$(mkdir -p "$1" && cd "$1" && pwd)
 demo=$(cd "$(dirname "$0")/.." && pwd)/build/platdemo
@@ -56,6 +56,12 @@ xd key F11
 sleep 0.7
 xd key F11
 sleep 0.7
+# Two clicks on the title bar fill the screen with the window. It has to take a size all the same.
+read -r x y < <(timeout 2 xwininfo -id "$w" | awk '/Absolute upper-left/ { print $NF }' | xargs)
+xd mousemove $((x + 200)) $((y - 10)) click --repeat 2 --delay 60 1
+sleep 0.7
+xd key s
+sleep 0.7
 xd key Escape
 for _ in $(seq 30); do kill -0 $run 2>/dev/null || break; sleep 0.1; done
 wait $run; code=$?
@@ -74,6 +80,8 @@ want '^focus false, grabbed false'; want '^focus true, grabbed true'
 want '^char 104'; want '^char 105'; want '^char 126'
 want '^window 900x600'
 want 'pixels 1600x900.*fullscreen true'
+want '^window 1600x8.*fullscreen false'
+[ "$(grep '^window' "$out/demo.log" | tail -1 | cut -d' ' -f2)" = 800x500 ] || { echo "a window that fills the screen took no size"; bad=1; }
 want '^closed'
 python3 -I - "$out/tone.raw" <<'P' || bad=1
 import array, math, sys

@@ -218,6 +218,10 @@ bool plat_set_fullscreen(bool on) {
 }
 
 bool plat_set_size(uint32_t w, uint32_t h) {
+    if (SDL_GetWindowFlags(g.win) & SDL_WINDOW_MAXIMIZED) { /* SDL ignores a size for such a window, without an error */
+        SDL_RestoreWindow(g.win);
+        SDL_SyncWindow(g.win);
+    }
     if (!SDL_SetWindowSize(g.win, (int)SDL_clamp(w, 320u, 16384u), (int)SDL_clamp(h, 200u, 16384u)))
         return fail("window size");
     SDL_SyncWindow(g.win);

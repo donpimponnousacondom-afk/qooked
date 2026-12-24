@@ -24,7 +24,7 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             special("Reset to defaults", .Reset, "All keys and settings as they came.")
         ]
         .Video => [
-            special("Resolution", .Size, "Size of the window or the picture. Takes effect with \"Apply\".")
+            special("Resolution", .Size, "Only for a window, with \"Apply\". For more speed lower the Render scale.")
             special("Mode", .Window, "In a window or on the whole screen. Takes effect with \"Apply\".")
             special("Apply", .Apply, "Changes to the resolution and mode above.")
             choice("Vertical sync", .VidVsync, ["0", "1", "-1"], ["off", "on", "adaptive"], "Waits for the screen, so that the picture never tears.")
