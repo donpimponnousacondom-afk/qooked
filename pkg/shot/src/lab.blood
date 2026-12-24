@@ -3,7 +3,7 @@
 //   lab aim FILE --frames 256 ...     gathers what the denoisers should give (r_reference 2) into FILE; aim1: whole paths (r_reference 1)
 //   lab try FILE ...                  1, 8 and 32 frames standing still and 24 moving, against FILE
 // The other options are those of shot.
-namespace qooked
+namespace shot
 
 /// The scene of the lab with everything that draws it.
 struct Lab { cx: q.Ctx, models: model.Models, sc: q.Scene, r: render.Renderer, o: ShotOptions, gun: u32 }
