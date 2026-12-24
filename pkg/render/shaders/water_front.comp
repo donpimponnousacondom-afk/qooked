@@ -5,7 +5,7 @@
 // At most two rays per pixel of a liquid (one through it, one mirrored) and one more where a lamp may glint.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint solid; uint light; uint body; uint place;)
+PUSH(uint solid; uint light; uint body; uint place; float water_alpha; float slime_alpha;)
 #include "view.glsl"
 #include "brdf.glsl"
 #include "material.glsl"
@@ -60,17 +60,26 @@ float share_of_direct(vec2 uv) {
   return d / max(d + i, 1e-4);
 }
 
+// The air on the way of a ray that leaves a surface: that of the picture in the same direction, which is all we know.
+vec3 air(vec3 color, vec3 to, float way) {
+  if ((F.flags & FRAME_UNDERWATER) != 0) return color;
+  vec3 at = project(to);
+  return fog_apply(color, at.z > F.near ? clamp(at.xy, 0.0, 1.0) : vec2(0.5), way);
+}
+
 // What a ray hits. Where the solid picture shows that place, its better light is taken.
 Seen seen_by(Hit h, vec3 org, vec3 dir, float lod) {
   Seen s = Seen(vec3(0), h.t, h.hit, org + dir * h.t, 0.4);
   float known = 0.0;
   vec3 pic = vec3(0);
-  if (h.hit) {
-    vec3 at = h.part == PART_SKY ? project(F.eye + dir * 1e4) : project(s.pos);
+  // The cube is as bright as the mapper's sky light. A mirror shows the sky as the eye sees it.
+  if (!h.hit || h.part == PART_SKY) { s.color = air(sky_color(dir), F.eye + dir * 1e4, SKY_Z); return s; }
+  {
+    vec3 at = project(s.pos);
     if (at.z > F.near && all(greaterThan(at.xy, vec2(0))) && all(lessThan(at.xy, vec2(1)))) {
       uint flags;
       float z = solid_z(at.xy, flags);
-      if (h.part != PART_SKY && (flags & GB_GUN) == 0 && abs(z - at.z) < 1.5 + 0.015 * at.z) {
+      if ((flags & GB_GUN) == 0 && abs(z - at.z) < 1.5 + 0.015 * at.z) {
         vec2 e = min(at.xy, 1.0 - at.xy);
         known = smoothstep(0.0, 0.06, min(e.x, e.y));
         pic = solid_at(at.xy);
@@ -79,6 +88,7 @@ Seen seen_by(Hit h, vec3 org, vec3 dir, float lod) {
     }
   }
   s.color = known >= 1.0 ? pic : mix(hit_light(h, org, dir, lod), pic, known);
+  if (h.t > 64.0) s.color = air(s.color, s.pos, h.t);
   return s;
 }
 
@@ -140,6 +150,14 @@ Seen look_mirror(vec3 p, vec3 n, vec3 dir, vec3 light) {
   return seen_by(h, p, dir, 1.0);
 }
 
+// Is a lamp hidden? The way to the sun ends at the sky, whatever the map has behind it.
+bool hidden(vec3 org, vec3 dir, float d) {
+  if (!has_rays()) return false;
+  if (d < 5e4) return occluded(org, dir, 0.0, max(d, 0.1), MASK_SHADOW);
+  Hit h = trace(org, dir, 0.0, 1e5, MASK_SHADOW | MASK_SKY);
+  return h.hit && h.part != PART_SKY;
+}
+
 // --- Shine of lamps -------------------------------------------------------------------------------------------------------------------
 // The two lamps that glint most, each with a ray. a: GGX alpha.
 vec3 glints(vec3 p, vec3 ng, vec3 n, vec3 v, float a) {
@@ -165,8 +183,8 @@ vec3 glints(vec3 p, vec3 ng, vec3 n, vec3 v, float a) {
     else if (max3(c) > max3(next)) { next = c; next_l = L; next_d = d - l.radius; }
   }
   vec3 org = p + ng * 0.2;
-  if (max3(best) > 0.003 && has_rays() && occluded(org, best_l, 0.0, max(best_d - 1.0, 0.1), MASK_SHADOW)) best = vec3(0);
-  if (max3(next) > 0.02 && has_rays() && occluded(org, next_l, 0.0, max(next_d - 1.0, 0.1), MASK_SHADOW)) next = vec3(0);
+  if (max3(best) > 0.003 && hidden(org, best_l, best_d - 1.0)) best = vec3(0);
+  if (max3(next) > 0.02 && hidden(org, next_l, next_d - 1.0)) next = vec3(0);
   return best + next;
 }
 
@@ -273,6 +291,15 @@ vec2 shimmer(ivec2 px, vec2 uv, float viewz) {
   return solid_z(to, flags) < z * 0.75 || (flags & GB_GUN) != 0 ? uv : clamp(to, vec2(0.001), vec2(0.999));
 }
 
+// A fence of light: the lines of its texture shine, a wave of brightness runs up through them, the rest is nearly air.
+vec4 light_fence(Front s, Around r, vec3 behind) {
+  vec3 color = to_linear(s.color.rgb);
+  float line = smoothstep(0.6, 1.5, luminance(color) / max(luminance(r.average), 1e-3));
+  float run = 0.75 + 0.25 * sin(s.p.z * 0.09 - F.time * 5.0) + 0.5 * pow(0.5 + 0.5 * sin(s.p.z * 0.021 - F.time * 2.1), 12.0);
+  float edge = 1.0 + 0.35 * exp(-r.shore / 3.0);
+  return vec4(behind * (1.0 - 0.35 * s.color.a) + color * (0.12 + 2.2 * line) * run * edge * (0.4 + s.color.a), 0.3);
+}
+
 void main() {
   ivec2 px = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(px, ivec2(F.size)))) return;
@@ -294,11 +321,15 @@ void main() {
     s.ng = oct_decode(FETCH(F.img.fr_normal, px).zw);
     if (dot(s.ng, s.v) < 0.0) s.ng = -s.ng;
     s.color = FETCH(F.img.fr_color, px);
+    float own = s.color.a;
+    if (s.kind == KIND_WATER) s.color.a *= pc.water_alpha;
+    if (s.kind == KIND_SLIME) s.color.a *= pc.slime_alpha;
     s.viewz = front;
     s.pixel = front * 2.0 * F.tan_y / float(F.size.y);
     s.uv = uv;
     Around r = around(px, s.p, s.ng, to_linear(s.color.rgb));
-    if (s.kind == KIND_TELEPORT || (s.kind == KIND_WATER && r.open < 0.0)) c = vec4(portal(s.p, s.ng, s.v, r.average, F.time, r.shore, s.pixel), 0.5);
+    if (s.kind == KIND_WATER && r.open < -1.5) { s.color.a = own; c = light_fence(s, r, c.rgb); }
+    else if (s.kind == KIND_TELEPORT || (s.kind == KIND_WATER && r.open < 0.0)) c = vec4(portal(s.p, s.ng, s.v, r.average, F.time, r.shore, s.pixel), 0.5);
     else if (s.kind == KIND_WATER || s.kind == KIND_SLIME) c = water(s, r);
     else c = glass(s, r, c.rgb);
     viewz = front;

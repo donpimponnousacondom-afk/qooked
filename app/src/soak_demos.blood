@@ -1,0 +1,126 @@
+// Demos: a game that is recorded and played back shows the same, and the three that come with LibreQuake run in their loop.
+namespace qooked.soak
+
+/// What one message of the server said, as a number, by the time it carries.
+priv struct Film {
+    seen: Map<u64, u64> = Map.new()
+    /// The parts, for finding out what differs.
+    parts: Map<u64, Vec<u64>> = Map.new()
+    /// The clock starts again when a level does, so its start belongs to the key.
+    level: u64 = 0
+    last: f64 = 0.0
+}
+
+priv fn mix(sum: u64, v: u64) -> u64 { std.u64.wrapping_mul(sum ^ v, 0x100000001b3) }
+priv fn mix_vec(sum: u64, v: q.Vec3) -> u64 {
+    mix(mix(mix(sum, std.f32.to_bits(v.x).to_u64()), std.f32.to_bits(v.y).to_u64()), std.f32.to_bits(v.z).to_u64())
+}
+
+/// The client after the newest message: numbers of the status bar, everything that moved, the direction of the view.
+priv fn Film.take(mut f: Film, r: Rig) {
+    let c: view cl.Client = r.g.cl
+    if c.cls.signon != 4 { return }
+    if c.st.mtime[0] < f.last { f.level += 1 }
+    f.last = c.st.mtime[0]
+    // Milliseconds of the message, after the number of the level.
+    let at: u64 = f.level * 1000000000 + (c.st.mtime[0] * 1000.0).to_u64()
+    if f.seen.contains(at) { return }
+    let stats: u64 = 0xcbf29ce484222325
+    for s in c.st.stats { stats = mix(stats, (s.to_i64() & 0xffffffff).to_u64()) }
+    stats = mix(stats, (c.st.items.to_i64() & 0xffffffff).to_u64())
+    let ents: u64 = 0xcbf29ce484222325
+    let count: u64 = 0
+    for e in c.ents {
+        if e.msgtime != c.st.mtime[0] || e.modelindex == 0 { continue }
+        count += 1
+        ents = mix_vec(mix_vec(ents, e.msg_origins[0]), e.msg_angles[0])
+        ents = mix(mix(mix(ents, e.modelindex.to_u64()), (e.frame.to_i64() & 0xffff).to_u64()), (e.effects.to_i64() & 0xffff).to_u64())
+    }
+    let look: u64 = mix_vec(0xcbf29ce484222325, if c.cls.playing { c.st.mviewangles[0] } else { c.st.viewangles })
+    let rest: u64 = mix(mix(0xcbf29ce484222325, c.st.intermission.to_u64()), c.st.center.len())
+    f.seen.insert(at, mix(mix(mix(stats, ents), look), rest))
+    f.parts.insert(at, [stats, ents, count, look, rest])
+}
+
+/// Plays on a map at random and records it, from the start of the map or from the middle, then compares.
+pub fn record(mut r: Rig, map: str, seconds: f64) needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let late: bool = r.once_in(2)
+    r.step(1.0 / 72.0)
+    if late { r.say("map $map"); r.steps(200 + r.pick(400)); r.say("record x") } else { r.say("record x $map") }
+    r.steps(3)
+    let shot = Film {}
+    let p = Player {}
+    let h = Habits { plain: true }
+    let until: f64 = r.played + seconds
+    while r.played < until && r.faults.len() < 3 {
+        p.play(mut r, h)
+        r.step(1.0 / 72.0)
+        shot.take(r)
+    }
+    r.say("stop")
+    r.steps(2)
+    r.leave_ui()
+    let size: u64 = (r.saved.lookup("x.dem") ?? []).len()
+    if size == 0 { r.fault("nothing was recorded on $map"); return }
+    r.g.cx.files.add_file("x.dem", r.saved.lookup("x.dem") ?? [])
+    r.say("playdemo x")
+    r.steps(1)
+    let frames: u64 = 0
+    while frames < shot.seen.len() * 3 + 2000 {
+        r.step(1.0 / 72.0)
+        frames += 1
+        if !r.g.cl.cls.playing && frames > 10 { break }
+    }
+    if r.g.cl.cls.playing { r.fault("the demo of $map does not end") }
+    // timedemo reads one message for each picture, so every one can be compared.
+    let film = Film {}
+    r.g.log = ""
+    r.say("timedemo x")
+    let fps: str = ""
+    for _ in 0..shot.seen.len() + 2000 {
+        r.step(1.0 / 72.0)
+        film.take(r)
+        if r.g.log.contains(" fps") { fps = r.g.log.trim().clone(); break }
+    }
+    if fps == "" { r.fault("timedemo of $map says nothing") }
+    let same: u64 = 0
+    let other: u64 = 0
+    let first: str = ""
+    // What the server says apart from the entities, like a turned view, belongs to the same picture in the game and to the next one
+    // in the demo. A difference that stays is a fault.
+    let row: u64 = 0
+    let longest: u64 = 0
+    for at in shot.seen.keys_view() {
+        let .Some(b) = film.seen.lookup(at) else { continue }
+        if b == (shot.seen.lookup(at) ?? 0) { same += 1; row = 0; continue }
+        other += 1
+        row += 1
+        longest = std.num.max(longest, row)
+        if first == "" {
+            let x: Vec<u64> = shot.parts.lookup(at) ?? []
+            let y: Vec<u64> = film.parts.lookup(at) ?? []
+            first = "at $at ms: status ${x[0] == y[0]}, things ${x[1] == y[1]} (${x[2]} and ${y[2]}), view ${x[3] == y[3]}, text ${x[4] == y[4]}"
+        }
+    }
+    if longest > 12 || other * 50 > same { r.fault("the demo of $map shows something else in $other of ${same + other} messages, first $first") }
+    if same * 100 < shot.seen.len() * 95 { r.fault("only $same of ${shot.seen.len()} messages came back from the demo of $map") }
+    std.sys.Stdio.write_out("$map: ${if late { "from the middle" } else { "from the start" }}, $size bytes, ${shot.seen.len()} messages, $same equal, $other different $first, $fps\n")?
+}
+
+/// The program after its start: the demos one after the other, from the last to the first again.
+pub fn intro(mut r: Rig) needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    r.g.cl.cls.demonum = 0
+    // quake.rc says "startdemos demo1 demo2 demo3".
+    let seen: Vec<str> = []
+    let map: str = ""
+    let begun: f64 = 0.0
+    while seen.len() < 7 && r.played < 4000.0 && r.faults.len() < 3 {
+        r.step(1.0 / 72.0)
+        let now: str = if r.g.cl.cls.playing && r.g.cl.cls.signon == 4 { r.g.cl.st.mapname.clone() } else { "" }
+        if now == map { continue }
+        if map != "" { std.sys.Stdio.write_out("$map: ${(r.played - begun).to_i64()} s\n")? }
+        if now != "" { seen.push(now.clone()); begun = r.played }
+        map = now
+    }
+    if seen != ["lq_e1m4", "lq_e2m5", "lqdm3", "lq_e1m4", "lq_e2m5", "lqdm3", "lq_e1m4"] { r.fault("the loop showed ${std.text.join(seen, " ")}") }
+}

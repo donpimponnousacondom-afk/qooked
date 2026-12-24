@@ -155,7 +155,7 @@ test "bindings: default.cfg, plus commands, config.cfg" {
             let a = q.tokenize(l)
             if a.at(0) == "bind" || a.at(0) == "unbindall" { assert command(mut cx, mut u, c, a) }
         }
-        assert cx.take_out() == "\"PRINTSCREEN\" isn't a valid key\n"
+        assert cx.take_out() == "" && binding(u, q.K_PRINTSCREEN) == "screenshot"
         assert binding(u, 'w') == "+forward" && binding(u, q.K_MOUSE1) == "+attack" && binding(u, q.K_F1) == "help"
         u.dest = .Game
         key_event(mut cx, mut u, c, 'w', true)

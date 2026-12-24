@@ -118,6 +118,10 @@ pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
 
     shutdown(mut cx, mut sv, false)
     cx.cv.set_f(.Skill, skill.to_f32())
+    // Which models the map loads depends on the kind of game. With another one than the saved game's, as in C, the numbers of
+    // the models mean others, or none at all.
+    cx.cv.set_f(.Deathmatch, saved_global(text, "deathmatch"))
+    cx.cv.set_f(.Coop, saved_global(text, "coop"))
     // A saved game is always one player's.
     sv.maxclients = 1
     spawn_server(mut cx, mut sv, map)?
@@ -136,6 +140,17 @@ pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
     if sv.vm.free[0] || sv.vm.free[1] { fail q.Stop.Error("Savegame is broken: no player") }
     sv.time = time.to_f64()
     sv.clients[0].spawn_parms = parms
+}
+
+/// A number from the globals of a saved game, which come before all entities. 0 if it is not there.
+fn saved_global(text: str, name: str) -> f32 {
+    let key: str = "\n\"$name\" \""
+    let at: u64 = text.find(key) ?? text.len()
+    if at == text.len() { return 0.0 }
+    let from: u64 = at + key.len()
+    let end: u64 = text.find_from("\"", from) ?? from
+    let v: f32 = q.atof(text[from..end].clone()).to_f32()
+    if v > 0.0 && v < 1.0e6 { v } else { 0.0 }
 }
 
 /// Globals, then every entity. Returns their number.

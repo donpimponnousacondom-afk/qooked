@@ -1,0 +1,65 @@
+namespace qooked.play
+
+/// A window in which exactly these things happen.
+layer Script(move events: Vec<plat.HostEvent>): plat.Host {
+    fn poll(mut out: [plat.HostEvent]) -> u64 {
+        for i in 0..events.len() { out[i] = events[i] }
+        events.len()
+    }
+    fn info() -> plat.HostInfo { plat.HostInfo { grabbed: true } }
+    fn vk_hooks() -> u64 { 0 }
+    fn now_ns() -> u64 { 0 }
+    fn sleep_ns(_ns: u64) {}
+    fn grab_mouse(_on: bool) {}
+    fn show_cursor(_on: bool) {}
+    fn set_text_input(_on: bool) {}
+    fn pad() -> plat.PadState { plat.PadState {} }
+    fn rumble(_pad: u32, _low: f32, _high: f32, _ms: u32) -> bool { false }
+    fn play(_pcm: [f32]) {}
+    fn queued() -> u64 { 0 }
+    fn clear_sound() {}
+    fn mute_unfocused(_on: bool) {}
+    fn set_title(_title: str) {}
+    fn set_icon(_argb: [u32], _side: u32) {}
+    fn set_fullscreen(_on: bool) {}
+    fn set_size(_w: u32, _h: u32) {}
+    fn set_vsync(_vsync: i32) {}
+    fn clipboard() -> str { "pasted é" }
+    fn set_clipboard(_text: str) {}
+    fn save_dir(_org: str, _app: str) -> str { "" }
+    fn program_dir() -> str { "" }
+    fn drivers() -> str { "none/none" }
+}
+
+priv fn key(kind: plat.EventKind, k: i32) -> plat.HostEvent { plat.HostEvent { kind, key: k } }
+
+fn Desk.during(mut d: Desk, move events: Vec<plat.HostEvent>) {
+    provide { Script(move events) } { d.take_input() }
+}
+
+test "typing, holding a key, pasting and the mouse reach the console, the menu and the game" {
+    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+    d.g.resize(640.0, 480.0)
+    d.g.ui.dest = .Console
+    // Two letters, then Backspace held until it repeats.
+    d.during([plat.HostEvent { kind: .Text, code: 'a' }, plat.HostEvent { kind: .Text, code: 'b' }, plat.HostEvent { kind: .Text, code: 'c' }])
+    assert q.from_bytes(d.g.ui.con.line) == "abc"
+    d.during([key(.KeyDown, q.K_BACKSPACE), key(.KeyRepeat, q.K_BACKSPACE), key(.KeyUp, q.K_BACKSPACE)])
+    assert q.from_bytes(d.g.ui.con.line) == "a"
+    d.during([key(.KeyDown, q.K_CTRL), key(.KeyDown, 'v'), key(.KeyUp, 'v'), key(.KeyUp, q.K_CTRL)])
+    assert q.from_bytes(d.g.ui.con.line) == "apasted ?"
+}
+
+test "without focus no key stays down" {
+    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+    d.g.ui.dest = .Game
+    d.g.cx.cmd.add("bind w +forward\n")
+    d.during([])
+    let _ = d.g.frame(0.1)
+    d.during([key(.KeyDown, 'w')])
+    let _ = d.g.frame(0.1)
+    assert d.input.is_down('w')
+    d.during([key(.FocusLost, 0)])
+    let _ = d.g.frame(0.1)
+    assert !d.input.is_down('w') && !d.input.focused
+}

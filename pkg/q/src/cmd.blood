@@ -8,13 +8,22 @@ pub struct CmdBuf {
     /// `wait` was read: the rest of the text runs next frame.
     pub wait: bool = false
     pub aliases: Vec<Alias> = []
+    /// Text was dropped because too much waits. Whoever runs the commands says so and clears it.
+    pub overflow: bool = false
 }
 
-/// Cbuf_AddText: runs after everything that waits already.
-pub fn CmdBuf.add(mut b: CmdBuf, text: str) { b.text.push(text) }
+/// Cbuf_Init: more text than this never waits.
+const MAX_TEXT: u64 = 262144
+
+/// Cbuf_AddText: runs after everything that waits already. Text that does not fit is dropped, as in C.
+pub fn CmdBuf.add(mut b: CmdBuf, text: str) {
+    if b.text.len() + text.len() >= MAX_TEXT { b.overflow = true; return }
+    b.text.push(text)
+}
 
 /// Cbuf_InsertText: runs before everything that waits already.
 pub fn CmdBuf.insert(mut b: CmdBuf, text: str) {
+    if b.text.len() + text.len() >= MAX_TEXT { b.overflow = true; return }
     let old: str = std.mem.replace(mut b.text, text.clone())
     if !text.ends_with("\n") { b.text.push("\n") }
     b.text.push(old)

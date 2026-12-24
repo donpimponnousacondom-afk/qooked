@@ -60,10 +60,16 @@ pub struct Lamp {
     pub cone: f32 = -1.0
     pub soft: f32 = -1.0
     pub style: u32 = 0
+    /// `_anglescale` of the light tools: how much less light a wall gets that the lamp shines along. 0: none.
+    pub angle: f32 = 0.5
     /// Stands for a surface whose light another pass brings (lava). Only the fit wants it.
     pub hidden: bool = false
     /// A piece of a glowing texture (`_surface`).
     pub surface: bool = false
+    /// Colour with the luminance 1 that a lamp without `_color` gets from what burns there (lights_color.blood). Not in `color`.
+    pub tint: q.Vec3 = q.v3(1.0, 1.0, 1.0)
+    /// A bare `light` without a colour: it may stand for a glowing texture.
+    pub plain: bool = false
     /// `org` is the direction towards the sun, `radius` half its angle.
     pub sun: bool = false
 }
@@ -80,6 +86,14 @@ pub struct MapLamps {
 
 /// Light that a level of the light tools gives: they halve it, 128 is a surface at its own colour, and the screen adds the 2.2 power.
 pub fn level_light(level: f32) -> f32 { std.f32.pow(std.f32.clamp(level * 0.5 / 128.0, 0.0, 2.0), 2.2) }
+
+/// The part of its light that a lamp gives a surface it meets at an angle with this cosine. The light tools take (1 - s) + s * cosine,
+/// so that walls beside a lamp are brighter than they would be. That
+/// rule on light itself fits the light maps of 41 maps better than its 2.2 power or the plain cosine.
+pub fn Lamp.shape(l: Lamp, cosine: f32) -> f32 {
+    if cosine <= 0.0 { return 0.0 }
+    1.0 - l.angle + l.angle * cosine
+}
 
 /// The brightest a light map gets.
 priv const TOP_LIGHT: f32 = 4.0
@@ -149,6 +163,8 @@ priv fn lamp_of(e: EntText) -> Option<Lamp> {
     .Some(l)
 }
 
+priv fn angle_scale(e: EntText, fallback: f32) -> f32 { std.f32.clamp(num2(e, "anglescale", num2(e, "anglesense", fallback)), 0.0, 1.0) }
+
 /// Where an entity's light goes, towards its target or as its mangle says. `.None`: everywhere.
 priv fn aim(e: EntText, org: q.Vec3, ents: Vec<EntText>) -> Option<q.Vec3> {
     if e.get("target") is .Some(target) {
@@ -188,6 +204,7 @@ priv fn out_of_solid(b: model.Bsp, org: q.Vec3) -> Option<q.Vec3> {
 pub fn parse_lamps(b: model.Bsp) -> MapLamps {
     let out: MapLamps = MapLamps {}
     let ents: Vec<EntText> = read_entities(b.entities)
+    let angle: f32 = if ents.len() > 0 { angle_scale(ents[0], 0.5) } else { 0.5 }
     for i in 0..ents.len() {
         let name: str = ents[i].get("classname") ?? ""
         if i == 0 || name == "worldspawn" {
@@ -196,6 +213,11 @@ pub fn parse_lamps(b: model.Bsp) -> MapLamps {
         }
         if !name.starts_with("light") && !ents[i].has("light") && !ents[i].has("_light") { continue }
         let .Some(l) = lamp_of(ents[i]) else { continue }
+        l.angle = angle_scale(ents[i], angle)
+        if !ents[i].has("_color") && !ents[i].has("color") {
+            l.tint = tint_of_class(name)
+            l.plain = name == "light"
+        }
         let org: q.Vec3 = ents[i].vec("origin") ?? q.Vec3 {}
         let way: Option<q.Vec3> = aim(ents[i], org, ents)
         if ents[i].num("_sun", 0.0) != 0.0 {
@@ -260,6 +282,7 @@ priv fn surface_lamps(b: model.Bsp, tex: str, proto: Lamp, mut out: MapLamps) {
         l.soft = 0.5
         l.radius = 12.0
         l.surface = true
+        l.plain = proto.plain
         l.hidden = want.contains("lava")
         let parts: [u64; 3] = [pieces(size.x), pieces(size.y), pieces(size.z)]
         if parts[0] * parts[1] * parts[2] == 1 {

@@ -18,9 +18,9 @@ void main() {
   float r = pc.radius * wide * S.a / (S.a + p.viewz + 16.0) * mix(1.6, 0.25, min(1.0, (n - 1.0) / 16.0));
   vec4 sum = vec4(S.rgb, S.a);
   float weight = 1.0;
+  rnd_seed(uvec2(px), F.frame, 77u);
   if (r > 0.7) {
     float slack = plane_slack(p.viewz);
-    rnd_seed(uvec2(px), F.frame, 77u);
     float turn = 6.2831853 * rnd();
     float tight = mix(400.0, 12.0, wide);
     for (int i = 0; i < 8; i++) {
@@ -39,9 +39,9 @@ void main() {
       weight += w;
     }
   }
-  sum /= weight;
+  sum = to_half(sum / weight);
   imageStore(img2d[pc.to], px, sum);
-  float fade = 1.0 - smoothstep(pc.mirror_rough * 0.75, pc.mirror_rough, p.rough);
+  float fade = 1.0 - smoothstep(pc.mirror_rough * 0.9, pc.mirror_rough * 1.1, p.rough);
   vec4 guess = FETCH(F.img.indirect_spec, px);
   imageStore(img2d[F.img.indirect_spec], px, vec4(mix(guess.rgb, sum.rgb, fade), sum.a));
 }

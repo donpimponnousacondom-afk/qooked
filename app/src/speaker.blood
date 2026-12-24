@@ -1,0 +1,55 @@
+// Keeps the sound card fed (S_Update_ of snd_dma.c). The mixer runs in the game's own thread, so sound is mixed ahead before a map loads.
+namespace qooked.speaker
+
+pub struct Speaker {
+    on: bool = false
+    stock: qooked.pace.Stock = qooked.pace.Stock {}
+    pcm: Vec<f32> = []
+    /// The sound that was mixed ahead, while a map loads.
+    ahead: Vec<f32> = []
+}
+
+pub fn Speaker.new(hz: u32) -> Speaker { Speaker { on: true, stock: qooked.pace.Stock { hz } } }
+
+/// The next frame may take long: a map is being loaded.
+priv fn loads(g: host.Game) -> bool {
+    if g.ui.loading || (g.cl.cls.state == .Connected && g.cl.cls.signon < 4) { return true }
+    for word in ["map", "changelevel", "load", "restart", "demo", "game ", "vid_restart"] { if g.cx.cmd.text.contains(word) { return true } }
+    false
+}
+
+/// Before the game's frame. `past` is the length of the last one in seconds.
+pub fn Speaker.before(mut s: Speaker, mut g: host.Game, past: f64) needs { plat.Host } {
+    if !s.on { return }
+    if s.ahead.is_empty() && loads(g) {
+        // Two seconds of what plays now. What is not needed is taken back afterwards.
+        s.ahead = Vec.filled(s.stock.hz.to_u64() * 4, 0.0)
+        g.mixer.mix(mut s.ahead)
+        plat.Host.play(s.ahead) ?? ()
+        return
+    }
+    if s.ahead.is_empty() { s.fill(mut g, past) }
+}
+
+priv fn Speaker.fill(mut s: Speaker, mut g: host.Game, past: f64) needs { plat.Host } {
+    let n: u64 = s.stock.missing(plat.Host.queued(), past)
+    if n == 0 { return }
+    s.pcm = Vec.filled(n * 2, 0.0)
+    g.mixer.mix(mut s.pcm)
+    plat.Host.play(s.pcm) ?? ()
+}
+
+/// After the picture: once the map is there, goes over to what is to be heard now.
+pub fn Speaker.after(mut s: Speaker, mut g: host.Game) needs { plat.Host } {
+    if s.ahead.is_empty() { return }
+    let left: u64 = plat.Host.queued()
+    if loads(g) && left > s.stock.hz.to_u64() / 10 { return }
+    let n: u64 = (s.stock.hz / 20).to_u64()
+    s.pcm = Vec.filled(n * 2, 0.0)
+    g.mixer.mix(mut s.pcm)
+    let from: u64 = s.ahead.len() - std.num.min(left * 2, s.ahead.len())
+    qooked.pace.cross_fade(s.ahead.view_of()[from..], mut s.pcm, n)
+    plat.Host.clear_sound() ?? ()
+    plat.Host.play(s.pcm) ?? ()
+    s.ahead = []
+}

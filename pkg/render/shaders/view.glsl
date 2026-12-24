@@ -45,7 +45,7 @@ Pixel read_pixel(ivec2 px) {
   vec4 s = FETCH(F.img.gb_surface, px);
   p.rough = max(s.r, 0.03);
   p.metal = s.g;
-  p.f0 = s.b * 0.25;
+  p.f0 = unpack_f0(s.b);
   p.flags = uint(s.a * 255.0 + 0.5);
   return p;
 }

@@ -94,8 +94,16 @@ with the exact sum. Flickering lamps therefore flicker at once.
 sees the sky. One ray into the shine of the surface for all that is smoother than `mirror_rough`; rougher surfaces take `env` and the bounces. Both are
 denoised over time and space.
 
-**Water** bends what lies behind it, takes light away with depth, mirrors with Fresnel's law and moves with waves that keep Quake's rhythm. Lava glows and
-lights its room. Slime and teleporters are their own materials.
+**Compose** works in three steps. `compose_solid.comp` puts light and solid surfaces together in a picture of its own. `water_prep.comp` finds out, once for 8 x 8
+pixels, what a liquid must know about its surroundings: the light on it, how far the walls are, its average colour, and where lava heats the air. `water_front.comp`
+looks through liquids and glass at the solid picture, adds the air and writes `hdr`. `hdr.a` tells antialiasing how much a pixel changes by itself: 0 not at all, 1 so
+much that its past is worthless.
+
+**Water** bends what lies behind it, takes light away with depth in the colour of its texture, scatters some, mirrors with Fresnel's law and gathers light in moving lines
+on the ground. Its waves (`water_wave()` in `water.glsl`) keep Quake's swing of 8 units, 128 units long, 6.4 seconds; waves finer than a pixel become roughness. A pixel of
+water costs a ray through it (from r_quality 2 on; else it searches the picture), one mirrored ray and one for each of at most two lamps that glint. How clear it is: `r_wateralpha`
+if that is below 1, else the map's `_wateralpha`, `_slimealpha`, else 0.6 and 0.85. In maps whose visibility data was not made for clear water it is opaque and belongs to the
+solid surfaces. Lava glows and lights its room: its glow is changed by a drifting crust. Slime is thick and slow, teleporters are windows into a deep place.
 
 **Post** keeps Quake's darkness: exposure moves within narrow limits, bloom only comes from what is really bright, motion blur is short and never touches the gun
 while the camera rests. Settings can turn each part off. With HDR output, paper white stays at `r_sdr_white` nits and only highlights go up to `r_hdr_peak`.
@@ -123,7 +131,13 @@ pictures. `r_speeds 1` prints the milliseconds of each pass.
 tools/shaders.sh                                   # after every change in pkg/render/shaders
 tools/heavy blood build shot.main -o build/shot    # draws pictures without a window or a graphics card
 build/shot --map lq_e1m1 --at "177 -471 217" --angles "26 269 0" --size 640x360 --frames 32 --out out/fight.png
+build/shot --play --map lq_e1m1 --script "10 god; 20 impulse 9; 34 +attack" --pics "40 60" --out out/play.png    # the running game
+blood test pkg/render -k "scene:"                  # rays meet what is drawn, maps leave nothing behind
 ```
+
+`shot` lies in `pkg/shot`, with `lab.main` (bounced light against the truth) and `proof.main` (lamp light against the truth), which take the same options.
+`--validate` fails on any message of the validation layer, `--also "lq_e2m4 lq_e2m5"` loads maps one after the other and tells what stays in memory, `--dump FILE`
+writes the depth of each pixel.
 
 Six views are the yardstick (field of view 90 across, time 1.0): `lq_e1m4` -2544 -3984 -114 / 0 90 0 (start, with the gun); `lq_e4m3` 968 -2568 1288 / 15 150 0 (gothic
 hall); `lq_e1m7` 544 -1072 -840 / 15 90 0 (lava); `lq_e3m1` -328 360 232 / 0 -45 0 (tech base); `lq_e3m2` -1592 -1104 616 / 0 60 0 (outdoors); `lq_e1m1` 177 -471 217 /

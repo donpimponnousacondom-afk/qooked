@@ -176,6 +176,7 @@ pub enum Cv {
     RAo
     RGi
     RGiScale
+    RBounceScale
     RReflections
     RIbl
     RPom
@@ -200,12 +201,14 @@ pub enum Cv {
     RSdrWhite
     RHdrPeak
     RLightScale
+    RLampcolor
     REmissiveScale
     RWateralpha
     RWaterwarp
     RDrawentities
     RDrawviewmodel
     RDrawparticles
+    RDecals
     RFullbright
     RLightmap
     RNovis
@@ -396,6 +399,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RAo, "r_ao", "1", true, false)
         cvar_def(.RGi, "r_gi", "1", true, false)
         cvar_def(.RGiScale, "r_gi_scale", "1", true, false)
+        cvar_def(.RBounceScale, "r_bounce_scale", "0", true, false)
         cvar_def(.RReflections, "r_reflections", "1", true, false)
         cvar_def(.RIbl, "r_ibl", "1", true, false)
         cvar_def(.RPom, "r_pom", "1", true, false)
@@ -420,12 +424,14 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RSdrWhite, "r_sdr_white", "203", true, false)
         cvar_def(.RHdrPeak, "r_hdr_peak", "1000", true, false)
         cvar_def(.RLightScale, "r_light_scale", "1", true, false)
+        cvar_def(.RLampcolor, "r_lampcolor", "1", true, false)
         cvar_def(.REmissiveScale, "r_emissive_scale", "1", true, false)
         cvar_def(.RWateralpha, "r_wateralpha", "1", true, false)
         cvar_def(.RWaterwarp, "r_waterwarp", "1", true, false)
         cvar_def(.RDrawentities, "r_drawentities", "1", false, false)
         cvar_def(.RDrawviewmodel, "r_drawviewmodel", "1", true, false)
         cvar_def(.RDrawparticles, "r_particles", "1", true, false)
+        cvar_def(.RDecals, "r_decals", "1", true, false)
         cvar_def(.RFullbright, "r_fullbright", "0", false, false)
         cvar_def(.RLightmap, "r_lightmap", "0", false, false)
         cvar_def(.RNovis, "r_novis", "0", false, false)

@@ -1,0 +1,425 @@
+// The game in a window: input into the game, its scene to the renderer, its sound to the card, at an even rate.
+// (Sys_Main, VID_ and IN_ functions of the C source.)
+namespace qooked.play
+
+/// The window as the settings want it, for a desktop at 100 %.
+@derive(Copy, Eq)
+priv struct Mode { w: u32 = 1280, h: u32 = 720, full: bool = false }
+
+/// Everything that lives as long as the window.
+pub struct Desk {
+    pub g: host.Game
+    o: qooked.Options
+    setup: qooked.gamedir.Setup
+    share: str
+    input: plat.Input = plat.Input.new()
+    sock: net.Socket = net.Socket.new()
+    pub r: render.Renderer = render.Renderer {}
+    /// The renderer runs and has to be closed.
+    pub alive: bool = false
+    pace: qooked.pace.Pace = qooked.pace.Pace {}
+    speaker: qooked.speaker.Speaker = qooked.speaker.Speaker {}
+    log: qooked.logfile.Log = qooked.logfile.Log {}
+    /// Size of the picture in pixels.
+    w: u32 = 0
+    h: u32 = 0
+    /// What the window was told last.
+    grab: bool = false
+    cursor: bool = true
+    typing: bool = false
+    /// When the free pointer last moved.
+    moved: u64 = 0
+    mode: Mode = Mode {}
+    /// Until then changes of the window's size are our own doing.
+    settle: u64 = 0
+    vsync: i32 = 1
+    hdr: bool = false
+    /// When the last picture was drawn, and the last frame began.
+    drawn: u64 = 0
+    last: u64 = 0
+    bench: qooked.bench.Bench = qooked.bench.Bench {}
+    /// For r_speeds: the passes since the last line, and when that was.
+    speeds: qooked.bench.Speeds = qooked.bench.Speeds {}
+    told: u64 = 0
+    /// How often the device was lost without a good picture in between.
+    lost: u32 = 0
+}
+
+/// Why the game cannot go on, in words for the player.
+priv struct Broken { why: str }
+
+const HALF_SECOND: u64 = 500_000_000
+/// Between two pictures without focus.
+const SLOW: u64 = 33_333_333
+
+/// The window opens with the size that config.cfg says; the game reads that file only in its first frame.
+pub fn window_config(r: qooked.Ready) -> plat.HostConfig {
+    let m: Mode = first_mode(r)
+    plat.HostConfig { win_w: m.w, win_h: m.h, fullscreen: m.full, vsync: stored(r.files).i(.VidVsync), audio: r.o.sound && !r.o.bench }
+}
+priv fn first_mode(r: qooked.Ready) -> Mode {
+    let m: Mode = mode_of(stored(r.files))
+    if r.o.width > 0 { m.w = r.o.width }
+    if r.o.height > 0 { m.h = r.o.height }
+    if r.o.full >= 0 { m.full = r.o.full == 1 }
+    m
+}
+
+/// Plays until the player has enough. Returns why it could not go on, or nothing.
+pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } {
+    let game: str = r.files.game.clone()
+    let mode: Mode = first_mode(r)
+    let vsync: i32 = if r.o.bench { 0 } else { stored(r.files).i(.VidVsync) }
+    let base: str = r.setup.base.clone()
+    let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
+    let qooked.Ready { o, setup, share, files } = move r
+    let args: Vec<str> = o.args.clone()
+    let d: Desk = Desk { g: host.Game.new(move files, args), o: move o, setup: move setup, share: move share, mode, vsync, log }
+    d.g.paced = true
+    if d.o.bench { d.bench = qooked.bench.Bench.new(d.o.demos) }
+    d.g.mods = qooked.folders.games(base)
+    if game != "id1" { plat.Host.set_title("Qooked: $game") ?? () }
+    let failed: str = try {
+        d.play()?
+        ""
+    } catch { Broken { why } => why }
+    d.end()
+    failed
+}
+
+pub fn no_window(why: str) -> str {
+    let out: str = "Qooked could not open its window.\n$why"
+    let small: str = std.text.ascii_lower_str(why)
+    if small.contains("vulkan") {
+        out.push("\n\nQooked draws with Vulkan 1.3. Install the Vulkan driver of your graphics card (package mesa-vulkan-drivers, vulkan-radeon,\nvulkan-intel or nvidia-utils); the program vulkaninfo tells whether it works.")
+    } else {
+        out.push("\n\nIt needs a desktop, Wayland or X11. Without one only a server runs:  qooked -dedicated 8 +map start")
+    }
+    out
+}
+
+/// The settings that config.cfg will set, for those that are needed before the game runs.
+priv fn stored(f: q.Files) -> q.Cvars {
+    let cv: q.Cvars = q.Cvars.new()
+    for line in (f.load_text("config.cfg") ?? "").lines() {
+        let a: q.Args = q.tokenize(line)
+        if a.len() == 2 && a.argv[0].starts_with("vid_") { let _ = cv.set_name(a.argv[0], a.argv[1]) }
+    }
+    cv
+}
+priv fn mode_of(cv: q.Cvars) -> Mode {
+    // Anything may stand in a file.
+    let w: i32 = std.num.clamp(cv.i(.VidWidth), 320, 16384)
+    let h: i32 = std.num.clamp(cv.i(.VidHeight), 200, 16384)
+    Mode { w: w.to_u32(), h: h.to_u32(), full: cv.on(.VidFullscreen) }
+}
+priv fn put_mode(mut cv: q.Cvars, m: Mode) {
+    cv.set(.VidWidth, "${m.w}")
+    cv.set(.VidHeight, "${m.h}")
+    cv.set(.VidFullscreen, if m.full { "1" } else { "0" })
+}
+
+priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
+    let i: plat.HostInfo = plat.Host.info()
+    d.w = i.px_w
+    d.h = i.px_h
+    d.g.resize(d.w.to_f32(), d.h.to_f32())
+    d.g.cx.print("Window ${i.px_w} x ${i.px_h}, ${plat.Host.drivers()}\n")
+    if d.setup.own.is_empty() { d.g.cx.warn("our own files (assets/qooked) were not found: there is no chainsaw\n") }
+    d.start_sound(i)
+    d.start_renderer()?
+    let old: str = q.from_bytes(std.sys.Fs.read("${d.setup.save}/history.txt") ?? [])
+    ui.load_history(mut d.g.ui, old)
+    d.settle = plat.Host.now_ns() + HALF_SECOND
+    d.last = plat.Host.now_ns()
+    let first: bool = true
+    while !d.g.quit {
+        d.wait()
+        let now: u64 = plat.Host.now_ns()
+        let past: u64 = now - d.last
+        d.last = now
+        d.take_input()
+        if d.input.quit { return }
+        d.speaker.before(mut d.g, qooked.pace.step(past))
+        net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
+        let _ = d.g.frame(qooked.pace.step(past))
+        net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
+        let played: u64 = plat.Host.now_ns() - now
+        if first && !d.g.halted {
+            // The settings files have been read: the command line has the last word.
+            first = false
+            put_mode(mut d.g.cx.cv, d.mode)
+        }
+        d.say()
+        let left: qooked.gamedir.Left = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
+        if left.changed { d.new_game(); first = true; d.restart_renderer()? }
+        if d.g.quit { return }
+        if d.g.halted { continue }
+        d.window(left.video)?
+        d.picture(now, left.shots)?
+        d.speaker.after(mut d.g)
+        if d.bench.on {
+            if d.input.hidden { fail Broken { why: "The window was hidden, so there is nothing to measure. Leave it in view while --bench runs." } }
+            if d.bench.step(mut d.g, past, played) { return }
+        } else if d.g.cx.cv.on(.RSpeeds) { d.tell_speeds(now) }
+    }
+}
+
+/// Saves the settings and closes everything, whatever happened before.
+priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
+    let report: str = if d.bench.on { d.report() } else { "" }
+    if d.alive { d.r.close() }
+    d.alive = false
+    d.g.shutdown()
+    // A measurement leaves the settings of the player alone.
+    if d.bench.on { d.g.wants.clear() }
+    net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
+    d.sock.close()
+    if report.len() > 0 {
+        qooked.gamedir.write(mut d.g, "bench.txt", std.bytes.of_str(report))
+        std.sys.Stdio.write_out("\n$report\nThis report is also in ${d.g.cx.files.save_dir}/bench.txt\n") ?? ()
+    }
+    qooked.gamedir.write(mut d.g, "history.txt", q.to_bytes(ui.history_text(d.g.ui)))
+    let _ = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
+    d.g.log = d.g.cx.take_out()
+    d.say()
+}
+
+/// A mod was loaded with `game`, or id1 again.
+priv fn Desk.new_game(mut d: Desk) needs { plat.Host } {
+    let name: str = d.g.cx.files.game.clone()
+    plat.Host.set_title(if name == "id1" { "Qooked" } else { "Qooked: $name" }) ?? ()
+}
+
+/// Console text goes to the terminal and, with -condebug, to a file.
+priv fn Desk.say(mut d: Desk) needs { std.sys.Stdio, std.sys.Fs } {
+    if d.g.log.is_empty() { return }
+    let text: str = qooked.plain(d.g.log)
+    std.sys.Stdio.write_out(text) ?? ()
+    d.log.add(text)
+}
+
+/// r_speeds: once a second what the passes cost on average.
+priv fn Desk.tell_speeds(mut d: Desk, now: u64) needs { gpu.Vk } {
+    d.speeds.add()
+    if now - d.told < 1_000_000_000 { return }
+    d.told = now
+    if d.speeds.frames > 0 { d.g.cx.print(d.speeds.text(false)) }
+    d.speeds = qooked.bench.Speeds {}
+}
+
+/// What --bench writes. Empty if nothing was measured.
+priv fn Desk.report(d: Desk) -> str needs { plat.Host } {
+    if d.bench.done.is_empty() { return "" }
+    let i: plat.HostInfo = plat.Host.info()
+    let size: [u32; 2] = d.r.fr.d.size
+    let out: str = "Qooked ${ui.VERSION} benchmark\n\n"
+    out.push("Graphics card  ${text_of(d.r.info.name)}, ${d.r.info.memory_mb} MB\nDriver         ${text_of(d.r.info.driver)}\n")
+    out.push("Picture        ${d.w} x ${d.h}${if i.fullscreen { " fullscreen" } else { " in a window" }}, drawn at ${size[0]} x ${size[1]}\n")
+    out.push("Settings       r_quality ${d.g.cx.cv.i(.RQuality)}, r_scale ${d.g.cx.cv.text(.RScale)}, ${if d.r.fr.rays { "ray tracing" } else { "no ray tracing" }}, vsync off, ${plat.Host.drivers()}\n")
+    if d.o.validate { out.push("The validation layer was on: these numbers say nothing about speed.\n") }
+    out.push("\n${qooked.bench.table(d.bench.done)}")
+    out.push("\nThe first ${qooked.bench.WARM} pictures of each demo do not count. CPU is the time the main thread worked, without waiting for the card;\ngame is the part of it that is not the renderer.\n")
+    for r in d.bench.done {
+        let (mean, _): (f64, f64) = qooked.bench.rates(r.frames)
+        if i.refresh_hz > 0.0 && std.f64.abs(mean - i.refresh_hz.to_f64()) < i.refresh_hz.to_f64() * 0.02 {
+            out.push("${r.demo} ran at the rate of the screen (${i.refresh_hz} Hz): the desktop may have held it back.\n")
+        }
+    }
+    out
+}
+
+// Time ------------------------------------------------------------------------------------------------------------------------------
+
+/// Others may play on our server: then it goes on at full pace, whatever happens to the window.
+priv fn Desk.hosting(d: Desk) -> bool { d.g.sv.active && d.g.sv.maxclients > 1 }
+
+/// Waits until the next frame is due.
+priv fn Desk.wait(mut d: Desk) needs { plat.Host } {
+    if d.g.cl.cls.timedemo || d.bench.on { return }
+    let each: u64 = qooked.pace.interval(d.g.cx.cv.f(.HostMaxfps))
+    if (!d.input.focused || d.input.hidden) && !d.hosting() { each = std.num.max(each, SLOW) }
+    let rest: u64 = d.pace.wait(plat.Host.now_ns(), each)
+    if rest > 0 { plat.Host.sleep_ns(rest) }
+}
+
+// Input -----------------------------------------------------------------------------------------------------------------------------
+
+fn Desk.take_input(mut d: Desk) needs { plat.Host } {
+    let had: bool = d.input.focused
+    let playing: bool = ui.wants_mouse(d.g.ui)
+    let (x, y): (f32, f32) = (d.input.mouse_x, d.input.mouse_y)
+    d.input.pump(playing, 0.2)
+    if d.input.mouse_x != x || d.input.mouse_y != y { d.moved = plat.Host.now_ns() }
+    let held: bool = d.input.is_down(q.K_MOUSE1)
+    // First the place, then the click that means it.
+    if !d.grab { ui.menu_mouse(mut d.g.cx, mut d.g.ui, d.input.mouse_x, d.input.mouse_y, held) }
+    let acts: Vec<plat.Action> = std.mem.take(mut d.input.acts)
+    for a in acts {
+        match a {
+            .Key { key, down, .. } => d.g.key(key, down)
+            .Char(c) => d.g.char(c.to_i32())
+        }
+    }
+    if had && !d.input.focused {
+        ui.release_keys(mut d.g.cx, mut d.g.ui, d.g.cl)
+        d.g.release()
+    }
+    if ui.take_paste(mut d.g.ui) { ui.paste(mut d.g.ui, latin(plat.Host.clipboard())) }
+    d.g.mouse(d.input.dx, d.input.dy)
+    let walk: plat.Stick = plat.walk_stick(d.input.pad, d.g.cx.cv)
+    let look: plat.Stick = plat.look_stick(d.input.pad, d.g.cx.cv)
+    d.g.sticks(walk.x, walk.y, look.x, look.y)
+}
+
+/// Text of the desktop in the characters of Quake's font.
+priv fn latin(s: str) -> str {
+    let out: Vec<u8> = []
+    for c in s.chars() { if c < 127 { out.push(c.to_u8()) } else { out.push('?') } }
+    q.from_bytes(out)
+}
+
+// The window ------------------------------------------------------------------------------------------------------------------------
+
+/// Mouse and keyboard as the game needs them now, and the size and mode of the window.
+priv fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
+    let i: plat.HostInfo = plat.Host.info()
+    // While a demo plays nobody looks around, so the mouse stays free.
+    let looks: bool = ui.wants_mouse(d.g.ui) && !d.g.cl.cls.playing
+    if looks != d.grab { d.grab = looks; plat.Host.grab_mouse(looks) ?? () }
+    // The menu needs a pointer. Over the console and over a demo it would hide something, so there it shows only while it moves.
+    let cursor: bool = !looks && (d.g.ui.dest == .Menu || plat.Host.now_ns() - d.moved < 2_000_000_000)
+    if cursor != d.cursor { d.cursor = cursor; plat.Host.show_cursor(cursor) ?? () }
+    let typing: bool = ui.wants_text(d.g.ui)
+    if typing != d.typing { d.typing = typing; plat.Host.set_text_input(typing) ?? () }
+
+    let now: u64 = plat.Host.now_ns()
+    // Units of a desktop at 100 %, see HostConfig.
+    let unit: f32 = std.f32.max(1.0, i.display_scale / std.f32.max(i.density, 0.1))
+    let full: bool = d.g.cx.cv.on(.VidFullscreen)
+    if restart {
+        let m: Mode = mode_of(d.g.cx.cv)
+        if !m.full {
+            if i.fullscreen { d.fullscreen(false) }
+            plat.Host.set_size((m.w.to_f32() * unit).to_u32(), (m.h.to_f32() * unit).to_u32()) ?? ()
+        } else if !i.fullscreen { d.fullscreen(true) }
+        d.mode = m
+        d.settle = now + HALF_SECOND
+    } else if full != d.mode.full {
+        // Alt+Enter, or somebody typed it.
+        d.fullscreen(full)
+        d.mode.full = full
+        d.settle = now + HALF_SECOND
+    } else if d.input.resized && now > d.settle && !i.fullscreen && !full {
+        // Drawn larger by hand: that is the size to start with next time.
+        d.mode.w = std.f32.round(i.win_w.to_f32() / unit).to_u32()
+        d.mode.h = std.f32.round(i.win_h.to_f32() / unit).to_u32()
+        put_mode(mut d.g.cx.cv, d.mode)
+    }
+
+    i = plat.Host.info()
+    if i.px_w > 0 && i.px_h > 0 && (i.px_w != d.w || i.px_h != d.h) {
+        d.w = i.px_w
+        d.h = i.px_h
+        d.g.resize(d.w.to_f32(), d.h.to_f32())
+        d.g.cx.dprint("Window ${d.w} x ${d.h}\n")
+    }
+    let hdr: bool = wants_hdr(d.g.cx.cv, i)
+    if hdr != d.hdr { d.restart_renderer()? }
+    else if d.g.cx.cv.i(.VidVsync) != d.vsync && !d.bench.on {
+        d.vsync = d.g.cx.cv.i(.VidVsync)
+        d.r.cfg.vsync = vsync_of(d.vsync)
+        if d.alive && gpu.Vk.resize(d.w, d.h, d.r.cfg.vsync, d.r.cfg.hdr, mut d.r.info) != 0 { fail Broken { why: gpu.error_text() } }
+    }
+}
+
+priv fn Desk.fullscreen(mut d: Desk, on: bool) needs { plat.Host } {
+    plat.Host.set_fullscreen(on) catch { plat.HostError { why } => {
+        d.g.cx.print("The window cannot change its mode: $why\n")
+        d.g.cx.cv.set(.VidFullscreen, if on { "0" } else { "1" })
+    } }
+}
+
+/// Only when the desktop itself shows HDR: some drivers offer it always, and then the picture looks washed out.
+priv fn wants_hdr(cv: q.Cvars, i: plat.HostInfo) -> bool { cv.on(.VidHdr) && (i.hdr || cv.f(.VidHdr) >= 2.0) }
+/// vid_vsync -1 (adaptive) becomes "the newest finished picture".
+priv fn vsync_of(v: i32) -> u32 { if v == 0 { 0 } else if v < 0 { 2 } else { 1 } }
+
+// The picture -----------------------------------------------------------------------------------------------------------------------
+
+priv fn Desk.start_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod } fails { Broken } {
+    let i: plat.HostInfo = plat.Host.info()
+    d.hdr = wants_hdr(d.g.cx.cv, i)
+    if d.o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
+    let cfg: render.Config = render.Config {
+        hooks: plat.Host.vk_hooks(), width: d.w, height: d.h, vsync: vsync_of(d.vsync), hdr: if d.hdr { 1 } else { 0 }, validate: if d.o.validate { 1 } else { 0 }
+    }
+    d.r = render.Renderer.new(mut d.g.cx, cfg) catch { render.RenderError { why } => fail Broken { why: no_vulkan(why) } }
+    d.alive = true
+    let rays: str = if d.r.info.ray_query != 0 { "with ray tracing" } else { "without ray tracing: light comes from the light maps" }
+    d.g.cx.print("${text_of(d.r.info.name)}, ${text_of(d.r.info.driver)}, $rays\n")
+    if d.o.validate && d.r.info.validation == 0 { d.g.cx.warn("the validation layer is not there\n") }
+}
+
+priv fn no_vulkan(why: str) -> str {
+    "Qooked could not start the graphics card.\n$why\n\nIt needs Vulkan 1.3. Update the driver of your graphics card; the program vulkaninfo tells what it can do.\nCards without ray tracing work too, with the light maps of the original."
+}
+/// Text up to the first 0.
+pub fn text_of(b: [u8; 256]) -> str { q.cstr(b, 0) }
+
+priv fn Desk.restart_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod } fails { Broken } {
+    if d.alive { d.r.close() }
+    d.alive = false
+    d.start_renderer()?
+}
+
+/// Draws this frame, unless nobody can see it.
+priv fn Desk.picture(mut d: Desk, now: u64, shots: Vec<str>) needs { std.sys.Fs, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
+    if d.input.hidden || d.w == 0 || d.h == 0 { return }
+    if !d.input.focused && !d.bench.on && shots.is_empty() && now - d.drawn < SLOW - 1_000_000 { return }
+    d.drawn = now
+    let st: u32 = d.r.frame(mut d.g.cx, d.g.cl.models, d.g.scene, d.g.quads, d.g.ui.pics, d.w, d.h) catch {
+        render.RenderError { why } => {
+            if d.lost > 2 { fail Broken { why: "The graphics card failed.\n$why" } }
+            d.g.cx.print("The renderer failed and starts again: $why\n")
+            gpu.FRAME_LOST
+        }
+    }
+    if st == gpu.FRAME_LOST {
+        d.lost += 1
+        if d.lost > 3 { fail Broken { why: "The graphics card was lost again and again.\n${gpu.error_text()}" } }
+        d.restart_renderer()?
+        return
+    }
+    if st != gpu.FRAME_OK { return }
+    d.lost = 0
+    for name in shots { d.shot(name) }
+}
+
+/// SCR_ScreenShot_f
+priv fn Desk.shot(mut d: Desk, name: str) needs { std.sys.Fs, gpu.Vk } {
+    let file: str = name.clone()
+    let n: u64 = 0
+    while file.is_empty() {
+        let digits: str = "${10000 + n}"
+        let next: str = "qooked${digits[1..]}.png"
+        if !(std.sys.Fs.exists("${d.g.cx.files.save_dir}/$next") ?? false) || n > 8999 { file = next }
+        n += 1
+    }
+    let done: bool = try {
+        let (w, h, px) = d.r.picture()?
+        qooked.gamedir.write(mut d.g, file, render.png(w, h, px))
+        true
+    } catch { render.RenderError { .. } => false }
+    if done { d.g.cx.print("Wrote ${d.g.cx.files.save_dir}/$file\n") } else { d.g.cx.print("Couldn't take a picture\n") }
+}
+
+// Sound -----------------------------------------------------------------------------------------------------------------------------
+
+priv fn Desk.start_sound(mut d: Desk, i: plat.HostInfo) {
+    if !d.o.sound { return }
+    if !i.audio || i.audio_hz == 0 { d.g.cx.print("There is no sound card: the game is silent.\n"); return }
+    d.g.mixer = snd.Mixer.new(i.audio_hz)
+    d.g.audible = true
+    d.speaker = qooked.speaker.Speaker.new(i.audio_hz)
+}

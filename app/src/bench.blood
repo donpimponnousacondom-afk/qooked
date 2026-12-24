@@ -1,0 +1,154 @@
+// `qooked --bench`: plays demos as fast as the machine can and says what every part of a frame costs. `r_speeds 1` uses the same sums.
+namespace qooked.bench
+
+const PASSES: u64 = 12
+
+/// Milliseconds that the graphics card needed for each pass, added up over frames. Index as in render.PASS_NAMES.
+pub struct Speeds {
+    pub ms: [f64; 12] = [0.0; 12]
+    pub frames: u64 = 0
+}
+
+/// Adds the last finished frame. Nothing happens on cards that cannot measure.
+pub fn Speeds.add(mut s: Speeds) needs { gpu.Vk } {
+    let ms: [f32; 60] = [0.0; 60]
+    let names: [u32; 60] = [0; 60]
+    let n: u64 = std.num.min(gpu.Vk.marks(mut ms).to_u64(), 60)
+    if n == 0 { return }
+    let _ = gpu.Vk.mark_names(mut names)
+    for i in 0..n {
+        let at: u64 = names[i].to_u64()
+        if at < PASSES { s.ms[at] += ms[i].to_f64() }
+    }
+    s.frames += 1
+}
+pub fn Speeds.total(s: Speeds) -> f64 {
+    let sum: f64 = 0.0
+    for m in s.ms { sum += m }
+    if s.frames == 0 { 0.0 } else { sum / s.frames.to_f64() }
+}
+/// One line for each pass, or all in one.
+pub fn Speeds.text(s: Speeds, lines: bool) -> str {
+    let out: str = ""
+    if s.frames == 0 { return "this graphics card cannot measure its passes\n" }
+    for i in 1..PASSES {
+        let ms: str = q.fmt_f(s.ms[i] / s.frames.to_f64(), if lines { 8 } else { 0 }, 2)
+        if lines { out.push("  $ms ms  ${render.PASS_NAMES[i]}\n") } else { out.push("${render.PASS_NAMES[i]} $ms  ") }
+    }
+    if lines { out } else { "GPU ${q.fmt_f(s.total(), 0, 2)} ms: $out\n" }
+}
+
+/// What the frames of one demo took.
+pub struct Run {
+    pub demo: str
+    /// Milliseconds from picture to picture.
+    pub frames: Vec<f64> = []
+    pub gpu: Speeds = Speeds {}
+    /// Milliseconds that this thread worked, for the game alone and for everything.
+    pub game: f64 = 0.0
+    pub cpu: f64 = 0.0
+}
+
+pub struct Bench {
+    pub on: bool = false
+    waiting: Vec<str> = []
+    pub done: Vec<Run> = []
+    now: Run = Run { demo: "" }
+    /// A demo plays, or is about to.
+    running: bool = false
+    /// Frames with the world in them so far.
+    seen: u64 = 0
+    cpu_from: u64 = 0
+}
+
+/// Pictures at the start of a demo that do not count: the map comes to the card, the driver translates shaders.
+const WARM: u64 = 30
+
+pub fn Bench.new(demos: Vec<str>) -> Bench {
+    let b: Bench = Bench { on: true, waiting: demos.clone() }
+    if b.waiting.is_empty() { b.waiting = ["demo1", "demo2", "demo3"] }
+    b
+}
+
+/// Demos that are not there, for a message before the window opens.
+pub fn missing(f: q.Files, demos: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in demos { if !f.has("$d.dem") && !f.has(d) { out.push(d.clone()) } }
+    out
+}
+
+/// Nanoseconds that this thread has worked so far; waiting for the card does not count. 0 where Linux does not tell.
+fn worked() -> u64 needs { std.sys.Fs } {
+    let t: str = std.sys.Fs.read_text("/proc/thread-self/schedstat") ?? ""
+    std.num.parse_u64(t.split(" ")[0].trim()) ?? 0
+}
+
+/// After every frame. `took` is the time since the last one, `game` the part of the game without the picture, both in nanoseconds.
+/// True when everything has been played.
+pub fn Bench.step(mut b: Bench, mut g: host.Game, took: u64, game: u64) -> bool needs { std.sys.Fs, gpu.Vk } {
+    if b.running && (g.cl.cls.playing || g.cx.cmd.text.len() > 0) {
+        if g.cl.cls.signon < 4 { return false }
+        b.seen += 1
+        if b.seen == WARM { b.cpu_from = worked() }
+        if b.seen <= WARM { return false }
+        b.now.frames.push(took.to_f64() / 1.0e6)
+        b.now.game += game.to_f64() / 1.0e6
+        b.now.gpu.add()
+        return false
+    }
+    if b.running {
+        b.running = false
+        b.now.cpu = (worked() - b.cpu_from).to_f64() / 1.0e6
+        let one: Run = std.mem.replace(mut b.now, Run { demo: "" })
+        b.done.push(one)
+    }
+    if b.waiting.is_empty() { return true }
+    let next: str = b.waiting.remove(0) ?? return true
+    b.seen = 0
+    b.now = Run { demo: next.clone() }
+    b.running = true
+    // The demo loop of quake.rc must not start one of its own.
+    g.cl.cls.demonum = -1
+    g.cx.cmd.text = "timedemo $next\n"
+    false
+}
+
+/// Frames a second on average, and of the slowest hundredth.
+pub fn rates(frames: Vec<f64>) -> (f64, f64) {
+    if frames.is_empty() { return (0.0, 0.0) }
+    let sorted: Vec<f64> = frames.clone()
+    sorted.sort_by { a, b => if a > b { .Less } else if a < b { .Greater } else { .Equal } }
+    let sum: f64 = 0.0
+    for f in sorted { sum += f }
+    let few: u64 = std.num.max(sorted.len() / 100, 1)
+    let slow: f64 = 0.0
+    for i in 0..few { slow += sorted[i] }
+    (1000.0 * sorted.len().to_f64() / sum, 1000.0 * few.to_f64() / slow)
+}
+
+/// The table: one line for each demo and one for all.
+pub fn table(runs: Vec<Run>) -> str {
+    let out: str = "demo           frames   average   1 % low   frame ms   GPU ms   CPU ms   game ms\n"
+    let all: Run = Run { demo: "all" }
+    for r in runs {
+        out.push(line(r))
+        for f in r.frames { all.frames.push(f) }
+        all.game += r.game
+        all.cpu += r.cpu
+        for i in 0..PASSES { all.gpu.ms[i] += r.gpu.ms[i] }
+        all.gpu.frames += r.gpu.frames
+    }
+    if runs.len() > 1 { out.push(line(all)) }
+    out.push("\nMilliseconds of the graphics card for each pass, all demos:\n")
+    out.push(all.gpu.text(true))
+    out
+}
+priv fn line(r: Run) -> str {
+    let (mean, low): (f64, f64) = rates(r.frames)
+    let n: f64 = std.f64.max(r.frames.len().to_f64(), 1.0)
+    let name: str = r.demo.clone()
+    while name.len() < 13 { name.push(" ") }
+    let count: str = q.pad_left("${r.frames.len()}", 8)
+    let ms: f64 = if mean > 0.0 { 1000.0 / mean } else { 0.0 }
+    "$name$count${q.fmt_f(mean, 10, 1)}${q.fmt_f(low, 10, 1)}${q.fmt_f(ms, 11, 2)}${q.fmt_f(r.gpu.total(), 9, 2)}${q.fmt_f(r.cpu / n, 9, 2)}${q.fmt_f(r.game / n, 10, 2)}\n"
+}

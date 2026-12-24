@@ -23,7 +23,7 @@ void main() {
     z = dot(at.pos - F.eye, F.fwd);
     albedo = vec4(to_display(s.albedo), s.cavity);
     normal = vec4(oct_encode(at.n), oct_encode(at.n));
-    surface = vec4(pc.rough >= 0.0 ? pc.rough : s.rough, s.metal, s.f0 * 4.0, 0.0);
+    surface = vec4(pc.rough >= 0.0 ? pc.rough : s.rough, s.metal, pack_f0(s.f0), 0.0);
     glow = vec4(s.glow, 0);
     vec3 old = prev_project(i.prev_xform * vec4(at.local, 1.0));
     motion = vec4(old.xy - px_uv(px), old.z - z, 0.0);
