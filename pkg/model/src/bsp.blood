@@ -77,6 +77,7 @@ priv fn finite3(v: q.Vec3) -> bool { finite(v.x) && finite(v.y) && finite(v.z) }
 priv fn lump(d: [u8], i: u64, item: u64, name: str) -> Lump fails { BadModel } {
     let at: u64 = std.bytes.load_u32_le(d, 4 + i * 8).to_u64()
     let len: u64 = std.bytes.load_u32_le(d, 8 + i * 8).to_u64()
+    if len == 0 { return Lump { at: 0, count: 0 } }
     if at + len > d.len() { fail BadModel { why: "$name is cut off (part $i of the map)" } }
     if len % item != 0 { fail BadModel { why: "funny lump size in $name (part $i of the map)" } }
     Lump { at, count: len / item }
@@ -165,7 +166,7 @@ priv fn load_planes(mut b: Bsp, d: [u8]) fails { BadModel } {
         if normal.x < 0.0 { bits |= 1 }
         if normal.y < 0.0 { bits |= 2 }
         if normal.z < 0.0 { bits |= 4 }
-        out.push(Plane { normal, dist, kind: std.bytes.load_u32_le(d, at + 16), signbits: bits })
+        out.push(Plane { normal, dist, kind: std.bytes.load_u32_le(d, at + 16) & 255, signbits: bits })
     }
     b.planes = out
 }
@@ -269,6 +270,8 @@ priv fn load_faces(mut b: Bsp, d: [u8], form: Layout, mut log: Vec<str>) fails {
         if plane >= b.planes.len() || ti >= b.texinfo.len() || first + count > c.list.count {
             fail BadModel { why: "${b.name}: face $i points outside of the file" }
         }
+        // Each face has its own corners in the list. Without a limit a small broken file could fill the memory.
+        if verts.len() + count > c.list.count * 4 + 65536 { fail BadModel { why: "${b.name}: too many corners" } }
         let info: TexInfo = b.texinfo[ti]
         let kind: FaceKind = if info.flags & TEX_MISSING != 0 { .NoTexture } else { b.textures[info.tex].kind }
         let firstvert: u64 = verts.len()
@@ -408,7 +411,8 @@ priv fn load_nodes(mut b: Bsp, d: [u8], form: Layout, mut log: Vec<str>) fails {
         for k in 0u64..2 {
             // Version 29 has 16 bits for a child: what is no node counts from the top, 65535 is leaf 0.
             let p: i64 = if form.wide { rd_i32(d, at + 4 + k * 4).to_i64() } else { std.bytes.load_u16_le(d, at + 4 + k * 2).to_i64() }
-            if p >= 0 && p < l.count.to_i64() {
+            // No node has the first one below it. In BSP2 the C code makes the solid leaf of such a child.
+            if p >= 0 && p < l.count.to_i64() && (p > 0 || !form.fbox) {
                 kids[k] = p.to_i32()
                 clip[k] = p.to_i32()
             } else {
