@@ -65,6 +65,11 @@ float arrives(Light l, Pixel p, vec3 L, float d, vec2 u) {
   return occluded(from, to / len, 0.0, max(len - 0.5, 0.01), MASK_SHADOW) ? 0.0 : 1.0;
 }
 
+// First the lamps of the map that reach this place, then those that move, then the sun.
+uint lamp_number(uint i, uvec2 list) {
+  return i < list.y ? F.light_items.at[list.x + i] : i - list.y < F.num_lights - F.map_lights ? F.map_lights + i - list.y : F.sun;
+}
+
 void main() {
   ivec2 px = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(px, ivec2(F.size)))) return;
@@ -84,9 +89,9 @@ void main() {
   dice = vec4(u.x);
 
   uvec2 list = light_list(p.pos, p.ng);
-  for (uint i = 0; i < list.y; i++) add_lamp(F.light_items.at[list.x + i], p, f0);
-  for (uint i = F.map_lights; i < F.num_lights; i++) add_lamp(i, p, f0);
-  if (F.sun != NONE) add_lamp(F.sun, p, f0);
+  // One loop for all kinds, or the compiler writes out all this three times.
+  uint lamps = list.y + (F.num_lights - F.map_lights) + (F.sun != NONE ? 1 : 0);
+  for (uint i = 0; i < lamps; i++) add_lamp(lamp_number(i, list), p, f0);
 
   // Shine gets rays as far as it is seen.
   vec4 share = vec4(1);
@@ -100,9 +105,8 @@ void main() {
       // The truth to test against: one ray to every lamp.
       vec4 got = vec4(0);
       rnd_seed(uvec2(px), F.frame, 77u);
-      for (uint i = 0; i < list.y + (F.num_lights - F.map_lights) + (F.sun != NONE ? 1 : 0); i++) {
-        uint number = i < list.y ? F.light_items.at[list.x + i] : i - list.y < F.num_lights - F.map_lights ? F.map_lights + i - list.y : F.sun;
-        Light l = F.lights.at[number];
+      for (uint i = 0; i < lamps; i++) {
+        Light l = F.lights.at[lamp_number(i, list)];
         vec3 diff, spec, L;
         float d;
         lamp_on(l, p, f0, diff, spec, L, d);
