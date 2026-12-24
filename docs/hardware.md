@@ -70,7 +70,7 @@ of the Windows drivers were not checked against a card: vulkan.gpuinfo.org refus
 On 24 December 2026 an NVIDIA L4 (a card for servers, Ada generation, 72 W, driver 620.73) drew single views with `build/shot`, without a window. The
 validation layer had nothing to say, and the pictures look right. Milliseconds of the card for one picture at 1920 x 1080:
 
-| Pass | low | medium | high | ultra | insane |
+| `r_quality` | 0 low | 1 medium | 2 high | 3 ultra | 4 insane |
 |---|---|---|---|---|---|
 | scene: moving things, ray structures | 0.1 | 0.3 | 0.3 | 0.4 | 0.3 |
 | sky | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
@@ -86,7 +86,7 @@ That is one place in `lq_e1m4`. Five others, in the maps `lq_e1m1`, `lq_e1m7`, `
 same place took 9 ms at high, 14 at ultra and 26 at insane. After five maps the renderer held 0.6 GB of the card's memory at medium and 1.1 GB at ultra.
 
 These views stand still, without sparks, smoke and monsters on the move; a fight costs more. Low is dearer than medium here because it computes every pixel: it is meant for
-cards without rays.
+cards without rays. Only `r_quality` was set. Who chooses low or medium in the menu also turns off bounces, mirrors and relief, which saves some more.
 
 ## How fast it should be
 

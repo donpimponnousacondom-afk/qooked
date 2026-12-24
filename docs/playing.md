@@ -179,7 +179,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_skyhdr` | 0 | the name of a photographed sky for every map, see below; 0 keeps the sky of the map |
 | `r_fog`, `r_fog_density` | 1 | air that catches the light, and how thick it is |
 | `r_pom` | 1 | gaps between stones look deep |
-| `r_taa` | 1 | clean edges from several frames; needed for `r_renderscale` below 1 |
+| `r_taa` | 1 | clean edges from several frames. Without it a low `r_renderscale` looks coarse |
 | `r_sharpen` | 0.4 | makes up for the softness of that |
 | `r_motionblur` | 0.5 | smears what moves fast, 0 is off |
 | `r_bloom` | 0.35 | glow around bright things, 0 is off |
@@ -195,8 +195,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_lampcolor` | 1 | torches shine orange, neon tubes bluish; 0 leaves them white as in 1996. Counts from the next map on |
 | `r_wateralpha` | 1 | how solid water and slime look: from 0 to 0.99 you choose, 1 leaves it to the map. In a map that was not made for clear water they are always solid |
 | `r_waterwarp` | 1 | the picture sways under water |
-| `r_skyfog` | 0.5 | how much of the map's fog lies over the sky |
-| `r_particles`, `r_particle_scale` | 1 | sparks, smoke and blood, and their size |
+| `r_particles`, `r_particle_scale` | 1 | sparks, smoke and blood, and how many of them |
 | `r_decals` | 1 | burns, bullet holes and blood on the walls |
 | `r_lerpmodels`, `r_lerpmove` | 1 | monsters move smoothly; 0 is jerky as in 1996 |
 | `r_dynamic` | 1 | explosions and muzzle flashes light the room |
@@ -213,6 +212,7 @@ These have a name, and some have a row in the menu, but they change nothing yet:
 | `r_classic` | 0 | big pixels and flat light, as in 1996. For now it only turns off the switches above |
 | `r_emissive_scale` | 1 | strength of what glows by itself |
 | `r_slimealpha`, `r_lavaalpha`, `r_telealpha` | 0 | how solid slime, lava and teleporters look |
+| `r_skyfog` | 0.5 | how much of the map's fog lies over the sky |
 
 ### Window and HDR
 
@@ -228,7 +228,7 @@ While you work in another window, Qooked draws 30 frames a second and is silent.
 | `vid_vsync` | 1 | 1 waits for the screen, so that the picture never tears. -1 shows the newest finished picture, without tearing and with less delay. 0 does not wait |
 | `host_maxfps` | 250 | most frames per second |
 | `vid_hdr` | 1 | 1 uses HDR when the desktop shows it, 0 never, 2 always (for desktops that do not tell) |
-| `r_tonemap` | 1 | fits the range of the light to the screen |
+| `r_tonemap` | 1 | how the range of the light is fitted to a screen without HDR: 1 our curve, 2 Hable, 3 AgX, 4 ACES, 0 cuts off what is too bright |
 | `r_sdr_white` | 203 | HDR: brightness of menus and white walls in nits |
 | `r_hdr_peak` | 1000 | HDR: the brightest your screen can show in nits |
 
@@ -361,7 +361,7 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 | `qconsole.log` | the text of the console, if you started with `-condebug` |
 | `bench.txt`, `measure/` | the last report of `--bench`, and what `--measure` found |
 
-`history.txt`, what you typed in the console, lies one folder higher, because all games share it.
+Two files lie one folder higher, because all games share them: `history.txt`, what you typed in the console, and `shaders.bin`, which makes the next start faster. You may delete both.
 
 If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too.
 
