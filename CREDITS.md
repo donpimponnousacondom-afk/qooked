@@ -29,5 +29,6 @@ No code was copied for these.
 - Maps, monsters, sounds and music (`track02`): [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), BSD 3-clause licence, copyright
   2019-2023 contributors to the LibreQuake project. Its credits name Futuretime23, Markie Music and John S. Weekley (PRIMEVAL) as
   musicians, but not who made which track.
+- The sky over the castle: `moon` from the table above.
 - Letters: [Cantarell](https://gitlab.gnome.org/GNOME/cantarell-fonts), SIL Open Font License 1.1. The font is not part of this
   repository. The name QOOKED is drawn by our own program.
