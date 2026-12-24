@@ -379,6 +379,7 @@ void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 		lh = fnv (lh, l->color, 12);
 	}
 	for (i = 0; i < MAX_LIGHTSTYLES; i++) sh = fnv_i (sh, d_lightstylevalue[i]);
+	if (cls.signon == SIGNONS) V_CalcBlend ();	/* it may be from before the tints faded */
 	bh = fnv (FNV_START, v_blend, 16);
 	th = fnv (FNV_START, cl.stats, sizeof (cl.stats));
 	th = fnv_i (fnv_i (fnv_i (fnv_i (th, cl.items), cl.intermission), cl.onground), cl.inwater);
