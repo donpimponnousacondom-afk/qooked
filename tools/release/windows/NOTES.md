@@ -4,8 +4,10 @@ Qooked is Quake (1996), ported to the programming language [Blood](https://blood
 
 ### New in alpha 4
 
-- More than a hundred repairs from a review of the whole game: saved games, menus, key bindings, settings, demos, music, network games, and the end of a program that is closed while it loads.
-- Dark corners get more light from the walls around them, and rough metal mirrors as brightly as it should.
+- More than 120 repairs from a review of the whole program: saved games, menus, key bindings, settings, demos, music, network games, mirrors and shadows after a change of settings, and the end of a program that is closed while it loads.
+- An even pace on fast screens: with 75, 144 or 240 pictures a second the game now keeps the best rhythm.
+- One sees more under water. Dark corners get more light from the walls around them, and rough metal mirrors as brightly as it should.
+- A server or a demo from a stranger can no longer change your settings, keys and files.
 - `measure.bat` now also says how long your processor needs for a frame.
 - Since alpha 3 the game starts faster: several processor cores translate the shaders, and the result is kept in `shaders.bin` for the next start.
 
