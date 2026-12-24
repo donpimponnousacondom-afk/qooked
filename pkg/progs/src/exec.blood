@@ -432,15 +432,16 @@ priv fn enter_function(mut r: Regs, f: FnRec, fnum: u32, from: i32, mut frames: 
     if r.used + f.locals > LOCALSTACK_SIZE { return X_LOCALS }
     let used: u64 = r.used.to_u64()
     let from_cell: u64 = f.parm_start.to_u64()
-    // Save what the new function steps on.
-    for i in 0..f.locals.to_u64() { locals[used + i] = g[from_cell + i] }
+    // Save what the new function steps on. The masks change nothing: `fn_rec` and the line above keep all cells inside. They
+    // spare the checks, and the vector code that LLVM would write for two or three cells.
+    for i in 0..f.locals.to_u64() { locals[(used + i) & 2047] = g[(from_cell + i) & 0xffff] }
     r.used += f.locals
     let o: u64 = from_cell
     let sizes: u64 = f.sizes
     for i in 0..f.numparms.to_u64() {
         let parm: u64 = OFS_PARM0.to_u64() + i * 3
         for j in 0..sizes & 255 {
-            g[o] = g[parm + j]
+            g[o & 0xffff] = g[(parm + j) & 0xffff]
             o += 1
         }
         sizes = sizes >> 8
@@ -456,7 +457,7 @@ priv fn leave_function(mut r: Regs, fns: [FnRec], frames: [Frame], locals: [u32]
     r.used -= f.locals
     let used: u64 = r.used.to_u64()
     let to: u64 = f.parm_start.to_u64()
-    for i in 0..f.locals.to_u64() { g[to + i] = locals[used + i] }
+    for i in 0..f.locals.to_u64() { g[(to + i) & 0xffff] = locals[(used + i) & 2047] }
     r.depth -= 1
     r.xf = frames[r.depth].f
     frames[r.depth].s
