@@ -88,7 +88,8 @@ priv fn Typed.lines(mut t: Typed, mut input: std.sys.Poller) -> Vec<str> needs {
         return out
     }
     t.rest.push(q.from_bytes(bytes.view_of()))
-    while t.rest.find("\n") is .Ok(at) {
+    while t.rest.contains("\n") {
+        let at: u64 = t.rest.find("\n") ?? break
         out.push(t.rest[..at].clone())
         t.rest = t.rest[at + 1..].clone()
     }
