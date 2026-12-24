@@ -90,3 +90,19 @@ test "setting the quality by command is a choice, and config.cfg brings back wha
         assert g.cx.cv.on(.RAutoquality) && g.cx.cv.i(.RQuality) == 1 && g.cx.cv.text(.RMeasured) == "Card (X)|size 1"
     }
 }
+
+test "after a change to a broken map the next game starts at the first try" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 60)
+        assert g.cl.cls.signon == 4
+        g.cx.files.add_file("maps/broken.bsp", q.to_bytes("no map at all"))
+        g.cx.cmd.add("changelevel broken\n")
+        settle(mut g, 10)
+        assert !g.sv.active && g.cl.cls.state == .Disconnected
+        for c in g.sv.clients { assert !c.active }
+        g.cx.cmd.add("map start\n")
+        settle(mut g, 60)
+        assert g.sv.active && g.cl.cls.signon == 4 && g.errors == 1
+    }
+}

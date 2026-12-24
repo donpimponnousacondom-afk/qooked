@@ -38,6 +38,7 @@ found": copy `assets/qooked` beside `id1` and start it with `-game qooked`. Qook
 - One socket and one port for all players of a server, so that a router has to forward one port only.
 - Two players behind the same router can play together.
 - A connection that never says a word loses its seat to others after five seconds if the server is full.
-- `changelevel` to a map that does not exist does not end a dedicated server. Players of a coop game cannot use `ban`.
+- `changelevel` to a map that does not exist does not end a dedicated server. If the last exit leads there, the same map starts again.
+- Players of a coop game cannot use `ban`.
 - Line breaks in names become blanks.
 - The noise of a chainsaw moves with its owner.
