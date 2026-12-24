@@ -55,7 +55,7 @@ void main() {
   c = max(mix(vec3(l), c, pc.saturation), vec3(0));
   // Shadows a breath cooler, lights a breath warmer.
   float bright = l / (l + 0.12);
-  c *= mix(vec3(0.965, 1.0, 1.05), vec3(1.02, 1.0, 0.965), bright);
+  c *= mix(vec3(0.985, 1.0, 1.025), vec3(1.015, 1.0, 0.98), bright);
   c = to_display(c);
 
   // v_blend. The original lays an even veil over the picture. Here most of it colours the light that is there and the rest thickens

@@ -292,6 +292,131 @@ test "the 2D layer is exact" {
     }
 }
 
+/// One frame of light that does not change across the picture.
+fn post_flat(mut s: PostStage, mut p: Post, light: [f32; 3]) needs { gpu.Vk, Pod } fails { RenderError } {
+    gpu.Vk.img_clear(s.fr.d.img.hdr, [light[0], light[1], light[2], 0.0])
+    s.fr.cut = true
+    p.run(mut s.cx, mut s.fr, q.Scene {})?
+}
+
+test "a constant picture stays constant through every pass" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: PostStage = post_stage_new(96, 54, 160, 90)
+        let p: Post = Post.new(mut s.cx, mut s.sh)?
+        p.resize(mut s.cx, mut s.fr)?
+        s.fr.d.jitter = [0.31, -0.22]
+        let _ = put_frame(s.buf, 0, s.fr.d)
+        post_plain(mut s.cx)
+        s.cx.cv.set_f(.RBloom, 1.0)
+        s.cx.cv.set_f(.RSharpen, 1.0)
+        for taa in 0..2u32 {
+            s.cx.cv.set_f(.RTaa, taa.to_f32())
+            for l in [0.004f32, 0.2, 3.0] {
+                post_flat(mut s, mut p, [l, l * 0.5, l * 0.25])?
+                for img in [s.fr.d.img.history, p.img.down[0], p.img.up[0], p.img.toned] {
+                    let w: u32 = if img == s.fr.d.img.history || img == p.img.toned { 160 } else { 80 }
+                    let px: Vec<f32> = post_light_of(img, w, w * 9 / 16)
+                    for i in 0..px.len() {
+                        if i % 4 != 3 { assert std.f32.abs(px[i] - px[i % 4]) <= 0.004 * px[i % 4] + 1e-5 }
+                    }
+                }
+                let got: Vec<f32> = post_light_of(s.fr.d.img.history, 160, 90)
+                assert std.f32.abs(got[0] - l) < l * 0.004 && std.f32.abs(got[2] - l * 0.25) < l * 0.004
+            }
+        }
+        post_stage_end()
+    }
+}
+
+test "bloom moves light and makes none" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: PostStage = post_stage_new(256, 256, 256, 256)
+        let p: Post = Post.new(mut s.cx, mut s.sh)?
+        p.resize(mut s.cx, mut s.fr)?
+        let _ = put_frame(s.buf, 0, s.fr.d)
+        // A soft lamp of brightness 4 in the middle. What goes into the pyramid must come out of it.
+        let px: Vec<f32> = []
+        let into: f64 = 0.0
+        for y in 0..256u32 {
+            for x in 0..256u32 {
+                let dx: f32 = x.to_f32() - 127.5
+                let dy: f32 = y.to_f32() - 127.5
+                let l: f32 = 4.0 * std.f32.exp((0.0 - dx * dx - dy * dy) / 400.0)
+                for _c in 0..3 { px.push(l) }
+                px.push(0.0)
+                into += (l * l / (l + 0.8)).to_f64()
+            }
+        }
+        assert gpu.Vk.img_put_f32(s.fr.d.img.hdr, 0, 0, px) == 0
+        s.cx.cv.set_f(.RTaa, 0.0)
+        s.cx.cv.set_f(.RAutoexposure, 0.0)
+        s.cx.cv.set_f(.RBloom, 1.0)
+        p.run(mut s.cx, mut s.fr, q.Scene {})?
+        let out: f64 = 0.0
+        let up: Vec<f32> = post_light_of(p.img.up[0], 128, 128)
+        for i in 0..128u64 * 128 { out += up[i * 4].to_f64() * 4.0 }
+        dbg((into, out))
+        assert out > into * 0.93 && out < into * 1.03
+        post_stage_end()
+    }
+}
+
+test "every curve climbs, and HDR carries the right numbers" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: PostStage = post_stage_new(256, 16, 256, 16)
+        let p: Post = Post.new(mut s.cx, mut s.sh)?
+        post_plain(mut s.cx)
+        s.cx.cv.set_f(.RTaa, 0.0)
+        let _ = put_frame(s.buf, 0, s.fr.d)
+        let px: Vec<f32> = []
+        for _y in 0..16 {
+            for x in 0..256u32 {
+                for _c in 0..3 { px.push(std.f32.pow(2.0, x.to_f32() / 16.0 - 11.0)) }
+                px.push(0.0)
+            }
+        }
+        for screen in 0..3u32 {
+            s.fr.screen = screen
+            p.resize(mut s.cx, mut s.fr)?
+            assert gpu.Vk.img_put_f32(s.fr.d.img.hdr, 0, 0, px) == 0
+            for kind in 0..5u32 {
+                s.cx.cv.set_f(.RTonemap, kind.to_f32())
+                p.run(mut s.cx, mut s.fr, q.Scene {})?
+                let got: Vec<f32> = post_light_of(p.img.toned, 256, 16)
+                for x in 1..256u64 { assert got[x * 4 + 1] >= got[x * 4 - 3] - 1e-4 }
+                // Dark stays dark and paper stays near paper. HDR has room above it, up to 1000 of 203 nits.
+                assert got[1] < 0.06
+                let top: f32 = got[255 * 4 + 1]
+                assert if screen == 0 { top > 0.93 && top <= 1.03 } else { top > 1.5 && top <= 2.12 }
+            }
+        }
+        // Without a curve and at 100 nits for white: 100 nits are 0.50808 in PQ, 203 are 0.58069, 1000 are 0.75183. In scRGB 80 nits are 1.
+        s.cx.cv.set_f(.RTonemap, 0.0)
+        s.cx.cv.set_f(.RSdrWhite, 100.0)
+        s.fr.screen = 2
+        p.resize(mut s.cx, mut s.fr)?
+        let want: [f32; 4] = [0.06234, 0.50808, 0.58069, 0.75183]
+        let light: [f32; 4] = [0.001, 1.0, 2.03, 10.0]
+        for i in 0u64..4 {
+            // The grading warms lights a little: only green is left alone, and grey is what BT.2020 keeps.
+            s.cx.cv.set_f(.RSaturation, 1.0)
+            post_flat(mut s, mut p, [light[i], light[i], light[i]])?
+            let raw: Vec<u32> = Vec.filled(256 * 16, 0)
+            assert gpu.Vk.img_get_u32(s.fr.d.img.result, 0, 0, mut raw) == 0
+            let sum: f64 = 0.0
+            for v in raw { sum += (v >> 10 & 1023).to_f64() }
+            let mean: f32 = (sum / 4096.0 / 1023.0).to_f32()
+            dbg((want[i], mean))
+            assert std.f32.abs(mean - want[i]) < 0.004
+        }
+        s.fr.screen = 1
+        p.resize(mut s.cx, mut s.fr)?
+        post_flat(mut s, mut p, [2.0, 2.0, 2.0])?
+        assert std.f32.abs(post_light_of(s.fr.d.img.result, 256, 16)[1] - 2.5) < 0.02
+        post_stage_end()
+    }
+}
+
 /// Not a test of the passes but a bench for people: takes light that `shot --light-out` saved as out/v_N.f16 (480 x 270) and
 /// makes pictures of it with the settings in out/look.txt, a line for each: NAME CVAR VALUE CVAR VALUE ...
 test "looks for saved light" {
