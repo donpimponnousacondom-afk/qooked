@@ -29,7 +29,7 @@ fn msg(g: Rig, time: f32) -> q.Msg {
 }
 
 /// The frame in which this message arrives. `dt` is how much time passes before.
-fn tick(mut g: Rig, m: q.Msg, dt: f64) -> str {
+fn arrive(mut g: Rig, m: q.Msg, dt: f64) -> str {
     if m.len() > 0 { g.c.cls.inbox.push(q.Packet { reliable: false, data: m.data.clone() }) }
     g.cx.frametime = dt
     g.cx.realtime += dt
@@ -41,11 +41,11 @@ fn tick(mut g: Rig, m: q.Msg, dt: f64) -> str {
     ""
 }
 
-fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+fn about(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
 
 test "protocol 666 has large numbers, alpha, scale and lerpfinish" {
     let g: Rig = bare(666, 0)
-    assert tick(mut g, msg(g, 0.95), 1.0) == ""
+    assert arrive(mut g, msg(g, 0.95), 1.0) == ""
     let m: q.Msg = msg(g, 1.0)
     m.byte(q.SVC_SPAWNBASELINE2)
     m.short(300)
@@ -63,7 +63,7 @@ test "protocol 666 has large numbers, alpha, scale and lerpfinish" {
     m.byte(513 & 255); m.byte(259 & 255); m.byte(1); m.byte(5); m.byte(8)
     m.coord(1.0); m.angle(45.0); m.coord(2.0); m.angle(-45.0); m.coord(3.0); m.angle(180.0)
     m.byte(200); m.byte(24); m.byte(1); m.byte(2); m.byte(51)
-    assert tick(mut g, m, 0.0) == ""
+    assert arrive(mut g, m, 0.0) == ""
     let a: Ent = g.c.ents[300]
     assert a.modelindex == 500
     assert a.model == .Some(500)
@@ -82,7 +82,7 @@ test "protocol 666 has large numbers, alpha, scale and lerpfinish" {
     assert b.alpha == 200
     assert b.scale == 24
     assert b.lerpflags & (LERP_MOVESTEP | LERP_FINISH) == LERP_MOVESTEP | LERP_FINISH
-    assert near(b.lerpfinish, 1.2)
+    assert about(b.lerpfinish, 1.2)
     assert b.origin.same(q.v3(1.0, 2.0, 3.0))
     assert b.angles.same(q.v3(45.0, -45.0, -180.0))
 }
@@ -94,7 +94,7 @@ test "protocol 15 leaves the same bits alone, except for Nehahra" {
     m.byte(bits & 255); m.byte((bits >> 8) & 255); m.byte(2); m.byte(9)
     m.float(2.0); m.float(0.5); m.float(1.0)
     m.byte(q.SVC_KILLEDMONSTER)
-    assert tick(mut g, m, 0.0) == ""
+    assert arrive(mut g, m, 0.0) == ""
     assert g.c.ents[2].alpha == q.alpha_encode(0.5)
     assert g.c.ents[2].model == .Some(9)
     assert g.c.st.stats[q.STAT_MONSTERS.to_u64()] == 1
@@ -107,7 +107,7 @@ test "protocol 999 reads every kind of coordinate" {
         let m: q.Msg = msg(g, 1.0)
         m.byte(128 | q.U_ORIGIN1 | q.U_ORIGIN2 | q.U_ANGLE2); m.byte(2)
         m.coord(100.5); m.coord(-200.25); m.angle(90.0)
-        assert tick(mut g, m, 0.0) == ""
+        assert arrive(mut g, m, 0.0) == ""
         assert std.f32.abs(g.c.ents[2].msg_origins[0].x - 100.5) < 0.01
         assert std.f32.abs(g.c.ents[2].msg_origins[0].y + 200.25) < 0.01 || flags == q.PRFL_24BITCOORD
         assert g.c.ents[2].msg_angles[0].y == 90.0
@@ -123,17 +123,17 @@ test "things glide between messages, but not through a teleport or in steps" {
         m.byte(128 | q.U_ORIGIN1); m.byte(3); m.coord(at[i] * 5.0)
         m.byte(128 | q.U_ORIGIN1 | q.U_STEP); m.byte(4); m.coord(at[i])
         for n in 2..5u64 { g.c.ents[0].frame = 0; let _ = entity_num(mut g.c, n.to_i32())?; g.c.ents[n].baseline.modelindex = 9 }
-        assert tick(mut g, m, if i == 0 { 1.0 } else { 0.05 }) == ""
+        assert arrive(mut g, m, if i == 0 { 1.0 } else { 0.05 }) == ""
     }
     // Client time is 1.05, half way.
-    assert near(g.c.st.time.to_f32(), 1.05)
+    assert about(g.c.st.time.to_f32(), 1.05)
     assert std.f32.abs(g.c.ents[2].origin.x - 20.0) < 0.01
     assert std.f32.abs(g.c.ents[2].angles.y - 180.0) < 1.0
     assert g.c.ents[3].origin.x == 200.0
     assert g.c.ents[3].lerpflags & LERP_RESETMOVE != 0
     assert g.c.ents[4].origin.x == 40.0
     // Not in the next message: gone.
-    assert tick(mut g, msg(g, 1.2), 0.1) == ""
+    assert arrive(mut g, msg(g, 1.2), 0.1) == ""
     assert g.c.ents[2].model.is_none()
     assert g.c.ents[2].lerpflags & LERP_RESETANIM != 0
 }
@@ -150,7 +150,7 @@ test "sounds with large numbers, and those without a name" {
     m.byte(q.SVC_LOCALSOUND); m.byte(q.SND_LARGESOUND); m.short(401)
     m.byte(q.SVC_ACHIEVEMENT); m.string("ACH")
     g.c.sounds.clear()
-    assert tick(mut g, m, 0.0) == ""
+    assert arrive(mut g, m, 0.0) == ""
     let said: str = ""
     for s in g.c.sounds {
         match s {
@@ -168,7 +168,7 @@ test "a message nobody knows ends the game and names the ones before" {
     let g: Rig = bare(666, 0)
     let m: q.Msg = msg(g, 1.0)
     m.byte(q.SVC_BF); m.byte(100)
-    let why: str = tick(mut g, m, 0.0)
+    let why: str = arrive(mut g, m, 0.0)
     assert why == "error: Illegible server message 100 (last messages: svc_time, svc_bf)"
 }
 
@@ -180,7 +180,7 @@ test "texts, hints for other engines, sky and fog" {
     m.byte(q.SVC_SKYBOX); m.string("night_")
     m.byte(q.SVC_FOG); m.byte(51); m.byte(255); m.byte(0); m.byte(255); m.short(150)
     m.byte(q.SVC_FINALE); m.string("The end")
-    assert tick(mut g, m, 0.0) == ""
+    assert arrive(mut g, m, 0.0) == ""
     assert g.cx.cmd.text == "bf\ncolor 1 2\n"
     assert g.c.st.center == "The end"
     assert g.c.st.intermission == 2
@@ -188,27 +188,27 @@ test "texts, hints for other engines, sky and fog" {
     let log: str = take_center_log(mut g.c)
     assert log.contains("              You need the\n                gold key\n")
     let .Some(f) = g.c.p.fog else { assert false; return }
-    assert near(f[0], 0.2)
-    assert near(f[4], 1.5)
+    assert about(f[0], 0.2)
+    assert about(f[4], 1.5)
 }
 
 test "lightning has a piece every 30 units and starts at the player" {
     let g: Rig = bare(666, 0)
-    assert tick(mut g, msg(g, 0.95), 1.0) == ""
+    assert arrive(mut g, msg(g, 0.95), 1.0) == ""
     let m: q.Msg = msg(g, 1.0)
     let _ = entity_num(mut g.c, 1)?
     g.c.ents[1].baseline = q.EntityState { origin: q.v3(0.0, 0.0, 10.0), modelindex: 3 }
     m.byte(128); m.byte(1)
     m.byte(q.SVC_TEMP_ENTITY); m.byte(q.TE_LIGHTNING2); m.short(1); m.coord3(q.v3(50.0, 0.0, 10.0)); m.coord3(q.v3(0.0, 100.0, 10.0))
-    assert tick(mut g, m, 0.0) == ""
+    assert arrive(mut g, m, 0.0) == ""
     assert g.c.p.temps.len() == 4
     assert g.c.p.temps[3].origin.same(q.v3(0.0, 90.0, 10.0))
     assert g.c.p.temps[0].angles.y == 90.0
     assert g.c.p.temps[0].angles.x == 0.0
     // It ends after 0.2 seconds.
-    assert tick(mut g, msg(g, 1.1), 0.1) == ""
+    assert arrive(mut g, msg(g, 1.1), 0.1) == ""
     assert g.c.p.temps.len() == 4
-    assert tick(mut g, msg(g, 1.3), 0.25) == ""
+    assert arrive(mut g, msg(g, 1.3), 0.25) == ""
     assert g.c.p.temps.len() == 0
 }
 
@@ -239,7 +239,7 @@ test "the signon and the player's movement go out as C writes them" {
     g.c.cls.message.clear()
     let m: q.Msg = q.Msg.new(100)
     m.byte(q.SVC_SIGNONNUM); m.byte(1); m.byte(q.SVC_SIGNONNUM); m.byte(2); m.byte(q.SVC_SIGNONNUM); m.byte(3)
-    assert tick(mut g, m, 0.0) == ""
+    assert arrive(mut g, m, 0.0) == ""
     send_cmd(mut g.cx, mut g.c)
     let want: q.Msg = q.Msg.new(1000)
     for s in ["prespawn", "name \"ranger\"\n", "color 1 4\n", "spawn ", "begin"] { want.byte(q.CLC_STRINGCMD); want.string(s) }
@@ -250,7 +250,7 @@ test "the signon and the player's movement go out as C writes them" {
     // The first update ends the signon.
     let first: q.Msg = msg(g, 1.0)
     first.byte(128); first.byte(1)
-    assert tick(mut g, first, 0.0) == ""
+    assert arrive(mut g, first, 0.0) == ""
     assert g.c.cls.signon == 4
     forward(mut g.cx, mut g.c, "say hello there")
     forward(mut g.cx, mut g.c, "cmd kill")
