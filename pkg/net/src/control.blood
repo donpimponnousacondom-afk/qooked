@@ -31,6 +31,8 @@ priv fn Net.welcome(mut n: Net, to: Addr) {
 
 /// _Datagram_CheckNewConnections.
 priv fn Net.serve(mut n: Net, now: f64, from: Addr, mut r: q.MsgReader) {
+    // Without a map nobody takes the connection, so there is nothing to say yet.
+    if n.map.is_empty() { return }
     let command: i32 = r.byte()
     if command == REQ_SERVER_INFO {
         if r.string() != "QUAKE" { return }

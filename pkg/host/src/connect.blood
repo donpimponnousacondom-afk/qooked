@@ -109,6 +109,7 @@ fn Game.start_map(mut g: Game, map: str) fails { q.Stop } {
         g.ui.dest = .Console
         return
     }
+    if g.dedicated { return }
     g.connect("local")?
 }
 
@@ -118,7 +119,11 @@ fn Game.changelevel(mut g: Game, map: str) fails { q.Stop } {
         g.cx.print("Only the server may changelevel\n")
         return
     }
-    if !g.cx.files.has("maps/$map.bsp") { fail .Error("cannot find map maps/$map.bsp") }
+    if !g.cx.files.has("maps/$map.bsp") {
+        // C ends the game, and a dedicated server with it. A slip of the finger should not throw everybody out.
+        if g.dedicated { g.cx.print("cannot find map maps/$map.bsp\n"); return }
+        fail .Error("cannot find map maps/$map.bsp")
+    }
     g.ui.dest = .Game
     sv.save_spawnparms(mut g.cx, mut g.sv)?
     g.spawn(map)?
@@ -195,6 +200,7 @@ fn Game.load_answer(mut g: Game) fails { q.Stop } {
     }
     g.after_spawn()
     g.ui.dest = .Game
+    if g.dedicated { return }
     g.establish("local")?
     g.reconnect()
 }
