@@ -2,11 +2,11 @@
 // With QOOKED_PICTURES=1 the panoramas go to out/sky/ as raw floats; tools of the air job turn them into PNG files.
 namespace render
 
-/// A context with the shaders and what the sky reads.
-pub fn test_cx() -> q.Ctx needs { std.sys.Fs } fails { std.sys.IoError } {
+/// A context with the shaders whose names start like this, and what the sky reads.
+pub fn test_cx(shaders: str) -> q.Ctx needs { std.sys.Fs } fails { std.sys.IoError } {
     let cx: q.Ctx = q.Ctx.new()
     for e in std.sys.Fs.list("assets/qooked/shaders")? {
-        if e.name.ends_with(".spv") { cx.files.add_file("shaders/${e.name}", std.sys.Fs.read("assets/qooked/shaders/${e.name}")?) }
+        if e.name.starts_with(shaders) && e.name.ends_with(".spv") { cx.files.add_file("shaders/${e.name}", std.sys.Fs.read("assets/qooked/shaders/${e.name}")?) }
     }
     cx.files.add_file("gfx/palette.lmp", std.sys.Fs.read("data/gfx/palette.lmp")?)
     cx
@@ -82,7 +82,7 @@ pub fn test_dump(img: u32, w: u32, h: u32, name: str) needs { gpu.Vk, std.sys.Fs
 
 /// Loads the maps one after the other and checks the cube of each: finite, never below 0, the same average in every mip.
 fn check_skies(names: [str]) needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys.IoError, RenderError } {
-    let cx: q.Ctx = test_cx()?
+    let cx: q.Ctx = test_cx("sky_")?
     let sh: Shaders = Shaders {}
     test_start(mut sh)
     let s: Sky = Sky.new(mut cx, mut sh)?
@@ -94,6 +94,8 @@ fn check_skies(names: [str]) needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys
         let m: model.Models = model.Models {}
         let fr: Frame = Frame {}
         let world: u32 = test_map(mut cx, mut m, name)?
+        let lit: MapLamps = parse_lamps(m.bsps[m.bsp_of(world) ?? 0])
+        s.lit_by(lit.dome, lit.suns)
         s.load_map(mut cx, mut fr, m, world, q.Scene { time: 1.0 })?
         let whole: q.Vec3 = cube_average(fr.d.img.env, 0, ENV_SIZE)
         std.sys.Stdio.eprintln("$name: average ${whole.x} ${whole.y} ${whole.z}, sky ${fr.d.sky_average.x} ${fr.d.sky_average.y} ${fr.d.sky_average.z}, dome ${s.keys.dome}, sun ${s.keys.sun_color.x}")
@@ -152,7 +154,7 @@ test "skies are lights without holes, and mips keep their average: lq_e2m3" {
 
 test "a sky of one colour stays that colour in every mip" {
     provide { gpu.Vk, Pod, std.sys.Host } {
-        let cx: q.Ctx = test_cx()?
+        let cx: q.Ctx = test_cx("sky_")?
         let sh: Shaders = Shaders {}
         test_start(mut sh)
         let s: Sky = Sky.new(mut cx, mut sh)?
