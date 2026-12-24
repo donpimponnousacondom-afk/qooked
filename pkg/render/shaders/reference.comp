@@ -1,0 +1,161 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The truth: one whole path per pixel and frame from the surface one sees, added up while nothing moves. Lamps and the sun are sampled with
+// shadow rays at every corner of the path, sky and glow are found by the path itself. Light maps are not used (mode 1).
+// Mode 2 traces what the real renderer aims at instead: one bounce and one mirror ray into the light maps. Its mean is what the denoisers
+// should give.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint sums[4]; uint frames; uint mode; float scale;)
+#include "view.glsl"
+#include "brdf.glsl"
+#include "noise.glsl"
+#include "material.glsl"
+#include "lights.glsl"
+#include "rays.glsl"
+#include "indirect.glsl"
+#include "indirect_rays.glsl"
+
+struct Lamp { vec3 light; vec3 dir; };   // irradiance / pi of a surface that faces it, divided by the chance to pick it
+
+bool sees_sun(vec3 org, vec3 dir) {
+  Hit h = trace(org, dir, 0.0, 1e5, MASK_SHADOW | MASK_SKY);
+  return !h.hit || h.part == PART_SKY;
+}
+
+// One lamp of all that reach the place, picked by what it would give without shadows, with a shadow ray to a random point of its ball.
+Lamp pick_lamp(vec3 p, vec3 org, vec3 n, vec3 ng) {
+  Lamp r;
+  r.light = vec3(0);
+  r.dir = n;
+  vec3 L;
+  float d, sum = 0.0, got = 0.0;
+  uint best = NONE;
+  uvec2 list = light_list(p, ng);
+  uint moving = F.num_lights - F.map_lights;
+  for (uint i = 0u; i < list.y + moving; i++) {
+    uint k = i < list.y ? F.light_items.at[list.x + i] : F.map_lights + i - list.y;
+    Light l = F.lights.at[k];
+    if (l.kind == LIGHT_SUN) continue;
+    vec3 e = light_arrives(l, p, L, d);
+    float w = luminance(e) * max(dot(n, L), 0.0);
+    if (w <= 0.0) continue;
+    sum += w;
+    if (rnd() * sum < w) { best = k; got = w; }
+  }
+  if (best == NONE) return r;
+  Light l = F.lights.at[best];
+  vec3 e = light_arrives(l, p, L, d);
+  vec3 t, b;
+  basis(L, t, b);
+  float an = 6.2831853 * rnd(), rad = sqrt(rnd()) * min(l.radius, d * 0.9);
+  vec3 to = l.org + (t * cos(an) + b * sin(an)) * rad - org;
+  float len = length(to);
+  r.dir = to / len;
+  if (dot(r.dir, ng) > 0.0 && !occluded(org, r.dir, 0.0, max(len - 0.5, 0.0), MASK_SHADOW)) r.light = e * (sum / got);
+  return r;
+}
+Lamp pick_sun(vec3 org, vec3 ng) {
+  Lamp r;
+  r.light = vec3(0);
+  r.dir = ng;
+  if (F.sun == NONE) return r;
+  Light l = F.lights.at[F.sun];
+  vec3 t, b;
+  basis(l.org, t, b);
+  float an = 6.2831853 * rnd(), rad = sqrt(rnd()) * tan(l.radius);
+  r.dir = normalize(l.org + (t * cos(an) + b * sin(an)) * rad);
+  if (dot(r.dir, ng) > 0.0 && sees_sun(org, r.dir)) r.light = l.color;
+  return r;
+}
+
+// Everything that comes back along a ray.
+vec3 path(vec3 org, vec3 dir, float rough, uint mask, out float t) {
+  vec3 light = vec3(0), left = vec3(1);
+  t = 0.0;
+  for (int bounce = 0; bounce < 4; bounce++) {
+    HitInfo at;
+    Inst inst;
+    Surf m;
+    float far = 0.0;
+    bool hit = land(org, dir, mask, bounce == 0 ? rough : 1.0, left, far, at, inst, m);
+    if (bounce == 0) t = hit ? far : 1e4;
+    if (!hit) return light + left * sky_light(dir, 0.0);
+    vec3 from = ray_start(at.pos, at.n, F.eye);
+    Lamp a = pick_lamp(at.pos, from, at.n, at.n), s = pick_sun(from, at.n);
+    light += left * (m.glow + m.albedo * (inst.glow + a.light * max(dot(at.n, a.dir), 0.0) + s.light * max(dot(at.n, s.dir), 0.0)));
+    left *= m.albedo;
+    if (bounce > 0) {
+      float stay = clamp(max3(left) * 2.0, 0.05, 1.0);
+      if (rnd() > stay) return light;
+      left /= stay;
+    }
+    dir = sample_cosine(at.n, rnd2());
+    if (dot(dir, at.n) < 0.001) return light;
+    org = from;
+    mask = MASK_BOUNCE;
+  }
+  return light;
+}
+
+vec3 shine_of(Pixel p, vec3 l) {   // what one lamp's light becomes in the mirror of the surface: D V F cos, times pi
+  float nol = dot(p.n, l), nov = max(dot(p.n, p.v), 1e-3);
+  if (nol <= 0.0) return vec3(0);
+  vec3 h = normalize(l + p.v);
+  float a = p.rough * p.rough;
+  return f_schlick(specular_color(p), dot(p.v, h)) * (PI * nol * d_ggx(max(dot(p.n, h), 0.0), a) * v_smith(nov, nol, a));
+}
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(F.size)))) return;
+  Pixel p = read_pixel(px);
+  rnd_seed(uvec2(px), F.frame, 7u);
+  vec4 now[4] = vec4[4](vec4(0), vec4(0), vec4(0), vec4(0));
+  if (!p.sky) {
+    vec3 org = (p.flags & GB_GUN) != 0 ? mix(p.pos, F.eye, 0.5) : ray_start(p.pos, p.ng, F.eye);
+    float t;
+    if (pc.mode == 1u) {
+      Lamp a = pick_lamp(p.pos, org, p.n, p.ng), s = pick_sun(org, p.ng);
+      now[0].rgb = a.light * max(dot(p.n, a.dir), 0.0) + s.light * max(dot(p.n, s.dir), 0.0);
+      now[1].rgb = a.light * shine_of(p, a.dir) + s.light * shine_of(p, s.dir);
+    }
+    vec3 dir = sample_cosine(p.n, rnd2());
+    if (dot(dir, p.ng) > 0.0) {
+      vec3 c;
+      if (pc.mode == 1u) c = path(org, dir, 1.0, MASK_BOUNCE, t);
+      else { Seen s = see(org, dir, MASK_BOUNCE, 1.0, 0.3); c = s.light; t = s.t; }
+      now[2] = vec4(c * pc.scale, 1.0 - exp(-t / 48.0));
+    }
+    // The mirror image is stored without the reflectance that compose multiplies it with, so it is divided out here.
+    vec3 tn, bn;
+    basis(p.n, tn, bn);
+    vec3 v = normalize(vec3(dot(p.v, tn), dot(p.v, bn), max(dot(p.v, p.n), 1e-3)));
+    float a = p.rough * p.rough;
+    vec3 h = sample_vndf(v, a, rnd2());
+    vec3 l = reflect(-v, h);
+    dir = tn * l.x + bn * l.y + p.n * l.z;
+    if (l.z > 0.0 && dot(dir, p.ng) > 0.0) {
+      vec3 c;
+      if (pc.mode == 1u) c = path(org, dir, p.rough, mirror_mask(p.rough), t);
+      else { Seen s = see(org, dir, mirror_mask(p.rough), p.rough, 0.0); c = s.light; t = s.t; }
+      vec3 f0 = specular_color(p);
+      vec2 e = env_brdf(p.rough, v.z);
+      float a2 = a * a, g1 = 2.0 * v.z / (v.z + sqrt(a2 + (1.0 - a2) * v.z * v.z));
+      vec3 share = f_schlick(f0, max(dot(v, h), 0.0)) * (4.0 * v.z * l.z * v_smith(v.z, l.z, a) / max(g1, 1e-4));
+      now[3] = vec4(c * share / max(f0 * e.x + e.y, vec3(1e-3)), t);
+    }
+  }
+  bool moved = any(greaterThan(abs(FETCH(F.img.gb_motion, px).xy) * vec2(F.size), vec2(0.02)));
+  float n = 1.0;
+  for (int i = 0; i < 4; i++) {
+    vec4 was = pc.frames == 0u || moved ? vec4(0) : FETCH(pc.sums[i], px);
+    if (i == 0) { n = was.a + 1.0; now[0].a = 1.0; }
+    now[i] = any(isnan(now[i])) || any(isinf(now[i])) ? was : was + now[i];
+    imageStore(img2d[pc.sums[i]], px, now[i]);
+  }
+  if (pc.mode == 1u && F.img.direct_diff != 0) imageStore(img2d[F.img.direct_diff], px, vec4(now[0].rgb / n, 1));
+  if (pc.mode == 1u && F.img.direct_spec != 0) imageStore(img2d[F.img.direct_spec], px, vec4(now[1].rgb / n, 1));
+  imageStore(img2d[F.img.indirect_diff], px, now[2] / n);
+  imageStore(img2d[F.img.indirect_spec], px, now[3] / n);
+}

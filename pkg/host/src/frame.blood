@@ -39,7 +39,7 @@ priv fn Game.filter_time(mut g: Game, dt: f64) -> bool {
     }
     g.cx.realtime += dt.to_f32().to_f64()
     let fps: f32 = std.num.clamp(g.cx.cv.f(.HostMaxfps), 10.0f32, 1000.0f32)
-    if !g.cl.cls.timedemo && g.cx.realtime - g.oldrealtime < 1.0 / fps.to_f64() { return false }
+    if !g.paced && !g.cl.cls.timedemo && g.cx.realtime - g.oldrealtime < 1.0 / fps.to_f64() { return false }
     let past: f64 = g.cx.realtime - g.oldrealtime
     g.oldrealtime = g.cx.realtime
     g.cx.frametime = g.scaled(past)
@@ -53,13 +53,16 @@ priv fn Game.scaled(g: Game, past: f64) -> f64 {
 
 priv fn Game.step(mut g: Game) fails { q.Stop } {
     let waiting: bool = g.asked
+    let first: bool = g.dedicated && g.cx.framecount == 0
     g.run_commands()?
     if g.quit { return }
+    if first && !g.sv.active { g.start_map("start")? }
     if g.asked && !waiting {
         g.halted = true
         return
     }
     g.dial()?
+    g.net.timeout = g.cx.cv.f(.NetMessagetimeout).to_f64()
     g.net.tick(g.cx.realtime)
 
     if !g.apart() {
@@ -87,7 +90,7 @@ priv fn Game.step(mut g: Game) fails { q.Stop } {
 }
 
 /// Pictures come faster than the server runs.
-fn Game.apart(g: Game) -> bool { g.cx.cv.f(.HostMaxfps) > 72.0 && !g.cl.cls.timedemo && !g.exact }
+fn Game.apart(g: Game) -> bool { g.cx.cv.f(.HostMaxfps) > 72.0 && !g.cl.cls.timedemo && !g.exact && !g.dedicated }
 
 /// CL_SendCmd
 priv fn Game.send_moves(mut g: Game) {
@@ -132,8 +135,8 @@ priv fn Game.server_frame(mut g: Game) fails { q.Stop } {
         }
         i += 1
     }
-    // In single player the world stands still behind a menu or the console.
-    g.sv.main.frozen = g.ui.dest != .Game
+    // In single player the world stands still behind a menu, the console or a question.
+    g.sv.main.frozen = (g.ui.dest != .Game || ui.asking(g.ui)) && !g.dedicated
     g.trace.seed_in = g.cx.rng.seed
     sv.frame_world(mut g.cx, mut g.sv)?
     if !g.sv.active { return }
@@ -143,7 +146,27 @@ priv fn Game.server_frame(mut g: Game) fails { q.Stop } {
     g.flush_server()
     g.trace.sending = false
     g.trace_sent()
+    g.tell_net()
+}
+
+/// What other machines may ask about our server: slist, test, test2.
+priv fn Game.tell_net(mut g: Game) {
     g.net.set_info(g.sv.name, g.guests.len().to_u32())
+    if !g.net.is_listening() || (g.told_at >= 0.0 && g.cx.realtime >= g.told_at && g.cx.realtime - g.told_at < 0.25) { return }
+    g.told_at = g.cx.realtime
+    g.net.set_name(g.cx.cv.text(.Hostname))
+    let players: Vec<net.PlayerInfo> = []
+    for c in g.sv.clients {
+        if !c.active { continue }
+        let frags: i32 = g.sv.vm.f(c.edict, progs.E_FRAGS).to_i32()
+        let seconds: i32 = (g.cx.realtime - g.net.connect_time(c.conn)).to_i32()
+        players.push(net.PlayerInfo { name: c.name.clone(), colors: c.colors, frags, seconds, address: c.address.clone() })
+    }
+    g.net.set_players(players)
+    let rules: Vec<net.Rule> = []
+    for v in g.cx.cv.list { if v.notify { rules.push(net.Rule { name: v.name.clone(), value: v.text.clone() }) } }
+    rules.sort_by { a, b => a.name.cmp(b.name) }
+    g.net.set_rules(rules)
 }
 
 /// Puts what the server wrote on its way and closes the connections it is done with.
@@ -179,6 +202,7 @@ priv fn Game.read_server(mut g: Game) fails { q.Stop } {
     }
     // Moves without smoothing if a message from our own server comes with every picture.
     cl.set_local(mut g.cl, g.sv.active && !g.apart())
+    g.cl.v.noclip = g.sv.active && g.sv.main.noclip
     cl.read_from_server(mut g.cx, mut g.cl)?
     // SCR_EndLoadingPlaque
     if g.cl.cls.signon >= 4 { g.ui.loading = false }
@@ -214,10 +238,9 @@ priv fn Game.show(mut g: Game) {
         g.write_bytes(name, move data)
     }
     let text: str = g.cx.take_out()
-    if text.len() > 0 {
-        g.log.push(text)
-        ui.print(mut g.cx, mut g.ui, text)
-    }
+    if text.len() > 0 { g.log.push(text) }
+    if g.dedicated { return }
+    if text.len() > 0 { ui.print(mut g.cx, mut g.ui, text) }
     if g.cl.cls.signon >= 4 && g.cl.st.worldmodel.is_some() {
         let view: q.View = ui.view_of(g.cx, g.ui, g.cl)
         cl.build_scene(mut g.cx, mut g.cl, view, mut g.scene)
@@ -249,7 +272,8 @@ priv fn Game.show(mut g: Game) {
 /// S_Update
 priv fn Game.listen(mut g: Game) {
     if !g.audible { return }
-    let ear: snd.Listener = snd.Listener {}
+    // Sounds of the player's own are at full volume, also those that come before the last signon.
+    let ear: snd.Listener = snd.Listener { ent: g.cl.st.viewentity }
     if g.cl.cls.signon >= 4 {
         ear.org = g.cl.eye
         ear.forward = g.cl.eye_axes.forward
@@ -260,7 +284,6 @@ priv fn Game.listen(mut g: Game) {
             let leaf: u32 = g.cl.models.bsps[b].leaf_at(g.cl.eye)
             ear.ambient = g.cl.models.bsps[b].leafs[leaf].ambient
         }
-        ear.ent = g.cl.st.viewentity
         ear.underwater = g.cl.eye_contents <= q.CONTENTS_WATER && g.cl.eye_contents >= q.CONTENTS_LAVA
     }
     let cmds: Vec<q.SndCmd> = g.sounds.clone()
@@ -277,6 +300,16 @@ priv fn Game.count_fps(mut g: Game) {
     g.fps_time = g.cx.realtime
 }
 
+/// Why a connection failed, for one line of the menu: no name of a function in front, fewer than 40 letters.
+priv fn short_reason(s: str) -> str {
+    let out: str = s.trim().clone()
+    for start in ["connect failed: ", "CL_Connect: ", "CL_ReadFromServer: ", "Host_Error: "] {
+        if out.starts_with(start) && out.len() > start.len() { out = out[start.len()..].clone() }
+    }
+    let b: Vec<u8> = q.to_bytes(out)
+    if b.len() > 39 { q.from_bytes(b[0..39]) } else { out }
+}
+
 /// Host_Error, Host_EndGame and Sys_Quit after their longjmp.
 fn Game.stop(mut g: Game, why: q.Stop) {
     g.asked = false
@@ -288,8 +321,12 @@ fn Game.stop(mut g: Game, why: q.Stop) {
             g.cx.print("Host_Error: $s\n")
             g.shutdown_server(false)
             g.disconnect()
+            // Sys_Error in C: whoever started the server can start it again.
+            if g.dedicated { g.quit = true; g.cx.print("The dedicated server ends.\n") }
             g.cl.cls.demonum = -1
             g.cl.st.intermission = 0
+            // Whoever tried to join from a menu reads the reason there (m_return_onerror).
+            if ui.menu_error(mut g.ui, short_reason(s)) { return }
             // C draws the console over the whole window when there is no game (con_forcedup).
             if g.ui.dest == .Game || g.ui.dest == .Message { g.ui.dest = .Console }
         }

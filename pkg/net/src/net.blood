@@ -130,6 +130,8 @@ pub fn Net.listen(mut n: Net, on: bool, max_players: u32, name: str) {
 }
 /// For server lists. An empty map means that no server runs here.
 pub fn Net.set_info(mut n: Net, map: str, players: u32) { n.map = map.clone(); n.users = players }
+/// The cvar hostname, which can change while the server runs.
+pub fn Net.set_name(mut n: Net, name: str) { n.name = name.clone() }
 /// What `test` and `test2` of other machines are told.
 pub fn Net.set_players(mut n: Net, move players: Vec<PlayerInfo>) { n.players = move players }
 pub fn Net.set_rules(mut n: Net, move rules: Vec<Rule>) { n.rules = move rules }
@@ -139,6 +141,23 @@ pub fn Net.port(n: Net) -> u16 { n.port }
 pub fn Net.is_listening(n: Net) -> bool { n.listening }
 /// NET_Ban_f: refuse addresses that equal `ip` where `mask` has ones. An `ip` of 0 allows all.
 pub fn Net.ban(mut n: Net, ip: u32, mask: u32) { n.ban_ip = ip; n.ban_mask = mask }
+/// The `ban` command: what it prints. `ban`, `ban off`, `ban ADDRESS`, `ban ADDRESS MASK`.
+pub fn Net.ban_command(mut n: Net, a: q.Args) -> str {
+    if a.len() == 1 {
+        return if n.ban_ip == 0 { "Banning not active\n" } else { "Banning ${ip_text(n.ban_ip)} [${ip_text(n.ban_mask)}]\n" }
+    }
+    if a.len() > 3 { return "BAN ip_address [mask]\n" }
+    if a.len() == 2 && q.same_nocase(a.at(1), "off") { n.ban(0, 0xffff_ffff); return "" }
+    let .Some(ip) = parse_ip(a.at(1)) else { return "BAN ip_address [mask]\n" }
+    let mask: u32 = 0xffff_ffff
+    if a.len() == 3 {
+        let .Some(m) = parse_ip(a.at(2)) else { return "BAN ip_address [mask]\n" }
+        mask = m
+    }
+    // C compares the masked address with the whole one, so "10.1.2.3 255.0.0.0" never matches.
+    n.ban(ip & mask, mask)
+    ""
+}
 /// Text for the console. The host moves it there.
 pub fn Net.take_text(mut n: Net) -> str { std.mem.take(mut n.text) }
 /// NET_Stats_f: what `net_stats` prints.

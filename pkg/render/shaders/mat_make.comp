@@ -1,0 +1,76 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The three images of a material from the enlarged picture and its height: base colour without the painted light, normal,
+// roughness, metal, cavity, glow.
+#include "mat_work.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+float height_at(Job j, ivec2 p, ivec2 size) {
+  p = (j.flags & JOB_CLAMP) != 0u ? clamp(p, ivec2(0), size - 1) : (p + size) % size;
+  return texelFetch(w_tex[j.height], p, 0).x;
+}
+
+void main() {
+  Job j = push.jobs.j[push.job];
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = ivec2(j.w, j.h) * int(j.scale);
+  if (any(greaterThanEqual(p, size))) return;
+  vec2 uv = (vec2(p) + 0.5) / vec2(size);
+  bool cl = (j.flags & JOB_CLAMP) != 0u;
+  float s = log2(float(j.scale)), c = j.contrast;
+  vec4 col = imageLoad(w_img[j.albedo], p), work = texelFetch(w_tex[j.work], p, 0);
+
+  // Slope: Scharr's operator, in texels of height over texels of way.
+  float h00 = height_at(j, p + ivec2(-1, -1), size), h10 = height_at(j, p + ivec2(0, -1), size), h20 = height_at(j, p + ivec2(1, -1), size);
+  float h01 = height_at(j, p + ivec2(-1, 0), size), h = height_at(j, p, size), h21 = height_at(j, p + ivec2(1, 0), size);
+  float h02 = height_at(j, p + ivec2(-1, 1), size), h12 = height_at(j, p + ivec2(0, 1), size), h22 = height_at(j, p + ivec2(1, 1), size);
+  vec2 g = vec2(3.0 * (h20 - h00 + h22 - h02) + 10.0 * (h21 - h01), 3.0 * (h02 - h00 + h22 - h20) + 10.0 * (h12 - h10)) / 32.0;
+  g *= j.bump * float(j.scale);
+  // Steep walls of a seam are drawn less steep: a normal that lies flat catches light from nowhere.
+  g /= sqrt(1.0 + dot(g, g) * 0.35);
+  vec3 n = normalize(vec3(-g, 1.0));
+
+  // Cavity: how much the surroundings stand above this pixel, near and far.
+  float occ = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float around = soft_fetch(j.height, uv, s + float(i) - 0.5, cl).x;
+    occ += max(around - h, 0.0) * (1.3 - 0.2 * float(i));
+  }
+  float cavity = exp(-occ * j.cavity);
+
+  float a1 = soft_fetch(j.work, uv, s, cl).x, a4 = soft_fetch(j.work, uv, s + 3.0, cl).x;
+  float a6 = soft_fetch(j.work, uv, s + 5.0, cl).x;
+  vec4 around = soft_fetch(j.work, uv, max(s - 0.5, 0.0), cl);
+  float up = clamp((a1 - a4) / c, -1.5, 1.5), grain = clamp((work.x - a1) / c, -1.0, 1.0);
+
+  // Metal: earned by class, lost to rust and paint (more colourful than bare metal), dirt and shadow; worn edges shine.
+  float paint = j.metal_colour * smoothstep(0.22, 0.55, around.y);
+  float metal = j.metal * (1.0 - paint);
+  metal += j.metal_light * (1.0 - 0.7 * paint) * smoothstep(0.7, 2.0, (a1 - j.mean) / c + 0.5 * grain);
+  metal = clamp(metal, 0.0, 1.0) * smoothstep(0.15, 0.6, cavity);
+
+  float rough = j.rough + j.rough_dark * max(-up, 0.0) - j.rough_light * max(up, 0.0) - j.grain * grain;
+  rough += 0.18 * (1.0 - cavity) + 0.30 * max(j.metal - metal, 0.0);
+
+  // Light that was painted in: seams get lighter, edges darker, wide gradients flatter. The game draws them itself now.
+  float eps = 0.03;
+  float even = pow((a4 + eps) / (mix(work.x, a1, 0.5) + eps), j.delight) * pow((j.mean + eps) / (a6 + eps), j.delight_wide);
+  even = clamp(even, 0.6, 1.7);
+  vec3 rgb = col.rgb;
+  if (work.z < 0.5) {
+    vec3 lin = pow(rgb, vec3(2.2)) * pow(even, 2.2);
+    // Metal is painted nearly black here. It has no colour but what it mirrors, so it needs more, and even dark iron mirrors a little.
+    lin = mix(lin, lin * j.metal_gain + 0.02, metal);
+    lin = lin / (1.0 + max(lin - 0.6, 0.0));
+    rgb = pow(clamp(lin, 0.0, 1.0), vec3(1.0 / 2.2));
+  }
+  float glow = (j.flags & JOB_SHINE) != 0u ? 1.0 : work.z;
+  if ((j.flags & JOB_LAVA) == 0u) {
+    // Glowing glass is smooth, and its frame stays outside.
+    rough = mix(rough, 0.35, glow);
+    metal *= 1.0 - glow;
+  }
+  rough = clamp(rough, j.rough_min, 1.0);
+  imageStore(w_img[j.albedo], p, vec4(rgb, col.a));
+  imageStore(w_img[j.normal], p, vec4(pack_xy(n.xy), rough, metal));
+  imageStore(w_img[j.surface], p, vec4(h, cavity, glow, 1.0));
+}

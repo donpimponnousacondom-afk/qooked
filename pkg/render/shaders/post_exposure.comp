@@ -1,0 +1,39 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Exposure, second step: what the eye is used to follows the picture, quickly into the light and slowly into the dark.
+#include "common.glsl"
+#include "post_state.glsl"
+layout(local_size_x = 1) in;
+PUSH(PostState st; float dt; uint cut; float on;)
+#include "view.glsl"
+void main() {
+  float total = 0.0;
+  for (int i = 0; i < BINS; i++) total += float(pc.st.bins[i]);
+  // The darkest third says nothing about what one looks at, the brightest twentieth are lamps and flames.
+  float lo = total * 0.33, hi = total * 0.95, seen = 0.0, sum = 0.0, weight = 0.0, top = LOG_MIN;
+  for (int i = 0; i < BINS; i++) {
+    float n = float(pc.st.bins[i]), v = mix(LOG_MIN, LOG_MAX, float(i) / float(BINS - 1));
+    float part = max(0.0, min(seen + n, hi) - max(seen, lo));
+    sum += part * v;
+    weight += part;
+    if (seen < total * 0.99) top = v;
+    seen += n;
+    pc.st.bins[i] = 0u;
+  }
+  float level = weight > 0.0 ? sum / weight : pc.st.level;
+  float z = F.img.gb_viewz != 0 ? FETCH(F.img.gb_viewz, F.size / 2u).r : 512.0;
+  z = clamp(z, 24.0, 4096.0);
+  if (pc.cut != 0u || isnan(pc.st.level) || isinf(pc.st.level)) {
+    pc.st.level = level;
+    pc.st.focus = z;
+  } else {
+    float speed = level > pc.st.level ? 4.0 : 1.2;
+    pc.st.level = mix(level, pc.st.level, exp(-pc.dt * speed));
+    pc.st.focus = mix(z, pc.st.focus, exp(-pc.dt * 6.0));
+  }
+  pc.st.peak = top;
+  // Quake is dark on purpose, so the eye only goes a sixth of the way: half a stop down at most, a quarter up.
+  // -5.3: typical for the six views of docs/rendering.md.
+  float stops = clamp((-5.3 - pc.st.level) / 6.0, -0.5, 0.25);
+  pc.st.exposure = exp2(stops * pc.on);
+}

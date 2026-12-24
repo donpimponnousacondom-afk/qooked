@@ -265,7 +265,7 @@ fn read_client_packet(mut cx: q.Ctx, mut sv: Server, c: u32, move data: Vec<u8>)
         // A command made the client go away.
         if !sv.clients[c].active { return false }
         if r.bad {
-            cx.dprint("SV_ReadClientMessage: badread\n")
+            sys_print(mut cx, sv, "SV_ReadClientMessage: badread\n")
             return false
         }
         if r.at_end() { return true }
@@ -282,7 +282,7 @@ fn read_client_packet(mut cx: q.Ctx, mut sv: Server, c: u32, move data: Vec<u8>)
             if r.bad { continue }
             let _ = client_command(mut cx, mut sv, c, line)?
         } else {
-            cx.dprint("SV_ReadClientMessage: unknown command char\n")
+            sys_print(mut cx, sv, "SV_ReadClientMessage: unknown command char\n")
             return false
         }
     }

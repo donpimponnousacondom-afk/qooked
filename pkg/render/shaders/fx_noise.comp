@@ -1,0 +1,36 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Smooth noise that repeats after one unit, 64 x 64 x 64, made once at start. r billows, g cells, b ridges, a other billows; all 0..1.
+#include "common.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+PUSH(uint dst;)
+
+uint h3(ivec3 c, int n, uint salt) { c = (c % n + n) % n; return pcg(uint(c.x) + pcg(uint(c.y) + pcg(uint(c.z) + pcg(salt)))); }
+vec3 grad(uint h) { float z = float(h & 1023u) / 511.5 - 1.0, a = float((h >> 10) & 1023u) * (2.0 * PI / 1024.0), r = sqrt(max(0.0, 1.0 - z * z)); return vec3(r * cos(a), r * sin(a), z); }
+float perlin(vec3 p, int n, uint salt) {
+  p *= float(n);
+  ivec3 i = ivec3(floor(p));
+  vec3 f = p - vec3(i), u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float v[8];
+  for (int k = 0; k < 8; k++) { ivec3 o = ivec3(k & 1, (k >> 1) & 1, k >> 2); v[k] = dot(grad(h3(i + o, n, salt)), f - vec3(o)); }
+  return mix(mix(mix(v[0], v[1], u.x), mix(v[2], v[3], u.x), u.y), mix(mix(v[4], v[5], u.x), mix(v[6], v[7], u.x), u.y), u.z);
+}
+float cells(vec3 p, int n, uint salt) {
+  p *= float(n);
+  ivec3 i = ivec3(floor(p));
+  float best = 9.0;
+  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec3 o = i + ivec3(x, y, z);
+    uint h = h3(o, n, salt);
+    vec3 d = vec3(o) + vec3(h & 1023u, (h >> 10) & 1023u, (h >> 20) & 1023u) / 1024.0 - p;
+    best = min(best, dot(d, d));
+  }
+  return 1.0 - min(sqrt(best), 1.0);
+}
+float fbm(vec3 p, uint salt) { return perlin(p, 4, salt) + 0.5 * perlin(p, 8, salt + 1u) + 0.25 * perlin(p, 16, salt + 2u); }
+void main() {
+  vec3 p = (vec3(gl_GlobalInvocationID) + 0.5) / 64.0;
+  float ridge = 1.0 - abs(perlin(p, 4, 31u)) * 2.2 - abs(perlin(p, 8, 32u)) * 0.9;
+  float cell = cells(p, 4, 21u) * 0.6 + cells(p, 8, 22u) * 0.3 + cells(p, 16, 23u) * 0.15;
+  imageStore(img3d[pc.dst], ivec3(gl_GlobalInvocationID), vec4(0.5 + 0.62 * fbm(p, 11u), cell, ridge, 0.5 + 0.62 * fbm(p, 41u)));
+}

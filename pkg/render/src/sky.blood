@@ -1,10 +1,194 @@
-// The sky as a picture and as a light: a cube with high dynamic range, blurred for rough surfaces. Owner: the air job (with sky.glsl, sky_*.comp).
+// The sky as a picture and as a light: a cube with high dynamic range, blurred for rough surfaces. Owner: the air job (with sky_*.blood,
+// sky.glsl, sky_*.comp).
+//
+// The picture is drawn from the map's small sky texture (sky.glsl). The same sky goes into `draw`, a cube, side after side, one a
+// frame; then its mips, and then one mip of `env` a frame. A round takes 13 frames, and clouds are slow.
 namespace render
 
-pub struct Sky {}
+pub const ENV_SIZE: u32 = 256
+/// 256 down to 8: roughness 0, 0.2, ... 1.
+pub const ENV_MIPS: u32 = 6
+priv const ROUND: u32 = 13
+priv const LAYER: u32 = 512
+priv const SKY_WORDS: u64 = 64
 
-pub fn Sky.new(mut cx: q.Ctx, mut sh: Shaders) -> Sky needs { gpu.Vk, Pod } fails { RenderError } { Sky {} }
+pub struct Sky {
+    p_draw: u32 = 0
+    p_blur: u32 = 0
+    p_layer: u32 = 0
+    env: u32 = 0
+    env_mip: [u32; 6] = [0; 6]
+    draw: u32 = 0
+    back: u32 = 0
+    front: u32 = 0
+    pub noise: u32 = 0
+    pano: u32 = 0
+    /// SkyRef of sky.glsl.
+    buf: u32 = 0
+    step: u32 = 0
+    /// The map shows a sky at all: otherwise the cube never changes.
+    seen: bool = false
+    pub keys: SkyKeys = SkyKeys {}
+}
+
+/// The sun and the sky's light as the lights job found them. Before `load_map`.
+pub fn Sky.lit_by(mut s: Sky, dome: q.Vec3, lamps: [Lamp]) {
+    s.keys = SkyKeys { dome: sky_lum(dome) }
+    for l in lamps { if l.sun { s.keys = SkyKeys { dome: sky_lum(dome), sun: true, sun_dir: l.org, sun_color: l.color } } }
+}
+
+pub fn Sky.new(mut cx: q.Ctx, mut sh: Shaders) -> Sky needs { gpu.Vk, Pod } fails { RenderError } {
+    let s: Sky = Sky {}
+    s.p_draw = sh.compute(cx, "sky_draw.comp")?
+    s.p_blur = sh.compute(cx, "sky_blur.comp")?
+    s.p_layer = sh.compute(cx, "sky_layer.comp")?
+    let make: u32 = sh.compute(cx, "sky_noise.comp")?
+    s.noise = made(gpu.Vk.img_new(gpu.ImageDesc { w: 512, h: 512, mips: 0, format: gpu.FMT_RGBA8, usage: RW }))?
+    gpu.Vk.dispatch(make, 64, 64, 1, [0, 0, s.noise, 512])
+    gpu.Vk.img_mips(s.noise)
+    s.env = made(gpu.Vk.img_new(gpu.ImageDesc { w: ENV_SIZE, h: ENV_SIZE, mips: ENV_MIPS, layers: 6, cube: 1, format: gpu.FMT_RGBA16F, usage: RW }))?
+    s.draw = made(gpu.Vk.img_new(gpu.ImageDesc { w: ENV_SIZE, h: ENV_SIZE, mips: 0, layers: 6, cube: 1, format: gpu.FMT_RGBA16F, usage: RW }))?
+    for m in 0..ENV_MIPS { s.env_mip[m.to_u64()] = made(gpu.Vk.img_view(s.env, m))? }
+    s.back = made(gpu.Vk.img_new(gpu.ImageDesc { w: LAYER, h: LAYER, mips: 0, format: gpu.FMT_RGBA16F, usage: RW }))?
+    s.front = made(gpu.Vk.img_new(gpu.ImageDesc { w: LAYER, h: LAYER, mips: 0, format: gpu.FMT_RGBA16F, usage: RW }))?
+    s.buf = gpu.Vk.buf_new(SKY_WORDS * 4, gpu.GPU)
+    if s.buf == 0 { fail RenderError { why: gpu.error_text() } }
+    s
+}
+/// The handle, or a failure for 0.
+pub fn made(handle: u32) -> u32 needs { gpu.Vk } fails { RenderError } {
+    if handle == 0 { fail RenderError { why: gpu.error_text() } }
+    handle
+}
+
 /// The map's sky texture, or the .hdr panorama that belongs to it.
-pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
+    let .Some(at) = models.bsp_of(world) else { return }
+    let tex: Option<u64> = .None
+    for i in 0..models.bsps[at].textures.len() { if models.bsps[at].textures[i].kind == .Sky && tex.is_none() { tex = .Some(i) } }
+    let ground: q.Vec3 = map_light(models.bsps[at]).scale(0.35)
+    let pal: Vec<q.Vec3> = if cx.files.find("gfx/palette.lmp") is .Some(p) { sky_palette(cx.files.view(p)) } else { sky_palette([]) }
+    let b: SkyLayer = SkyLayer {}
+    let f: SkyLayer = SkyLayer {}
+    let name: str = sc.sky.clone()
+    if tex is .Some(t) {
+        b = sky_layer(models.bsps[at].textures[t], pal, false)
+        f = sky_layer(models.bsps[at].textures[t], pal, true)
+        if name == "" { name = models.bsps[at].textures[t].name.clone() }
+    }
+    let look: SkyLook = look_of(mut b, f, s.keys, ground)
+    // Even a white sky is no wall: a trace of cloud in it.
+    look.detail = std.f32.max(look.detail, 0.07)
+    if s.pano != 0 {
+        gpu.Vk.img_free(s.pano)
+        s.pano = 0
+    }
+    if name != "" { s.load_pano(mut cx, name)? }
+    s.seen = b.n > 0 || s.pano != 0
+    if s.pano != 0 {
+        look.gain = 1.0
+        look.show = 1.0
+    }
+    s.enlarge(b, s.back)?
+    s.enlarge(f, s.front)?
+    s.put_look(look)
+    s.put_shift(sc.time)
+    s.draw_all(fr)
+    let average: q.Vec3 = s.average()?
+    // Too dark or too bright for what the mapper set: now that the average is known, set the cube right.
+    if s.keys.dome == 0.0 && s.pano == 0 {
+        // The mapper gave the sky no light. It still shines a little.
+        look.gain = 0.5
+    } else if s.seen && s.pano == 0 {
+        let is: f32 = sky_lum(average)
+        if is > 0.0001 {
+            look.gain = std.f32.clamp(s.keys.dome / is, 0.2, 60.0)
+            look.show = std.f32.clamp(std.f32.pow(look.gain, 0.35), 0.8, 2.5)
+            look.gain = look.gain / look.show
+        }
+    }
+    look.average = average.scale(look.show)
+    look.flat_light = if s.pano != 0 { 0.0 } else { 0.5 }
+    s.put_look(look)
+    s.draw_all(fr)
+    fr.d.sky_average = average.scale(look.gain * look.show)
+    fr.d.img.env = if cx.cv.on(.RIbl) { s.env } else { 0 }
+    fr.d.img.env_mips = ENV_MIPS
+    fr.d.spare[3] = gpu.Vk.buf_addr(s.buf)
+}
+
+/// Uploads a layer and makes it larger with soft curves.
+fn Sky.enlarge(mut s: Sky, l: SkyLayer, dst: u32) needs { gpu.Vk } fails { RenderError } {
+    if l.n == 0 || l.px.len() == 0 {
+        gpu.Vk.img_clear(dst, [0.0, 0.0, 0.0, 0.0])
+        return
+    }
+    let small: u32 = made(gpu.Vk.img_new(gpu.ImageDesc { w: l.n, h: l.h, format: gpu.FMT_RGBA16F, usage: gpu.USE_SAMPLED }))?
+    if gpu.Vk.img_put_f32(small, 0, 0, l.px.view_of()) != 0 { fail RenderError { why: gpu.error_text() } }
+    gpu.Vk.barrier()
+    gpu.Vk.dispatch(s.p_layer, LAYER / 8, LAYER / 8, 1, [0, 0, small, dst, LAYER, LAYER])
+    gpu.Vk.img_mips(dst)
+    gpu.Vk.img_free(small)
+}
+
+/// A whole round at once.
+fn Sky.draw_all(mut s: Sky, fr: Frame) needs { gpu.Vk } {
+    for i in 0..ROUND { s.advance(fr, i) }
+    s.step = 0
+}
+
+fn Sky.advance(mut s: Sky, fr: Frame, step: u32) needs { gpu.Vk } {
+    gpu.Vk.barrier()
+    if step < 6 {
+        let sky: u64 = gpu.Vk.buf_addr(s.buf)
+        let p: Vec<u32> = push(fr, [(sky & 0xffff_ffff).to_u32(), (sky >> 32).to_u32(), s.draw, step, ENV_SIZE])
+        gpu.Vk.dispatch(s.p_draw, ENV_SIZE / 8, ENV_SIZE / 8, 1, p.view_of())
+    } else if step == 6 {
+        gpu.Vk.img_mips(s.draw)
+    } else {
+        let m: u32 = step - 7
+        let size: u32 = ENV_SIZE >> m
+        let rough: f32 = m.to_f32() / (ENV_MIPS - 1).to_f32()
+        let p: Vec<u32> = push(fr, [s.draw, s.env_mip[m.to_u64()], size, ENV_SIZE, bits(rough), if m == 0 { 1 } else { 64 }])
+        gpu.Vk.dispatch(s.p_blur, (size + 7) / 8, (size + 7) / 8, 6, p.view_of())
+    }
+    gpu.Vk.barrier()
+}
+
+/// Average radiance of the upper half of `draw`, weighted by the area that each texel covers.
+pub fn Sky.average(mut s: Sky) -> q.Vec3 needs { gpu.Vk } fails { RenderError } {
+    let sum: q.Vec3 = q.Vec3 {}
+    let all: f32 = 0.0
+    let px: Vec<f32> = Vec.with_capacity(4096)
+    for _ in 0u64..4096 { px.push(0.0) }
+    for side in 0u32..6 {
+        // Side 5 looks down.
+        if side == 5 { continue }
+        if gpu.Vk.img_get_f32(s.draw, 3, side, mut px.items.slice_mut(0, 4096)) != 0 { fail RenderError { why: gpu.error_text() } }
+        for y in 0u64..32 {
+            for x in 0u64..32 {
+                let u: f32 = (x.to_f32() + 0.5) / 16.0 - 1.0
+                let v: f32 = (y.to_f32() + 0.5) / 16.0 - 1.0
+                // Which way is up on each side: see cube_dir in sky_cube.glsl.
+                let z: f32 = match side { 0 => 0.0 - u, 1 => u, 2 => v, 3 => 0.0 - v, _ => 1.0 }
+                if z < 0.05 { continue }
+                let w: f32 = std.f32.pow(1.0 + u * u + v * v, -1.5)
+                let i: u64 = (y * 32 + x) * 4
+                sum = sum.ma(w, q.v3(px[i], px[i + 1], px[i + 2]))
+                all += w
+            }
+        }
+    }
+    sum.scale(1.0 / all)
+}
+
 /// Moves the clouds. Sets env, env_mips and sky_average... in `fr.d` at load time: they must not change after `send`.
-pub fn Sky.update(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Sky.update(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
+    // Counts from the next frame on.
+    fr.d.img.env = if cx.cv.on(.RIbl) { s.env } else { 0 }
+    if !s.seen { return }
+    // The cube is drawn with the clouds of one moment per side; they move less than a texel in a round.
+    s.put_shift(sc.time)
+    s.advance(fr, s.step)
+    s.step = (s.step + 1) % ROUND
+}

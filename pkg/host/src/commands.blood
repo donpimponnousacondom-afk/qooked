@@ -4,13 +4,13 @@ namespace host
 /// Commands that the engine sends on to the server (Cmd_ForwardToServer).
 priv const FORWARDED: [str; 11] = ["god", "notarget", "fly", "noclip", "setpos", "give", "kill", "say", "say_team", "tell", "ping"]
 /// All commands of this file, for `cmdlist` and `find`.
-pub const COMMANDS: [str; 74] = [
+pub const COMMANDS: [str; 77] = [
     "alias", "ban", "begin", "changelevel", "cmd", "cmdlist", "color", "connect", "cvarlist", "cycle", "demos", "disconnect", "echo",
     "edict", "edictcount", "edicts", "exec", "find", "fly", "game", "games", "give", "god", "inc", "kick", "kill", "listen", "load",
     "map", "mapname", "maps", "maxplayers", "mods", "name", "net_stats", "noclip", "notarget", "path", "pause", "ping", "play",
     "playvol", "port", "prespawn", "profile", "quit", "randmap", "reconnect", "record", "reset", "resetall", "resetcfg", "restart",
     "save", "say", "say_team", "set", "seta", "setpos", "slist", "spawn", "startdemos", "status", "stopdemo", "stopsound",
-    "stuffcmds", "tell", "toggle", "unalias", "version", "viewangles", "wait", "writeconfig", "apropos",
+    "stuffcmds", "tell", "toggle", "unalias", "version", "vid_restart", "viewangles", "wait", "writeconfig", "apropos", "test", "test2",
 ]
 
 /// Aliases and files that one frame may run. A loop like `alias a a` hangs the C program for ever.
@@ -67,6 +67,7 @@ pub fn Game.execute(mut g: Game, line: str) fails { q.Stop } {
     if moved { return }
     let demo: bool = g.demo_command(name, a)?
     if demo { return }
+    if g.sound_command(name, a) { return }
     if g.cx.cmd.alias(name) is .Some(text) { g.calls += 1; g.cx.cmd.insert(text); return }
     if g.cvar_line(a) { return }
     // The first frame runs config files, and those of LibreQuake are full of settings of other engines.
@@ -100,6 +101,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
             let path: str = if a.len() > 1 { with_extension(a.at(1), ".cfg") } else { "config.cfg" }
             if good_path(path) { g.write(path, g.config()) }
         }
+        "vid_restart" => g.wants.push(Want.Video)
         "path" => for p in g.cx.files.packs { if p.count > 1 { g.cx.print("${p.name} (${p.count} files)\n") } }
 
         "map" => {
@@ -112,7 +114,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         }
         "restart" => g.restart()?
         "reconnect" => g.reconnect()
-        "connect" => g.connect(a.at(1))?
+        "connect" => if g.dedicated { g.cx.print("A dedicated server cannot join a game\n") } else { g.connect(a.at(1))? }
         "disconnect" => {
             g.disconnect()
             g.shutdown_server(false)
@@ -134,6 +136,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "games" => g.list_mods()
         "game" => g.game(a)
 
+        "playdemo" | "timedemo" | "demos" | "startdemos" if g.dedicated => {}
         "startdemos" => g.startdemos(a)
         "demos" => {
             if g.cl.cls.demonum == -1 { g.cl.cls.demonum = 1 }
@@ -143,15 +146,15 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         }
         "stopdemo" => if g.cl.cls.playing { g.disconnect() }
 
-        "name" => g.name(a)
-        "color" => g.color(a)
+        "name" => g.name(a)?
+        "color" => g.color(a)?
         "pause" => {
             if g.cl.cls.playing {
                 g.cl.cls.demopaused = !g.cl.cls.demopaused
                 g.cl.st.paused = g.cl.cls.demopaused
-            } else { g.forward(a) }
+            } else { g.forward(a)? }
         }
-        "cmd" => g.forward(a)
+        "cmd" => g.forward(a)?
         "status" => g.at_server(a)?
         "kick" => g.at_server(a)?
         "prespawn" => g.cx.print("prespawn is not valid from the console\n")
@@ -172,17 +175,6 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
                 cl.stop_pitch_drift(mut g.cl)
             } else { g.cx.print("viewangles pitch yaw roll\n") }
         }
-        "play" => for i in 1..std.num.max(a.len(), 1) { g.cl.sounds.push(q.SndCmd.Local { name: with_extension(a.at(i), ".wav") }) }
-        "playvol" => {
-            let i: u64 = 1
-            while i + 1 < a.len() {
-                let volume: f32 = q.atof(a.at(i + 1)).to_f32()
-                g.cl.sounds.push(q.SndCmd.Start { ent: g.cl.st.viewentity, channel: 0, name: with_extension(a.at(i), ".wav"), org: g.cl.eye, volume, atten: 1.0 })
-                i += 2
-            }
-        }
-        "stopsound" => g.cl.sounds.push(q.SndCmd.StopAll)
-
         "maxplayers" => g.maxplayers(a)
         "listen" => {
             if a.len() == 2 { g.net.listen(q.atoi(a.at(1)) != 0, g.sv.maxclients, g.cx.cv.text(.Hostname)) }
@@ -192,9 +184,12 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "port" => {
             if a.len() == 2 { g.net.set_port(q.atoi(a.at(1)).to_u16()) } else { g.cx.print("\"port\" is \"${g.net.port()}\"\n") }
         }
+        "ban" => g.ban(a)?
+        "test" => { let _ = g.net.query_players(g.cx.realtime, a.at(1)) }
+        "test2" => { let _ = g.net.query_rules(g.cx.realtime, a.at(1)) }
         "slist" => { g.net.search(g.cx.realtime); g.searching = true; g.cx.print("Looking for Quake servers...\n") }
         _ => {
-            for f in FORWARDED { if name == f { g.forward(a); return true } }
+            for f in FORWARDED { if name == f { g.forward(a)?; return true } }
             return false
         }
     }
@@ -217,8 +212,21 @@ priv fn Game.demo_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
     done
 }
 
+/// play, music, soundlist and the like. Without a sound card they do nothing.
+priv fn Game.sound_command(mut g: Game, name: str, a: q.Args) -> bool {
+    if !g.audible { return snd.command_names().contains(name) }
+    let own: q.Args = a.clone()
+    own.argv[0] = name.clone()
+    g.mixer.command(mut g.cx, own)
+}
+
 /// Cmd_ForwardToServer
-fn Game.forward(mut g: Game, a: q.Args) {
+fn Game.forward(mut g: Game, a: q.Args) fails { q.Stop } {
+    if g.dedicated {
+        let done: bool = sv.console_command(mut g.cx, mut g.sv, "${a.at(0)} ${a.args}")?
+        if !done { g.cx.print("Can't \"${a.at(0)}\", not connected\n") }
+        return
+    }
     if g.cl.cls.state != .Connected {
         g.cx.print("Can't \"${a.at(0)}\", not connected\n")
         return
@@ -231,13 +239,20 @@ fn Game.forward(mut g: Game, a: q.Args) {
 
 /// status and kick work at the console of the machine that runs the server.
 priv fn Game.at_server(mut g: Game, a: q.Args) fails { q.Stop } {
-    if !g.sv.active { g.forward(a); return }
+    if !g.sv.active { g.forward(a)?; return }
     let _ = sv.console_command(mut g.cx, mut g.sv, "${a.at(0)} ${a.args}")?
+}
+
+/// NET_Ban_f, for the console of the server only: in C every player of a cooperative game can ban, here nobody can.
+priv fn Game.ban(mut g: Game, a: q.Args) fails { q.Stop } {
+    if !g.sv.active { g.forward(a)?; return }
+    let text: str = g.net.ban_command(a)
+    g.cx.print(text)
 }
 
 /// Host_Quit_f: asks first, unless the console is open.
 priv fn Game.ask_quit(mut g: Game) fails { q.Stop } {
-    if g.ui.dest != .Console {
+    if g.ui.dest != .Console && !g.dedicated {
         let asked: bool = ui.menu_open(mut g.cx, mut g.ui, g.cl, "menu_quit")
         if asked { return }
     }
@@ -264,18 +279,18 @@ priv fn Game.startdemos(mut g: Game, a: q.Args) {
 }
 
 /// Host_Name_f, the client's half
-priv fn Game.name(mut g: Game, a: q.Args) {
+priv fn Game.name(mut g: Game, a: q.Args) fails { q.Stop } {
     if a.len() < 2 { g.cx.print("\"name\" is \"${g.cx.cv.text(.ClName)}\"\n"); return }
     let want: str = if a.len() == 2 { a.at(1) } else { a.args.clone() }
     let b: Vec<u8> = q.to_bytes(want)
     if b.len() > 15 { want = q.from_bytes(b[0..15]) }
     if want == g.cx.cv.text(.ClName) { return }
     g.cx.cv.set(.ClName, want)
-    if g.cl.cls.state == .Connected { g.forward(a) }
+    if g.cl.cls.state == .Connected { g.forward(a)? }
 }
 
 /// Host_Color_f, the client's half
-priv fn Game.color(mut g: Game, a: q.Args) {
+priv fn Game.color(mut g: Game, a: q.Args) fails { q.Stop } {
     if a.len() == 1 {
         let now: i32 = g.cx.cv.i(.ClColor)
         g.cx.print("\"color\" is \"${now >> 4} ${now & 15}\"\ncolor <0-13> [0-13]\n")
@@ -286,7 +301,7 @@ priv fn Game.color(mut g: Game, a: q.Args) {
     if top > 13 { top = 13 }
     if bottom > 13 { bottom = 13 }
     g.cx.cv.set(.ClColor, "${top * 16 + bottom}")
-    if g.cl.cls.state == .Connected { g.forward(a) }
+    if g.cl.cls.state == .Connected { g.forward(a)? }
 }
 
 /// MaxPlayers_f

@@ -1,0 +1,242 @@
+// qooked.film: plays a map, a script or a demo and writes every picture and the sound to files, without a window and as slowly as it
+// needs to. For looking at movement, for clips, and for comparing two states of the renderer.
+//
+//   film --map lq_e1m1 --script play.txt --size 1280x720 --fps 60 --frames 600 --out out/film --wav out/film.wav
+//   ffmpeg -framerate 60 -i out/film/%05d.png -i out/film.wav -c:v libx264 -pix_fmt yuv420p -crf 18 -c:a aac -b:a 192k film.mp4
+//
+// Several processes can share the work: each plays the whole game but draws only its part (--from, --to). Before that it draws --warm
+// pictures that are thrown away, because light and edges need some pictures to settle.
+namespace qooked.film
+
+priv struct FilmError { why: str }
+
+priv struct Film {
+    base: str = ""
+    map: str = ""
+    demo: str = ""
+    script: str = ""
+    game: str = ""
+    w: u32 = 1280
+    h: u32 = 720
+    fps: u32 = 60
+    from: u64 = 0
+    to: u64 = 300
+    warm: u64 = 24
+    every: u64 = 1
+    out: str = "out/film"
+    wav: str = ""
+    seed: i32 = 1
+    ui: bool = true
+    plain: bool = false
+    validate: bool = false
+    speeds: bool = false
+    sets: Vec<str> = []
+}
+
+priv const HELP: str = """
+film (--map M | --demo D) [--script FILE] [--size 1280x720] [--fps 60] [--frames N | --from A --to B] [--out FOLDER] [--wav FILE]
+  -basedir DIR     the folder with id1; otherwise QOOKED_DATA, then the folder of the link data
+  -game NAME       a game over id1
+  --script FILE    lines "picture command": the console command runs before that picture
+  --set "cvar v"   may be repeated
+  --warm N         pictures drawn before --from and thrown away, 24
+  --every N        keep only each Nth picture
+  --no-ui          no status bar, console, crosshair
+  --plain          LibreQuake's own game program, without the chainsaw
+  --seed N         for the random numbers of the game, 1
+  --speeds         milliseconds of each pass at the end
+  --validate       with the validation layer; any message makes it fail
+"""
+
+priv fn options(args: Vec<str>) -> Film fails { FilmError } {
+    let o: Film = Film {}
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i].clone()
+        i += 1
+        if a == "--no-ui" { o.ui = false; continue }
+        if a == "--plain" { o.plain = true; continue }
+        if a == "--validate" { o.validate = true; continue }
+        if a == "--speeds" { o.speeds = true; continue }
+        if i >= args.len() { fail FilmError { why: "$a needs a value\n$HELP" } }
+        let v: str = args[i].clone()
+        i += 1
+        if a == "-basedir" { o.base = v }
+        else if a == "-game" { o.game = v }
+        else if a == "--map" { o.map = v }
+        else if a == "--demo" { o.demo = v }
+        else if a == "--script" { o.script = v }
+        else if a == "--fps" { o.fps = std.num.max(1, q.atoi(v)).to_u32() }
+        else if a == "--frames" { o.to = q.atoi(v).to_u64() }
+        else if a == "--from" { o.from = q.atoi(v).to_u64() }
+        else if a == "--to" { o.to = q.atoi(v).to_u64() }
+        else if a == "--warm" { o.warm = q.atoi(v).to_u64() }
+        else if a == "--every" { o.every = std.num.max(1, q.atoi(v)).to_u64() }
+        else if a == "--out" { o.out = v }
+        else if a == "--wav" { o.wav = v }
+        else if a == "--seed" { o.seed = q.atoi(v) }
+        else if a == "--set" { o.sets.push(v) }
+        else if a == "--size" {
+            let at: u64 = v.find("x") ?? fail FilmError { why: "--size wants 1280x720" }
+            o.w = q.atoi(v[..at]).to_u32()
+            o.h = q.atoi(v[at + 1..]).to_u32()
+        } else { fail FilmError { why: "unknown option $a\n$HELP" } }
+    }
+    if o.map.is_empty() == o.demo.is_empty() { fail FilmError { why: "it wants --map or --demo\n$HELP" } }
+    if o.w < 64 || o.h < 64 { fail FilmError { why: "--size is too small" } }
+    o
+}
+
+priv struct Cue { at: u64, text: str }
+
+priv fn cues(text: str) -> Vec<Cue> {
+    let out: Vec<Cue> = []
+    for l in text.lines() {
+        let line: str = l.trim().clone()
+        if line.is_empty() || line.byte(0) < '0' || line.byte(0) > '9' { continue }
+        let at: u64 = line.find(" ") ?? continue
+        out.push(Cue { at: q.atoi(line[..at]).to_u64(), text: line[at + 1..].trim().clone() })
+    }
+    out
+}
+
+/// 16 bits, stereo.
+priv fn wav(samples: [f32], rate: u32) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(44 + samples.len() * 2)
+    let size: u32 = (samples.len() * 2).to_u32()
+    b.push_str_range("RIFF", 0, 4)
+    b.push_u32_le(36 + size)
+    b.push_str_range("WAVEfmt ", 0, 8)
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(2)
+    b.push_u32_le(rate)
+    b.push_u32_le(rate * 4)
+    b.push_u16_le(4)
+    b.push_u16_le(16)
+    b.push_str_range("data", 0, 4)
+    b.push_u32_le(size)
+    for s in samples { b.push_u16_le(((s * 32767.0).round().to_i32() & 0xffff).to_u16()) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn number(n: u64) -> str {
+    let s: str = "$n"
+    while s.len() < 5 { s = "0$s" }
+    s
+}
+
+priv fn write(path: str, data: Vec<u8>) needs { std.sys.Fs } fails { FilmError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".") catch { _ => {} }
+    std.sys.Fs.write(path, data) catch { _ => fail FilmError { why: "cannot write $path" } }
+}
+
+priv fn base_folder(o: Film) -> str needs { std.sys.Fs, std.sys.Env } {
+    if !o.base.is_empty() { return o.base.clone() }
+    let env: str = std.sys.Env.var("QOOKED_DATA") ?? ""
+    if !env.is_empty() { return env }
+    // data links to the unpacked files; the whole game lies beside them.
+    "data/../full"
+}
+
+priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, gpu.Vk, render.Pod } fails { FilmError, render.RenderError, std.sys.IoError, q.BadPack } {
+    let base: str = base_folder(o)
+    let games: Vec<str> = if o.game.is_empty() { [] } else { [o.game.clone()] }
+    let own: str = if o.plain { "" } else { "assets/qooked" }
+    let files: q.Files = qooked.gamedir.load(qooked.gamedir.Setup { base, own, games, save: "", music: true })?
+    if o.plain { qooked.gamedir.add_shaders(mut files, "assets/qooked")? }
+    // Nothing is saved: a film leaves no config behind.
+    files.save_dir = o.out.clone()
+    let g: host.Game = host.Game.new(files, [])
+    g.exact = true
+    g.audible = !o.wav.is_empty()
+    g.cl.cls.demonum = -1
+    g.resize(o.w.to_f32(), o.h.to_f32())
+    g.cx.rng.seed = o.seed.to_u32()
+    g.cx.cv.set(.RQuality, "3")
+    for s in o.sets { g.cx.cmd.add("$s\n") }
+    if !o.map.is_empty() { g.cx.cmd.add("map ${o.map}\n") } else { g.cx.cmd.add("playdemo ${o.demo}\n") }
+    let script: Vec<Cue> = if o.script.is_empty() { [] } else { cues(q.from_bytes(std.sys.Fs.read(o.script)?)) }
+
+    if o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
+    let cfg: render.Config = render.Config { width: o.w, height: o.h, validate: if o.validate { 1 } else { 0 } }
+    let r: render.Renderer = render.Renderer.new(mut g.cx, cfg)?
+    let dt: f64 = 1.0 / o.fps.to_f64()
+    let sound: Vec<f32> = []
+    let part: Vec<f32> = Vec.filled((48000 / o.fps * 2).to_u64(), 0.0)
+    let next: u64 = 0
+    let n: u64 = 0
+    let drawn: u64 = 0
+    let kept: u64 = 0
+    let played: bool = false
+    let start: u64 = std.sys.Clock.now()
+    while n < o.to && !g.quit {
+        while next < script.len() && script[next].at <= n {
+            g.cx.cmd.add("${script[next].text}\n")
+            next += 1
+        }
+        let _ = g.frame(dt)
+        if g.log.len() > 0 { std.sys.Stdio.write_err_bytes(q.to_bytes(g.log).view_of())? }
+        for w in std.mem.take(mut g.wants) {
+            // A film may load a saved game from the folder of its script; it never writes one.
+            if w is .Load { path } {
+                let data: Option<Vec<u8>> = try { .Some(std.sys.Fs.read("${std.path.parent(o.script) ?? "."}/$path")?) } catch { std.sys.IoError { .. } => .None }
+                g.loaded(path, data)
+            }
+        }
+        if g.halted { continue }
+        if g.audible {
+            g.mixer.mix(mut part)
+            if n >= o.from { for s in part { sound.push(s) } }
+        }
+        if g.cl.cls.playing { played = true }
+        if !o.demo.is_empty() && played && !g.cl.cls.playing { break }
+        if n + o.warm >= o.from {
+            if drawn == 0 { g.scene.cut = true }
+            let quads: Vec<q.Quad> = if o.ui { g.quads.clone() } else { [] }
+            let st: u32 = r.frame(mut g.cx, g.cl.models, g.scene, quads, g.ui.pics, o.w, o.h)?
+            if st != gpu.FRAME_OK { fail FilmError { why: "picture $n: state $st" } }
+            drawn += 1
+            if n >= o.from && (n - o.from) % o.every == 0 {
+                let (w, h, px) = r.picture()?
+                write("${o.out}/${number(kept)}.png", render.png(w, h, px))?
+                kept += 1
+            }
+        }
+        n += 1
+    }
+    if g.audible { write(o.wav, wav(sound, 48000))? }
+    let ms: u64 = (std.sys.Clock.now() - start) / 1_000_000 / std.num.max(1, drawn)
+    if o.speeds { speeds() }
+    r.close()
+    let stats: gpu.Stats = gpu.Stats {}
+    gpu.Vk.stats(mut stats)
+    std.sys.Stdio.eprintln("${o.out}: $kept pictures of ${o.w} x ${o.h}, $ms ms each, ${g.errors} errors")
+    if stats.errors > 0 { fail FilmError { why: "${stats.errors} calls failed: ${gpu.error_text()}" } }
+    if stats.validation > 0 { fail FilmError { why: "${stats.validation} messages of the validation layer: ${gpu.Vk.validation().to_str() ?? "?"}" } }
+}
+
+priv fn speeds() needs { gpu.Vk, std.sys.Stdio } {
+    let ms: [f32; 60] = [0.0; 60]
+    let names: [u32; 60] = [0; 60]
+    let n: u32 = gpu.Vk.marks(mut ms)
+    let _ = gpu.Vk.mark_names(mut names)
+    for i in 0..n.to_u64() { std.sys.Stdio.eprintln("  ${render.PASS_NAMES[names[i]]}: ${ms[i]} ms") }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, gpu.Vk, render.Pod } {
+        let why: str = try {
+            run(options(std.os.args())?)?
+            ""
+        } catch {
+            FilmError { why } => why
+            render.RenderError { why } => why
+            std.sys.IoError { kind, path } => "cannot read or write $path ($kind)"
+            q.BadPack { why } => why
+        }
+        if why.is_empty() { return 0 }
+        std.sys.Stdio.eprintln("film: $why")
+        1
+    }
+}

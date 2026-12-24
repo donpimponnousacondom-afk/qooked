@@ -1,0 +1,98 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// What a liquid has to know about its surroundings, once for 8 x 8 pixels: the light that falls on it, how far the walls are, the
+// average colour of its texture. And how hot the air is above lava. All of it is free of noise, so nothing has to be denoised.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint light; uint body; uint place;)
+#include "view.glsl"
+#include "material.glsl"
+#include "lights.glsl"
+#include "rays.glsl"
+#include "water.glsl"
+
+// Lamps and flashes on a surface, each with one ray to its middle. Twelve at most: the lists hold 5 to 22.
+vec3 lamps(vec3 p, vec3 n) {
+  vec3 sum = vec3(0), L;
+  float d;
+  uvec2 list = light_list(p, n);
+  uint rays = 0;
+  for (uint i = 0; i < min(list.y, 64u) + F.num_lights - F.map_lights; i++) {
+    uint k = i < min(list.y, 64u) ? F.light_items.at[list.x + i] : F.map_lights + i - min(list.y, 64u);
+    Light l = F.lights.at[k];
+    vec3 e = light_arrives(l, p, L, d) * max(dot(n, L), 0.0);
+    if (max3(e) < 0.002) continue;
+    if (rays++ < 12 && occluded(p + n * 0.2, L, 0.0, max(d - l.radius - 1.0, 0.1), MASK_SHADOW)) continue;
+    sum += e;
+  }
+  if (F.sun != NONE) {
+    Light l = F.lights.at[F.sun];
+    float c = dot(n, l.org);
+    // The sun's rays end at the sky.
+    if (c > 0.0 && (F.flags & FRAME_RAYS) != 0) {
+      Hit h = trace(p + n * 0.2, l.org, 0.0, 1e4, MASK_SHADOW | MASK_SKY);
+      if (!h.hit || h.part == PART_SKY) sum += l.color * c;
+    }
+  }
+  return sum;
+}
+
+void main() {
+  ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(tile * 8, ivec2(F.size)))) return;
+  ivec2 px = ivec2(-1);
+  float viewz = SKY_Z, heat = 0.0, lava = 0.0;
+  for (int i = 0; i < 16; i++) {
+    // From the middle outwards is not needed: any pixel of the tile will do, as long as its place is kept.
+    ivec2 at = min(tile * 8 + ivec2(i & 3, i >> 2) * 2 + 1, ivec2(F.size) - 1);
+    if (px.x < 0 && F.img.fr_viewz != 0) {
+      float z = FETCH(F.img.fr_viewz, at).r;
+      if (z < FETCH(F.img.gb_viewz, at).r) { px = at; viewz = z; }
+    }
+    uint flags = uint(FETCH(F.img.gb_surface, at).a * 255.0 + 0.5);
+    float z = FETCH(F.img.gb_viewz, at).r;
+    if ((flags & (GB_LIQUID | GB_GLOWS)) == (GB_LIQUID | GB_GLOWS) && z < 3000.0) { heat += 1.0 / 16.0; lava += z / 16.0; }
+  }
+  if (px.x < 0) {
+    imageStore(img2d[pc.place], tile, vec4(lava / max(heat, 1e-3), 0, 0, heat));
+    imageStore(img2d[pc.light], tile, vec4(0, 0, 0, -1));
+    return;
+  }
+  vec3 ray = view_ray(px_uv(px));
+  float len = length(ray);
+  vec3 dir = ray / len, p = F.eye + ray * viewz;
+  vec3 n = oct_decode(FETCH(F.img.fr_normal, px).zw);
+  if (dot(n, dir) > 0.0) n = -n;
+  vec4 color = FETCH(F.img.fr_color, px);
+  vec3 average = to_linear(color.rgb), light = vec3(0.1);
+  float shore = 64.0, open = 128.0;
+  float open_as = 0.0;
+  if ((F.flags & FRAME_RAYS) != 0) {
+    Hit h = trace(F.eye, dir, viewz * len * 0.998 - 0.5, viewz * len * 1.002 + 0.5, MASK_LIQUID | MASK_WORLD);
+    if (h.hit) {
+      HitInfo s = hit_info(h, F.eye, dir);
+      average = F.materials.at[s.material].average;
+      // Glowing "water": `*soul_drain` is a way out of a level and dark, `*lasergrid` a bright fence of light.
+      if (s.kind == KIND_WATER && F.materials.at[s.material].average_glow > 0.0) open_as = max3(average = F.materials.at[s.material].average) < 0.1 ? -1.0 : -2.0;
+      if (max3(average) <= 0.0) average = to_linear(color.rgb);
+    }
+    // Rays along the surface: how far the walls are, and how bright.
+    vec3 t, b, seen = vec3(0);
+    water_axes(n, t, b);
+    float near = 1e4, sum = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * PI / 4.0;
+      vec3 d = normalize(t * cos(a) + b * sin(a) + n * ((i & 1) == 0 ? 0.02 : 0.5));
+      Hit w = trace(p + n * 0.5, d, 0.0, 1024.0, MASK_WORLD | MASK_SKY);
+      seen += w.hit ? hit_light(w, p, d, 4.0) : vec3(0.02);
+      if ((i & 1) == 0) near = min(near, w.t);
+      sum += min(w.t, 512.0) / 8.0;
+    }
+    shore = near;
+    open = sum;
+    light = seen / 8.0;
+  }
+  imageStore(img2d[pc.light], tile, vec4(min(light + lamps(p, n), vec3(100.0)), shore));
+  imageStore(img2d[pc.body], tile, vec4(average, open_as < 0.0 ? open_as : open));
+  imageStore(img2d[pc.place], tile, vec4(p, 0));
+}

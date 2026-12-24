@@ -2,20 +2,398 @@
 // Owner: the scene job (with geometry_*.blood, camera.blood, gbuffer.*, front.*, pose.comp, rays.glsl).
 namespace render
 
-pub struct Geometry {}
+/// Nearest view depth that is drawn.
+pub const NEAR: f32 = 1.0
 
-pub fn Geometry.new(mut cx: q.Ctx, mut sh: Shaders) -> Geometry needs { gpu.Vk, Pod } fails { RenderError } { Geometry {} }
+pub struct Geometry {
+    /// Rays are possible on this card.
+    pub trace: bool = false
+    pub verts: Table = Table { stride: 32 }
+    pub indices: Table = Table {}
+    pub faces: Table = Table { stride: 80 }
+    pub lightmaps: Table = Table {}
+    /// Alias models: cut corners (number, s, t), packed poses, the table of normals, and the posed corners of two frames in turn.
+    pub corners: Table = Table { stride: 12 }
+    pub poses: Table = Table {}
+    pub normals: u32 = 0
+    pub dyn_verts: [Table; 2] = [Table { stride: 32 }; 2]
+    pub dyn_used: u32 = 0
+    /// Numbered like `Models.alias`.
+    pub alias: Vec<AliasMesh> = []
+    pub jobs: Vec<PoseJob> = []
+    pub slots: Vec<Slot> = []
+    /// Counts the frames that were drawn.
+    pub count: u32 = 0
+    /// Rays are wanted in this frame.
+    pub tracing: bool = false
+    pub pose_pipe: u32 = 0
+    pub inst_buf: Table = Table { stride: 156 }
+    pub frame_buf: u32 = 0
+    pub tlas: u32 = 0
+    pub tlas_max: u32 = 0
+    /// Numbered like `Models.bsps`.
+    pub bsps: Vec<BspMesh> = []
+    /// Things of this frame, and how to draw them: opaque, see-through.
+    pub insts: Vec<Inst> = []
+    pub solid: Vec<DrawCall> = []
+    pub front: Vec<DrawCall> = []
+    pub tops: Vec<gpu.Instance> = []
+    /// Where things were in the last frame and are in this one, by DrawEnt.id.
+    pub past: Map<u32, Past> = Map.new()
+    pub now: Map<u32, Past> = Map.new()
+    pub cam: Camera = Camera {}
+    pub was: Camera = Camera {}
+    pub started: bool = false
+    pub clear: bool = false
+    /// Visibility: the leaf the clusters were marked for, its bits, and the clusters of this frame by distance.
+    pub seen_from: u32 = 0xffff_fffe
+    pub pvs: Vec<u8> = []
+    pub near: Vec<Cluster> = []
+    pub pipe: u32 = 0
+    /// The same for surfaces with holes: they can only be tested against depth after their texture was read.
+    pub holes_pipe: u32 = 0
+    pub front_pipe: u32 = 0
+    pub debug_pipe: u32 = 0
+    /// gb_normal, gb_surface, gb_viewz of the last frame wait in `fr.d.img.prev_*`; these are all images made here.
+    pub made: Vec<u32> = []
+    pub styles: [f32; 64] = [1.0; 64]
+}
+
+pub fn Geometry.new(mut cx: q.Ctx, mut sh: Shaders) -> Geometry needs { gpu.Vk, Pod } fails { RenderError } {
+    let g: Geometry = Geometry { trace: sh.rays }
+    let d: gpu.RasterDesc = gpu.RasterDesc {
+        color_formats: [gpu.FMT_RGBA8, gpu.FMT_RGBA16F, gpu.FMT_RGBA8, gpu.FMT_RGBA16F, gpu.FMT_R32F, gpu.FMT_RG11B10F], colors: 6
+        depth_format: gpu.FMT_D32F, cull: gpu.CULL_BACK, depth_test: 1, depth_write: 1, depth_compare: gpu.CMP_GREATER_EQUAL
+    }
+    g.pipe = sh.raster(cx, d, "gbuffer.vert", "gbuffer.frag")?
+    g.holes_pipe = sh.raster(cx, d, "gbuffer.vert", "gbuffer_holes.frag")?
+    d.color_formats = [gpu.FMT_RGBA8, gpu.FMT_RGBA16F, gpu.FMT_RGBA8, gpu.FMT_R32F, 0, 0]
+    d.colors = 4
+    g.front_pipe = sh.raster(cx, d, "gbuffer.vert", "front.frag")?
+    g.debug_pipe = sh.compute(cx, "debug_view.comp")?
+    g.pose_pipe = sh.compute(cx, "pose.comp")?
+    g.normals = gpu.Vk.buf_new(486 * 4, gpu.GPU)
+    let _ = gpu.Vk.buf_put_f32(g.normals, 0, ANORMS)
+    g.frame_buf = gpu.Vk.buf_new(FRAME_STEP * 3, gpu.UPLOAD)
+    if g.frame_buf == 0 { fail RenderError { why: gpu.error_text() } }
+    g
+}
+priv const FRAME_STEP: u64 = 4096
+
 /// Camera, jitter, settings and sizes of this frame into `fr`; keeps the last camera. Sets `fr.cut_size` when images must be made anew.
-pub fn Geometry.begin(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene, w: u32, h: u32) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Geometry.begin(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene, w: u32, h: u32) needs { gpu.Vk, Pod } fails { RenderError } {
+    let qu: Quality = quality_of(cx, g.trace)
+    let size: [u32; 2] = [std.num.max(16, (w.to_f32() * qu.scale + 0.5).to_u32()), std.num.max(16, (h.to_f32() * qu.scale + 0.5).to_u32())]
+    let old: [u32; 2] = fr.d.size
+    let old_out: [u32; 2] = fr.d.out_size
+    fr.cut_size = !g.started || size[0] != old[0] || size[1] != old[1] || w != old_out[0] || h != old_out[1] || !same_images(qu, fr.q)
+    fr.q = qu
+    fr.rays = g.trace && qu.level > 0
+    if fr.cut_size || sc.cut || !g.started { fr.cut = true }
+    g.was = g.cam
+    g.cam = camera_of(sc.view)
+    // A picture smaller than the window (viewsize): the angles are those of the part. The rest is hidden behind the frame.
+    if sc.view.w >= 1.0 && sc.view.h >= 1.0 {
+        g.cam.tan_x *= std.num.max(1.0, w.to_f32() / sc.view.w)
+        g.cam.tan_y *= std.num.max(1.0, h.to_f32() / sc.view.h)
+    }
+    if fr.cut { g.was = g.cam }
+    g.started = true
+
+    fr.d.frame += 1
+    fr.d.prev_jitter = fr.d.jitter
+    fr.d.jitter = [0.0, 0.0]
+    if cx.cv.on(.RTaa) {
+        // More steps when the picture is enlarged: every finished pixel has to be hit now and then.
+        let i: u32 = 1 + fr.d.frame % (if qu.scale < 0.95 { 16 } else { 8 })
+        fr.d.jitter = [halton(i, 2) - 0.5, halton(i, 3) - 0.5]
+    }
+    fr.d.size = size
+    fr.d.out_size = [w, h]
+    fr.d.near = NEAR
+    let c: Camera = g.cam
+    let p: Camera = g.was
+    fr.d.view_proj = c.matrix(NEAR, 2.0 * fr.d.jitter[0] / size[0].to_f32(), 2.0 * fr.d.jitter[1] / size[1].to_f32())
+    fr.d.still_view_proj = c.matrix(NEAR, 0.0, 0.0)
+    fr.d.prev_view_proj = p.matrix(NEAR, 0.0, 0.0)
+    fr.d.eye = c.eye
+    fr.d.fwd = c.fwd
+    fr.d.right = c.right
+    fr.d.up = c.up
+    fr.d.tan_x = c.tan_x
+    fr.d.tan_y = c.tan_y
+    fr.d.prev_eye = p.eye
+    fr.d.prev_fwd = p.fwd
+    fr.d.prev_right = p.right
+    fr.d.prev_up = p.up
+    fr.d.prev_tan_x = p.tan_x
+    fr.d.prev_tan_y = p.tan_y
+    fr.d.time = (sc.time - std.f64.floor(sc.time / 3600.0) * 3600.0).to_f32()
+    fr.d.dt = sc.dt
+    fr.d.contents = sc.contents
+    fr.d.hurt = sc.hurt
+    fr.d.blend = sc.blend
+    fr.d.quality = qu.level
+    // Quake's fog number counts per 64 units.
+    fr.d.fog = [linear(sc.fog[1]), linear(sc.fog[2]), linear(sc.fog[3]), sc.fog[0] / 64.0]
+    for i in 0u64..64 {
+        let v: f32 = if i < sc.styles.len() { sc.styles[i] } else { 1.0 }
+        fr.d.prev_styles[i] = if fr.cut { v } else { fr.d.styles[i] }
+        fr.d.styles[i] = v
+    }
+}
+priv fn same_images(a: Quality, b: Quality) -> bool { a.level == b.level && a.scale == b.scale && a.fog == b.fog }
+pub fn linear(c: f32) -> f32 { std.f32.pow(std.f32.max(c, 0.0), 2.2) }
+
 /// Makes the gb_, prev_ and fr_ images for `fr.d.size`.
-pub fn Geometry.resize(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Geometry.resize(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
+    for i in g.made { gpu.Vk.img_free(i) }
+    g.made.clear()
+    let w: u32 = fr.d.size[0]
+    let h: u32 = fr.d.size[1]
+    let im: Images = fr.d.img
+    im.gb_albedo = g.image(w, h, gpu.FMT_RGBA8)?
+    im.gb_normal = g.image(w, h, gpu.FMT_RGBA16F)?
+    im.gb_surface = g.image(w, h, gpu.FMT_RGBA8)?
+    im.gb_motion = g.image(w, h, gpu.FMT_RGBA16F)?
+    im.gb_viewz = g.image(w, h, gpu.FMT_R32F)?
+    im.gb_glow = g.image(w, h, gpu.FMT_RG11B10F)?
+    im.gb_depth = g.image(w, h, gpu.FMT_D32F)?
+    im.prev_normal = g.image(w, h, gpu.FMT_RGBA16F)?
+    im.prev_surface = g.image(w, h, gpu.FMT_RGBA8)?
+    im.prev_viewz = g.image(w, h, gpu.FMT_R32F)?
+    im.fr_color = g.image(w, h, gpu.FMT_RGBA8)?
+    im.fr_normal = g.image(w, h, gpu.FMT_RGBA16F)?
+    im.fr_surface = g.image(w, h, gpu.FMT_RGBA8)?
+    im.fr_viewz = g.image(w, h, gpu.FMT_R32F)?
+    fr.d.img = im
+    gpu.Vk.img_clear(im.prev_viewz, [SKY_Z, 0.0, 0.0, 0.0])
+    gpu.Vk.img_clear(im.prev_normal, [0.0, 0.0, 0.0, 0.0])
+    gpu.Vk.img_clear(im.prev_surface, [0.0, 0.0, 0.0, 0.0])
+}
+pub fn Geometry.image(mut g: Geometry, w: u32, h: u32, format: u32) -> u32 needs { gpu.Vk } fails { RenderError } {
+    let usage: u32 = gpu.USE_SAMPLED | gpu.USE_TARGET
+    if format != gpu.FMT_D32F { usage = usage | gpu.USE_STORAGE }
+    let i: u32 = new_image(w, h, format, usage)?
+    g.made.push(i)
+    i
+}
+
 /// Corners, faces, light maps and ray structures of a map and its doors.
-pub fn Geometry.load_map(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Geometry.load_map(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+    g.drop_bsps()
+    g.verts.used = 0
+    g.indices.used = 0
+    g.faces.used = 0
+    g.lightmaps.used = 0
+    g.past.clear()
+    // The table of indices holds those of the models too.
+    g.corners.used = 0
+    g.poses.used = 0
+    g.alias.clear()
+    // Another game folder may have given the numbers of models to others.
+    for s in g.slots { if s.blas != 0 { gpu.Vk.blas_free(s.blas) } }
+    g.slots.clear()
+    let .Some(at) = models.bsp_of(world) else { fail RenderError { why: "the world is no map" } }
+    g.need_bsp(mut cx, models, at, mut mats)?
+    g.clear = clear_water(models.bsps[at])
+    // Everything the map may show, now rather than in the middle of a fight.
+    for b in 0..models.bsps.len() { g.need_bsp(mut cx, models, b.to_u32(), mut mats)? }
+    for i in 0..models.alias.len() {
+        g.need_alias(models, i.to_u32())?
+        for s in 0..models.alias[i].skins.len() { let _ = mats.skin(mut cx, models.alias[i], s.to_u32(), 0.0, .None) }
+    }
+    g.seen_from = 0xffff_fffe
+    if g.trace && gpu.Vk.blas_compact() != 0 { fail RenderError { why: gpu.error_text() } }
+}
+
+/// Makes sure that a file with faces is on the GPU.
+pub fn Geometry.need_bsp(mut g: Geometry, mut cx: q.Ctx, models: model.Models, at: u32, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+    while g.bsps.len() < models.bsps.len() { g.bsps.push(BspMesh {}) }
+    if g.bsps[at].subs.len() > 0 { return }
+    let tex: u32 = mats.add_bsp(mut cx, models.bsps[at])
+    let is_world: bool = models.bsps[at].submodels.len() > 1 || at == 0
+    let mesh: BspMesh = g.add_bsp(models.bsps[at], tex, is_world)?
+    g.bsps[at] = move mesh
+}
+
 /// The table of things of this frame, poses of models, the structure for rays.
-pub fn Geometry.update(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: model.Models, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Geometry.update(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: model.Models, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+    g.insts.clear()
+    g.solid.clear()
+    g.front.clear()
+    g.tops.clear()
+    g.now.clear()
+    g.jobs.clear()
+    g.dyn_used = 0
+    g.count += 1
+    g.tracing = fr.rays
+    if sc.world is .Some(w) {
+        if models.bsp_of(w) is .Some(b) { g.mark_seen(models.bsps[b], b, cx.cv.on(.RNovis)) }
+        g.add_ent(mut cx, fr, models, q.DrawEnt { id: NONE, model: w }, sc, mut mats)?
+    }
+    if cx.cv.on(.RDrawentities) {
+        for i in 0..sc.ents.len() { g.add_ent(mut cx, fr, models, sc.ents[i], sc, mut mats)? }
+    }
+    if sc.gun is .Some(e) { if cx.cv.on(.RDrawviewmodel) { g.add_gun(mut cx, models, e, sc, mut mats)? } }
+    g.run_poses()?
+    if g.count % 256 == 0 { g.sweep_slots() }
+    g.inst_buf.used = 0
+    let _ = g.inst_buf.take(g.insts.len())?
+    let _ = put_insts(g.inst_buf.buf, 0, g.insts)
+    fr.d.num_insts = g.insts.len().to_u32()
+    fr.d.tlas = 0
+    if fr.rays {
+        let n: u32 = g.tops.len().to_u32()
+        if n > g.tlas_max || g.tlas == 0 {
+            if g.tlas != 0 { gpu.Vk.tlas_free(g.tlas) }
+            g.tlas_max = std.num.max(1024, n * 2)
+            g.tlas = gpu.Vk.tlas_new(g.tlas_max)
+            if g.tlas == 0 { fail RenderError { why: gpu.error_text() } }
+        }
+        if gpu.Vk.tlas_build(g.tlas, g.tops) != 0 { fail RenderError { why: gpu.error_text() } }
+        fr.d.tlas = g.tlas
+    }
+    let now: u64 = (g.count & 1).to_u64()
+    fr.d.dyn_verts = g.dyn_verts[now].addr()
+    fr.d.prev_dyn_verts = g.dyn_verts[1 - now].addr()
+    fr.d.verts = g.verts.addr()
+    fr.d.indices = g.indices.addr()
+    fr.d.faces = g.faces.addr()
+    fr.d.lightmaps = g.lightmaps.addr()
+    fr.d.insts = g.inst_buf.addr()
+}
+
+pub fn Geometry.add_ent(mut g: Geometry, mut cx: q.Ctx, fr: Frame, models: model.Models, e: q.DrawEnt, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+    if e.model.to_u64() >= models.list.len() || e.alpha <= 0.0 { return }
+    // Sprites and lightning belong to the effects.
+    if fx_draws(models, e) { return }
+    match models.list[e.model].what {
+        .Brush { bsp, sub } => {
+            g.need_bsp(mut cx, models, bsp, mut mats)?
+            g.add_brush(models, e, bsp, sub, sc)
+        }
+        .Alias { at } => g.add_model(mut cx, models, e, at, false, sc, mut mats)?
+        _ => {}
+    }
+}
+priv fn Geometry.add_gun(mut g: Geometry, mut cx: q.Ctx, models: model.Models, e: q.DrawEnt, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+    if e.model.to_u64() >= models.list.len() || e.alpha <= 0.0 { return }
+    if models.list[e.model].what is .Alias { at } { g.add_model(mut cx, models, e, at, true, sc, mut mats)? }
+}
+
+/// A map, a door, an ammo box.
+pub fn Geometry.add_brush(mut g: Geometry, models: model.Models, e: q.DrawEnt, bsp: u32, sub: u32, sc: q.Scene) needs { gpu.Vk } {
+    let s: SubMesh = g.bsps[bsp].subs[sub]
+    let at: u32 = g.insts.len().to_u32()
+    let i: Inst = Inst { xform: place(e.org, e.angles, 1.0, true), part: s.first, frame: if e.frame != 0 { 1 } else { 0 }, alpha: e.alpha, glow: e.glow, id: e.id }
+    g.remember(mut i, e, NONE)
+    if sub == 0 && e.id != NONE && models.world is .Some(w) {
+        let light: q.Vec3 = models.bsps[models.bsp_of(w) ?? 0].light_at(e.org.add(s.mins.add(s.maxs).scale(0.5)), sc.styles)
+        i.light = light_of(light)
+    }
+    g.insts.push(i)
+    let glass: bool = e.alpha < 0.999
+    let (mins, maxs) = moved_box(i.xform, s.mins, s.maxs)
+    if g.bsps[bsp].clusters.len() > 0 && sub == 0 {
+        g.draw_world(bsp, at)
+    } else if g.cam.sees(mins, maxs) {
+        let opaque: u32 = if glass { 0 } else if g.clear { s.liquid[0] } else { s.liquid[0] + s.liquid[1] }
+        for p in [PART_SOLID, PART_FENCE] {
+            if s.count[p] == 0 { continue }
+            let c: DrawCall = DrawCall { inst: at, first: s.first[p], count: s.count[p], holes: p == PART_FENCE }
+            if glass { g.front.push(c) } else { g.solid.push(c) }
+        }
+        if opaque > 0 { g.solid.push(DrawCall { inst: at, first: s.first[2], count: opaque }) }
+        if s.count[3] > 0 { g.solid.push(DrawCall { inst: at, first: s.first[3], count: s.count[3] }) }
+        if s.count[2] > opaque { g.front.push(DrawCall { inst: at, first: s.first[2] + opaque, count: s.count[2] - opaque }) }
+    }
+    // Glass throws no shadow, like water.
+    if s.blas[0] != 0 { g.add_top(i, at, s.blas[0], if s.count[0] > 0 { 0 } else { 1 }, if glass { MASK_LIQUID } else { MASK_WORLD }) }
+    if s.blas[1] != 0 { g.add_top(i, at, s.blas[1], 2, MASK_LIQUID) }
+    if s.blas[2] != 0 { g.add_top(i, at, s.blas[2], 3, MASK_SKY) }
+}
+
+/// Quake's light numbers (128 is normal, display values) as irradiance / pi.
+pub fn light_of(c: q.Vec3) -> q.Vec3 { q.v3(linear(c.x / 128.0), linear(c.y / 128.0), linear(c.z / 128.0)) }
+
+/// Looks up where a thing was in the last frame and notes where it is now.
+pub fn Geometry.remember(mut g: Geometry, mut i: Inst, e: q.DrawEnt, slot: u32) {
+    i.prev_xform = i.xform
+    i.prev_vert = i.first_vert
+    let found: bool = false
+    if g.past.lookup(e.id) is .Some(p) {
+        if p.model == e.model && !e.jumped {
+            i.prev_xform = p.xform
+            i.prev_vert = p.first_vert
+            found = true
+        }
+    }
+    if !found { i.flags = i.flags | INST_JUMPED }
+    g.now.insert(e.id, Past { xform: i.xform, first_vert: i.first_vert, model: e.model, slot })
+}
+
+/// An entry of the ray structure. `part`: PART_* of the first triangles in the structure below it.
+pub fn Geometry.add_top(mut g: Geometry, i: Inst, at: u32, blas: u32, part: u32, mask: u32) needs { gpu.Vk } {
+    let m: [f32; 12] = i.xform
+    g.tops.push(gpu.Instance {
+        transform: [m[0], m[3], m[6], m[9], m[1], m[4], m[7], m[10], m[2], m[5], m[8], m[11]]
+        custom_and_mask: at | mask << 24, sbt_and_flags: part, blas_addr: gpu.Vk.blas_addr(blas)
+    })
+}
+
 /// Sends `fr.d` to the GPU and sets `fr.addr`. After this nobody may change `fr.d` in this frame, except for images that shaders do not look up.
-pub fn Geometry.send(mut g: Geometry, mut fr: Frame) needs { gpu.Vk, Pod } {}
+pub fn Geometry.send(mut g: Geometry, mut fr: Frame) needs { gpu.Vk, Pod } {
+    let flags: u32 = 0
+    if fr.cut { flags = flags | FRAME_CUT }
+    if fr.d.contents <= q.CONTENTS_WATER && fr.d.contents >= q.CONTENTS_LAVA { flags = flags | FRAME_UNDERWATER }
+    if fr.rays { flags = flags | FRAME_RAYS }
+    fr.d.flags = flags
+    let at: u64 = gpu.Vk.frame_index().to_u64() * FRAME_STEP
+    let _ = put_frame(g.frame_buf, at, fr.d)
+    fr.addr = gpu.Vk.buf_addr(g.frame_buf) + at
+}
+
 /// Fills the gb_ images, then the fr_ images.
-pub fn Geometry.draw(mut g: Geometry, fr: Frame) needs { gpu.Vk, Pod } {}
+pub fn Geometry.draw(mut g: Geometry, fr: Frame) needs { gpu.Vk, Pod } {
+    let im: Images = fr.d.img
+    let p: gpu.PassDesc = gpu.PassDesc {
+        colors: [im.gb_albedo, im.gb_normal, im.gb_surface, im.gb_motion, im.gb_viewz, im.gb_glow], ncolors: 6
+        depth: im.gb_depth, clear: 63 | gpu.CLEAR_DEPTH, clear_depth: 0.0
+    }
+    p.clear_color[16] = SKY_Z
+    let _ = gpu.Vk.pass_begin(p)
+    for c in g.solid { draw_part(fr, if c.holes { g.holes_pipe } else { g.pipe }, g.indices.buf, c) }
+    gpu.Vk.pass_end()
+    let f: gpu.PassDesc = gpu.PassDesc { colors: [im.fr_color, im.fr_normal, im.fr_surface, im.fr_viewz, 0, 0], ncolors: 4, depth: im.gb_depth, clear: 15 }
+    f.clear_color[12] = SKY_Z
+    let _ = gpu.Vk.pass_begin(f)
+    for c in g.front { draw_part(fr, g.front_pipe, g.indices.buf, c) }
+    gpu.Vk.pass_end()
+    gpu.Vk.barrier()
+}
+@inline
+priv fn draw_part(fr: Frame, pipe: u32, indices: u32, c: DrawCall) needs { gpu.Vk } {
+    let push: [u32; 3] = [(fr.addr & 0xffff_ffff).to_u32(), (fr.addr >> 32).to_u32(), c.inst]
+    gpu.Vk.draw_indexed(pipe, push, indices, 0, c.count, 1, c.first, 0, 0)
+}
+
+/// Shows one image of the frame instead of the picture (r_debug), or a plain first picture when nothing else makes one.
+pub fn Geometry.debug_view(mut g: Geometry, fr: Frame, mode: u32) needs { gpu.Vk } {
+    if fr.d.img.result == 0 { return }
+    gpu.Vk.barrier()
+    over(fr, g.debug_pipe, fr.d.out_size[0], fr.d.out_size[1], [mode, fr.d.img.result])
+}
+
 /// Turns this frame into the last one.
-pub fn Geometry.end(mut g: Geometry, mut fr: Frame) needs { gpu.Vk } {}
+pub fn Geometry.end(mut g: Geometry, mut fr: Frame) needs { gpu.Vk } {
+    std.mem.swap(mut g.past, mut g.now)
+    let im: Images = fr.d.img
+    fr.d.img.gb_normal = im.prev_normal
+    fr.d.img.gb_surface = im.prev_surface
+    fr.d.img.gb_viewz = im.prev_viewz
+    fr.d.img.prev_normal = im.gb_normal
+    fr.d.img.prev_surface = im.gb_surface
+    fr.d.img.prev_viewz = im.gb_viewz
+    fr.cut = false
+}

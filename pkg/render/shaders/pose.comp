@@ -1,0 +1,35 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Corners of an alias model between two of its poses (GL_DrawAliasFrame), for drawing and for rays. Runs before the frame's data are
+// sent, so it gets all addresses itself.
+#include "common.glsl"
+layout(local_size_x = 64) in;
+struct Corner { uint vert; vec2 uv; };
+REF(Corner, Corners);
+layout(push_constant, scalar) uniform PushBlock {
+  Corners corners;     // of this model: number of the packed corner, place on the skin
+  Uints poses;         // packed corners of all poses: x, y, z, number of the normal
+  Floats normals;      // the table of 162
+  Verts to;
+  uint pose_a, pose_b; // first packed corner of both poses
+  uint count;
+  float lerp;
+  vec3 scale;
+  vec3 org;
+} pc;
+vec3 place(uint p) { return vec3(p & 255u, (p >> 8) & 255u, (p >> 16) & 255u) * pc.scale + pc.org; }
+vec3 normal(uint p) { uint n = 3u * min(p >> 24, 161u); return vec3(pc.normals.at[n], pc.normals.at[n + 1u], pc.normals.at[n + 2u]); }
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= pc.count) return;
+  Corner c = pc.corners.at[i];
+  uint a = pc.poses.at[pc.pose_a + c.vert], b = pc.poses.at[pc.pose_b + c.vert];
+  Vert v;
+  v.pos = mix(place(a), place(b), pc.lerp);
+  vec3 n = mix(normal(a), normal(b), pc.lerp);
+  v.normal = oct_pack(dot(n, n) > 1e-6 ? n : normal(b));
+  v.uv = c.uv;
+  v.face = 0u;
+  v.pad = 0u;
+  pc.to.at[i] = v;
+}

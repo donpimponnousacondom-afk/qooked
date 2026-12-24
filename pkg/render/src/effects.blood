@@ -1,9 +1,220 @@
 // Particles, explosions, sprites and lightning. Owner: the fx job (with effects_*.blood, fx_*).
+// `update` turns the scene into a list of small records (FxItem), sorted from far to near; the shaders make pictures of them.
+// The game's rules decide what exists and where. What it looks like is decided here and in shaders/fx_*.
 namespace render
 
-pub struct Effects {}
+/// One thing that flies, burns or sparks. shaders/fx_struct.glsl has the same fields.
+@repr(C) @derive(Copy)
+pub struct FxItem {
+    pub pos: q.Vec3 = q.Vec3 {}
+    /// Half its width in units.
+    pub size: f32 = 1.0
+    /// Particles: speed.
+    pub dir: q.Vec3 = q.Vec3 {}
+    /// 1 new, 0 gone.
+    pub life: f32 = 1.0
+    /// Linear.
+    pub color: q.Vec3 = q.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub glow: f32 = 0.0
+    /// Tag of q.PartKind, or FX_*.
+    pub kind: u32 = 0
+    pub seed: u32 = 0
+    pub a: u32 = 0
+    pub b: u32 = 0
+}
 
-pub fn Effects.new(mut cx: q.Ctx, mut sh: Shaders) -> Effects needs { gpu.Vk, Pod } fails { RenderError } { Effects {} }
-pub fn Effects.update(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: model.Models, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// The most things in one frame.
+pub const FX_MAX: u64 = 10240
+priv const FX_BYTES: u64 = 64
+/// Frames that may be in flight.
+priv const FX_PARTS: u64 = 3
+
+pub struct Effects {
+    /// The game's 256 colours, linear.
+    pub palette: Vec<q.Vec3> = []
+    /// FX_PARTS parts of FX_MAX records.
+    pub buf: u32 = 0
+    pub items: Vec<FxItem> = []
+    pub sorted: Vec<FxItem> = []
+    pub keys: Vec<u64> = []
+    /// Records of FX_HEAT stand first in `sorted`: they bend the picture before anything is drawn over it.
+    pub heats: u32 = 0
+    pub part_pipe: u32 = 0
+    pub shape_pipe: u32 = 0
+    pub fire_pipe: u32 = 0
+    pub heat_pipe: u32 = 0
+    pub noise: u32 = 0
+    /// The picture before the effects, made when something bends it.
+    pub copy: u32 = 0
+    pub copy_size: [u32; 2] = [0; 2]
+    pub booms: Vec<FxBoom> = []
+    pub flashes: Vec<FxFlash> = []
+    pub time: f64 = 0.0
+    pub map_serial: u64 = 0
+    /// Light of the map around things that fly, by place, for a tenth of a second.
+    pub marks: FxMarks = FxMarks {}
+    pub still: Map<u64, u32> = Map.new()
+    pub still_until: f64 = 0.0
+}
+
+pub fn Effects.new(mut cx: q.Ctx, mut sh: Shaders) -> Effects needs { gpu.Vk, Pod } fails { RenderError } {
+    let e: Effects = Effects { palette: linear_palette(cx) }
+    e.buf = gpu.Vk.buf_new(FX_BYTES * FX_MAX * FX_PARTS, gpu.UPLOAD)
+    if e.buf == 0 { fail RenderError { why: "no memory for effects: ${gpu.error_text()}" } }
+    e.part_pipe = sh.raster(cx, fx_raster(), "fx_part.vert", "fx_part.frag")?
+    e.shape_pipe = sh.raster(cx, fx_raster(), "fx_shape.vert", "fx_shape.frag")?
+    e.fire_pipe = sh.raster(cx, fx_raster(), "fx_shape.vert", "fx_fire.frag")?
+    e.heat_pipe = sh.raster(cx, fx_raster(), "fx_shape.vert", "fx_heat.frag")?
+    e.new_marks(cx, mut sh)?
+    e.noise = gpu.Vk.img_new(gpu.ImageDesc { w: 64, h: 64, d: 64, format: gpu.FMT_RGBA8, usage: RW })
+    if e.noise == 0 { fail RenderError { why: "no noise for effects: ${gpu.error_text()}" } }
+    gpu.Vk.dispatch(sh.compute(cx, "fx_noise.comp")?, 16, 16, 16, [0, 0, e.noise])
+    gpu.Vk.barrier()
+    e
+}
+
+/// Draws over `hdr`: what the shader returns is added, its alpha hides what was there.
+priv fn fx_raster() -> gpu.RasterDesc {
+    let d: gpu.RasterDesc = gpu.RasterDesc { colors: 1 }
+    d.color_formats[0] = gpu.FMT_RGBA16F
+    d.blend[0] = gpu.BLEND_PREMULTIPLIED
+    d
+}
+
+/// gfx/palette.lmp as light. Grey steps if it is missing.
+priv fn linear_palette(cx: q.Ctx) -> Vec<q.Vec3> {
+    let light: Vec<f32> = Vec.with_capacity(256)
+    for i in 0..256u32 { light.push(std.f64.pow(i.to_f64() / 255.0, 2.2).to_f32()) }
+    let out: Vec<q.Vec3> = Vec.with_capacity(256)
+    if cx.files.find("gfx/palette.lmp") is .Some(at) {
+        let d: [u8] = cx.files.view(at)
+        if d.len() >= 768 {
+            for i in 0..256 { out.push(q.v3(light[d[i * 3].to_u64()], light[d[i * 3 + 1].to_u64()], light[d[i * 3 + 2].to_u64()])) }
+            return out
+        }
+    }
+    for i in 0..256 { out.push(q.v3(light[i], light[i], light[i])) }
+    out
+}
+
+pub fn Effects.update(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: model.Models, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+    e.items.clear()
+    if sc.time > e.still_until || sc.time < e.still_until - 0.2 {
+        e.still.clear()
+        e.still_until = sc.time + 0.1
+    }
+    if cx.cv.on(.RDrawparticles) { e.add_particles(sc) }
+    e.add_things(mut cx, mut fr, models, sc, mut mats)?
+    e.find_marks(models, sc, cx.cv.on(.RDecals))?
+    e.find_light(models, sc)
+    e.sort(fr)
+    if e.sorted.len() > 0 {
+        let at: u64 = gpu.Vk.frame_index().to_u64() * FX_MAX
+        if put_fx(e.buf, at, e.sorted) != 0 { fail RenderError { why: "effects: ${gpu.error_text()}" } }
+    }
+}
+
+priv fn Effects.add_particles(mut e: Effects, sc: q.Scene) {
+    let most: u64 = std.num.min(sc.parts.len(), 8192)
+    for i in 0..most {
+        let p: q.Particle = sc.parts[i]
+        e.items.push(FxItem {
+            pos: p.org, size: p.size, dir: p.vel, life: std.f32.clamp(p.life, 0.0, 1.0), color: e.palette[(p.color & 255).to_u64()]
+            kind: p.kind.tag().to_u32(), seed: p.seed
+        })
+    }
+}
+
+/// Far things first, so that near ones lie over them. What is behind the eye goes.
+priv fn Effects.sort(mut e: Effects, fr: Frame) {
+    e.keys.clear()
+    e.sorted.clear()
+    let eye: q.Vec3 = fr.d.eye
+    let fwd: q.Vec3 = fr.d.fwd
+    for i in 0..e.items.len() {
+        let z: f32 = e.items[i].pos.sub(eye).dot(fwd)
+        // Large things reach in front of the eye though their middle lies behind it.
+        if z + e.items[i].size * 2.0 < 1.0 { continue }
+        let far: u64 = (std.f32.clamp(65536.0 - z, 0.0, 131072.0) * 1024.0).to_u64()
+        let last: u64 = if e.items[i].kind == FX_HEAT { 0 } else { 1 }
+        e.keys.push(last << 63 | far << 32 | i)
+    }
+    e.keys.sort()
+    let n: u64 = std.num.min(e.keys.len(), FX_MAX)
+    // Too many: the farthest stay away.
+    e.heats = 0
+    for k in e.keys.len() - n..e.keys.len() {
+        let it: FxItem = e.items[e.keys[k] & 0xffff_ffff]
+        if it.kind == FX_HEAT { e.heats += 1 }
+        e.sorted.push(it)
+    }
+}
+
+/// Light of the map around a place, packed for fx_unpack(). One look at the map for each cube of 32 units.
+pub fn Effects.still_light(e: Effects, p: q.Vec3) -> u32 { e.still.lookup(still_cell(p)) ?? 0 }
+
+priv fn still_cell(p: q.Vec3) -> u64 {
+    let x: u64 = (std.f32.floor(p.x / 32.0).to_i64() + 4096).to_u64() & 8191
+    let y: u64 = (std.f32.floor(p.y / 32.0).to_i64() + 4096).to_u64() & 8191
+    let z: u64 = (std.f32.floor(p.z / 32.0).to_i64() + 4096).to_u64() & 8191
+    x | y << 13 | z << 26
+}
+
+/// Gives every record that light falls on the light of the map at its place (R_LightPoint).
+priv fn Effects.find_light(mut e: Effects, models: model.Models, sc: q.Scene) {
+    let bsp: Option<u32> = if sc.world is .Some(w) { models.bsp_of(w) } else { .None }
+    for i in 0..e.items.len() {
+        let kind: u32 = e.items[i].kind
+        if kind > 8 && kind != FX_PICTURE && kind != FX_BUBBLE && kind != FX_BOOM { continue }
+        let pos: q.Vec3 = e.items[i].pos
+        let cell: u64 = still_cell(pos)
+        if e.still.lookup(cell) is .Some(known) {
+            e.items[i].b = known
+            continue
+        }
+        let light: q.Vec3 = q.v3(50.0, 48.0, 45.0)
+        if bsp is .Some(b) { light = models.bsps[b].light_at(pos, sc.styles) }
+        let packed: u32 = pack_light(light.x) | pack_light(light.y) << 10 | pack_light(light.z) << 20
+        e.still.insert(cell, packed)
+        e.items[i].b = packed
+    }
+}
+/// `v`: 128 is a light map's normal white.
+priv fn pack_light(v: f32) -> u32 {
+    let lit: f32 = std.f64.pow((v / 128.0).to_f64(), 2.2).to_f32()
+    (std.f32.sqrt(std.f32.clamp(lit / 8.0, 0.0, 1.0)) * 1023.0 + 0.5).to_u32()
+}
+
 /// Draws into `hdr`, tested against gb_viewz and fr_viewz.
-pub fn Effects.draw(mut e: Effects, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Effects.draw(mut e: Effects, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
+    if e.sorted.is_empty() || fr.d.img.hdr == 0 || fr.d.img.gb_viewz == 0 { return }
+    if e.heats > 0 {
+        if e.copy == 0 || e.copy_size[0] != fr.d.size[0] || e.copy_size[1] != fr.d.size[1] {
+            if e.copy != 0 { gpu.Vk.img_free(e.copy) }
+            e.copy = new_image(fr.d.size[0], fr.d.size[1], gpu.FMT_RGBA16F, RW)?
+            e.copy_size = fr.d.size
+        }
+        gpu.Vk.img_copy(fr.d.img.hdr, e.copy)
+    }
+    let at: u64 = gpu.Vk.buf_addr(e.buf) + gpu.Vk.frame_index().to_u64() * FX_MAX * FX_BYTES
+    let p: Vec<u32> = push(fr, [gpu.lo(at), gpu.hi(at), e.noise, e.copy])
+    gpu.Vk.barrier()
+    let d: gpu.PassDesc = gpu.PassDesc { ncolors: 1 }
+    d.colors[0] = fr.d.img.hdr
+    if gpu.Vk.pass_begin(d) != 0 { fail RenderError { why: "effects: ${gpu.error_text()}" } }
+    // One call for each run of records that the same shader draws.
+    let first: u64 = 0
+    while first < e.sorted.len() {
+        let pipe: u32 = e.pipe_of(e.sorted[first].kind)
+        let end: u64 = first + 1
+        while end < e.sorted.len() && e.pipe_of(e.sorted[end].kind) == pipe { end += 1 }
+        gpu.Vk.draw(pipe, p, (end - first).to_u32() * 6, 1, first.to_u32() * 6, 0)
+        first = end
+    }
+    gpu.Vk.pass_end()
+    gpu.Vk.barrier()
+}
+
+priv fn Effects.pipe_of(e: Effects, kind: u32) -> u32 {
+    if kind < 16 { e.part_pipe } else if kind < FX_BOOM { e.shape_pipe } else if kind < FX_HEAT { e.fire_pipe } else { e.heat_pipe }
+}

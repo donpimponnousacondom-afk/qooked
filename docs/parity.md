@@ -24,7 +24,8 @@ Both sides must follow these, or the first line already differs.
 1. **Frame length** is one f64, by default `1.0 / 72.0`. Every host frame first does `realtime += dt` and `frametime = dt`; nothing is
    clamped or skipped. `SV_SpawnServer` sets `host_frametime = 0.1` for its two settling steps, and that 0.1 stays until the end of
    the host frame that ran `map`, so that frame's server step is 0.1 s long as well.
-2. **Random numbers** are `seed = seed * 1103515245 + 12345`, result `(seed >> 16) & 0x7fff`: `q.Rand`. One stream for everything.
+2. **Random numbers** are `seed = seed * 1103515245 + 12345`, result `(seed >> 16) & 0x7fff`: `q.Rand`. One stream for everything, but
+   particles have a second one that starts at 77, so that their number does not decide what monsters do.
    The seed is 1 when frame 0 begins. `_Host_Frame` then throws one number away in every frame, before anything else.
 3. **Settings**: all cvars have their default. No config file is read (`quake.rc` and `default.cfg` neither). Before frame 0 the command
    buffer holds `sv_protocol P`, `skill N`, then `map M` or `playdemo D`. The defaults are 666, 1 and seed 1.
@@ -36,6 +37,10 @@ Both sides must follow these, or the first line already differs.
    on the mixer. Give the mixer a generator of its own.)
 7. **The key destination** is the game, the console is closed, the window is 800 x 600.
 8. In C, `steptrace` in `SV_WalkMove` can be used without a value. Here it starts as zero.
+9. **A new map** takes the beams, lights, particles and the kick of the last hit of the old one away at once (`Host_ClearMemory`). In QuakeSpasm they stay for the
+   one frame until the server's greeting arrives, and beams draw random numbers meanwhile. The
+   reference also draws no picture under the loading plaque, because that moves view, tints and particles by an extra step.
+10. **One known difference**: the port's eye does not climb out of the floor when a map starts (`v_oldz`). Seen on `lqdm11`, frame 3.
 
 ## The trace
 
@@ -82,7 +87,7 @@ the track number). Volume is 0 to 1 as f32. A missing sound file changes nothing
   hides the screen no view is computed and they keep their old values.
 - `visible` (count:hash): the list `cl_visedicts` after `CL_ReadFromServer`: moved entities, then beams, in this order. Each goes in as
   model name, frame, skin, alpha byte (i32), origin (3 f32), angles (3 f32). Entities made by `makestatic` are not in it.
-- `particles` (count:hash): after `CL_RunParticles`. Hash each particle alone, starting anew: origin, colour, velocity, ramp, die as
+- `particles` (count:hash): after `CL_RunParticles`. Hash each particle alone, starting anew: origin, colour, velocity, ramp (types 3 to 5 only), die as
   f32, type as i32 (`ptype_t`). The result is the wrapping **sum** of these hashes, so the order does not matter.
 - `dlights` (count:hash): the slots with `die >= cl.time` and a radius that is not 0, before `CL_DecayLights`: key (i32), origin,
   radius, die, decay, minlight, colour (3 f32).

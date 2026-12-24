@@ -1,0 +1,97 @@
+// The lamps of LibreQuake's maps: read, fitted, sorted into the grid.
+namespace render
+
+priv fn open_test_map(name: str) -> model.Bsp needs { std.sys.Fs } fails { model.BadModel, std.sys.IoError } {
+    let d: Vec<u8> = std.sys.Fs.read("data/maps/$name.bsp")?
+    let lit: Vec<u8> = if std.sys.Fs.exists("data/maps/$name.lit")? { std.sys.Fs.read("data/maps/$name.lit")? } else { [] }
+    let log: Vec<str> = []
+    model.parse_bsp("maps/$name.bsp", d, lit, mut log)?
+}
+
+priv fn ms(from: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - from) / 1_000_000 }
+
+test "lamps of all kinds are read" {
+    let ents: Vec<EntText> = read_entities("{ \"classname\" \"worldspawn\" \"_sunlight\" \"200\" }\n{ \"light\" \"0 90 0\" \"light\" \"5\" \"wait\" \"2,5\" \"delay\" \"\" }")
+    assert ents.len() == 2
+    assert ents[1].num("light", 300.0) == 0.0
+    assert ents[1].num("wait", 1.0) == 2.0
+    assert ents[1].num("delay", 7.0) == 0.0
+    assert ents[0].num("_sunlight", 0.0) == 200.0
+}
+
+test "grids of the largest maps" {
+    provide { std.sys.Host } {
+        for name in ["lq_e4m3", "lq_e2m5", "lq_e1m4", "lq_e4m5", "lq_e2m4", "lq_e3m2"] {
+            let b: model.Bsp = open_test_map(name)?
+            let t0: u64 = std.sys.Clock.now()
+            let m: MapLamps = parse_lamps(b)
+            let t1: u64 = ms(t0)
+            let g: LightGrid = build_grid(b, m.list)
+            let used: u64 = 0
+            for i in 0..g.cells.len() / 2 { if g.cells[i * 2 + 1] > 0 { used += 1 } }
+            std.sys.Stdio.eprintln("$name: ${m.list.len()} lamps, ${m.suns.len()} suns, ${m.in_solid} in solid, cell ${g.cell}, ${g.cells.len() / 2} cells, $used used, ${g.items.len()} items, most ${g.most}, parse $t1 ms, all ${ms(t0)} ms")
+            assert used > 0 && m.list.len() > 0
+        }
+    }
+}
+
+/// Average of a colour over the lamps that count.
+priv fn mean_light(l: Vec<Lamp>) -> f32 {
+    let sum: f32 = 0.0
+    let n: f32 = 0.0
+    for x in l { if !x.hidden { sum += lum(x.color); n += 1.0 } }
+    sum / std.f32.max(n, 1.0)
+}
+
+test "lamps fitted to the light maps of all maps" {
+    provide { std.sys.Host } {
+        for e in std.sys.Fs.list("data/maps")? {
+            if !e.name.ends_with(".bsp") || e.name.starts_with("b_") { continue }
+            let name: str = e.name[0..e.name.len() - 4]
+            let b: model.Bsp = open_test_map(name)?
+            let t0: u64 = std.sys.Clock.now()
+            let m: MapLamps = parse_lamps(b)
+            let was: f32 = mean_light(m.list)
+            let sun: f32 = if m.suns.len() > 0 { lum(m.suns[0].color) } else { 0.0 }
+            let dome: f32 = lum(m.dome)
+            let f: Fit = fit_lamps(b, mut m)
+            let took: u64 = ms(t0)
+            let sun2: f32 = if m.suns.len() > 0 { lum(m.suns[0].color) } else { 0.0 }
+            std.sys.Stdio.eprintln("$name: ${m.list.len()} lamps ${f.spots} spots ${f.links} links, error ${f.before} -> ${f.after} stops, lamps $was -> ${mean_light(m.list)}, sun $sun -> $sun2, dome $dome -> ${lum(f.dome)}, rest ${lum(f.ambient)}, $took ms")
+            assert f.after <= f.before + 0.01
+            assert took < 1500
+        }
+    }
+}
+
+/// The places where lamps and light map disagree most, to find out why.
+priv fn show_worst(b: model.Bsp, m: MapLamps, most: u64) needs { std.sys.Stdio } {
+    let spots: Vec<Spot> = []
+    let rows: Vec<Row> = []
+    take_spots(b, mut spots, mut rows)
+    let links: Vec<Link> = []
+    let pvs: Vec<u8> = []
+    let x: Vec<q.Vec3> = []
+    for i in 0..m.list.len() {
+        b.fat_pvs(m.list[i].org, mut pvs)
+        link_lamp(b.nodes, b.planes, b.leafs, spots, m.list[i], i.to_u32(), pvs, mut links)
+        x.push(m.list[i].color)
+    }
+    predict(mut rows, links, x)
+    let n: u64 = 0
+    let bad: u64 = 0
+    for s in spots {
+        for k in 0u64..4 {
+            if s.styles[k] == 255 { break }
+            let r: Row = rows[s.first.to_u64() + k]
+            let e: f32 = std.f32.log2(std.f32.max(lum(r.sum), 0.0001) / std.f32.max(lum(r.want), 0.0001))
+            if lum(r.want) < 0.2 || std.f32.abs(e) < 2.5 { continue }
+            bad += 1
+            if n < most && bad % 7 == 0 {
+                n += 1
+                std.sys.Stdio.eprintln("  style ${s.styles[k]} err $e want ${lum(r.want)} at ${s.pos.x} ${s.pos.y} ${s.pos.z} n ${s.n.x} ${s.n.y} ${s.n.z} leaf ${b.leafs[s.leaf].contents}")
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("$bad of ${rows.len()} are far off")
+}

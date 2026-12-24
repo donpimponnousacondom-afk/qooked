@@ -76,6 +76,9 @@ of maps move by `tex_now`. Liquids that are opaque (lava, or water when the map 
 the `fr_` images. Models are blended between two poses in `pose.comp` with positions of this frame and the last, so that they have true motion. Models with
 alpha are drawn with a noise pattern that antialiasing smooths out.
 
+Without rays (`FRAME_RAYS` is off) `gbuffer.frag` adds the light map to `gb_glow`, already multiplied with the colour: the passes for light then leave the
+light of the map alone. After the front surfaces are drawn `gb_depth` holds the nearest of both; `gb_viewz` stays with the solid one.
+
 **Rays.** One structure per map part and door (built once, compact), one per monster (moved every frame). Things that hold a light (torches, flames) have
 the mask LAMPS and throw no shadows. The sky is its own part: rays that reach it see the sky, and the sun's shadow rays end there.
 
@@ -91,8 +94,16 @@ with the exact sum. Flickering lamps therefore flicker at once.
 sees the sky. One ray into the shine of the surface for all that is smoother than `mirror_rough`; rougher surfaces take `env` and the bounces. Both are
 denoised over time and space.
 
-**Water** bends what lies behind it, takes light away with depth, mirrors with Fresnel's law and moves with waves that keep Quake's rhythm. Lava glows and
-lights its room. Slime and teleporters are their own materials.
+**Compose** works in three steps. `compose_solid.comp` puts light and solid surfaces together in a picture of its own. `water_prep.comp` finds out, once for 8 x 8
+pixels, what a liquid must know about its surroundings: the light on it, how far the walls are, its average colour, and where lava heats the air. `water_front.comp`
+looks through liquids and glass at the solid picture, adds the air and writes `hdr`. `hdr.a` tells antialiasing how much a pixel changes by itself: 0 not at all, 1 so
+much that its past is worthless.
+
+**Water** bends what lies behind it, takes light away with depth in the colour of its texture, scatters some, mirrors with Fresnel's law and gathers light in moving lines
+on the ground. Its waves (`water_wave()` in `water.glsl`) keep Quake's swing of 8 units, 128 units long, 6.4 seconds; waves finer than a pixel become roughness. A pixel of
+water costs a ray through it (from r_quality 2 on; else it searches the picture), one mirrored ray and one for each of at most two lamps that glint. How clear it is: `r_wateralpha`
+if that is below 1, else the map's `_wateralpha`, `_slimealpha`, else 0.6 and 0.85. In maps whose visibility data was not made for clear water it is opaque and belongs to the
+solid surfaces. Lava glows and lights its room: its glow is changed by a drifting crust. Slime is thick and slow, teleporters are windows into a deep place.
 
 **Post** keeps Quake's darkness: exposure moves within narrow limits, bloom only comes from what is really bright, motion blur is short and never touches the gun
 while the camera rests. Settings can turn each part off. With HDR output, paper white stays at `r_sdr_white` nits and only highlights go up to `r_hdr_peak`.
@@ -110,14 +121,15 @@ while the camera rests. Settings can turn each part off. With HDR output, paper 
 | 4 | full | 2 | full size, 2 rays | 0.7 | large | 4x |
 
 `r_debug` shows one image instead of the picture (1 base colour, 2 normal, 3 roughness and metal, 4 motion, 5 depth, 6 direct light, 7 indirect light, 8 mirrors, 9 fog,
-10 glow, 11 light map, 12 number of lamps). `r_reference 1` traces full paths and gathers them while the camera rests: the truth to compare with, and good for
+10 glow, 11 light map, 12 number of lamps, 20 colour times light map, 21 normal of the face, 22 what a ray through the pixel hits, 23 its error in depth, 24 the front
+surface). `r_reference 1` traces full paths and gathers them while the camera rests: the truth to compare with, and good for
 pictures. `r_speeds 1` prints the milliseconds of each pass.
 
 ## Working on it
 
 ```sh
 tools/shaders.sh                                   # after every change in pkg/render/shaders
-tools/heavy blood build qooked.shot -o build/shot  # draws pictures without a window or a graphics card
+tools/heavy blood build shot.main -o build/shot    # draws pictures without a window or a graphics card
 build/shot --map lq_e1m1 --at "177 -471 217" --angles "26 269 0" --size 640x360 --frames 32 --out out/fight.png
 ```
 
