@@ -1,0 +1,1 @@
+-detail 0,1,4,100,600,1200,2000 -map lq_e2m4 -skill 2 -frames 2200

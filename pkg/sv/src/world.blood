@@ -241,46 +241,50 @@ pub fn test_entity_position(sv: Server, e: u32) -> bool {
     move_box(sv, origin, sv.vm.v(e, progs.E_MINS), sv.vm.v(e, progs.E_MAXS), origin, q.MOVE_NORMAL, e).startsolid
 }
 
-/// The brush model that a SOLID_BSP entity has. `.None` if it moves in another way than MOVETYPE_PUSH or has no such model: C ends the
-/// game with "SOLID_BSP without MOVETYPE_PUSH", here it is as solid as its box.
-fn brush_of(sv: Server, e: u32) -> Option<model.What> {
-    if sv.vm.f(e, progs.E_MOVETYPE) != q.MOVETYPE_PUSH.to_f32() { return .None }
-    let index = sv.vm.f(e, progs.E_MODELINDEX).to_i32()
-    if index <= 0 || index.to_u64() >= sv.model_at.len() { return .None }
-    let at = sv.model_at[index.to_u64()]
-    if at.to_u64() >= sv.models.list.len() { return .None }
-    match sv.models.list[at].what { .Brush { bsp, sub } => .Some(.Brush { bsp, sub }), _ => .None }
-}
-
 /// SV_ClipMoveToEntity with SV_HullForEntity: moves a box against one entity.
 pub fn clip_to_entity(sv: Server, e: u32, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3) -> Trace {
     let tr = Trace { allsolid: true, endpos: end }
-    let offset = sv.vm.v(e, progs.E_ORIGIN)
-    let solid = sv.vm.f(e, progs.E_SOLID)
-    let brush: Option<model.What> = if solid == q.SOLID_BSP.to_f32() { brush_of(sv, e) } else { .None }
-    if brush is .Some(.Brush { bsp, sub }) {
-        // The hull depends on the size: a point, the player, or something large.
-        let width: f32 = maxs.x - mins.x
-        let which: u32 = if width < 3.0 { 0 } else if width <= 32.0 { 1 } else { 2 }
-        let hull = sv.models.bsps[bsp].submodels[sub].hulls[which]
-        offset = hull.clip_mins.sub(mins).add(offset)
-        let from = start.sub(offset)
-        let to = end.sub(offset)
-        let f = hull.firstclip
-        let l = hull.lastclip
-        if hull.kind == .Point {
-            let _ = hull_check(sv.models.bsps[bsp].planes, sv.models.bsps[bsp].hull0, f, l, f, 0.0, 1.0, from, to, mut tr)
-        } else {
-            let _ = hull_check(sv.models.bsps[bsp].planes, sv.models.bsps[bsp].clipnodes, f, l, f, 0.0, 1.0, from, to, mut tr)
-        }
-    } else {
-        let hullmins = sv.vm.v(e, progs.E_MINS).sub(maxs)
-        let hullmaxs = sv.vm.v(e, progs.E_MAXS).sub(mins)
-        box_check(hullmins, hullmaxs, start.sub(offset), end.sub(offset), mut tr)
-    }
-    if tr.fraction != 1.0 { tr.endpos = tr.endpos.add(offset) }
+    clip_row(sv, row_of(sv, e), start, mins, maxs, end, mut tr)
     if tr.fraction < 1.0 || tr.startsolid { tr.ent = .Some(e) }
     tr
+}
+
+/// The part of it before `ent` is known. `tr` starts with allsolid and the end of the move.
+fn clip_row(sv: Server, row: [u32], start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, mut tr: Trace) {
+    let origin = row_v(row, progs.E_ORIGIN)
+    if std.f32.from_bits(row[progs.E_SOLID]) == q.SOLID_BSP.to_f32() {
+        if clip_brush(sv, row, origin, start, mins, maxs, end, mut tr) { return }
+    }
+    let hullmins = row_v(row, progs.E_MINS).sub(maxs)
+    let hullmaxs = row_v(row, progs.E_MAXS).sub(mins)
+    box_check(hullmins, hullmaxs, start.sub(origin), end.sub(origin), mut tr)
+    if tr.fraction != 1.0 { tr.endpos = tr.endpos.add(origin) }
+}
+
+/// The same for a SOLID_BSP entity and its brush model. False if it moves in another way than MOVETYPE_PUSH or has no such model: C
+/// ends the game with "SOLID_BSP without MOVETYPE_PUSH", here it is as solid as its box.
+fn clip_brush(sv: Server, row: [u32], origin: q.Vec3, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, mut tr: Trace) -> bool {
+    if std.f32.from_bits(row[progs.E_MOVETYPE]) != q.MOVETYPE_PUSH.to_f32() { return false }
+    let index = std.f32.from_bits(row[progs.E_MODELINDEX]).to_i32()
+    if index <= 0 || index.to_u64() >= sv.model_at.len() { return false }
+    let at = sv.model_at[index.to_u64()]
+    if at.to_u64() >= sv.models.list.len() { return false }
+    let .Brush { bsp, sub } = sv.models.list[at].what else { return false }
+
+    // The hull depends on the size: a point, the player, or something large.
+    let width: f32 = maxs.x - mins.x
+    let which: u32 = if width < 3.0 { 0 } else if width <= 32.0 { 1 } else { 2 }
+    let hull = sv.models.bsps[bsp].submodels[sub].hulls[which]
+    let offset = hull.clip_mins.sub(mins).add(origin)
+    let from = start.sub(offset)
+    let to = end.sub(offset)
+    let f = hull.firstclip
+    let l = hull.lastclip
+    let planes = sv.models.bsps[bsp].planes.view_of()
+    let nodes = if hull.kind == .Point { sv.models.bsps[bsp].hull0.view_of() } else { sv.models.bsps[bsp].clipnodes.view_of() }
+    let _ = hull_check(planes, nodes, f, l, f, 0.0, 1.0, from, to, mut tr)
+    if tr.fraction != 1.0 { tr.endpos = tr.endpos.add(offset) }
+    true
 }
 
 /// moveclip_t
@@ -303,28 +307,45 @@ struct MoveClip {
     pass_sized: bool
 }
 
+/// The engine's fields of an entity as one slice: one check of the bounds instead of one for each number.
+@inline
+fn row_of(sv: Server, e: u32) -> [u32] from { sv } {
+    let at = (e * sv.vm.stride).to_u64()
+    sv.vm.cells.view_of()[at..at + 105]
+}
+@inline
+fn row_v(row: [u32], f: u32) -> q.Vec3 {
+    q.v3(std.f32.from_bits(row[f]), std.f32.from_bits(row[f + 1]), std.f32.from_bits(row[f + 2]))
+}
+
 /// SV_ClipToLinks
 fn clip_to_links(sv: Server, node: u32, c: MoveClip, mut tr: Trace) {
+    let next = sv.area.next.view_of()
     let head = sv.area.heads + 2 * node + 1
-    let l = head
-    while true {
-        l = sv.area.next[l]
-        if l == head { break }
-        let solid = sv.vm.f(l, progs.E_SOLID)
+    let l = next[head]
+    while l != head {
+        let e = l
+        l = next[l]
+        let row = row_of(sv, e)
+        if !boxes_meet(c.boxmins, c.boxmaxs, row_v(row, progs.E_ABSMIN), row_v(row, progs.E_ABSMAX)) { continue }
+        let solid = std.f32.from_bits(row[progs.E_SOLID])
         // C ends the program for a trigger in this list. It means that solid changed without a new link.
-        if solid == 0.0 || l == c.pass || solid == q.SOLID_TRIGGER.to_f32() { continue }
+        if solid == 0.0 || e == c.pass || solid == q.SOLID_TRIGGER.to_f32() { continue }
         if c.kind == q.MOVE_NOMONSTERS && solid != q.SOLID_BSP.to_f32() { continue }
-        if !boxes_meet(c.boxmins, c.boxmaxs, sv.vm.v(l, progs.E_ABSMIN), sv.vm.v(l, progs.E_ABSMAX)) { continue }
         // Points never meet things with a size.
-        if c.pass_sized && sv.vm.f(l, progs.E_SIZE) == 0.0 { continue }
+        if c.pass_sized && std.f32.from_bits(row[progs.E_SIZE]) == 0.0 { continue }
         if tr.allsolid { return }
         // Nor what the entity has shot, nor who shot it.
-        if sv.vm.u(l, progs.E_OWNER) == c.pass || c.pass_owner == l { continue }
+        if row[progs.E_OWNER] == c.pass || c.pass_owner == e { continue }
 
-        let monster = sv.vm.f(l, progs.E_FLAGS).to_i32() & q.FL_MONSTER != 0
-        let hit = if monster { clip_to_entity(sv, l, c.start, c.mins2, c.maxs2, c.end) } else { clip_to_entity(sv, l, c.start, c.mins, c.maxs, c.end) }
+        let hit = Trace { allsolid: true, endpos: c.end }
+        if std.f32.from_bits(row[progs.E_FLAGS]).to_i32() & q.FL_MONSTER != 0 {
+            clip_row(sv, row, c.start, c.mins2, c.maxs2, c.end, mut hit)
+        } else {
+            clip_row(sv, row, c.start, c.mins, c.maxs, c.end, mut hit)
+        }
         if hit.allsolid || hit.startsolid || hit.fraction < tr.fraction {
-            hit.ent = .Some(l)
+            hit.ent = .Some(e)
             if tr.startsolid { hit.startsolid = true }
             tr = hit
         }

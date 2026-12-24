@@ -1,0 +1,168 @@
+# records a demo on start; -protocol 999 -frames 1300
+0 record parity3 start
+10 impulse 9
+20 +forward
+20 +speed
+20 +attack
+20 +jump
+20 impulse 3
+20 viewangles 17.290 226.877 0
+46 -speed
+46 -attack
+46 viewangles 24.963 273.479 0
+81 -forward
+81 -jump
+81 viewangles 19.414 257.183 0
+96 +forward
+96 viewangles -6.461 339.605 0
+116 +speed
+116 viewangles 6.847 340.912 0
+132 -speed
+132 +jump
+132 impulse 8
+132 viewangles 15.081 343.693 0
+156 -forward
+156 viewangles 7.358 20.953 0
+166 +forward
+166 +attack
+166 -jump
+166 viewangles -12.955 13.198 0
+201 +moveright
+201 +jump
+201 impulse 5
+201 viewangles 13.859 327.780 0
+213 -forward
+213 -jump
+213 viewangles 15.405 334.267 0
+239 +forward
+239 -moveright
+239 +speed
+239 impulse 7
+239 viewangles 21.348 344.829 0
+265 -speed
+265 +jump
+265 viewangles -4.805 3.229 0
+303 -forward
+303 +moveleft
+303 viewangles -12.235 321.980 0
+335 +forward
+335 -jump
+335 viewangles -14.982 317.890 0
+351 -forward
+351 -moveleft
+351 +speed
+351 -attack
+351 +jump
+351 impulse 4
+351 viewangles 0.839 308.829 0
+374 +forward
+374 -speed
+374 -jump
+374 impulse 3
+374 viewangles 2.099 1.938 0
+401 +attack
+401 +jump
+401 viewangles 26.031 357.364 0
+436 viewangles 1.404 343.887 0
+453 +back
+453 +moveleft
+453 -attack
+453 -jump
+453 viewangles -16.469 26.310 0
+491 -back
+491 -moveleft
+491 viewangles -9.138 16.891 0
+531 +attack
+531 viewangles 15.987 274.039 0
+566 +speed
+566 -attack
+566 viewangles -5.721 265.395 0
+575 +moveright
+575 -speed
+575 impulse 1
+575 viewangles -16.089 268.349 0
+615 -moveright
+615 viewangles -28.401 328.536 0
+631 +moveleft
+631 +speed
+631 +jump
+631 viewangles 1.535 276.806 0
+670 -speed
+670 +attack
+670 -jump
+670 impulse 4
+670 viewangles 4.765 298.843 0
+708 -forward
+708 -moveleft
+708 +moveright
+708 viewangles -11.843 246.155 0
+725 +forward
+725 -moveright
+725 +jump
+725 viewangles -25.278 21.619 0
+741 -forward
+741 -jump
+741 impulse 7
+741 viewangles -4.667 22.928 0
+775 +forward
+775 +speed
+775 -attack
+775 viewangles -22.757 28.565 0
+810 -speed
+810 +attack
+810 viewangles -32.155 284.805 0
+821 -forward
+821 +speed
+821 +jump
+821 viewangles 3.686 142.368 0
+855 +forward
+855 -attack
+855 -jump
+855 viewangles -0.781 174.693 0
+889 -forward
+889 +moveright
+889 -speed
+889 +attack
+889 viewangles 11.946 154.108 0
+903 +forward
+903 -moveright
+903 +speed
+903 -attack
+903 impulse 7
+903 viewangles 11.945 155.141 0
+935 -speed
+935 +attack
+935 impulse 1
+935 viewangles -13.879 189.103 0
+975 viewangles -29.809 188.959 0
+1005 viewangles 0.236 186.775 0
+1025 +moveleft
+1025 -attack
+1025 viewangles 18.395 194.266 0
+1062 -moveleft
+1062 +attack
+1062 impulse 8
+1062 viewangles 20.375 197.050 0
+1071 +speed
+1071 -attack
+1071 viewangles -7.430 197.039 0
+1080 +back
+1080 +jump
+1080 viewangles -25.486 188.397 0
+1092 -back
+1092 -speed
+1092 +attack
+1092 -jump
+1092 viewangles -30.608 182.507 0
+1111 -forward
+1111 -attack
+1111 viewangles -20.324 181.100 0
+1145 +forward
+1145 +speed
+1145 +attack
+1145 viewangles -34.145 218.994 0
+1182 -forward
+1182 -speed
+1182 -attack
+1182 viewangles -30.017 174.326 0
+1250 stop

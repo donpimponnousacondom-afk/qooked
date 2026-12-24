@@ -1,0 +1,145 @@
+// All entities of real maps, spawned by the real programs, against QuakeSpasm: every field, global, name and byte that C has at the
+// same moment, right after ED_LoadFromFile. `state_text` writes the same text as detail_server of tools/parity does.
+namespace sv
+
+/// The part of SV_SpawnServer before the entities, without clients.
+pub fn boot(mut cx: q.Ctx, map: str, skill: i32) -> Server needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    cx.files.add_file("progs.dat", std.sys.Fs.read("data/progs.dat")?)
+    for f in std.sys.Fs.list("data/progs")? { cx.files.add_file("progs/${f.name}", std.sys.Fs.read("data/progs/${f.name}")?) }
+    for f in std.sys.Fs.list("data/maps")? {
+        if f.name == "$map.bsp" || f.name.starts_with("b_") { cx.files.add_file("maps/${f.name}", std.sys.Fs.read("data/maps/${f.name}")?) }
+    }
+    let sv: Server = Server.new()
+    sv.protocol = q.PROTOCOL_FITZQUAKE
+    sv.skill = skill
+    load_progs(mut cx, mut sv)?
+    sv.clients.push(Client {})
+    sv.vm.alloc_edicts(8192, 2)
+    for _ in 0..8192 { sv.ents.push(Ent {}) }
+    let _ = signon_room(mut sv, 0)
+    sv.vm.loading = true
+    sv.time = 1.0
+    let file: str = "maps/$map.bsp"
+    let .Some(world) = sv.models.load_world(mut cx, file) else { fail q.Stop.Error("no map $map") }
+    sv.worldmodel = world
+    sv.world_bsp = sv.models.bsp_of(world) ?? 0
+    clear_world(mut sv)
+    sv.sound_precache = [""]
+    sv.model_precache = ["", file.clone()]
+    sv.model_at = [0, world]
+    for i in 1..sv.models.bsps[sv.world_bsp].submodels.len() {
+        sv.model_precache.push("*$i")
+        let at: u32 = sv.models.load(mut cx, "*$i")
+        sv.model_at.push(at)
+    }
+    let text: i32 = sv.vm.new_text(file)
+    sv.vm.set_i(0, progs.E_MODEL, text)
+    sv.vm.set_f(0, progs.E_MODELINDEX, 1.0)
+    sv.vm.set_f(0, progs.E_SOLID, q.SOLID_BSP.to_f32())
+    sv.vm.set_f(0, progs.E_MOVETYPE, q.MOVETYPE_PUSH.to_f32())
+    sv.vm.set_gf(progs.G_DEATHMATCH, cx.cv.f(.Deathmatch))
+    let name: i32 = sv.vm.new_text(map)
+    sv.vm.set_gi(progs.G_MAPNAME, name)
+    sv
+}
+
+const DIGITS: str = "0123456789abcdef"
+priv fn hex(x: u32) -> str {
+    let out: str = ""
+    for i in 0u32..8 {
+        let d: u64 = ((x >> (28 - i * 4)) & 15).to_u64()
+        out.push(DIGITS[d..d + 1])
+    }
+    out
+}
+
+priv fn is_part(name: str) -> bool { name.len() > 2 && (name.ends_with("_x") || name.ends_with("_y") || name.ends_with("_z")) }
+
+/// print_def of parity.c
+priv fn put_def(mut out: str, sv: Server, owner: str, d: progs.Def, cells: [u32], at: u64) {
+    if d.name.len() == 0 || d.kind == progs.EV_VOID || d.kind > progs.EV_POINTER || is_part(d.name) { return }
+    let v: u32 = cells[at]
+    let n: u64 = if d.kind == progs.EV_VECTOR { 3 } else { 1 }
+    let any: bool = false
+    for i in 0..n { if cells[at + i] != 0 { any = true } }
+    if !any || (d.kind == progs.EV_STRING && sv.vm.text(v.to_i32()) == "") { return }
+    out.push("$owner.${d.name} = ")
+    match d.kind {
+        progs.EV_STRING => {
+            out.push("\"")
+            for c in q.to_bytes(sv.vm.text(v.to_i32())) {
+                if c == '\n' { out.push("\\n") }
+                else if c == '"' || c == '\\' { out.push("\\${q.from_bytes([c])}") }
+                else if c < 32 || c > 126 { out.push("\\x${hex(c.to_u32())[6..]}") }
+                else { out.push(q.from_bytes([c])) }
+            }
+            out.push("\"")
+        }
+        progs.EV_ENTITY => out.push("entity $v")
+        progs.EV_FUNCTION => out.push("function ${sv.vm.funcs[v].name}")
+        progs.EV_FLOAT => out.push(hex(v))
+        progs.EV_VECTOR => out.push("${hex(v)} ${hex(cells[at + 1])} ${hex(cells[at + 2])}")
+        _ => out.push("int ${v.to_i32()}")
+    }
+    out.push("\n")
+}
+
+/// Globals that hold the same type for every name they have (find_kinds).
+priv fn sure_globals(vm: progs.Vm) -> Vec<bool> {
+    let kinds: Vec<u32> = Vec.filled(vm.globals.len(), 255)
+    for i in 1..vm.defs.len() {
+        let k: u32 = vm.defs[i].kind
+        if k == progs.EV_VOID || vm.defs[i].name.len() == 0 { continue }
+        let what: u32 = if k == progs.EV_STRING || k == progs.EV_ENTITY { k } else { 0 }
+        for j in 0u32..(if k == progs.EV_VECTOR { 3 } else { 1 }) {
+            let at: u32 = vm.defs[i].ofs + j
+            kinds[at] = if kinds[at] == 255 || kinds[at] == what { what } else { 254 }
+        }
+    }
+    kinds.map { k => k < 254 }
+}
+
+pub fn state_text(sv: Server, seed: u32) -> str {
+    let out: str = "== server 0 time 3ff0000000000000 edicts ${sv.vm.num_edicts}\n"
+    let sure: Vec<bool> = sure_globals(sv.vm)
+    for i in 1..sv.vm.defs.len() {
+        let at: u32 = sv.vm.defs[i].ofs
+        if at >= progs.RESERVED_OFS && at < sv.vm.num_globals && sure[at] { put_def(mut out, sv, "g", sv.vm.defs[i], sv.vm.globals, at.to_u64()) }
+    }
+    let free: str = ""
+    let freed: u32 = 0
+    for e in 0u32..sv.vm.num_edicts {
+        if sv.vm.free[e] { freed += 1; free.push("free $e\n"); continue }
+        let owner: str = "e$e"
+        for i in 1..sv.vm.fields.len() { put_def(mut out, sv, owner, sv.vm.fields[i], sv.vm.cells, (e * sv.vm.stride + sv.vm.fields[i].ofs).to_u64()) }
+    }
+    out.push(free)
+    for i in 0..sv.model_precache.len() { out.push("model $i ${sv.model_precache[i]}\n") }
+    for i in 0..sv.sound_precache.len() { out.push("sound $i ${sv.sound_precache[i]}\n") }
+    for i in 0..sv.lightstyles.len() { if sv.lightstyles[i].len() > 0 { out.push("style $i ${sv.lightstyles[i]}\n") } }
+    let bytes: Vec<u8> = []
+    for m in sv.signon { bytes.push_bytes(m.data) }
+    let h: u64 = fnv(bytes)
+    out.push("signon ${sv.signon.len()} ${bytes.len()} ${hex((h >> 32).to_u32())}${hex((h & 0xffff_ffff).to_u32())}\n")
+    out.push("freed $freed\nseed ${hex(seed)}\n")
+    out
+}
+
+priv fn fnv(b: [u8]) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for c in b { h = (h ^ c.to_u64()).wrapping_mul(0x100000001b3) }
+    h
+}
+
+test "write states for diff" {
+    provide { std.sys.Host } {
+        for map in ["start", "lq_e1m4", "lq_e2m5", "lq_e1m5"] {
+            let cx: q.Ctx = q.Ctx.new()
+            let sv: Server = boot(mut cx, map, 1)?
+            let text: str = sv.models.bsps[sv.world_bsp].entities.clone()
+            load_entities(mut cx, mut sv, text)?
+            std.sys.write_text("/var/tmp/qooked-dev/builtins-scratch/out/$map.blood.txt", state_text(sv, cx.rng.seed))?
+            std.sys.write_text("/var/tmp/qooked-dev/builtins-scratch/out/$map.blood.log", cx.take_out())?
+        }
+    }
+}
