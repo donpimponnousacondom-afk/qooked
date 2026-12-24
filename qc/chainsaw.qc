@@ -16,6 +16,7 @@ View model progs/v_saw.mdl, frames (the groups play on the client):
 .float	saw_free;		// when the engine has shaken off its load
 .float	saw_grind;		// when the next bite may be heard
 .float	saw_listen;		// when the noise reaches monsters again
+.float	saw_hush;		// how many times silence is still to be said again
 .float	saw_wound;		// damage a zombie or shambler has collected and not felt yet
 
 #define SAW_OFF			0
@@ -100,8 +101,22 @@ void() Saw_Stop =
 		return;
 
 	self.saw_state = SAW_OFF;
+	self.saw_hush = 3;
+	self.saw_until = time + 0.4;
 	sound (self, CHAN_WEAPON, "misc/null.wav", 1, ATTN_NORM);
 	sound (self, CHAN_SAW, "misc/null.wav", 1, ATTN_NORM);
+};
+
+// A sound travels in a message that can get lost, and a loop without its end goes on forever for whoever lost it.
+// So the silence comes again a few times, unless another weapon is using the channel.
+void() Saw_Hush =
+{
+	if (!self.saw_hush || time < self.saw_until || self.button0 || time < self.attack_finished + 0.5)
+		return;
+
+	self.saw_hush = self.saw_hush - 1;
+	self.saw_until = time + 1;
+	sound (self, CHAN_WEAPON, "misc/null.wav", 1, ATTN_NORM);
 };
 
 void() player_sawup1;
@@ -113,13 +128,18 @@ void() Saw_Frame =
 	{
 		self.effects = self.effects - (self.effects & EF_SAW);
 		if (self.saw_state == SAW_OFF)
+		{
+			Saw_Hush ();
 			return;
+		}
 
 		// put away alive: it splutters out, unless a shot is heard first
 		if (self.health > 0 && self.view_ofs != '0 0 0')
 		{
 			sound (self, CHAN_WEAPON, "weapons/saw_down.wav", 0.6, ATTN_NORM);
 			self.saw_state = SAW_OFF;
+			self.saw_hush = 3;
+			self.saw_until = time + 1;
 			return;
 		}
 
@@ -133,6 +153,13 @@ void() Saw_Frame =
 	{
 		Saw_Engine (SAW_START, "weapons/saw_start.wav", 1, 1.35);
 		player_sawup1 ();
+		return;
+	}
+
+	// Picking something up ends the frames of sawing (W_SetCurrentAmmo), and nobody else would see that the trigger is free.
+	if (self.saw_state == SAW_REV && !self.button0 && time > self.attack_finished)
+	{
+		Saw_Engine (SAW_DOWN, "weapons/saw_down.wav", 1, 0.75);
 		return;
 	}
 

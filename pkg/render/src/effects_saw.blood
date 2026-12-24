@@ -49,7 +49,7 @@ pub struct FxSaw {
     pub cut_time: f64 = -1.0
 }
 
-pub fn Effects.new_saw(mut e: Effects, cx: q.Ctx, sh: Shaders) needs { gpu.Vk } fails { RenderError } {
+pub fn Effects.new_saw(mut e: Effects, cx: q.Ctx, mut sh: Shaders) needs { gpu.Vk } fails { RenderError } {
     e.saw.pipe = sh.raster(cx, fx_raster(), "fx_saw.vert", "fx_saw.frag")?
 }
 

@@ -46,7 +46,7 @@ void main() {
   case FX_BLOOD:                                   // drops, and a mist between them
     if (r1 < 0.22) { size *= 3.4 + 4.0 * age + 2.0 * r2; hide = 0.36 * smoothstep(0.0, 0.5, p.life); streak = 0.02; }
     else { size *= 0.40 + 1.0 * r2 * r2; hide = 0.95 * smoothstep(0.0, 0.15, p.life); streak = 0.055; core = 1.0; }
-    tint = mix(p.color, vec3(0.30, 0.008, 0.006), 0.7);
+    tint = mix(p.color, vec3(0.46, 0.012, 0.008), 0.7);
     break;
   case FX_SPARK:
     size *= 0.16 + 0.16 * r1;
@@ -107,6 +107,8 @@ void main() {
   o_z = dot(pos - F.eye, F.fwd);
   o_uv = vec3(c.x, c.y * (1.0 + seen / r), seen / r);
   vec3 lit = hide > 0.0 && glow < 4.0 ? fx_light(p.pos, p.b, 0.0) : vec3(0);
+  // The particles of 1996 needed no light. A hit must not vanish in a dark room.
+  if (hide > 0.0 && glow < 4.0) lit = max(lit, vec3(kind == FX_BLOOD ? 0.45 : kind == FX_SMOKE ? 0.03 : 0.10));
   o_air = fx_fog(p.pos);
   o_color = vec4(tint * lit, hide);
   o_glow = vec4(tint * glow, core);

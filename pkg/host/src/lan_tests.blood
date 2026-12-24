@@ -8,6 +8,11 @@ struct Lan {
     now: f64 = 0.0
     /// Every how many datagrams one is lost, 0 for none.
     lose: u64 = 0
+    /// This game gets nothing, 0 for nobody.
+    deaf: u64 = 0
+    /// Every how many datagrams one arrives with wrong bytes behind its header, 0 for none.
+    harm: u64 = 0
+    rng: q.Rand = q.Rand { seed: 1996 }
     count: u64 = 0
     /// Console text of each since the start.
     said: Vec<str> = []
@@ -30,15 +35,31 @@ fn Lan.join(mut lan: Lan, files: q.Files) {
     lan.said.push("")
 }
 
+fn Lan.damage(mut lan: Lan, mut data: Vec<u8>) {
+    if data.len() < 9 { return }
+    if lan.rng.next() % 3 == 0 {
+        // Pure invention: a command that exists, with nonsense behind it.
+        data[8] = (lan.rng.next() % 60).to_u8()
+        for i in 9..data.len() { data[i] = (if lan.rng.next() % 4 == 0 { 255 } else { lan.rng.next() & 255 }).to_u8() }
+        return
+    }
+    for _ in 0..1 + lan.rng.next() % 3 {
+        let at: u64 = 8 + lan.rng.next().to_u64() % (data.len() - 8)
+        data[at] = (lan.rng.next() & 255).to_u8()
+    }
+}
 fn Lan.carry(mut lan: Lan, from: u64) {
     for d in lan.games[from].net.outgoing() {
         lan.count += 1
         if lan.lose != 0 && lan.count % lan.lose == 0 { continue }
-        let to: u64 = (d.to.ip & 255).to_u64()
-        if to >= lan.games.len() || d.to.ip >> 8 != 0x0a0000 { continue }
+        let to: u64 = if d.to.ip == net.BROADCAST { 0 } else { (d.to.ip & 255).to_u64() }
+        if to == lan.deaf && to != 0 { continue }
+        if to >= lan.games.len() || (d.to.ip != net.BROADCAST && d.to.ip >> 8 != 0x0a0000) { continue }
         let me: net.Addr = net.Addr { ip: 0x0a00_0000 + from.to_u32(), port: if from == 0 { 26000 } else { (1000 + d.via).to_u16() } }
         let via: u32 = if to == 0 { net.VIA_SERVER } else { d.to.port.to_u32() - 1000 }
-        lan.games[to].net.incoming(lan.now, via, me, d.data)
+        let data: Vec<u8> = d.data.clone()
+        if lan.harm != 0 && lan.rng.next().to_u64() % lan.harm == 0 { lan.damage(mut data) }
+        lan.games[to].net.incoming(lan.now, via, me, data)
     }
 }
 

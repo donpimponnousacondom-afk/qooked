@@ -272,8 +272,10 @@ pub fn menu_char(mut cx: q.Ctx, mut u: Ui, ch: i32) {
 /// follows while the button is down. Clicks and the wheel come to `menu_key` like any key.
 pub fn menu_mouse(mut cx: q.Ctx, mut u: Ui, x: f32, y: f32, held: bool) {
     if !held { u.menu.drag = false }
-    if u.dest != .Menu || (u.menu.mouse[0] == x && u.menu.mouse[1] == y) { return }
+    if u.menu.mouse[0] == x && u.menu.mouse[1] == y { return }
     u.menu.mouse = [x, y]
+    // Also without a menu, so that one that opens under a resting pointer starts on its first line.
+    if u.dest != .Menu { return }
     if u.menu.grab { return }
     if u.menu.drag {
         let n: i32 = at(u)
@@ -283,6 +285,9 @@ pub fn menu_mouse(mut cx: q.Ctx, mut u: Ui, x: f32, y: f32, held: bool) {
     let .Some(spot) = hot_at(u) else { return }
     if u.menu.page == .Quit || u.menu.page == .Confirm { u.menu.yes = spot.item == 1 } else { put_at(mut u, spot.item) }
 }
+
+/// The window moved or changed its size under the mouse: a new place, but nobody pointed at anything.
+pub fn mouse_rests(mut u: Ui, x: f32, y: f32) { u.menu.mouse = [x, y] }
 
 priv fn hot_at(u: Ui) -> Option<Hot> {
     let x: f32 = u.menu.mouse[0]

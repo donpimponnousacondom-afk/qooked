@@ -40,6 +40,12 @@ fn fog_error(mut cx: q.Ctx, mut f: Fog, density: f32, thick: f32, contents: i32)
                 // Light only goes up with the fog, and never beyond what its colour allows.
                 assert px[i] >= 0.0 && px[i] <= (1.0 - px[i + 3]) * 0.8 + 0.001
                 worst = std.f32.max(worst, std.f32.abs(px[i + 3] - want))
+                // Quakespasm mixes display values: fog over black shows as (share of fog) * (its colour), here in light. Without rays
+                // and lamps the fog itself is lit half.
+                if thick == 0.0 && murk == 0.0 {
+                    let shown: f32 = std.f32.pow(1.0 - std.f32.exp(0.0 - e * e), 2.2)
+                    worst = std.f32.max(worst, std.f32.abs(px[i] - 0.8 * 0.5 * shown))
+                }
             }
         }
     }

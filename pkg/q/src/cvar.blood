@@ -177,6 +177,7 @@ pub enum Cv {
     RAo
     RGi
     RGiScale
+    RBounceScale
     RReflections
     RIbl
     RPom
@@ -201,6 +202,7 @@ pub enum Cv {
     RSdrWhite
     RHdrPeak
     RLightScale
+    RLampcolor
     REmissiveScale
     RWateralpha
     RWaterwarp
@@ -390,7 +392,8 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.VidHdr, "vid_hdr", "1", true, false)
         // Renderer
         cvar_def(.RQuality, "r_quality", "2", true, false)
-        cvar_def(.RScale, "r_scale", "0", true, false)
+        // Not "r_scale": that is the size of a pixel in QuakeSpasm, and the configuration of LibreQuake sets it to 1.
+        cvar_def(.RScale, "r_renderscale", "0", true, false)
         cvar_def(.RRt, "r_rt", "1", true, false)
         cvar_def(.RSoftrt, "r_softrt", "0", false, false)
         cvar_def(.RReference, "r_reference", "0", false, false)
@@ -399,6 +402,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RAo, "r_ao", "1", true, false)
         cvar_def(.RGi, "r_gi", "1", true, false)
         cvar_def(.RGiScale, "r_gi_scale", "1", true, false)
+        cvar_def(.RBounceScale, "r_bounce_scale", "0", true, false)
         cvar_def(.RReflections, "r_reflections", "1", true, false)
         cvar_def(.RIbl, "r_ibl", "1", true, false)
         cvar_def(.RPom, "r_pom", "1", true, false)
@@ -423,6 +427,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RSdrWhite, "r_sdr_white", "203", true, false)
         cvar_def(.RHdrPeak, "r_hdr_peak", "1000", true, false)
         cvar_def(.RLightScale, "r_light_scale", "1", true, false)
+        cvar_def(.RLampcolor, "r_lampcolor", "1", true, false)
         cvar_def(.REmissiveScale, "r_emissive_scale", "1", true, false)
         cvar_def(.RWateralpha, "r_wateralpha", "1", true, false)
         cvar_def(.RWaterwarp, "r_waterwarp", "1", true, false)

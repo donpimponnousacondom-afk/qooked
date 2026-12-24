@@ -67,7 +67,7 @@ pub fn Effects.new(mut cx: q.Ctx, mut sh: Shaders) -> Effects needs { gpu.Vk, Po
     e.fire_pipe = sh.raster(cx, fx_raster(), "fx_shape.vert", "fx_fire.frag")?
     e.heat_pipe = sh.raster(cx, fx_raster(), "fx_shape.vert", "fx_heat.frag")?
     e.new_marks(cx, mut sh)?
-    e.new_saw(cx, sh)?
+    e.new_saw(cx, mut sh)?
     e.noise = gpu.Vk.img_new(gpu.ImageDesc { w: 64, h: 64, d: 64, format: gpu.FMT_RGBA8, usage: RW })
     if e.noise == 0 { fail RenderError { why: "no noise for effects: ${gpu.error_text()}" } }
     gpu.Vk.dispatch(sh.compute(cx, "fx_noise.comp")?, 16, 16, 16, [0, 0, e.noise])

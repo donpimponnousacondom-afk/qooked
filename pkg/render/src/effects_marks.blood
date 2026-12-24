@@ -72,12 +72,7 @@ fn Effects.find_marks(mut e: Effects, models: model.Models, sc: q.Scene, on: boo
         e.marks_forget()
         return
     }
-    e.read_particles(models.bsps[at], sc)
-    for i in 0..e.marks.wishes.len() {
-        let w: FxWish = e.marks.wishes[i]
-        if nearest_wall(models.bsps[at], w.at, w.reach) is .Some(h) { e.put_mark(w.kind, h.0, h.1, w.size, sc.time) }
-    }
-    e.marks.wishes.clear()
+    e.note_hits(models.bsps[at], sc)
     for m in e.marks.ring {
         let age: f32 = (sc.time - m.born).to_f32()
         let life: f32 = std.f32.min((MARK_LASTS - age) / MARK_FADES, 1.0)
@@ -93,6 +88,16 @@ fn Effects.find_marks(mut e: Effects, models: model.Models, sc: q.Scene, on: boo
     if e.marks.shown.len() > 0 {
         if put_fx(e.marks.buf, gpu.Vk.frame_index().to_u64() * MARKS, e.marks.shown) != 0 { fail RenderError { why: "marks: ${gpu.error_text()}" } }
     }
+}
+
+/// Adds the marks of everything that happened since the last frame.
+fn Effects.note_hits(mut e: Effects, b: model.Bsp, sc: q.Scene) {
+    e.read_particles(b, sc)
+    for i in 0..e.marks.wishes.len() {
+        let w: FxWish = e.marks.wishes[i]
+        if nearest_wall(b, w.at, w.reach) is .Some(h) { e.put_mark(w.kind, h.0, h.1, w.size, sc.time) }
+    }
+    e.marks.wishes.clear()
 }
 
 /// Bullets, nails and blood from particles that were not there in the last frame.
@@ -122,7 +127,12 @@ priv fn Effects.read_particles(mut e: Effects, b: model.Bsp, sc: q.Scene) {
         let seed: u32 = fx_mix(mid.x.to_bits(), mid.y.to_bits() ^ mid.z.to_bits())
         if h.blood {
             // Trails of gibs come drop by drop and leave small spots, a hit sprays.
-            if h.n < 3.0 { continue }
+            if h.n < 3.0 {
+                if fx_rnd(seed, 5) < 0.12 {
+                    if trace_wall(b, mid, mid.add(q.v3(0.0, 0.0, 0.0 - 128.0))) is .Some(w) { e.put_mark(MARK_BLOOD, w.0, w.1, 2.5 + 3.0 * fx_rnd(seed, 6), sc.time) }
+                }
+                continue
+            }
             let size: f32 = std.f32.min(5.0 + 0.5 * h.n, 20.0) * (0.7 + 0.6 * fx_rnd(seed, 1))
             let way: q.Vec3 = h.vel.unit()
             if trace_wall(b, mid, mid.ma(64.0, way)) is .Some(w) { e.put_mark(MARK_BLOOD, w.0, w.1, size, sc.time) }
