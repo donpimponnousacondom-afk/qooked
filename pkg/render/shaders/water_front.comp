@@ -5,7 +5,7 @@
 // At most two rays per pixel of a liquid (one through it, one mirrored) and one more where a lamp may glint.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint solid; uint light; uint body; uint place;)
+PUSH(uint solid; uint light; uint body; uint place; float water_alpha; float slime_alpha;)
 #include "view.glsl"
 #include "brdf.glsl"
 #include "material.glsl"
@@ -294,6 +294,8 @@ void main() {
     s.ng = oct_decode(FETCH(F.img.fr_normal, px).zw);
     if (dot(s.ng, s.v) < 0.0) s.ng = -s.ng;
     s.color = FETCH(F.img.fr_color, px);
+    if (s.kind == KIND_WATER) s.color.a *= pc.water_alpha;
+    if (s.kind == KIND_SLIME) s.color.a *= pc.slime_alpha;
     s.viewz = front;
     s.pixel = front * 2.0 * F.tan_y / float(F.size.y);
     s.uv = uv;
