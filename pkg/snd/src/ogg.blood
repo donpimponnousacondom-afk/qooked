@@ -1,0 +1,128 @@
+// The Ogg container (RFC 3533): pages in a file, packets in the pages. Reads one logical stream, the
+// first one that starts with a Vorbis header.
+namespace snd
+
+/// Why a music file cannot be played.
+pub struct BadOgg { pub why: str }
+
+pub struct Ogg {
+    pub data: Vec<u8>
+    /// Where the next page is looked for.
+    priv at: u64 = 0
+    priv serial: Option<u32> = .None
+    /// The page being read: its table of segment lengths, how many, the next one, and its bytes.
+    priv table: u64 = 0
+    priv segs: u64 = 0
+    priv seg: u64 = 0
+    priv body: u64 = 0
+    priv page_granule: i64 = -1
+    priv page_last: bool = false
+    /// After `next_packet`: the position the page gives for the end of this packet, or -1.
+    pub granule: i64 = -1
+    /// The packet is the last one of the stream.
+    pub last: bool = false
+    priv crc: [u32; 256]
+}
+
+pub fn Ogg.new(move data: Vec<u8>) -> Ogg {
+    let crc: [u32; 256] = [0; 256]
+    for i in 0..256 {
+        let r: u32 = i.to_u32() << 24
+        for _ in 0..8 { r = if r & 0x8000_0000 != 0 { (r << 1) ^ 0x04c1_1db7 } else { r << 1 } }
+        crc[i] = r
+    }
+    Ogg { data, crc }
+}
+
+/// Back to the start of the file.
+pub fn Ogg.rewind(mut o: Ogg) {
+    o.at = 0
+    o.seg = 0
+    o.segs = 0
+    o.granule = 0 - 1
+    o.last = false
+    o.page_last = false
+}
+
+priv fn page_crc(t: [u32; 256], page: [u8]) -> u32 {
+    let r: u32 = 0
+    for i in 0..page.len() {
+        let c: u8 = if i >= 22 && i < 26 { 0 } else { page[i] }
+        r = (r << 8) ^ t[((r >> 24) ^ c.to_u32()).to_u64() & 255]
+    }
+    r
+}
+
+/// Finds the next whole page of our stream. Damaged pages are skipped. Returns its flags.
+priv fn Ogg.next_page(mut o: Ogg) -> Option<u8> {
+    let n: u64 = o.data.len()
+    while o.at + 27 <= n {
+        let at: u64 = o.at
+        if o.data[at] != 'O' || o.data[at + 1] != 'g' || o.data[at + 2] != 'g' || o.data[at + 3] != 'S' || o.data[at + 4] != 0 {
+            o.at += 1
+            continue
+        }
+        let segs: u64 = o.data[at + 26].to_u64()
+        let body: u64 = at + 27 + segs
+        if body > n { o.at += 1; continue }
+        let size: u64 = 0
+        for i in 0..segs { size += o.data[at + 27 + i].to_u64() }
+        if body + size > n || page_crc(o.crc, o.data.view_of()[at..body + size]) != std.bytes.load_u32_le(o.data, at + 22) {
+            o.at += 1
+            continue
+        }
+        o.at = body + size
+        let flags: u8 = o.data[at + 5]
+        let serial: u32 = std.bytes.load_u32_le(o.data, at + 14)
+        if o.serial is .Some(s) {
+            if s != serial { continue }
+        } else {
+            if flags & 2 == 0 || size < 7 || !o.data.view_of()[body..body + 7].eq(b"\x01vorbis") { continue }
+            o.serial = .Some(serial)
+        }
+        o.table = at + 27
+        o.segs = segs
+        o.seg = 0
+        o.body = body
+        o.page_granule = std.bytes.load_u64_le(o.data, at + 6).to_i64()
+        o.page_last = flags & 4 != 0
+        return .Some(flags)
+    }
+    .None
+}
+
+/// Puts the next packet into `pkt`, with 8 zero bytes behind it. False at the end of the file.
+pub fn Ogg.next_packet(mut o: Ogg, mut pkt: Vec<u8>) -> bool {
+    pkt.clear()
+    let open: bool = false
+    while true {
+        if o.seg >= o.segs {
+            let .Some(flags) = o.next_page() else { return false }
+            if flags & 1 != 0 && !open {
+                // The rest of a packet whose start is lost.
+                while o.seg < o.segs {
+                    let skip: u64 = o.data[o.table + o.seg].to_u64()
+                    o.seg += 1
+                    o.body += skip
+                    if skip < 255 { break }
+                }
+            } else if flags & 1 == 0 && open {
+                pkt.clear()
+                open = false
+            }
+            continue
+        }
+        let len: u64 = o.data[o.table + o.seg].to_u64()
+        o.seg += 1
+        pkt.push_bytes(o.data.view_of()[o.body..o.body + len])
+        o.body += len
+        if len == 255 { open = true; continue }
+        let ends_page: bool = true
+        for i in o.seg..o.segs { if o.data[o.table + i] < 255 { ends_page = false; break } }
+        o.granule = if ends_page { o.page_granule } else { 0 - 1 }
+        o.last = ends_page && o.page_last
+        for _ in 0..8 { pkt.push(0) }
+        return true
+    }
+    false
+}
