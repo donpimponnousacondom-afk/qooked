@@ -1,47 +1,56 @@
-// Writes PNG files. The pixels are stored as they are: larger files, no code to compress them.
+// Writes pictures as PNG files, 8 bits per colour.
 namespace render
 
-/// A PNG file of w x h pixels, four bytes each, top row first. The fourth byte is left out.
+priv fn png_chunk(mut out: std.bytes.Bytes, kind: str, data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    out.push_str(kind)
+    out.push_bytes(data)
+    let crc: u32 = std.hash.crc32(std.bytes.of_str(kind))
+    out.push_u32_be(std.hash.crc32_from(crc, data))
+}
+
+/// A PNG file of w x h pixels from four bytes per pixel, top row first. Alpha is left out: the screen has none.
 pub fn png(w: u32, h: u32, rgba: [u8]) -> Vec<u8> {
-    let row: u64 = w.to_u64() * 3 + 1
-    let raw: Vec<u8> = Vec.with_capacity(row * h.to_u64())
+    let row: u64 = w.to_u64() * 3
+    let raw: Vec<u8> = Vec.with_capacity((row + 1) * h.to_u64())
     for y in 0..h.to_u64() {
-        raw.push(0)
+        // Each row holds the difference to the pixel on its left ("Sub") or above ("Up"): packs far better than the pixels.
+        let up: bool = y > 0 && png_up_is_better(rgba, w.to_u64(), y)
+        raw.push(if up { 2 } else { 1 })
+        let at: u64 = y * w.to_u64() * 4
+        let back: u64 = if up { w.to_u64() * 4 } else { 4 }
         for x in 0..w.to_u64() {
-            let at: u64 = (y * w.to_u64() + x) * 4
-            raw.push(rgba[at])
-            raw.push(rgba[at + 1])
-            raw.push(rgba[at + 2])
+            for c in 0..3 {
+                let i: u64 = at + x * 4 + c
+                let ref: u8 = if up || x > 0 { rgba[i - back] } else { 0 }
+                raw.push(rgba[i].wrapping_sub(ref))
+            }
         }
     }
-    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len() + raw.len() / 1000 + 200)
-    out.push_bytes([0x89, 'P', 'N', 'G', 13, 10, 26, 10])
     let head: std.bytes.Bytes = std.bytes.Bytes.new()
     head.push_u32_be(w)
     head.push_u32_be(h)
     head.push_bytes([8, 2, 0, 0, 0])
-    chunk(mut out, "IHDR", head)
-    // Deflate without compression: blocks of at most 65535 bytes.
-    let z: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len() + raw.len() / 1000 + 100)
-    z.push_bytes([0x78, 0x01])
-    let at: u64 = 0
-    while at < raw.len() {
-        let n: u64 = std.num.min(raw.len() - at, 65535)
-        z.push_byte(if at + n == raw.len() { 1 } else { 0 })
-        z.push_u16_le(n.to_u16())
-        z.push_u16_le((65535 - n).to_u16())
-        z.push_bytes(raw.view_of()[at..at + n])
-        at += n
-    }
-    z.push_u32_be(std.compress.deflate.adler32(raw))
-    chunk(mut out, "IDAT", z)
-    chunk(mut out, "IEND", [])
-    std.bytes.Bytes.into_vec(move out)
+    let packed: Vec<u8> = std.compress.deflate.deflate_zlib_level(raw, 3)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(packed.len() + 100)
+    out.push_bytes([137, 80, 78, 71, 13, 10, 26, 10])
+    png_chunk(mut out, "IHDR", head.view_of())
+    png_chunk(mut out, "IDAT", packed)
+    png_chunk(mut out, "IEND", [])
+    std.bytes.Bytes.into_vec(out)
 }
 
-priv fn chunk(mut out: std.bytes.Bytes, name: str, data: [u8]) {
-    out.push_u32_be(data.len().to_u32())
-    out.push_str(name)
-    out.push_bytes(data)
-    out.push_u32_be(std.hash.crc32_from(std.hash.crc32(std.bytes.of_str(name)), data))
+/// Compares every eighth pixel of a row with its neighbours.
+priv fn png_up_is_better(rgba: [u8], w: u64, y: u64) -> bool {
+    let left: i32 = 0
+    let above: i32 = 0
+    let x: u64 = 1
+    while x < w {
+        let i: u64 = (y * w + x) * 4 + 1
+        let v: i32 = rgba[i].to_i32()
+        left += std.i32.abs(v - rgba[i - 4].to_i32())
+        above += std.i32.abs(v - rgba[i - w * 4].to_i32())
+        x += 8
+    }
+    above < left
 }

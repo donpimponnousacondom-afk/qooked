@@ -1,0 +1,15 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// From light to display values: a plain first version.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint src; uint dst; uvec2 size; float exposure;)
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(pc.size)))) return;
+  vec2 uv = (vec2(px) + 0.5) / vec2(pc.size) + F.jitter / vec2(F.size);
+  vec3 c = textureLod(S2D(pc.src, LINEAR_CLAMP), uv, 0.0).rgb * pc.exposure;
+  // Straight up to 0.6, then a soft shoulder that ends at 1.
+  c = mix(c, 0.6 + 0.4 * (1.0 - exp(-(c - 0.6) / 0.4)), greaterThan(c, vec3(0.6)));
+  imageStore(img2d[pc.dst], px, vec4(to_display(c), 1.0));
+}
