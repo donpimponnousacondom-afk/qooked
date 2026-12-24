@@ -35,7 +35,7 @@ pub const TEX_SPECIAL: u32 = 1
 /// The texture of this texinfo is not in the file.
 pub const TEX_MISSING: u32 = 2
 
-/// The deepest tree that is accepted. The deepest one in LibreQuake has 100 levels or so; code that walks a tree
+/// The deepest tree that is accepted. The deepest one in LibreQuake has 127 levels. Code that walks a tree
 /// calls itself once per level, and a broken file must not use up the stack.
 priv const MAX_DEPTH: u32 = 4096
 
