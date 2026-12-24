@@ -170,7 +170,8 @@ struct Images {
   uint fr_surface;     // RGBA8    r roughness, g KIND_* / 255, b pack_f0(), a GB_* flags / 255
   uint fr_viewz;       // R32F     SKY_Z where there is none
   // Light on the nearest solid surface, clean enough to be used as it is
-  uint direct_diff;    // RGBA16F  irradiance / pi from lights and sun, after shadows
+  uint direct_diff;    // RGBA16F  irradiance / pi from lights and sun, after shadows. a: the part of it that comes
+                       //          from all sides (light_rest() in lights.glsl): occlusion darkens it
   uint direct_spec;    // RGBA16F  their shine, radiance
   uint indirect_diff;  // RGBA16F  irradiance / pi of everything else: bounces, sky, lava; occlusion included. a: openness 0..1
   uint indirect_spec;  // RGBA16F  what it mirrors: radiance before the surface's own reflectance. a: distance of the hit
