@@ -4,15 +4,19 @@ Qooked is Quake (1996) ported to the [Blood](https://blood-lang.org) language, w
 
 ## Look after the machine
 
-This comes first because agents have frozen the computer this project is built on. You may use every idle core and all the free memory. You may not leave a mess, or leave work running that nobody is watching.
+This comes first because agents have frozen the computer this project is built on. The last time, on 24 December 2026, one command of Blood's package manager turned into 838 `git` processes with 21 GB of memory. You may use idle cores and free memory. You may not leave a mess, or leave work running that nobody is watching.
 
 - Run every build, test suite and render through `tools/heavy`, for example `tools/heavy blood build --release`. It lets three run at once, counted across all agents, and holds new ones back while less than 4 GB of memory is available.
+- Run any other command whose size you can't predict through `tools/capped`, for example `tools/capped timeout 120 blood pkg lock`. That goes for package managers, clones, and scripts that others wrote. The system then holds the command to 6 GB of memory and 600 processes, and all such commands together to 10 GB. When the command ends, everything it started ends too. `tools/heavy` does the same.
+- Put a time limit on any command that could hang. `timeout` alone stops only the command itself and leaves running what it started, so combine it with `tools/capped`.
+- Never clone from a partial clone (one made with `git clone --filter`), and never point `BLOOD_PKG_OFFICIAL_REPO` at one. That is what set off the 838 processes.
 - Put scratch files on disk, in your own folder: `/var/tmp/qooked-dev/<your task>/`. Do not use `/tmp`. On the main development machine it is a RAM disk, so every file there takes memory away from the builds.
 - Delete your folder when you finish, including clones, screenshots and `.blood` caches (up to 200 MB each). If something in it is worth keeping, say what and why in your report.
 - Stop what you start: virtual displays, servers, watchers, background builds. Stop it by its process ID. Never use `pkill` or `killall`: other people and agents share the machine, and their programs have the same names as yours.
-- Put a limit on any command that could hang, such as `timeout 120 ...`.
-- If you start other agents, their use of the machine is your job too. Give them these rules, check `free -m` and the running processes while they work, and stop one that runs away.
+- If you start other agents, their use of the machine is your job too. Give them these rules, start only a few at a time, check `free -m` and the running processes while they work, and stop one that runs away.
 - If memory runs low and your work is not the cause, start nothing new and say so. Never stop a process you did not start.
+
+To stop everything that runs under the limits at once: `sudo systemctl stop qooked.slice`.
 
 ## Before you write Blood
 
