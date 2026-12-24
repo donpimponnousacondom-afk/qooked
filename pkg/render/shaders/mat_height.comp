@@ -1,0 +1,32 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Guesses how high each pixel lies. In these textures somebody painted light into holes, seams and edges, so brightness against the
+// surroundings tells height: dark lines are seams with flat tops between them, small bright dots are rivets, grain is grain.
+#include "mat_work.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+  Job j = push.jobs.j[push.job];
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = ivec2(j.w, j.h) * int(j.scale);
+  if (any(greaterThanEqual(p, size))) return;
+  vec2 uv = (vec2(p) + 0.5) / vec2(size);
+  bool cl = (j.flags & JOB_CLAMP) != 0u;
+  float s = log2(float(j.scale)), c = j.contrast;
+  vec4 here = texelFetch(w_tex[j.work], p, 0);
+  float a0 = soft_fetch(j.work, uv, 0.0, cl).x;
+  float a1 = soft_fetch(j.work, uv, s, cl).x, a2 = soft_fetch(j.work, uv, s + 1.0, cl).x;
+  float a3 = soft_fetch(j.work, uv, s + 2.0, cl).x, a4 = soft_fetch(j.work, uv, s + 3.0, cl).x;
+  float bands = j.fine * (a0 - a1) + j.mid * (a1 - a2) + j.coarse * (a2 - a4);
+  bands /= c;
+  float line = (a4 - mix(a0, a1, 0.35)) / c;
+  float low = j.seam * smoothstep(j.seam_at, j.seam_at + 1.3, line);
+  float dark = (j.mean - mix(a1, a2, 0.3)) / c;
+  low = max(low, j.deep * smoothstep(j.deep_at, j.deep_at + 0.9, dark));
+  // Tops stay flat: the bands bend towards a limit instead of growing with the contrast.
+  float h = 0.72 + 0.28 * (bands / (1.0 + abs(bands))) * (1.0 - 0.6 * low) - 0.68 * low;
+  if ((j.flags & JOB_LAVA) != 0u) h = 1.0 - smoothstep(0.1, 0.9, here.z * 0.5 + 0.5 * a1);
+  if ((j.flags & JOB_RAW) != 0u) h = 0.72;
+  // Glowing glass sits a little back in its frame.
+  h = mix(h, 0.62, here.z * ((j.flags & JOB_LAVA) != 0u ? 0.0 : 1.0));
+  imageStore(w_img[j.height], p, vec4(clamp(h, 0.0, 1.0)));
+}

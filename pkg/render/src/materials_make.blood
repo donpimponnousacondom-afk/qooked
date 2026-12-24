@@ -1,0 +1,349 @@
+// From palette pixels to the three images of a material: numbers about the picture, the job for the shaders, and the passes
+// (shaders/mat_work.glsl explains the chain). Many textures go through each pass together, so that the GPU rarely waits.
+namespace render
+
+/// A picture to be made into a material.
+struct MatOrder {
+    /// Where its pixels start in `Batch.pixels`.
+    src: u32
+    w: u32
+    h: u32
+    scale: u32
+    kind: u32
+    flags: u32
+    albedo: u32
+    normal: u32
+    surface: u32
+    stats: PicStats
+}
+
+/// What the recipe needs to know about a picture as a whole.
+@derive(Copy)
+pub struct PicStats {
+    /// Mean brightness 0..1, deviation (the mean of that of the whole and that inside of 8x8 blocks), colourfulness.
+    pub mean: f32 = 0.0
+    pub contrast: f32 = 0.05
+    pub colour: f32 = 0.0
+    /// Share of texels that glow, of all that are no holes.
+    pub glow: f32 = 0.0
+    pub average: [f32; 3] = [0.0; 3]
+    /// The picture changes faster from row to row than from column to column: fibres run along s.
+    pub sideways: bool = false
+}
+
+pub const JOB_WORDS: u64 = 44
+const JOB_HOLES: u32 = 1
+const JOB_CLAMP: u32 = 2
+const JOB_RAW: u32 = 4
+const JOB_SHINE: u32 = 8
+const JOB_SKYFRONT: u32 = 16
+const JOB_LAVA: u32 = 32
+
+/// Bytes of one material of this size: three images with all their mips.
+pub fn material_bytes(w: u32, h: u32, scale: u32) -> u64 {
+    let texels: u64 = w.to_u64() * h.to_u64() * scale.to_u64() * scale.to_u64()
+    texels * 4 * 3 * 4 / 3
+}
+
+struct MatMaker {
+    up: u32 = 0
+    height: u32 = 0
+    make: u32 = 0
+    mips: u32 = 0
+    palette: u32 = 0
+    /// Colours of the palette, 0..1.
+    rgb: Vec<[f32; 3]> = []
+    pixels: Vec<u8> = []
+    orders: Vec<MatOrder> = []
+}
+
+/// Measures a picture. `holes`: index 255 does not count.
+pub fn measure(px: [u8], w: u64, h: u64, rgb: [[f32; 3]], holes: bool) -> PicStats {
+    let bright: Vec<f32> = Vec.with_capacity(256)
+    let gaudy: Vec<f32> = Vec.with_capacity(256)
+    let lin: Vec<[f32; 3]> = Vec.with_capacity(256)
+    for c in rgb {
+        bright.push(c[0] * 0.30 + c[1] * 0.59 + c[2] * 0.11)
+        let most: f32 = std.f32.max(c[0], std.f32.max(c[1], c[2]))
+        let least: f32 = std.f32.min(c[0], std.f32.min(c[1], c[2]))
+        gaudy.push((most - least) / std.f32.max(most, 0.05))
+        lin.push([std.f32.pow(c[0], 2.2), std.f32.pow(c[1], 2.2), std.f32.pow(c[2], 2.2)])
+    }
+    let count: [u32; 256] = [0; 256]
+    // Deviation inside of blocks.
+    let inside: f64 = 0.0
+    let blocks: u64 = 0
+    for by in 0..(h + 7) / 8 {
+        for bx in 0..(w + 7) / 8 {
+            let n: f32 = 0.0
+            let sum: f32 = 0.0
+            let sq: f32 = 0.0
+            for y in by * 8..std.num.min(by * 8 + 8, h) {
+                for x in bx * 8..std.num.min(bx * 8 + 8, w) {
+                    let i: u64 = px[y * w + x].to_u64()
+                    count[i] += 1
+                    if holes && i == 255 || i >= 224 { continue }
+                    let b: f32 = bright[i]
+                    n += 1.0
+                    sum += b
+                    sq += b * b
+                }
+            }
+            if n >= 8.0 {
+                let m: f32 = sum / n
+                inside += std.f32.max(sq / n - m * m, 0.0).to_f64()
+                blocks += 1
+            }
+        }
+    }
+    let s: PicStats = PicStats {}
+    let n: f32 = 0.0
+    let plain: f32 = 0.0
+    let sum: f32 = 0.0
+    let sq: f32 = 0.0
+    let glow: f32 = 0.0
+    for i in 0u64..256 {
+        let c: f32 = count[i].to_f32()
+        if c == 0.0 || holes && i == 255 { continue }
+        n += c
+        for k in 0u64..3 { s.average[k] += lin[i][k] * c }
+        if i >= 224 { glow += c } else {
+            plain += c
+            sum += bright[i] * c
+            sq += bright[i] * bright[i] * c
+            s.colour += gaudy[i] * c
+        }
+    }
+    if n > 0.0 {
+        for k in 0u64..3 { s.average[k] /= n }
+        s.glow = glow / n
+    }
+    if plain > 0.0 {
+        s.mean = sum / plain
+        s.colour /= plain
+        let whole: f32 = std.f32.sqrt(std.f32.max(sq / plain - s.mean * s.mean, 0.0))
+        let near: f32 = if blocks > 0 { std.f32.sqrt((inside / blocks.to_f64()).to_f32()) } else { whole }
+        // A picture that is nearly plain stays flat instead of having its noise blown up.
+        s.contrast = std.f32.clamp(0.5 * (whole + near), 0.022, 0.2)
+    }
+    let across: f32 = 0.0
+    let down: f32 = 0.0
+    if w > 1 && h > 1 {
+        for y in 0..h - 1 {
+            for x in 0..w - 1 {
+                let b: f32 = bright[px[y * w + x].to_u64()]
+                across += std.f32.abs(bright[px[y * w + x + 1].to_u64()] - b)
+                down += std.f32.abs(bright[px[(y + 1) * w + x].to_u64()] - b)
+            }
+        }
+    }
+    s.sideways = down > across * 1.15
+    s
+}
+
+fn MatMaker.new(mut cx: q.Ctx, mut sh: Shaders) -> MatMaker needs { gpu.Vk } fails { RenderError } {
+    let rgb: Vec<[f32; 3]> = Vec.with_capacity(256)
+    let packed: Vec<u32> = Vec.with_capacity(256)
+    let file: Vec<u8> = cx.files.load("gfx/palette.lmp") ?? []
+    if file.len() < 768 { fail RenderError { why: "gfx/palette.lmp is missing" } }
+    for i in 0u64..256 {
+        let r: u32 = file[i * 3].to_u32()
+        let g: u32 = file[i * 3 + 1].to_u32()
+        let b: u32 = file[i * 3 + 2].to_u32()
+        packed.push(r | g << 8 | b << 16 | 0xff000000)
+        rgb.push([r.to_f32() / 255.0, g.to_f32() / 255.0, b.to_f32() / 255.0])
+    }
+    let palette: u32 = gpu.Vk.buf_new(1024, gpu.GPU)
+    if palette == 0 { fail RenderError { why: "no memory for the palette: ${gpu.error_text()}" } }
+    let _ = gpu.Vk.buf_put_u32(palette, 0, packed)
+    let up: u32 = sh.compute(cx, "mat_up.comp")?
+    let height: u32 = sh.compute(cx, "mat_height.comp")?
+    let make: u32 = sh.compute(cx, "mat_make.comp")?
+    let mips: u32 = sh.compute(cx, "mat_mips.comp")?
+    MatMaker { up, height, make, mips, palette, rgb }
+}
+
+/// Takes a picture into the batch and makes its images. Nothing is drawn into them before `run`. `.None`: no memory.
+fn MatMaker.order(mut k: MatMaker, px: [u8], w: u32, h: u32, scale: u32, kind: u32, holes: bool, skin: bool) -> Option<MatOrder> needs { gpu.Vk } {
+    let stats: PicStats = measure(px, w.to_u64(), h.to_u64(), k.rgb, holes)
+    let flags: u32 = 0
+    if holes { flags |= JOB_HOLES }
+    if skin { flags |= JOB_CLAMP }
+    if kind == STUFF_PLAIN { flags |= JOB_RAW }
+    if kind == STUFF_SKY { flags |= JOB_RAW | JOB_SKYFRONT }
+    if kind == STUFF_TELEPORT { flags |= JOB_SHINE }
+    if kind == STUFF_LAVA { flags |= JOB_LAVA }
+    let desc: gpu.ImageDesc = gpu.ImageDesc { w: w * scale, h: h * scale, mips: 0, format: gpu.FMT_RGBA8, usage: gpu.USE_SAMPLED | gpu.USE_STORAGE }
+    let albedo: u32 = gpu.Vk.img_new(desc)
+    let normal: u32 = gpu.Vk.img_new(desc)
+    let surface: u32 = gpu.Vk.img_new(desc)
+    if albedo == 0 || normal == 0 || surface == 0 {
+        gpu.Vk.img_free(albedo)
+        gpu.Vk.img_free(normal)
+        gpu.Vk.img_free(surface)
+        return .None
+    }
+    let o: MatOrder = MatOrder { src: k.pixels.len().to_u32(), w, h, scale, kind, flags, albedo, normal, surface, stats }
+    k.pixels.push_bytes(px[0..w.to_u64() * h.to_u64()])
+    k.orders.push(o.clone())
+    .Some(o)
+}
+
+/// The words of `struct Job` in shaders/mat_work.glsl.
+fn put_job(mut out: Vec<u32>, o: MatOrder, work: u32, height: u32) {
+    let r: Recipe = recipe(o.kind)
+    for x in [o.src, o.w, o.h, o.scale, o.flags, o.albedo, o.normal, o.surface, work, height] { out.push(x) }
+    let shine: f32 = 1.0
+    for x in [
+        o.stats.mean, o.stats.contrast, o.stats.colour, r.fine, r.mid, r.coarse, r.seam, r.seam_at, r.deep, r.deep_at, r.bump
+        r.rough, r.rough_dark, r.rough_light, r.grain, r.metal, r.metal_colour, r.metal_light, r.metal_gain
+        r.delight, r.delight_wide, r.cavity, r.rough_min, shine
+    ] { out.push(x.to_bits()) }
+    for _ in 0u32..10 { out.push(0) }
+}
+
+fn groups(x: u32) -> u32 { (x + 7) / 8 }
+
+fn mip_count(w: u32, h: u32) -> u32 {
+    let most: u32 = std.num.max(w, h)
+    let n: u32 = 0
+    while (most >> n) > 0 { n += 1 }
+    n
+}
+
+/// How many textures go through the passes together: enough to keep the GPU busy, few enough for the working images.
+const TOGETHER: u64 = 48
+
+/// Draws everything that was ordered.
+fn MatMaker.run(mut k: MatMaker) -> bool needs { gpu.Vk } {
+    let good: bool = true
+    if k.orders.len() > 0 {
+        while k.pixels.len() % 4 != 0 { k.pixels.push(0) }
+        let src: u32 = gpu.Vk.buf_new(k.pixels.len(), gpu.GPU)
+        let jobs: u32 = gpu.Vk.buf_new(TOGETHER * JOB_WORDS * 4 * (k.orders.len() / TOGETHER + 1), gpu.GPU)
+        good = src != 0 && jobs != 0
+        if good {
+            let _ = gpu.Vk.buf_put_u8(src, 0, k.pixels)
+            let from: u64 = 0
+            while from < k.orders.len() {
+                let to: u64 = std.num.min(from + TOGETHER, k.orders.len())
+                let ok: bool = k.run_some(from, to, src, jobs)
+                good = good && ok
+                // Views and working images come back only when the GPU is through with them.
+                if to < k.orders.len() { let _ = gpu.Vk.wait_idle() }
+                from = to
+            }
+        }
+        gpu.Vk.buf_free(src)
+        gpu.Vk.buf_free(jobs)
+    }
+    k.orders.clear()
+    k.pixels.clear()
+    good
+}
+
+fn MatMaker.run_some(k: MatMaker, from: u64, to: u64, src: u32, jobs: u32) -> bool needs { gpu.Vk } {
+    let words: Vec<u32> = []
+    let temps: Vec<u32> = []
+    let works: Vec<u32> = []
+    let heights: Vec<u32> = []
+    let good: bool = true
+    for i in from..to {
+        let o: MatOrder = k.orders[i].clone()
+        let desc: gpu.ImageDesc = gpu.ImageDesc { w: o.w * o.scale, h: o.h * o.scale, mips: 0, format: gpu.FMT_RGBA16F, usage: gpu.USE_SAMPLED | gpu.USE_STORAGE }
+        let work: u32 = gpu.Vk.img_new(desc)
+        desc.format = gpu.FMT_R16F
+        let height: u32 = gpu.Vk.img_new(desc)
+        if work == 0 || height == 0 { good = false }
+        works.push(work)
+        heights.push(height)
+        put_job(mut words, o, work, height)
+    }
+    if good {
+        let first: u64 = from * JOB_WORDS * 4
+        let _ = gpu.Vk.buf_put_u32(jobs, first, words)
+        let push: [u32; 14] = [0; 14]
+        put_addr(mut push, 0, gpu.Vk.buf_addr(jobs) + first)
+        put_addr(mut push, 2, gpu.Vk.buf_addr(src))
+        put_addr(mut push, 4, gpu.Vk.buf_addr(k.palette))
+        k.pass(k.up, from, to, mut push)
+        for w in works { gpu.Vk.img_mips(w) }
+        k.pass(k.height, from, to, mut push)
+        for h in heights { gpu.Vk.img_mips(h) }
+        k.pass(k.make, from, to, mut push)
+        k.all_mips(from, to, mut push, mut temps)
+    }
+    for t in temps { gpu.Vk.img_free(t) }
+    for w in works { gpu.Vk.img_free(w) }
+    for h in heights { gpu.Vk.img_free(h) }
+    good
+}
+
+fn put_addr(mut push: [u32; 14], at: u64, addr: u64) {
+    push[at] = (addr & 0xffff_ffff).to_u32()
+    push[at + 1] = (addr >> 32).to_u32()
+}
+
+/// One shader over every texture of the batch.
+fn MatMaker.pass(k: MatMaker, pipe: u32, from: u64, to: u64, mut push: [u32; 14]) needs { gpu.Vk } {
+    gpu.Vk.barrier()
+    for i in from..to {
+        push[6] = (i - from).to_u32()
+        gpu.Vk.dispatch(pipe, groups(k.orders[i].w * k.orders[i].scale), groups(k.orders[i].h * k.orders[i].scale), 1, push)
+    }
+    gpu.Vk.barrier()
+}
+
+/// The smaller sizes, level by level, so that all textures share one wait for each level.
+fn MatMaker.all_mips(k: MatMaker, from: u64, to: u64, mut push: [u32; 14], mut temps: Vec<u32>) needs { gpu.Vk } {
+    // The three views that the level before wrote, for each texture.
+    let above: Vec<[u32; 3]> = []
+    for i in from..to {
+        let v: [u32; 3] = [gpu.Vk.img_view(k.orders[i].albedo, 0), gpu.Vk.img_view(k.orders[i].normal, 0), gpu.Vk.img_view(k.orders[i].surface, 0)]
+        for t in v { temps.push(t) }
+        above.push(v)
+    }
+    for level in 1u32..15 {
+        let any: bool = false
+        for i in from..to {
+            let w: u32 = k.orders[i].w * k.orders[i].scale
+            let h: u32 = k.orders[i].h * k.orders[i].scale
+            if level >= mip_count(w, h) { continue }
+            any = true
+            let v: [u32; 3] = [gpu.Vk.img_view(k.orders[i].albedo, level), gpu.Vk.img_view(k.orders[i].normal, level), gpu.Vk.img_view(k.orders[i].surface, level)]
+            for t in v { temps.push(t) }
+            let at: u64 = i - from
+            push[6] = at.to_u32()
+            push[7] = level
+            for n in 0u64..3 {
+                push[8 + n] = above[at][n]
+                push[11 + n] = v[n]
+            }
+            gpu.Vk.dispatch(k.mips, groups(std.num.max(w >> level, 1)), groups(std.num.max(h >> level, 1)), 1, push)
+            above[at] = v
+        }
+        if !any { break }
+        gpu.Vk.barrier()
+    }
+}
+
+/// The tiling pictures of fine detail (shaders/mat_detail.comp), one for each `Recipe.fine_kind`.
+const DETAILS: u32 = 8
+const DETAIL_SIZE: u32 = 512
+
+fn make_details(pipe: u32) -> Vec<u32> needs { gpu.Vk } {
+    let out: Vec<u32> = []
+    let push: [u32; 14] = [0; 14]
+    gpu.Vk.barrier()
+    for kind in 0..DETAILS {
+        let img: u32 = gpu.Vk.img_new(gpu.ImageDesc { w: DETAIL_SIZE, h: DETAIL_SIZE, mips: 0, format: gpu.FMT_RGBA8, usage: gpu.USE_SAMPLED | gpu.USE_STORAGE })
+        out.push(img)
+        if img == 0 { continue }
+        push[6] = kind
+        push[11] = img
+        gpu.Vk.dispatch(pipe, DETAIL_SIZE / 8, DETAIL_SIZE / 8, 1, push)
+    }
+    gpu.Vk.barrier()
+    for img in out { if img != 0 { gpu.Vk.img_mips(img) } }
+    out
+}
