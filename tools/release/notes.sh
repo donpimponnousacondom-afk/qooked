@@ -3,12 +3,16 @@
 #
 #   tools/release/notes.sh VERSION
 #
-# Fails if CHANGELOG.md has no section `## [VERSION]`. A rehearsal takes the newest section.
+# Fails if CHANGELOG.md has no section `## [VERSION] - DATE`. A rehearsal takes the newest section, whatever it says.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 version=$1
 wanted=$version
 case $version in *-rehearsal.*) wanted='' ;; esac
+if [ -n "$wanted" ] && grep -qiE "^## \[?${wanted//./\\.}\]?.*unreleased" "$root/CHANGELOG.md"; then
+  echo "notes.sh: CHANGELOG.md still calls $version unreleased, put the date there" >&2
+  exit 1
+fi
 changes=
 if [ -f "$root/CHANGELOG.md" ]; then
   changes=$(awk -v wanted="$wanted" '

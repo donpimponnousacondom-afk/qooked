@@ -1,1 +1,5 @@
   LibreQuake v0.09-beta, a free game with its own maps, monsters and music, is already here in the folder id1.
+
+  If you own Quake, you can play that instead. Name the folder that holds its id1, for the one of Steam usually:
+
+      ./qooked -basedir ~/.local/share/Steam/steamapps/common/Quake

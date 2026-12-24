@@ -193,7 +193,7 @@ priv fn no_data(p: qooked.folders.Places, f: qooked.folders.Found) -> str {
     let out: str = "Qooked found no game data."
     if p.given.len() > 0 { out.push("\n\nThe folder ${p.given} that -basedir names holds no folder id1 with pak0.pak or maps in it.") }
     else if p.variable.len() > 0 { out.push("\n\nThe folder ${p.variable} that QOOKED_DATA names holds no folder id1 with pak0.pak or maps in it.") }
-    out.push("\n\nLibreQuake is a free game for it. The script tools/get-data.sh fetches it, or download \"full\" from")
+    out.push("\n\nLibreQuake is a free game for it. The script get-data.sh fetches it, or download \"full\" from")
     out.push("\nhttps://github.com/lavenderdotpet/LibreQuake/releases and unpack it")
     if p.share.len() > 0 { out.push(" so that there is a folder\n${p.share}/qooked/id1") } else { out.push(".") }
     out.push("\n\nIf you own Quake, Qooked finds the one of Steam by itself, or start it with\nqooked -basedir FOLDER  where FOLDER holds id1.")
