@@ -46,8 +46,8 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, q.BadPack } {
-    let files: q.Files = game_files(word(args, "--basedir", "/var/tmp/qooked-dev/data/librequake/full"), word(args, "--assets", "assets/qooked"), args.contains("--sound"))?
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError, q.BadPack } {
+    let files: q.Files = game_files(word(args, "--basedir", std.sys.Env.var("QOOKED_DATA") ?? "data"), word(args, "--assets", "assets/qooked"), args.contains("--sound"))?
     let seed: u64 = q.atoi(word(args, "--seed", "1")).to_u64()
     let faults: u64 = 0
     if args.contains("--campaign") {
