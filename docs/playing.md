@@ -144,7 +144,7 @@ Cheats do not work in deathmatch.
 
 Everything here can be typed in the console, for example `fov 100`. Without a value the console tells you the current one. Most settings are also in the menu under Options. Qooked keeps them in `~/.local/share/qooked/id1/config.cfg`. Put your own lines into a file `autoexec.cfg` beside it: it runs after `config.cfg` at every start.
 
-LibreQuake sets some of them itself before that. With its data you begin with 3 for `scr_menuscale`, `scr_conscale`, `scr_sbarscale` and `scr_crosshairscale`, 1 for `scr_sbaralpha` and `r_viewmodel_quake`, 0.2 for `r_waterwarp`, and with the name "LQ Player". If the menu looks small on a large screen, choose Options, Video, Menu size, "automatic".
+LibreQuake sets some of them itself before that. With its data you begin with 1 for `scr_sbaralpha` and `r_viewmodel_quake`, 0.2 for `r_waterwarp`, and with the name "LQ Player". What it says about the size of menu, console, status bar and crosshair does not count: they fit the window until you choose a size under Options, Video, Menu size.
 
 ### Picture
 

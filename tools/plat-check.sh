@@ -19,7 +19,8 @@ xd() { timeout 5 xdotool "$@"; sleep 0.15; }
 Xvfb ":$d" -screen 0 1600x900x24 -nolisten tcp -noreset > "$out/xvfb.log" 2>&1 < /dev/null & pids+=($!)
 for _ in $(seq 50); do timeout 2 xdotool getdisplaygeometry > /dev/null 2>&1 && break; sleep 0.1; done
 openbox > "$out/openbox.log" 2>&1 < /dev/null & pids+=($!)
-sleep 1
+# A window that is there before the window manager never gets the keyboard.
+for _ in $(seq 300); do timeout 2 xdotool get_desktop > /dev/null 2>&1 && break; sleep 0.1; done
 timeout 60 stdbuf -oL "$demo" --tone > "$out/demo.log" 2>&1 < /dev/null & run=$!
 pids+=("$run")
 w=
