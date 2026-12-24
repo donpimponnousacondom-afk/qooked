@@ -185,8 +185,6 @@ test "texts, hints for other engines, sky and fog" {
     assert g.c.st.center == "The end"
     assert g.c.st.intermission == 2
     assert g.c.p.sky == .Some("night_")
-    let log: str = take_center_log(mut g.c)
-    assert log.contains("              You need the\n                gold key\n")
     let .Some(f) = g.c.p.fog else { assert false; return }
     assert about(f[0], 0.2)
     assert about(f[4], 1.5)

@@ -12,7 +12,12 @@ fn get_message(mut cx: q.Ctx, mut c: Client) -> Option<Vec<u8>> fails { q.Stop }
             continue
         }
         if c.cls.recording { write_message(mut c.p.rec, c.st.viewangles, p.data) }
-        if c.cls.signon < 2 { c.p.head.push(p.data.clone()) }
+        if c.cls.signon < 2 {
+            // The signon began again, whoever set the number back: the last level's messages are of no use.
+            if c.cls.signon < c.p.head_signon { c.p.head.clear() }
+            c.p.head_signon = c.cls.signon
+            c.p.head.push(p.data.clone())
+        }
         return .Some(p.data)
     }
     .None
@@ -88,11 +93,8 @@ fn stop_recording(mut cx: q.Ctx, mut c: Client) {
 /// The finished recording as file name ("run.dem") and bytes. The host writes it, and adds it to `cx.files` so that it can be played.
 pub fn take_recording(mut c: Client) -> Option<(str, Vec<u8>)> { std.mem.replace(mut c.p.finished, .None) }
 
-fn with_dem(name: str) -> str {
-    let last: str = name.clone()
-    for i in 0..name.len() { if name.byte(i) == '/' { last = name[i + 1..].clone() } }
-    if last.contains(".") { name.clone() } else { "$name.dem" }
-}
+/// COM_AddExtension
+fn with_dem(name: str) -> str { if name.ends_with(".dem") { name.clone() } else { "$name.dem" } }
 
 /// CL_Record_f: record <demoname> [<map> [cd track]]
 fn record(mut cx: q.Ctx, mut c: Client, a: q.Args) {
@@ -260,7 +262,16 @@ fn print_viewpos(mut cx: q.Ctx, c: Client) {
     cx.print("Viewpos: (${o.x.to_i32()} ${o.y.to_i32()} ${o.z.to_i32()}) ${a.x.to_i32()} ${a.y.to_i32()} ${a.z.to_i32()}\n")
 }
 
-/// record, stop, playdemo, timedemo, startdemos, demos, stopdemo, entities, viewpos, reconnect: true if it was one of them.
+/// CL_Tracepos_f: where the player looks at.
+fn print_tracepos(mut cx: q.Ctx, c: Client) {
+    if c.cls.state != .Connected || c.st.worldmodel.is_none() { return }
+    let far: q.Vec3 = c.eye.ma(8192.0, c.eye_axes.forward)
+    let w: q.Vec3 = trace_line(c, c.eye, far)
+    if w.same(far) { cx.print("Tracepos: trace didn't hit anything\n"); return }
+    cx.print("Tracepos: (${w.x.to_i32()} ${w.y.to_i32()} ${w.z.to_i32()})\n")
+}
+
+/// record, stop, playdemo, timedemo, startdemos, demos, stopdemo, entities, tracepos, viewpos, reconnect: true if it was one of them.
 /// A finished recording leaves in `take_recording`; the host writes it. playdemo, timedemo, demos and stopdemo leave the game: if a
 /// server runs in this program and `cls.playing` is set or `cls.state` is `.Disconnected` afterwards, the host shuts it down.
 pub fn demo_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool fails { q.Stop } {
@@ -290,6 +301,7 @@ pub fn demo_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool fails { q.S
         }
         "stopdemo" => { if c.cls.playing { disconnect(mut cx, mut c) } }
         "entities" => print_entities(mut cx, c)
+        "tracepos" => print_tracepos(mut cx, c)
         "viewpos" => print_viewpos(mut cx, c)
         // A demo of more than one map holds this too.
         "reconnect" => { if !c.cls.playing { clear_signons(mut c) } }
