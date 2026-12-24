@@ -176,6 +176,7 @@ test "refusals reach the client" {
     let w: Wire = Wire { rng: q.Rand {} }
     let a: Net = Net.new()
     a.listen(true, 1, "Test")
+    a.set_info("start", 1)
     let _ = a.connect(0.0, "local")
     let b: Net = Net.new()
     let c: u32 = b.connect(0.0, "10.0.0.1:26000") ?? 0
@@ -194,6 +195,25 @@ test "refusals reach the client" {
     while now < 9.4 { w.step(now, mut a, mut b); assert b.status(e) == .Connecting; now += 0.1 }
     while now < 9.8 { w.step(now, mut a, mut b); now += 0.1 }
     assert b.status(e) == .Closed && b.why(e) == "No Response"
+}
+
+test "places that were asked for and never taken do not lock others out" {
+    let a: Net = Net.new()
+    a.listen(true, 4, "Test")
+    a.set_info("start", 0)
+    let silent: Net = Net.new()
+    for i in 0u16..8 {
+        let _ = silent.connect(0.0, "10.0.0.1")
+        for d in silent.outgoing() { a.incoming(0.0, VIA_SERVER, Addr { ip: 0x0a00_0009, port: 4000 + i }, d.data) }
+    }
+    while a.accept() is .Some {}
+    let _ = a.outgoing()
+    let w: Wire = Wire { rng: q.Rand {} }
+    let b: Net = Net.new()
+    let c: u32 = b.connect(6.0, "10.0.0.1") ?? 0
+    let now: f64 = 6.0
+    while now < 9.0 { w.step(now, mut a, mut b); now += 0.1 }
+    assert b.status(c) == .Open
 }
 
 test "a lost acceptance is repeated and makes one connection" {
