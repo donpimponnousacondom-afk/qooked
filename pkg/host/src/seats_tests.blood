@@ -81,6 +81,18 @@ test "port takes the numbers that it takes in C" {
     }
 }
 
+test "Tab knows a game that was saved a moment ago" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 60)
+        g.cx.cmd.add("save Boss; save Boss; save other.txt\n")
+        settle(mut g, 1)
+        g.key(q.K_TAB, true)
+        g.key(q.K_TAB, false)
+        assert g.ui.saved == ["Boss", "other.txt"]
+    }
+}
+
 test "edict says which one it is once" {
     provide { std.sys.Host } {
         let g: Game = play("start")?

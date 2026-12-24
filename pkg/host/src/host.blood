@@ -52,6 +52,8 @@ pub struct Game {
     pub args: Vec<str> = []
     /// Folders beside id1 that hold a game, for `mods` and `game`. The program fills it.
     pub mods: Vec<str> = []
+    /// Saved games that `load` would find, without ".sav". The program fills it, and `save` adds to it.
+    pub saved: Vec<str> = []
     /// Frames that ran the server, and errors that ended a game (Host_Error).
     pub ticks: u64 = 0
     pub errors: u64 = 0
@@ -245,7 +247,7 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
 
 /// Key_Event
 pub fn Game.key(mut g: Game, key: i32, down: bool) {
-    if key == q.K_TAB && down { g.ui.mods = g.mods.clone() }
+    if key == q.K_TAB && down { g.ui.mods = g.mods.clone(); g.ui.saved = g.saved.clone() }
     ui.key_event(mut g.cx, mut g.ui, g.cl, key, down)
 }
 /// Char_Event

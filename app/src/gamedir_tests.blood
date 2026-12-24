@@ -107,6 +107,26 @@ test "a mission pack is one whatever its capitals and also under another mod" {
     }
 }
 
+test "the names of the saved games are those of this game" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = player(t.path())?
+        put("${s.share}/id1/Boss.sav", "x")?
+        // Saved with another Quake
+        put("${s.base}/id1/s1.sav", "x")?
+        put("${s.base}/id1/Boss.sav", "x")?
+        put("${s.share}/good/end.sav", "x")?
+        let g: host.Game = host.Game.new(load(s)?, [])
+        g.mods = qooked.folders.games(s.base, s.share)
+        // What makes a folder the game data
+        put("${s.base}/id1/gfx.wad", "x")?
+        assert saved_games(g, s) == ["Boss", "s1"]
+        let _ = say(mut g, mut s, "game good")
+        assert g.saved == ["end"]
+    }
+}
+
 test "what the player typed stays in the history when the game changes" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("qooked-game")?

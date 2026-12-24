@@ -105,7 +105,7 @@ test "Tab completes commands, settings, aliases, maps, demos and saves" {
     let cx = q.Ctx.new()
     let u = plain(mut cx)
     let c = cl.Client.new()
-    for f in ["maps/start.bsp", "maps/lq_e1m1.bsp", "maps/lq_e1m2.bsp", "maps/b_nail0.bsp", "demo1.dem", "quick.sav"] {
+    for f in ["maps/start.bsp", "maps/lq_e1m1.bsp", "maps/lq_e1m2.bsp", "maps/b_nail0.bsp", "demo1.dem"] {
         cx.files.add_file(f, [0u8])
     }
     cx.cmd.set_alias("zoom90", "fov 90")
@@ -127,7 +127,8 @@ test "Tab completes commands, settings, aliases, maps, demos and saves" {
     key_event(mut cx, mut u, c, q.K_SHIFT, false)
     assert input(u) == "map lq_e1m1"
     press(mut cx, mut u, c, q.K_ENTER)
-    for t in [("map s", "map start "), ("playdemo d", "playdemo demo1 "), ("load q", "load quick "), ("zoom9", "zoom90 "),
+    u.saved = ["quick", "Boss"]
+    for t in [("map s", "map start "), ("playdemo d", "playdemo demo1 "), ("load q", "load quick "), ("save b", "save Boss "), ("zoom9", "zoom90 "),
               ("sv_grav", "sv_gravity "), ("bind mwheelu", "bind MWHEELUP "), ("wait; sv_grav", "wait; sv_gravity "),
               ("nothing_like_it", "nothing_like_it"), ("map x", "map x")] {
         type_text(mut cx, mut u, c, t.0)
