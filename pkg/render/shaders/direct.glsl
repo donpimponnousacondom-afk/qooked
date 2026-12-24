@@ -27,7 +27,7 @@ void lamp_on(Light l, Pixel p, vec3 f0, out vec3 diff, out vec3 spec, out vec3 L
   vec3 off = r - L * dot(r, L);
   vec3 S = normalize(L + off * min(1.0, size / max(length(off), 1e-4)));
   float wide = min(1.0, a + 0.5 * size);
-  vec3 h = normalize(S + p.v);
+  vec3 h = half_way(S, p.v);
   float nov = max(dot(p.n, p.v), 0.02), noh = clamp(dot(p.n, h), 0.0, 1.0), voh = clamp(dot(p.v, h), 0.0, 1.0);
   vec3 fr = f_schlick(f0, voh);
   spec = flow * PI * fr * min(d_ggx(noh, a) * sq(a / wide) * v_smith(nov, max(dot(p.n, S), 0.02), a), 1e3);

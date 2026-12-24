@@ -62,6 +62,22 @@ pub fn liquid_alphas(text: str) -> [f32; 3] {
     out
 }
 
+/// How opaque water and slime are in this frame.
+pub fn Compose.liquids(c: Compose, cx: q.Ctx) -> (f32, f32) {
+    // r_wateralpha below 1 wins over the map. A map that says nothing but was made for clear water gets clear water.
+    let ask: f32 = std.f32.clamp(cx.cv.f(.RWateralpha), 0.0, 1.0)
+    let water: f32 = if ask < 1.0 { ask } else if c.alpha[0] > 0.0 { c.alpha[0] } else { 0.6 }
+    // r_slimealpha says it for slime alone. 0: slime is like water.
+    let own: f32 = cx.cv.f(.RSlimealpha)
+    let slime: f32 = if own > 0.0 && own < 1.0 { own } else if ask < 1.0 { ask } else if c.alpha[1] > 0.0 { c.alpha[1] } else { 0.85 }
+    (water, slime)
+}
+/// The same for the shaders (FrameData.spare[0]): effects behind a surface need it.
+pub fn Compose.liquids_packed(c: Compose, cx: q.Ctx) -> u64 {
+    let (water, slime) = c.liquids(cx)
+    ((water * 65535.0 + 0.5).to_u32() | (slime * 65535.0 + 0.5).to_u32() << 16).to_u64()
+}
+
 /// Fills `hdr`.
 pub fn Compose.run(mut c: Compose, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
     // Without the images of the surfaces there is nothing to put together.
@@ -70,11 +86,6 @@ pub fn Compose.run(mut c: Compose, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod
     let h: u32 = fr.d.size[1]
     over(fr, c.solid, w, h, [c.lit])
     over(fr, c.prep, (w + 7) / 8, (h + 7) / 8, [c.light, c.body, c.place])
-    // r_wateralpha below 1 wins over the map. A map that says nothing but was made for clear water gets clear water.
-    let ask: f32 = std.f32.clamp(cx.cv.f(.RWateralpha), 0.0, 1.0)
-    let water: f32 = if ask < 1.0 { ask } else if c.alpha[0] > 0.0 { c.alpha[0] } else { 0.6 }
-    // r_slimealpha says it for slime alone. 0: slime is like water.
-    let own: f32 = cx.cv.f(.RSlimealpha)
-    let slime: f32 = if own > 0.0 && own < 1.0 { own } else if ask < 1.0 { ask } else if c.alpha[1] > 0.0 { c.alpha[1] } else { 0.85 }
+    let (water, slime) = c.liquids(cx)
     over(fr, c.front, w, h, [c.lit, c.light, c.body, c.place, bits(water), bits(slime)])
 }

@@ -67,7 +67,7 @@ float fx_visible(ivec2 px, float z, float soft) {
   float v = clamp((solid - z) / soft, 0.0, 1.0) * smoothstep(1.5, 1.5 + min(soft, 12.0), z);
   if (v > 0.0 && F.img.fr_viewz != 0) {
     float front = FETCH(F.img.fr_viewz, px).r;
-    if (z > front) v *= mix(1.0, 1.0 - FETCH(F.img.fr_color, px).a, clamp((z - front) / soft, 0.0, 1.0));
+    if (z > front) v *= mix(1.0, 1.0 - front_cover(px), clamp((z - front) / soft, 0.0, 1.0));
   }
   return v;
 }

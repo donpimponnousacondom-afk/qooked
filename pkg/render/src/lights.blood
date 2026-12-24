@@ -86,9 +86,8 @@ pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: mode
         let c: u64 = l.grid.cell_at(l.fit.rest[i].pos) ?? 0
         l.fit.rest[i].light = l.fit.rest[i].light.mul(l.cell_tint(c))
     }
-    l.grid.add_rest(l.fit.rest)
+    if bare { l.grid.fill_rest(light_of(q.v3(255.0, 255.0, 255.0))) } else { l.grid.add_rest(l.fit.rest) }
     l.fit.rest.clear()
-    if bare { l.grid.fill_rest(light_of(q.v3(255.0, 255.0, 255.0))) }
     for x in mut l.lamps { x.color = x.color.mul(x.tint) }
     for b in [l.buf, l.cells, l.items] { if b != 0 { gpu.Vk.buf_free(b) } }
     l.own_sun = if l.lamps.len() > 0 && l.lamps[l.lamps.len() - 1].sun { .Some(l.lamps[l.lamps.len() - 1]) } else { .None }
