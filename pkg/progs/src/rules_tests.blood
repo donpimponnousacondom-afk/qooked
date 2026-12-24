@@ -223,6 +223,14 @@ test "texts of the engine" {
         // Letters of the second colour are one byte each.
         let gold: i32 = vm.new_text(q.from_bytes([200, 201]))
         assert(q.to_bytes(vm.text(gold)) == [200, 201])
+        for t in [a, b, gold, long, vm.code.empty, 0] {
+            for u in [a, b, gold, long, vm.code.empty, 0] {
+                let same: bool = vm.text(t) == vm.text(u)
+                assert(vm.same_text(t, u) == same)
+                assert(vm.text_is(t, vm.text(u)) == same)
+            }
+        }
+        assert(!vm.text_is(a, "progs/x") && !vm.text_is(a, "progs/x.mdl2"))
     }
 }
 
@@ -248,6 +256,34 @@ test "entities are reused as in C" {
         // In the first two seconds nothing has to rest.
         vm.release(4, 1.9)
         assert((vm.alloc(3, 1.9) ?? 0) == 4)
+    }
+}
+
+/// Gives function `f` of a progs.dat another name and first statement. The name is written over the end of the texts.
+priv fn rename(mut image: Vec<u8>, f: u64, name: str, first: i32, at: u64) {
+    let functions: u64 = std.bytes.load_u32_le(image, 32).to_u64()
+    let strings: u64 = std.bytes.load_u32_le(image, 40).to_u64()
+    image.put_u32_le(functions + f * 36, first.to_u32())
+    image.put_u32_le(functions + f * 36 + 16, at.to_u32())
+    let i: u64 = 0
+    for c in q.to_bytes("$name\0") {
+        image[strings + at + i] = c
+        i += 1
+    }
+}
+
+test "progs of the 2021 release find their builtins by name" {
+    provide { std.sys.Host } {
+        let image: Vec<u8> = std.sys.Fs.read(PROGS)?
+        rename(mut image, 5, "ex_bot_movetopoint", 0, 20000)
+        rename(mut image, 6, "centerprint", -90, 20040)
+        rename(mut image, 7, "sprint", -24, 20080)
+        let vm: Vm = load(image)?
+        assert(vm.funcs[5].first == -92)
+        assert(vm.funcs[6].first == -73)
+        assert(vm.funcs[7].first == -24)
+        assert(vm.code.fns[6].first == -73)
+        assert((vm.function("ex_bot_movetopoint") ?? 0) == 5)
     }
 }
 
