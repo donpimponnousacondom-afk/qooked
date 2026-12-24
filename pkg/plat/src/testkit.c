@@ -36,8 +36,9 @@ bool plat_test_button(uint32_t button, bool down) {
                               .button = (Uint8)button, .down = down}};
     return push(&e);
 }
-bool plat_test_wheel(float dy) {
-    SDL_Event e = {.wheel = {.type = SDL_EVENT_MOUSE_WHEEL, .y = dy}};
+/* `ticks` is how many whole steps are full with this one: SDL counts them. */
+bool plat_test_wheel(float dy, int32_t ticks) {
+    SDL_Event e = {.wheel = {.type = SDL_EVENT_MOUSE_WHEEL, .y = dy, .integer_y = ticks}};
     return push(&e);
 }
 bool plat_test_focus(bool on) {

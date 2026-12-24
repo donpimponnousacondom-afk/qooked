@@ -356,13 +356,15 @@ static bool translate(const SDL_Event *e, HostEvent *out) {
         out->y = e->button.y * px;
         break;
     case SDL_EVENT_MOUSE_WHEEL: {
-        float turn = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+        /* Fine wheels and touchpads report many small parts of a step. SDL adds them up. */
+        int turn = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
+        if (!e->wheel.integer_x && !e->wheel.integer_y) return false;
         out->kind = Ev_Wheel;
         out->which = e->wheel.which;
         out->x = e->wheel.mouse_x * px;
         out->y = e->wheel.mouse_y * px;
-        out->dx = e->wheel.x * turn;
-        out->dy = e->wheel.y * turn;
+        out->dx = (float)(e->wheel.integer_x * turn);
+        out->dy = (float)(e->wheel.integer_y * turn);
         break;
     }
     case SDL_EVENT_GAMEPAD_ADDED:

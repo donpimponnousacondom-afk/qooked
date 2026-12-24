@@ -61,7 +61,7 @@ test "events become keys, characters and motion" {
             Host.grab_mouse(true)?
             assert TestKit.key(26, true)
             assert TestKit.button(3, true)
-            assert TestKit.wheel(-1.0)
+            assert TestKit.wheel(-1.0, -1)
             assert TestKit.motion(5.0, -7.0, 0)
             assert TestKit.motion(1.5, 0.0, 0)
             assert TestKit.key(26, false)
@@ -72,6 +72,28 @@ test "events become keys, characters and motion" {
             assert TestKit.text()
             i.frame(true)
             assert "${i.acts}" == "[Action.Char { 0: 97 }, Action.Char { 0: 233 }, Action.Char { 0: 8364 }, Action.Char { 0: 128512 }, Action.Char { 0: 122 }]"
+        }
+    }
+}
+
+test "a wheel with fine steps is one key for each whole step" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let i = Input {}
+            settle(mut i)
+            // Two notches of a mouse that reports each one in eight parts.
+            let keys: u64 = 0
+            for n in 1..=16 {
+                assert TestKit.wheel(0.125, if n % 8 == 0 { 1 } else { 0 })
+                i.frame(true)
+                keys += i.acts.len()
+                assert i.acts.is_empty() == (n % 8 != 0)
+            }
+            assert keys == 4
+            // A quick turn is one event with several steps, and one key as in C.
+            assert TestKit.wheel(-3.0, -3)
+            i.frame(true)
+            assert "${i.acts}" == "[Action.Key { key: 240, down: true, sym: 0 }, Action.Key { key: 240, down: false, sym: 0 }]"
         }
     }
 }

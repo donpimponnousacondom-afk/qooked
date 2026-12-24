@@ -48,7 +48,7 @@ pub struct HostEvent {
     /// Pixels from the top left for the mouse, -1..1 in `x` for a gamepad axis.
     pub x: f32 = 0.0
     pub y: f32 = 0.0
-    /// Raw mouse counts, or steps of the wheel. Down and right are positive for the mouse, up for the wheel.
+    /// Raw mouse counts, or whole steps of the wheel. Down and right are positive for the mouse, up for the wheel.
     pub dx: f32 = 0.0
     pub dy: f32 = 0.0
     /// Quake's key number (`q.K_...`), 0 if it has none. For a wheel K_MWHEELUP or K_MWHEELDOWN.
@@ -163,7 +163,7 @@ pub extern service TestKit {
     fn key(scancode: u32, down: bool) -> bool = "plat_test_key"
     fn motion(dx: f32, dy: f32, t: u64) -> bool = "plat_test_motion"
     fn button(button: u32, down: bool) -> bool = "plat_test_button"
-    fn wheel(dy: f32) -> bool = "plat_test_wheel"
+    fn wheel(dy: f32, ticks: i32) -> bool = "plat_test_wheel"
     fn focus(on: bool) -> bool = "plat_test_focus"
     fn text() -> bool = "plat_test_text"
     /// `known`: SDL knows what its buttons mean.
