@@ -219,12 +219,15 @@ pub fn draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
         if u.con.height > 0.0 {
             let lines: f32 = std.f32.round(u.con.height)
             draw_console(mut cx, mut u, mut out, lines)
-        } else if u.dest == .Game || u.dest == .Message {
+        } else if (u.dest == .Game && !hides_messages(cx, c)) || u.dest == .Message {
             draw_notify(cx, u, mut out)
         }
         if u.dest == .Menu { menu_draw(mut cx, mut u, c, mut out) }
     }
 }
+
+/// scr_demomessages 0: a demo runs without the texts of the game.
+priv fn hides_messages(cx: q.Ctx, c: cl.Client) -> bool { c.cls.playing && !cx.cv.on(.ScrDemomessages) }
 
 /// Draw_FadeScreen
 pub fn fade_screen(u: Ui, mut out: Vec<q.Quad>) { fill(mut out, 0.0, 0.0, u.w, u.h, black_alpha(0.5)) }
@@ -298,7 +301,7 @@ priv fn wrap(s: str, columns: u64) -> Vec<Vec<u8>> {
 
 /// SCR_CheckDrawCenterString. In the finale the letters come one by one.
 priv fn draw_center_print(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
-    if c.st.center.is_empty() || u.dest != .Game || c.st.paused { return }
+    if c.st.center.is_empty() || hides_messages(cx, c) || u.dest != .Game || c.st.paused { return }
     if c.st.time >= c.st.center_off && c.st.intermission == 0 { return }
     let letters: i64 = 1000000
     if c.st.intermission != 0 {
