@@ -166,10 +166,23 @@ pub fn Mixer.find(mut m: Mixer, name: str) -> u64 {
 
 /// More names of sounds than any game has. A server could think of new ones for ever.
 const MOST_NAMES: u64 = 16384
+/// MAX_QPATH without its last byte. In C a longer name ends the program.
+const LONGEST_NAME: u64 = 63
+
+/// The connection has ended. If its server used up the table, everything in it goes, or the next game would have no sounds.
+pub fn Mixer.forget_names(mut m: Mixer) {
+    if m.sfx.len() < MOST_NAMES { return }
+    m.stop_all()
+    m.sfx.clear()
+    m.index = Map.new()
+    m.ambient_sfx = [-1, -1, -1, -1]
+    m.ambients_known = false
+}
 
 /// S_PrecacheSound: the number of a sound, loaded if `precache` is on. `.None` with `nosound`.
 pub fn Mixer.precache(mut m: Mixer, mut cx: q.Ctx, name: str) -> Option<u64> {
     if cx.cv.on(.Nosound) || (m.sfx.len() >= MOST_NAMES && m.index.lookup(name).is_none()) { return .None }
+    if name.len() > LONGEST_NAME && q.to_bytes(name).len() > LONGEST_NAME { cx.print("Sound name too long\n"); return .None }
     let i: u64 = m.find(name)
     if cx.cv.on(.Precache) { let _ = m.load(mut cx, i) }
     .Some(i)
