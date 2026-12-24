@@ -1,8 +1,8 @@
 # Which graphics cards Qooked runs on
 
-It has run on one real card so far: an NVIDIA L4, a card for servers with 72 W, rented for the test (driver 620.73.04, Linux, without a window). All six test views at all five
-levels of `r_quality` came out equal to those of lavapipe, Mesa's Vulkan on the processor, which it was written with; nothing hung, and the validation layer had nothing to say at
-levels 0, 2 and 4. **AMD and Intel cards, Windows, and a window on a screen are still untested on a real card.** For AMD the shaders were compiled with Mesa's driver without a card
+It has run on two real cards so far, both NVIDIA cards for servers, rented for the test, on Linux and without a window: an L4 (72 W, driver 620.73.04) and an RTX PRO 6000 (Blackwell,
+the generation of the GeForce RTX 50 series). On the L4 all six test views at all five levels of `r_quality` came out equal to those of lavapipe, Mesa's Vulkan on the processor, which it
+was written with; nothing hung, and on both cards the validation layer had nothing to say at levels 0, 2 and 4. **AMD and Intel cards, cards for players, Windows, and a window on a screen are still untested.** For AMD the shaders were compiled with Mesa's driver without a card
 behind it. The rest of what follows is what the program asks for, compared with what drivers offer according to their source code and the Vulkan specification. If it does not start
 or looks wrong on your card, please report the text it prints; on Windows `measure.bat` in the game's folder writes a report by itself.
 
@@ -71,7 +71,7 @@ of the Windows drivers were not checked against a card: vulkan.gpuinfo.org refus
 
 ## How fast it is
 
-Measured on the NVIDIA L4 at 1920 x 1080 with `shot --speeds`, milliseconds of the card (state 24befa2 of 24 December 2026). `r_quality` 1 draws 60 % of the pixels in each direction, 2 draws
+Measured on two server cards without a window. The NVIDIA L4 at 1920 x 1080 with `shot --speeds`, milliseconds of the card (state 24befa2 of 24 December 2026). `r_quality` 1 draws 60 % of the pixels in each direction, 2 draws
 77 %, 3 and 4 all:
 
 | Pass | start, 1 | start, 2 | start, 3 | start, 4 | gothic, 3 | lava, 3 | tech, 3 | outdoor, 3 | fight, 3 |
@@ -86,7 +86,25 @@ Measured on the NVIDIA L4 at 1920 x 1080 with `shot --speeds`, milliseconds of t
 | Together | 3.3 | 5.0 | 9.1 | 13.7 | 10.4 | 9.7 | 10.1 | 6.6 | 10.3 |
 
 That is enough for 60 pictures a second (16.7 ms) at 1080p: at levels 1 to 3 in every view that was measured, at 4 in the only one. What the processor does for a frame, and showing it,
-come on top. Only one frame time per view was taken, and none with water all over the picture.
+come on top. No view had water all over the picture.
+
+The NVIDIA RTX PRO 6000 (state ee8e0bc, 120 frames), all passes together in milliseconds of the card:
+
+| View and size | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| start, 1920 x 1080 | 1.13 | 1.16 | 1.43 | 1.88 | 2.87 |
+| start, 2560 x 1440 | | | 2.08 | 2.92 | 4.63 |
+| outdoor, 1920 x 1080 | | | | | 2.48 |
+| outdoor, 2560 x 1440 | | | 1.87 | 2.59 | 4.03 |
+| gothic, 1920 x 1080 | | | | | 3.44 |
+| lava, 1920 x 1080 | | | | | 3.32 |
+| tech, 1920 x 1080 | | | | | 3.36 |
+| fight, 1920 x 1080 | | | | | 3.65 |
+
+Of the 2.87 ms of start at level 4, bounces and mirrors take 1.25, direct light 0.54, post 0.41, fog 0.23, the scene 0.20, surfaces 0.11 and compose 0.11. This is one of the largest
+cards there are: a GeForce RTX 5070 Ti, for example, has a bit more than a third of its computing units. Nobody has measured a card for players yet, so this is no promise for one.
+
+The program needs 3.6 s from its start to the first picture on the RTX PRO 6000 and 3.3 s on the L4; maps load in 0.1 to 0.7 s.
 
 For AMD there is only a calculation. Mesa's compiler says how many cycles each shader keeps a processor of the RX 6700 XT busy (Mesa 25.0, `RADV_FORCE_FAMILY=navi22`; 80 of them at
 2.42 GHz), and the size of the picture says how often. The compiler guesses that every loop runs eight times and that the caches always have what is asked for; a real card
