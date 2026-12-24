@@ -340,3 +340,13 @@ test "broken files are refused, never trusted" {
         assert(loaded >= 40)
     }
 }
+
+test "a jump to just before the program is a fault too" {
+    provide { std.sys.Host } {
+        // Statement 1 goes to -1, whose number plus one does not fit.
+        let vm: Vm = small(std.sys.Fs.read(PROGS)?, [stmt(OP_GOTO, 65534, 0, 0), stmt(OP_DONE, 0, 0, 0)])?
+        let why: str = exec(mut vm, 1)
+        assert(why == "Bad statement -1")
+        assert(vm.run_error(why).ends_with("Bad statement -1\n"))
+    }
+}
