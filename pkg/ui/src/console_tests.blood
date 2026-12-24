@@ -238,6 +238,24 @@ test "who gets the keys: forced console, toggling, menus" {
     assert u.dest == .Game
 }
 
+test "a console from before the connection makes room for the game" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let out: Vec<q.Quad> = []
+    let c = playing_client()
+    u.dest = .Game
+    frames(mut cx, mut u, c, mut out, 1)
+    assert run(mut cx, mut u, c, "toggleconsole") && u.dest == .Console
+    frames(mut cx, mut u, c, mut out, 2)
+    assert u.dest == .Console
+    // The game ends while the console is open, then another one begins.
+    let gone = cl.Client.new()
+    frames(mut cx, mut u, gone, mut out, 1)
+    assert u.dest == .Console
+    frames(mut cx, mut u, c, mut out, 1)
+    assert u.dest == .Game
+}
+
 test "the view: numbers of AdaptFovx, CalcFovy and SCR_CalcRefdef" {
     let near: fn(f32, f32) -> bool = close_to
     // From the C functions, printed with %.4f.

@@ -142,12 +142,14 @@ unbindall|remove what all keys do
 v_cshift|v_cshift <red> <green> <blue> <percent>: tint the view
 version|which Qooked this is
 vid_restart|open the window again with the current settings
+viewangles|viewangles <pitch> <yaw> [roll]: look in this direction
 viewframe|viewframe <number>: a frame for the test model
 viewmodel|viewmodel <file>: change the test model
 viewnext|the next frame of the test model
 viewpos|where you are and look
 viewprev|the frame before of the test model
 wait|go on with the next command in the next frame
+writeconfig|save the settings and keys to config.cfg now
 """
 
 /// The table, sorted by name. The minus twin of a `+` command is not in it.
