@@ -135,6 +135,11 @@ test "Tab completes commands, settings, aliases, maps, demos and saves" {
         assert input(u) == t.1
         press(mut cx, mut u, c, q.K_ENTER)
     }
+    u.mods = ["hipnotic", "Mymod"]
+    type_text(mut cx, mut u, c, "game my")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "game Mymod "
+    press(mut cx, mut u, c, q.K_ENTER)
     // An empty word after a command lists all there is.
     let _ = cx.take_out()
     type_text(mut cx, mut u, c, "map ")
@@ -144,6 +149,43 @@ test "Tab completes commands, settings, aliases, maps, demos and saves" {
     type_text(mut cx, mut u, c, "b_")
     press(mut cx, mut u, c, q.K_TAB)
     assert input(u) == "map b_"
+}
+
+test "Tab with the cursor elsewhere, and between names with letters of two bytes" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    for f in ["maps/lq_e1m1.bsp", "maps/lq_e1m2.bsp", "maps/gr\u{fc}n.bsp", "maps/gr\u{f6}\u{df}e.bsp"] { cx.files.add_file(f, [0u8]) }
+    type_text(mut cx, mut u, c, "map l")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map lq_e1m"
+    // Back into the command: now it is the command that Tab completes.
+    for _ in 0..8 { press(mut cx, mut u, c, q.K_LEFTARROW) }
+    press(mut cx, mut u, c, q.K_TAB)
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u).ends_with("p lq_e1m") && u.con.pos <= u.con.line.len()
+    press(mut cx, mut u, c, q.K_ENTER)
+    type_text(mut cx, mut u, c, "map g")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map gr"
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map gr\u{f6}\u{df}e"
+}
+
+test "another game keeps the text of the console and what was typed" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    resize(mut cx, mut u, 640.0, 360.0)
+    type_text(mut cx, mut u, c, "echo hello")
+    press(mut cx, mut u, c, q.K_ENTER)
+    print(mut cx, mut u, "a line of the old game\n")
+    let v = Ui.new(mut cx)
+    keep_console(mut v, u)
+    resize(mut cx, mut v, u.w, u.h)
+    assert row(v, 0) == "a line of the old game" && history_text(v) == "echo hello\n"
+    press(mut cx, mut v, c, q.K_UPARROW)
+    assert input(v) == "echo hello"
 }
 
 test "bindings: default.cfg, plus commands, config.cfg" {
@@ -348,6 +390,12 @@ test "the finale prints letter by letter, other centre text goes away" {
     frames(mut cx, mut u, c, mut out, 1)
     // scr_printspeed 8: half a second is 4 letters and the first one.
     assert read_text(out).len() == 1 && read_text(out)[0] == "Two w"
+    // Anything may stand in a config file, also a speed beyond all numbers.
+    for wild in ["1e30", "-1e30"] {
+        cx.cv.set(.ScrPrintspeed, wild)
+        frames(mut cx, mut u, c, mut out, 1)
+        assert read_text(out)[0] == (if wild == "1e30" { "Two words" } else { "T" }) && read_text(out).len() == (if wild == "1e30" { 2 } else { 1 })
+    }
     assert run(mut cx, mut u, c, "condump")
     let files = take_files(mut u)
     assert files.len() == 1 && files[0].name == "condump.txt"
@@ -553,4 +601,44 @@ test "AdaptFovx and CalcFovy give the same bits as in C" {
     }
     assert adapt_fovx(90.0, 1280.0, 720.0).to_bits() == 0x42d48539
     assert h == 1919458104
+}
+
+test "Tab after the cursor went back into the line completes the word that is there now" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    for f in ["lq_e1m1", "lq_e1m2", "other"] { cx.files.add_file("maps/$f.bsp", [0u8]) }
+    for key in [q.K_LEFTARROW, q.K_HOME] {
+        for back in 0..12 {
+            line_set(mut u.con, "")
+            type_text(mut cx, mut u, c, "map lq_e1m")
+            press(mut cx, mut u, c, q.K_TAB)
+            assert input(u) == "map lq_e1m"
+            if key == q.K_HOME { press(mut cx, mut u, c, key) }
+            for _ in 0..back { press(mut cx, mut u, c, if key == q.K_HOME { q.K_RIGHTARROW } else { key }) }
+            press(mut cx, mut u, c, q.K_TAB)
+            press(mut cx, mut u, c, q.K_TAB)
+        }
+    }
+    // The cursor behind "map l": the rest of the word stays behind what Tab finds.
+    line_set(mut u.con, "")
+    type_text(mut cx, mut u, c, "map l_x")
+    press(mut cx, mut u, c, q.K_LEFTARROW)
+    press(mut cx, mut u, c, q.K_LEFTARROW)
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "map lq_e1m_x" && u.con.pos == 10
+}
+
+test "Tab completes names with accents as far as whole letters agree" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    for f in ["f\u{e4}hre.dem", "f\u{fc}hre.dem"] { cx.files.add_file(f, [0u8]) }
+    type_text(mut cx, mut u, c, "playdemo f")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "playdemo f"
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "playdemo f\u{e4}hre"
+    press(mut cx, mut u, c, q.K_TAB)
+    assert input(u) == "playdemo f\u{fc}hre"
 }

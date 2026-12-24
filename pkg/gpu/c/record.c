@@ -7,12 +7,16 @@
 #include "qvk.h"
 
 void gk_full_barrier(VkCommandBuffer cmd) {
-    VkMemoryBarrier2 mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                            .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+    /* Most follow compute shaders only. A card that knows need not empty the caches for colour and depth, which costs it time each
+     * time. What came before the last barrier is seen by everything already. */
+    bool compute = g.dirty && !g.drew && !g.nbuilds && !g.nxfer;
+    VkMemoryBarrier2 mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                            .srcStageMask = compute ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                            .srcAccessMask = compute ? VK_ACCESS_2_SHADER_WRITE_BIT : VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                             .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT };
     VkDependencyInfo di = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb };
     vk.CmdPipelineBarrier2(cmd, &di);
-    g.dirty = false, g.nbuilds = 0, g.nxfer = 0;
+    g.dirty = g.drew = false, g.nbuilds = 0, g.nxfer = 0;
     g.batch++;
 }
 
@@ -22,6 +26,7 @@ void gk_began(VkCommandBuffer cmd) {
     vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 1, &g.set, 0, NULL);
     vk.CmdPushConstants(cmd, g.layout, PUSH_STAGES, 0, MAX_PUSH, zero);
     g.bound[0] = g.bound[1] = VK_NULL_HANDLE;
+    g.drew = true;
     gk_full_barrier(cmd); /* what the frames before this one wrote */
 }
 
@@ -158,7 +163,7 @@ uint32_t qvk_pass_begin(const PassDesc *d) {
 void qvk_pass_end(void) {
     if (!g.in_pass) { gk_fail("pass_end without pass_begin"); return; }
     vk.CmdEndRendering(g.slot[g.cur].cmd);
-    g.in_pass = false, g.dirty = true;
+    g.in_pass = false, g.dirty = g.drew = true;
 }
 
 static VkCommandBuffer drawing(uint32_t pipe, const uint32_t *push, size_t n) {

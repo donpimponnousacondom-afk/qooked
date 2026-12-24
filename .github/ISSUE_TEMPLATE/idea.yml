@@ -1,0 +1,11 @@
+name: An idea
+description: Something that Qooked should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What is missing, and what would you use it for?
+      description: The roadmap (docs/roadmap.md) says what is planned already and what is out of scope.
+    validations:
+      required: true

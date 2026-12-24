@@ -67,6 +67,7 @@ struct Conn {
     connect_time: f64 = 0.0
     last_message: f64 = 0.0
     last_send: f64 = 0.0
+    leave_by: f64 = 0.0
     /// The peer has sent something since it connected.
     heard: bool = false
     /// Somebody with the same IP address connected later.
@@ -110,12 +111,15 @@ pub struct Net {
     priv ban_mask: u32 = 0xffff_ffff
     priv next_id: u32 = 2
     priv conns: Vec<Conn> = []
+    /// Closed, but something reliable has not been acknowledged yet. Nobody outside sees them any more.
+    priv leaving: Vec<Conn> = []
     priv fresh: Vec<u32> = []
     priv out: Vec<Datagram> = []
     priv text: str = ""
     priv found: Vec<ServerInfo> = []
     priv search_start: f64 = -1000.0
     priv search_sends: u32 = 0
+    priv search_port: u16 = 0
     priv query: Addr = Addr { ip: 0, port: 0 }
     priv query_until: f64 = -1000.0
 }
@@ -327,15 +331,21 @@ pub fn Net.can_send(n: Net, c: u32) -> bool {
     n.conns[i].status == .Open && n.conns[i].can_send
 }
 
-/// NET_Close, for both ends and for every status. The number means nothing afterwards. What was
-/// sent before still leaves with the next `pump`: a farewell sent while `can_send` was true has one
-/// chance to arrive, one that had to wait has none.
+/// NET_Close, for both ends and for every status. The number means nothing afterwards. Reliable messages
+/// that were sent before are still carried for up to three seconds, so that a farewell arrives: go on with `pump`.
 pub fn Net.close(mut n: Net, now: f64, c: u32) {
-    let _ = now
     let .Some(i) = n.slot(c) else { return }
     let peer: u32 = n.conns[i].peer
     if n.conns[i].local && peer != 0 {
         if n.slot(peer) is .Some(j) { n.conns[j].peer = 0; n.conns[j].why = "Disconnected" }
     }
-    let _ = n.conns.try_remove(i)
+    let .Some(k) = n.conns.try_remove(i) else { return }
+    if k.local || k.status != .Open || k.can_send { return }
+    k.leave_by = now + LINGER
+    n.leaving.push(move k)
+}
+/// Whether players of our server still have to hear something. A program that ends waits for it, see `farewell`.
+pub fn Net.is_leaving(n: Net) -> bool {
+    for k in n.leaving { if k.server { return true } }
+    false
 }

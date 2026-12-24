@@ -14,7 +14,8 @@ pub fn quality_of(cx: q.Ctx, rays: bool) -> Quality {
     }
     let scale: f32 = cx.cv.f(.RScale)
     if scale > 0.0 { out.scale = std.f32.clamp(scale, 0.33, 1.0) }
-    if !cx.cv.on(.RFog) { out.fog = 0 }
+    // The haze goes. The map's own fog and the colour of water around the eye stay (`Fog.look`), and the coarse grid is enough for them.
+    if !cx.cv.on(.RFog) { out.fog = 1 }
     out.relief = cx.cv.on(.RPom)
     out
 }

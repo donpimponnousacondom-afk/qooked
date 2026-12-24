@@ -86,8 +86,8 @@ test "r_skyhdr changes the sky of a running game, and its light is as strong as 
         let world: u32 = test_map(mut cx, mut m, "lq_e3m2")?
         let lit: MapLamps = parse_lamps(m.bsps[m.bsp_of(world) ?? 0])
         s.lit_by(lit.dome, lit.suns)
-        s.load_map(mut cx, mut fr, m, world, q.Scene { time: 1.0 })?
-        assert s.choose(mut cx, mut fr)? && !s.choose(mut cx, mut fr)?
+        s.load_map(mut cx, mut fr, m, world, 1.0)?
+        assert s.choose(mut cx, mut fr, "")? && !s.choose(mut cx, mut fr, "")?
         let drawn: q.Vec3 = fr.d.sky_average
         let whole: q.Vec3 = cube_average(fr.d.img.env, 0, ENV_SIZE)
         let map_sun: f32 = if s.keys.sun { sky_lum(s.keys.sun_color) * std.f32.max(s.keys.sun_dir.z, 0.0) } else { 0.0 }
@@ -95,7 +95,7 @@ test "r_skyhdr changes the sky of a running game, and its light is as strong as 
         assert s.pano == 0 && s.sun.is_none() && floor > 0.001
 
         cx.cv.set(.RSkyhdr, "even")
-        assert s.choose(mut cx, mut fr)? && s.pano != 0 && s.sun.is_none()
+        assert s.choose(mut cx, mut fr, "")? && s.pano != 0 && s.sun.is_none()
         let a: q.Vec3 = fr.d.sky_average
         assert std.f32.abs(sky_lum(a) / floor - 1.0) < 0.01 && std.f32.abs(a.x / a.y - 2.0) < 0.01 && std.f32.abs(a.y / a.z - 2.0) < 0.01
         // The cube holds what the numbers say, in the sharp mip and in the roughest.
@@ -106,7 +106,7 @@ test "r_skyhdr changes the sky of a running game, and its light is as strong as 
         }
 
         cx.cv.set(.RSkyhdr, "lamp")
-        assert s.choose(mut cx, mut fr)?
+        assert s.choose(mut cx, mut fr, "")?
         let .Some(sun) = s.sun else { fail RenderError { why: "no sun" } }
         assert sun.sun && sun.org.dot(pano_dir(20, 5, 64, 32)) > 0.98
         assert std.f32.abs((sky_lum(fr.d.sky_average) + sky_lum(sun.color) * sun.org.z) / floor - 1.0) < 0.02
@@ -114,7 +114,7 @@ test "r_skyhdr changes the sky of a running game, and its light is as strong as 
         // What cannot be used leaves the drawn sky, and that is the same as before.
         for bad in ["tiny", "broken", "nowhere", "0", ""] {
             cx.cv.set(.RSkyhdr, bad)
-            assert s.choose(mut cx, mut fr)? && s.pano == 0 && s.sun.is_none()
+            assert s.choose(mut cx, mut fr, "")? && s.pano == 0 && s.sun.is_none()
             assert fr.d.sky_average.same(drawn)
             assert cube_average(fr.d.img.env, 0, ENV_SIZE).same(whole)
         }
@@ -133,10 +133,18 @@ test "a panorama with the name of the map's own sky takes its place, unless r_sk
         let m: model.Models = model.Models {}
         let fr: Frame = Frame {}
         let world: u32 = test_map(mut cx, mut m, "lq_e3m2")?
-        s.load_map(mut cx, mut fr, m, world, q.Scene { time: 1.0 })?
-        assert s.choose(mut cx, mut fr)? && s.pano != 0 && fr.d.sky_average.x > fr.d.sky_average.z
+        s.load_map(mut cx, mut fr, m, world, 1.0)?
+        assert s.choose(mut cx, mut fr, "")? && s.pano != 0 && fr.d.sky_average.x > fr.d.sky_average.z
         cx.cv.set(.RSkyhdr, "blue")
-        assert s.choose(mut cx, mut fr)? && s.pano != 0 && fr.d.sky_average.x < fr.d.sky_average.z
+        assert s.choose(mut cx, mut fr, "")? && s.pano != 0 && fr.d.sky_average.x < fr.d.sky_average.z
+        // "sky blue" or svc_skybox while the map runs, then a sky that is not there, then none.
+        cx.cv.set(.RSkyhdr, "0")
+        assert s.choose(mut cx, mut fr, "blue")? && !s.choose(mut cx, mut fr, "blue")? && fr.d.sky_average.x < fr.d.sky_average.z
+        cx.files.add_file("gfx/env/night_rt.tga", [])
+        let _ = cx.take_out()
+        assert s.choose(mut cx, mut fr, "night_")? && fr.d.sky_average.x > fr.d.sky_average.z
+        assert cx.take_out().contains("no sky gfx/env/night_.hdr; sky boxes of six pictures cannot be shown")
+        assert s.choose(mut cx, mut fr, "")? && s.pano != 0 && cx.take_out() == ""
         test_end()
     }
 }

@@ -7,6 +7,8 @@ namespace net
 const INBOX_PACKETS: u64 = 256
 const INBOX_BYTES: u64 = 1_000_000
 const RESEND: f64 = 1.0
+/// How long a closed connection waits for acknowledgements, as in Host_ShutdownServer.
+const LINGER: f64 = 3.0
 
 /// Datagram_SendMessage.
 fn Conn.start(mut k: Conn, mut out: Vec<Datagram>, mut st: Stats, now: f64, move data: Vec<u8>) {
@@ -102,6 +104,28 @@ pub fn Net.incoming(mut n: Net, now: f64, via: u32, from: Addr, data: [u8]) {
         n.conns[i].receive(mut n.out, mut n.stats, now, data)
         return
     }
+    for i in 0..n.leaving.len() {
+        if n.leaving[i].via != via || n.leaving[i].addr != from { continue }
+        n.leaving[i].receive(mut n.out, mut n.stats, now, data)
+        // Only acknowledgements matter now.
+        n.leaving[i].inbox.clear()
+        n.leaving[i].inbox_bytes = 0
+        return
+    }
+}
+
+/// Connections that are closed send again, too, until everything has arrived or time is up.
+priv fn Net.tick_leaving(mut n: Net, now: f64) {
+    let i: u64 = 0
+    while i < n.leaving.len() {
+        if n.leaving[i].can_send || n.leaving[i].status != .Open || now > n.leaving[i].leave_by { let _ = n.leaving.try_remove(i); continue }
+        if now - n.leaving[i].last_send > RESEND {
+            let seq: u32 = n.leaving[i].send_seq.wrapping_sub(1)
+            n.leaving[i].fragment(mut n.out, now, seq)
+            n.stats.packets_resent += 1
+        }
+        i += 1
+    }
 }
 
 /// What has to happen as time passes: sending again, giving up, searching. `pump` calls it; without
@@ -123,6 +147,7 @@ pub fn Net.tick(mut n: Net, now: f64) {
         else if n.conns[i].server && !n.conns[i].heard && silent > 30.0 { n.lose(i, "No Response") }
         else if n.conns[i].rival && silent > 10.0 { n.lose(i, "Connected again") }
     }
+    n.tick_leaving(now)
     n.tick_search(now)
 }
 
@@ -139,6 +164,7 @@ pub fn Net.wants(n: Net, now: f64) -> Vec<u32> {
         if k.local || k.status == .Closed { continue }
         if k.server { serves = true } else { v.push(k.via) }
     }
+    for k in n.leaving { if k.server { serves = true } else { v.push(k.via) } }
     if serves { v.push(VIA_SERVER) }
     if n.searching(now) || now < n.query_until { v.push(VIA_CONTROL) }
     v

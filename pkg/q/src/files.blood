@@ -20,6 +20,9 @@ pub struct Files {
     pub save_dir: str = ""
     /// The name of that game, `id1` for the original.
     pub game: str = "id1"
+    /// A mission pack is this game or lies under it: hipnotic, whose rules Quoth shares, or rogue. (`standard_quake`: neither of them.)
+    pub hipnotic: bool = false
+    pub rogue: bool = false
 }
 
 pub fn Files.new() -> Files { Files {} }

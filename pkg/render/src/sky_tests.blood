@@ -96,13 +96,15 @@ fn check_skies(names: [str]) needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys
         let world: u32 = test_map(mut cx, mut m, name)?
         let lit: MapLamps = parse_lamps(m.bsps[m.bsp_of(world) ?? 0])
         s.lit_by(lit.dome, lit.suns)
-        s.load_map(mut cx, mut fr, m, world, q.Scene { time: 1.0 })?
-        assert s.choose(mut cx, mut fr)?
+        s.load_map(mut cx, mut fr, m, world, 1.0)?
+        assert s.choose(mut cx, mut fr, "")?
         let whole: q.Vec3 = cube_average(fr.d.img.env, 0, ENV_SIZE)
         std.sys.Stdio.eprintln("$name: average ${whole.x} ${whole.y} ${whole.z}, sky ${fr.d.sky_average.x} ${fr.d.sky_average.y} ${fr.d.sky_average.z}, dome ${s.keys.dome}, sun ${s.keys.sun_color.x}")
+        // As strong as the mapper meant it, however much contrast the picture has. A map without a number for its sky gets half of what it shows.
+        if s.keys.dome > 0.0 { assert near(fr.d.sky_average, q.v3(s.keys.dome, s.keys.dome, s.keys.dome), 0.01) }
         for mip in 1..ENV_MIPS {
             let a: q.Vec3 = cube_average(fr.d.img.env, mip, ENV_SIZE)
-            if !near(a, whole, 0.03) { std.sys.Stdio.eprintln("  mip $mip: ${a.x} ${a.y} ${a.z}") }
+            if !near(a, whole, 0.02) { std.sys.Stdio.eprintln("  mip $mip: ${a.x} ${a.y} ${a.z}") }
             assert near(a, whole, 0.03)
         }
         if pictures {

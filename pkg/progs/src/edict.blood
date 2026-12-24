@@ -234,7 +234,7 @@ pub fn Vm.parse_edict(mut vm: Vm, mut cx: q.Ctx, mut p: q.Parser, e: u32) -> Opt
             vm.err = "ED_ParseEntity: EOF without closing brace"
             return .None
         }
-        if word.starts_with("}") { break }
+        if word.starts_with("}") && !p.quoted { break }
         let angle: bool = word == "angle"
         let key: str = if angle { "angles" } else if word == "light" { "light_lev" } else { word }
         if key.len() > 255 { key = q.from_bytes(q.to_bytes(key).view_of()[0..255]) }
@@ -243,7 +243,8 @@ pub fn Vm.parse_edict(mut vm: Vm, mut cx: q.Ctx, mut p: q.Parser, e: u32) -> Opt
             vm.err = "ED_ParseEntity: EOF without closing brace"
             return .None
         }
-        if value.starts_with("}") {
+        // C takes the brace of a quoted text, for example of the player's name, for this one too, and cannot load what it saved.
+        if value.starts_with("}") && !p.quoted {
             vm.err = "ED_ParseEntity: closing brace without data"
             return .None
         }
@@ -269,12 +270,12 @@ pub fn Vm.parse_globals(mut vm: Vm, mut cx: q.Ctx, mut p: q.Parser) -> bool {
             vm.err = "ED_ParseEntity: EOF without closing brace"
             return false
         }
-        if key.starts_with("}") { break }
+        if key.starts_with("}") && !p.quoted { break }
         let .Some(value) = p.next() else {
             vm.err = "ED_ParseEntity: EOF without closing brace"
             return false
         }
-        if value.starts_with("}") {
+        if value.starts_with("}") && !p.quoted {
             vm.err = "ED_ParseEntity: closing brace without data"
             return false
         }

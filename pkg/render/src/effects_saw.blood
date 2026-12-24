@@ -65,7 +65,7 @@ pub fn saw_inst(mut i: Inst, mut cx: q.Ctx, a: model.Alias, sc: q.Scene, mut mat
     i.part[2] = bits(s.chain)
     // The runes breathe while the engine idles, burn when it bites; the pipes glow with their heat.
     let on: f32 = std.f32.min(s.rev / 0.12, 1.0)
-    let runes: f32 = 0.10 + 0.40 * on + 0.55 * std.f32.max(s.rev - 0.12, 0.0) + 1.5 * s.load
+    let runes: f32 = 0.03 + 0.47 * on * on + 0.55 * std.f32.max(s.rev - 0.12, 0.0) + 1.5 * s.load
     let pipes: f32 = 0.06 + 1.25 * s.heat * s.heat + 0.9 * s.pop
     i.part[3] = saw_u16(runes) | saw_u16(pipes) << 16
 }
@@ -143,14 +143,14 @@ priv fn Effects.saw_breath(mut e: Effects, s: q.Saw, dt: f32) {
         }
         return
     }
-    for _ in 0..e.saw_some(7.0 + 20.0 * s.rev + 14.0 * s.load, dt) {
+    for _ in 0..e.saw_some(12.0 + 34.0 * s.rev + 20.0 * s.load, dt) {
         let r: u32 = e.saw_seed()
         let way: q.Vec3 = s.up.scale(0.8).ma(-0.6, s.ahead).scale(16.0 + 34.0 * s.rev).add(fx_ball(r, 4).scale(5.0)).add(s.speed.scale(0.55))
         // Oil burns blue, work makes it darker.
-        let grey: f32 = 0.34 - 0.14 * s.load
+        let grey: f32 = 0.20 - 0.07 * s.load
         e.saw_put(SawBit {
-            item: FxItem { pos: s.pipe(r & 1), dir: way, size: 0.9 + 0.5 * fx_rnd(r, 7), color: q.v3(grey * 0.94, grey * 0.97, grey * 1.06), kind: FX_SAW_PUFF, seed: r, a: bits(0.10 + 0.10 * s.rev + 0.06 * s.load) }
-            lasts: 0.7 + 0.7 * fx_rnd(r, 8), falls: -34.0, drag: 2.0, grows: 7.0
+            item: FxItem { pos: s.pipe(r & 1), dir: way, size: 1.3 + 1.2 * fx_rnd(r, 7), color: q.v3(grey * 0.94, grey * 0.97, grey * 1.06), kind: FX_SAW_PUFF, seed: r, a: bits(0.05 + 0.07 * s.rev + 0.05 * s.load) }
+            lasts: 0.7 + 0.7 * fx_rnd(r, 8), falls: -34.0, drag: 2.0, grows: 11.0
         })
     }
 }
@@ -167,7 +167,7 @@ priv fn Effects.saw_bite(mut e: Effects, s: q.Saw, sc: q.Scene, dt: f32) {
     let hide: f32 = 0.30
     match s.stuff {
         .Flesh => {
-            for _ in 0..e.saw_some(480.0 * calm, dt) {
+            for _ in 0..e.saw_some(620.0 * calm, dt) {
                 let r: u32 = e.saw_seed()
                 // Three jets: down and back along the bar, up over the shoulder, and a fan to the side that it is held to.
                 let pick: f32 = fx_rnd(r, 1)
@@ -177,7 +177,7 @@ priv fn Effects.saw_bite(mut e: Effects, s: q.Saw, sc: q.Scene, dt: f32) {
                 let v: q.Vec3 = way.scale(70.0 + 230.0 * fx_rnd(r, 4) * fx_rnd(r, 5)).add(fx_ball(r, 6).scale(26.0))
                 let big: f32 = fx_rnd(r, 9)
                 e.saw_put(SawBit {
-                    item: FxItem { pos: s.at.add(fx_ball(r, 10).scale(1.8)), dir: v, size: 0.10 + 0.50 * big * big * big, color: q.v3(0.17, 0.0045, 0.0035), kind: FX_SAW_DROP, seed: r }
+                    item: FxItem { pos: s.at.add(fx_ball(r, 10).scale(1.8)), dir: v, size: 0.13 + 0.52 * big * big * big, color: q.v3(0.17, 0.0045, 0.0035), kind: FX_SAW_DROP, seed: r }
                     lasts: 0.45 + 0.6 * fx_rnd(r, 13), falls: 620.0, drag: 0.6, hits: 1, stains: fx_rnd(r, 14) < 0.10
                 })
             }

@@ -102,7 +102,7 @@ much that its past is worthless.
 **Water** bends what lies behind it, takes light away with depth in the colour of its texture, scatters some, mirrors with Fresnel's law and gathers light in moving lines
 on the ground. Its waves (`water_wave()` in `water.glsl`) keep Quake's swing of 8 units, 128 units long, 6.4 seconds; waves finer than a pixel become roughness. A pixel of
 water costs a ray through it (from r_quality 2 on; else it searches the picture), one mirrored ray and one for each of at most two lamps that glint. How clear it is: `r_wateralpha`
-if that is below 1, else the map's `_wateralpha`, `_slimealpha`, else 0.6 and 0.85. In maps whose visibility data was not made for clear water it is opaque and belongs to the
+if that is below 1 (0.99 is opaque), else the map's `_wateralpha`, `_slimealpha`, else 0.6 and 0.85. In maps whose visibility data was not made for clear water it is opaque and belongs to the
 solid surfaces. Lava glows and lights its room: its glow is changed by a drifting crust. Slime is thick and slow, teleporters are windows into a deep place.
 
 **Post** keeps Quake's darkness: exposure moves within narrow limits (see Balance), bloom only comes from what is really bright, motion blur is short and never touches the gun
@@ -113,25 +113,31 @@ while the camera rests. Settings can turn each part off. With HDR output, paper 
 The numbers that decide how everything looks together, and why they are what they are. The yardstick was the original game from the same places:
 mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, black where it is black.
 
-- **Exposure** (`post_exposure.comp`) leaves the picture as the mapper lit it while its middle brightness lies between 2^-7 (a dim hall) and 2^-4.5
-  (a lit base). Darker places are opened, a cave at 2^-10 by one stop: one has to see the floor. Daylight is taken back by half a stop at most.
+- **Exposure** (`post_exposure.comp`) leaves the picture as the mapper lit it around a middle brightness of 2^-7 (a dim hall). Darker places are opened, a
+  cave at 2^-10 by one stop, a black duct by one and a half: one has to see the floor. Lit places get a third of a stop, which gives back what relief and small shadows take from the light
+  map. Glare is taken back by half a stop at most.
 - **Toe** (`post_curve.glsl`): what is nearly black gets blacker, but a wall at a thousandth of white stays a wall.
 - **Haze** (`fog_sum.comp`) shows as halos and shafts where light is strong and leaves the dark alone. Quake's walls send back one to five hundredths of
   the light; an even haze is as bright as they are and turns every dim room grey. It ends after about 900 units, so that a night sky stays black.
 - **A map's fog** takes the brightness of the sky one sees, not of the light the mapper gave the sky: that can be many times stronger, and the mist became a
   white sheet. Above the horizon most of the fog leaves the clouds alone.
-- **Sky** (`sky_look.blood`, `sky.glsl`): the light it gives is the mapper's, the picture stays near the texture. Soft edges and noise cost half of the
+- **Sky** (`sky_look.blood`, `sky.glsl`): the light it gives is the mapper's, but what one sees is on average as bright as the texture. Soft edges and noise cost half of the
   clouds' contrast, so the shader gives it back. A black sky stays black: only its stars shine.
-- **Lamps** (`lights_fit.blood`) are fitted to 40,000 places of the light map. A lamp starts with the strength of its entity and the colour of the light map
+- **Lamps** (`lights_fit.blood`) are fitted to 14,000 places of the light map and to a few more around each lamp. A lamp starts with the strength of its entity and the colour of the light map
   around it and leaves that only as far as the places demand (`TRUST`), so that torches of one kind stay alike and none dies because the only place that knows it lies in
   the shadow of its own bowl. Spots without `_softangle` have soft edges, as in the light maps.
+- **Light that no lamp explains** (`light_rest()`, `LightGrid.add_rest`) is kept per cell of 64 units. Places in glaring light count less in it than dark ones, the ground of
+  slime and lava pools not at all, and a surface reads it half a cell in front of itself: otherwise a walkway above a pool shines green.
 - **Lamps near glowing textures** (`lights_color.blood`) take a part of the texture's colour only when the texture is a light: a third of it glows, or its name says
   so. Buttons and screens with a few bright pixels tint nothing.
 - **Explosions and flashes** (`moving_entry`) are as strong as in Quake and care little for angles: they light the whole room, not a spot below them.
 - **Metal** (`mat_make.comp`) mirrors in the hue of its picture. A grey share, however small, is more than the colour of Quake's dark brown and green iron.
   Tiles are polished stone: as metal the floors of the base lost their brown.
-- **Lava** is shown at 3.3 times white, so that its crust still has a pattern, but what bounces off its surroundings gets one and a half times that (`LAVA_HEAT`).
+- **Lava** is shown at 3.3 times white, so that its crust still has a pattern. What it lights gets a little more, and yellower (`LAVA_HEAT`), or everything around
+  it turns one flat red.
 - **Liquids** keep a trace of light of their own, because Quake never lit them; slime more, with scum that drifts on it.
+- **Without rays** (`r_rt 0`, `r_quality 0`) the picture has to stay within a fifth of the ray traced one. Joints of the relief darken the light map (`direct_flat.comp`), a
+  map's fog is lit a little everywhere (`BLIND`), liquids take the light of the ground below them and glitter only with lamps that one can see.
 - **The gun** never gets less light than Quake gives it (24 of 255), or it is a black shape in a dark room.
 
 ## Settings
@@ -149,12 +155,20 @@ mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, bla
 `r_skyhdr NAME` puts the panorama `gfx/env/NAME.hdr` in the place of every map's sky (menu: Graphics, Sky); `0` draws the sky from the map's texture.
 `tools/get-skies.sh` fetches four: `moon`, `night_clouds`, `storm`, `dusk`. Its sun or moon becomes the map's sun with real shadows and is taken out of the cube,
 so that it counts once. The whole is as strong as the drawn sky and the map's sun were for a floor in the open, so rooms stay as the mapper lit them. The ground of
-the photo turns into haze. `sky_pano.blood` has the maths. A panorama with the name of a map's own sky replaces only that one, without any setting.
+the photo turns into haze. `sky_pano.blood` has the maths. A panorama with the name of a map's own sky replaces only that one, without any setting. The name can also
+come from the map's `sky` key, from the server (`svc_skybox`) or from the command `sky NAME`, at any time. Sky boxes of six pictures cannot be shown; the console says so.
+
+`r_fog 0` takes away the haze, but not the fog of a map and not the colour of the water around the eye. `r_slimealpha` between 0 and 1 is for slime what `r_wateralpha`
+is for water. These settings of QuakeSpasm can be set, but change nothing: `r_lavaalpha` (lava is never clear), `r_telealpha`, `r_skyfog` (see Balance).
 
 `r_debug` shows one image instead of the picture (1 base colour, 2 normal, 3 roughness and metal, 4 motion, 5 depth, 6 direct light, 7 indirect light, 8 mirrors, 9 fog,
 10 glow, 11 light map, 12 number of lamps, 20 colour times light map, 21 normal of the face, 22 what a ray through the pixel hits, 23 its error in depth, 24 the front
 surface). `r_reference 1` traces full paths and gathers them while the camera rests: the truth to compare with, and good for
 pictures. `r_speeds 1` prints the milliseconds of each pass.
+
+Bounced light: `r_gi 0` turns it off, `r_gi_scale` multiplies it. `r_bounce_scale` says how bright textures count when light bounces off them: 0 as painted (two to
+five hundredths for most stone, so bounces hardly show), 1 as bright as real stone (a mean of 0.18) in the texture's own hue. `r_reference 2` shows what the bounces and
+mirrors aim at (one ray each, without a denoiser); `build/lab try` measures how far off they are.
 
 ## Working on it
 

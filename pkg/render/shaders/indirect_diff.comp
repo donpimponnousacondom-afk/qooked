@@ -3,7 +3,7 @@
 // One or two rays per small pixel into the half space over its face: bounced light, sky light and openness in one.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint geo; int step_; uvec2 size; uint a; uint b; uint change; uint rays; float scale; float lift;)
+PUSH(uint geo; int step_; uvec2 size; uint a; uint b; uint change; uint rays; float scale; float lift; uint c;)
 #include "view.glsl"
 #include "brdf.glsl"
 #include "noise.glsl"
@@ -17,28 +17,35 @@ void main() {
   if (any(greaterThanEqual(lo, ivec2(pc.size)))) return;
   Geo g = geo_at(pc.geo, lo, pc.step_);
   vec4 A = vec4(0), B = vec4(0);
+  vec3 C = vec3(0);
   vec2 change = vec2(0);
   bounce_lift = pc.lift;
   lava_heat = LAVA_HEAT;
   if (!g.sky) {
     vec3 p = geo_pos(g);
+    // The same rays also say what a rough surface mirrors. Smooth ones have rays of their own (indirect_spec.comp).
+    Pixel s0 = read_pixel(g.px);
+    float rough = max(s0.rough, 0.4), a = rough * rough, nov = max(dot(g.ng, s0.v), 0.02);
+    vec3 f0 = specular_color(s0), share = max(env_share(f0, rough, nov), vec3(1e-5));
     // The gun may stick in a wall: its rays start half way to the eye.
     vec3 org = (g.flags & GB_GUN) != 0 ? mix(p, F.eye, 0.5) : ray_start(p, g.ng, F.eye);
     for (uint i = 0u; i < pc.rays; i++) {
       vec3 dir = sample_cosine(g.ng, blue(lo, 8u + i).xy);
       if (dot(dir, g.ng) < 0.01) dir = normalize(dir + 0.02 * g.ng);
       Seen s = see(org, dir, MASK_BOUNCE, 1.0, 0.3);
-      s.light *= pc.scale;
-      s.before *= pc.scale;
       float l = luminance(s.light);
-      A += vec4(s.light, 1.0 - exp(-s.t / 48.0));
-      B += vec4(dir * l, s.sky ? 1.0 : 0.0);
+      A += vec4(s.light * pc.scale, 1.0 - exp(-s.t / 48.0));   // r_gi 0 darkens the bounces, not what is mirrored
+      B += vec4(dir * (l * pc.scale), s.sky ? 1.0 : 0.0);
+      vec3 h = normalize(dir + s0.v);
+      float nol = max(dot(g.ng, dir), 1e-3);
+      C += s.light * min(f_schlick(f0, dot(dir, h)) * (PI * d_ggx(max(dot(g.ng, h), 0.0), a) * v_smith(nov, nol, a)) / share, vec3(16.0));
       change += vec2(l, luminance(s.before));
     }
     float k = 1.0 / float(pc.rays);
-    A *= k; B *= k; change *= k;
+    A *= k; B *= k; C *= k; change *= k;
   }
   imageStore(img2d[pc.a], lo, A);
   imageStore(img2d[pc.b], lo, B);
+  imageStore(img2d[pc.c], lo, vec4(C, 0));
   imageStore(img2d[pc.change], lo, vec4(change, 0, 0));
 }

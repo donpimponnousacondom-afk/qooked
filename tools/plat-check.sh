@@ -21,7 +21,7 @@ for _ in $(seq 50); do timeout 2 xdotool getdisplaygeometry > /dev/null 2>&1 && 
 openbox > "$out/openbox.log" 2>&1 < /dev/null & pids+=($!)
 sleep 1
 timeout 60 stdbuf -oL "$demo" --tone > "$out/demo.log" 2>&1 < /dev/null & run=$!
-pids+=($run)
+pids+=("$run")
 w=
 for _ in $(seq 80); do
   w=$(timeout 2 xdotool search --onlyvisible --name "Qooked platform demo" 2>/dev/null | head -1)
@@ -41,7 +41,7 @@ xd mousemove_relative -- 25 -7
 for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove_relative -- 200 0; done
 timeout 5 ffmpeg -loglevel error -y -f x11grab -video_size 1600x900 -i "$DISPLAY" -frames:v 1 "$out/window.png" < /dev/null
 timeout 20 xterm -geometry 20x5+1300+700 > /dev/null 2>&1 < /dev/null & other=$!
-pids+=($other)
+pids+=("$other")
 sleep 1.5                                 # another window takes the focus
 kill $other 2>/dev/null
 sleep 0.7

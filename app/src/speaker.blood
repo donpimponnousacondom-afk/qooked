@@ -11,18 +11,36 @@ pub struct Speaker {
 
 pub fn Speaker.new(hz: u32) -> Speaker { Speaker { on: true, stock: qooked.pace.Stock { hz } } }
 
+/// Commands after which the picture stands still for a while.
+priv const SLOW: [str; 13] = [
+    "map", "changelevel", "load", "restart", "playdemo", "timedemo", "demos", "startdemos", "game", "connect", "reconnect", "randmap", "vid_restart"
+]
+
+/// Whether one of the commands that wait is a slow one. The same words may stand in a chat or in a name.
+fn waits_for_slow(text: str) -> bool {
+    // Nearly always the text is empty, but it can also be a long file.
+    let small: str = std.text.ascii_lower_str(text)
+    let any: bool = false
+    for word in SLOW { if small.contains(word) { any = true } }
+    if !any { return false }
+    let b: q.CmdBuf = q.CmdBuf { text: text.clone() }
+    while b.next_line() is .Some(line) {
+        let a: q.Args = q.tokenize(line)
+        for word in SLOW { if a.len() > 0 && q.same_nocase(a.argv[0], word) { return true } }
+    }
+    false
+}
+
 /// The next frame may take long: a map is being loaded.
 priv fn loads(g: host.Game) -> bool {
-    if g.ui.loading || (g.cl.cls.state == .Connected && g.cl.cls.signon < 4) { return true }
-    for word in ["map", "changelevel", "load", "restart", "demo", "game ", "vid_restart"] { if g.cx.cmd.text.contains(word) { return true } }
-    false
+    g.ui.loading || (g.cl.cls.state == .Connected && g.cl.cls.signon < 4) || waits_for_slow(g.cx.cmd.text)
 }
 
 /// Before the game's frame. `past` is the length of the last one in seconds.
 pub fn Speaker.before(mut s: Speaker, mut g: host.Game, past: f64) needs { plat.Host } {
     if !s.on { return }
     if s.ahead.is_empty() && loads(g) {
-        // Two seconds of what plays now. What is not needed is taken back afterwards.
+        // Two seconds of what plays now. What is not needed is thrown away, so music that goes on has a gap: only where it is worth it.
         s.ahead = Vec.filled(s.stock.hz.to_u64() * 4, 0.0)
         g.mixer.mix(mut s.ahead)
         plat.Host.play(s.ahead) ?? ()

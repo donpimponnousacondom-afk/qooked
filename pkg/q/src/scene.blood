@@ -119,8 +119,10 @@ pub struct Scene {
     pub liquid_alpha: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
     /// The name of the sky box the map asks for, or nothing.
     pub sky: str = ""
-    /// Intermission or a menu over the game: the camera does not follow the player.
+    /// Intermission or a pause: the camera does not follow the player.
     pub paused: bool = false
+    /// A menu, the console or a question lies over the picture. The world may go on behind it, when others play too.
+    pub covered: bool = false
 }
 
 /// A picture for the 2D layer: 8-bit palette indices, 255 is see-through.

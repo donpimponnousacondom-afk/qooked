@@ -305,7 +305,7 @@ priv fn draw_center_print(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>) 
     if c.st.time >= c.st.center_off && c.st.intermission == 0 { return }
     let letters: i64 = 1000000
     if c.st.intermission != 0 {
-        letters = (cx.cv.f(.ScrPrintspeed).to_f64() * (c.st.time - c.st.center_start)).to_i64() + 1
+        letters = std.f64.clamp(cx.cv.f(.ScrPrintspeed).to_f64() * (c.st.time - c.st.center_start), 0.0, 1.0e6).to_i64() + 1
     }
     let top: f32 = if wrap(c.st.center, 40).len() <= 4 { 70.0 } else { 48.0 }
     if cx.cv.on(.Crosshair) { top -= 8.0 }

@@ -1,7 +1,7 @@
 namespace qooked.play
 
 /// A window in which exactly these things happen.
-layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo): plat.Host {
+layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo, held: plat.PadState): plat.Host {
     fn poll(mut out: [plat.HostEvent]) -> u64 {
         for i in 0..events.len() { out[i] = events[i] }
         events.len()
@@ -13,7 +13,7 @@ layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo): plat.Host {
     fn grab_mouse(_on: bool) {}
     fn show_cursor(_on: bool) {}
     fn set_text_input(_on: bool) {}
-    fn pad() -> plat.PadState { plat.PadState {} }
+    fn pad() -> plat.PadState { held }
     fn rumble(_pad: u32, _low: f32, _high: f32, _ms: u32) -> bool { false }
     fn play(_pcm: [f32]) {}
     fn queued() -> u64 { 0 }
@@ -34,11 +34,12 @@ layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo): plat.Host {
 priv fn key(kind: plat.EventKind, k: i32) -> plat.HostEvent { plat.HostEvent { kind, key: k } }
 
 fn Desk.during(mut d: Desk, move events: Vec<plat.HostEvent>) {
-    provide { Script(move events, plat.HostInfo { grabbed: true }) } { d.take_input() }
+    provide { Script(move events, plat.HostInfo { grabbed: true }, plat.PadState {}) } { d.take_input() }
 }
+fn Desk.during_pad(mut d: Desk, pad: plat.PadState) { provide { Script([], plat.HostInfo {}, pad) } { d.take_input() } }
 
 test "typing, holding a key, pasting and the mouse reach the console, the menu and the game" {
-    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {} }
     d.g.resize(640.0, 480.0)
     d.g.ui.dest = .Console
     // Two letters, then Backspace held until it repeats.
@@ -50,8 +51,39 @@ test "typing, holding a key, pasting and the mouse reach the console, the menu a
     assert q.from_bytes(d.g.ui.con.line) == "apasted ?"
 }
 
+test "a gamepad: the sticks come to the client as they are, and joy_enable 0 lets go of everything" {
+    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {} }
+    d.g.ui.dest = .Game
+    d.g.ui.con.forced = false
+    let pad: plat.PadState = plat.PadState { id: 1, lx: 0.5, ly: -0.25, rx: 0.75 }
+    d.during_pad(pad)
+    // Dead zone and curve are the client's: applied twice, a stick at three quarters turned at a tenth of the speed.
+    assert d.g.cl.v.inp.sticks == [0.5, -0.25, 0.75, 0.0]
+    d.g.cx.cv.set(.JoyEnable, "0")
+    d.during_pad(pad)
+    assert d.g.cl.v.inp.sticks == [0.0; 4]
+    d.g.cx.cv.set(.JoyEnable, "1")
+    pad.buttons = 1
+    pad.lt = 0.5
+    d.during_pad(pad)
+    assert d.input.is_down(q.K_LTRIGGER) && d.input.is_down(plat.pad_key(0))
+    d.g.cx.cv.set(.JoyDeadzoneTrigger, "0.6")
+    d.during_pad(pad)
+    assert !d.input.is_down(q.K_LTRIGGER) && d.input.is_down(plat.pad_key(0))
+    d.g.cx.cv.set(.JoyEnable, "0")
+    d.during_pad(pad)
+    assert !d.input.is_down(plat.pad_key(0))
+}
+
+test "the size of the window: config.cfg, and settings on the command line win" {
+    let f: q.Files = q.Files.new()
+    f.add_file("config.cfg", q.to_bytes("vid_width \"800\"\nvid_height \"600\"\nvid_vsync \"0\"\n"))
+    let cv: q.Cvars = stored(f, ["-condebug", "+map", "start", "+vid_width", "1000", "+vid_fullscreen", "1", "+vid_height"])
+    assert cv.i(.VidWidth) == 1000 && cv.i(.VidHeight) == 600 && cv.on(.VidFullscreen) && cv.i(.VidVsync) == 0
+}
+
 test "without focus no key stays down" {
-    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {} }
     d.g.ui.dest = .Game
     d.g.cx.cmd.add("bind w +forward\n")
     d.during([])
@@ -64,9 +96,27 @@ test "without focus no key stays down" {
     assert !d.input.is_down('w') && !d.input.focused
 }
 
+test "without a graphics card nothing of the player is overwritten, and the console remembers what was typed in any game" {
+    provide { std.sys.Host, gpu.Vk, render.Pod } {
+        let t = std.r#test.TempDir.with_prefix("qooked-end")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        std.sys.Fs.make_dir_all("$root/mod")?
+        std.sys.Fs.write("$root/mod/config.cfg", std.bytes.of_str("sensitivity 7\n"))?
+        std.sys.Fs.write("$root/history.txt", std.bytes.of_str("map start\n"))?
+        let f: q.Files = q.Files.new()
+        f.save_dir = "$root/mod"
+        let d: Desk = Desk { g: host.Game.new(move f, []), o: qooked.Options {}, setup: qooked.gamedir.Setup { save: "$root/mod", share: root.clone() } }
+        d.recall()
+        provide { Script([], plat.HostInfo {}, plat.PadState {}) } { d.end() }
+        assert std.sys.Fs.read("$root/mod/config.cfg")? == q.to_bytes("sensitivity 7\n")
+        assert std.sys.Fs.read("$root/history.txt")? == q.to_bytes("map start\n") && !(std.sys.Fs.exists("$root/mod/history.txt") ?? true)
+    }
+}
+
 /// A frame of the window that has this size and mode now.
 fn Desk.sees(mut d: Desk, move events: Vec<plat.HostEvent>, i: plat.HostInfo) needs { std.sys.Host, gpu.Vk, render.Pod } fails { Broken } {
-    provide { Script(move events, i) } {
+    provide { Script(move events, i, plat.PadState {}) } {
         d.take_input()
         d.fit()
         d.window(false)?
@@ -75,7 +125,7 @@ fn Desk.sees(mut d: Desk, move events: Vec<plat.HostEvent>, i: plat.HostInfo) ne
 
 test "drawing the window larger is remembered in its settings, and the whole screen does not change them" {
     provide { std.sys.Host, gpu.Vk, render.Pod } {
-        let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+        let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {} }
         d.vsync = d.g.cx.cv.i(.VidVsync)
         let resized: plat.HostEvent = plat.HostEvent { kind: .Resized }
         d.sees([resized], plat.HostInfo { win_w: 900, win_h: 500, px_w: 900, px_h: 500 })?
