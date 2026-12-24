@@ -27,6 +27,28 @@ def tour(maps, every, first=5.0):
 LQDM = [f"lqdm{i}" for i in range(2, 14)]
 CAMPAIGN = ["lq_e0m1", "lq_e1m1", "lq_e2m5", "lq_e2m4", "lq_e1m4", "lq_e4m5", "start"]
 
+
+def both(name, **how):
+    """The same game with a server of each kind, because both have to give the same answers."""
+    return {f"{name}-{kind}": Game(kind, **how) for kind in "qc"}
+
+
+# Times are seconds since the player's program began. bot0 and bot1 have the same trousers, so they are a team.
+TALK = {
+    0: [(3.0, "say hello from zero"), (3.2, "say_team secret from zero"), (5.0, "name Zero Cool"), (5.1, "color 4 5"),
+        (6.0, 'say "quoted; text"'), (6.5, "pause"), (7.5, "pause"), (8.5, 'name "a name that is much too long for the list"'), (9.5, "god")],
+    1: [(3.4, "say one speaks"), (4.0, "ping"), (4.4, "status"), (8.0, "tell bot2 only for two"), (9.0, "kill")],
+    2: [(3.6, "say_team two is alone"), (4.2, "tell bot1 only for one"), (4.8, "color 13"), (9.5, "impulse 9"), (9.6, "give h 200")],
+}
+# Bronze letters arrive as #. Talk begins with a character that makes it beep, `tell` repeats the name, both as in C.
+TALK_HEARD = expect(
+    server=["bot0 entered the game", "bot0: hello from zero", "one speaks", "bot0 renamed to Zero Cool"],
+    c0=["bot0: hello from zero", "bot0: secret from zero", "bot1: one speaks", "no only for", "no two is alone", "quoted; text",
+        "Zero Cool paused the game", "bot1 committed suicide"],
+    c1=["bot0: hello from zero", "bot0: secret from zero", "bot2: .*only for one", "no only for two", "^Client ping times", r"^ +\d+ bot0",
+        r"^players: +3 active \(3 max\)", "bot1 committed suicide"],
+    c2=["bot0: hello from zero", "no secret from zero", "bot1: .*only for two", "no only for one", "two is alone", "unpaused the game"])
+
 GAMES = {
     # server and players of every kind, in every protocol
     "mix-qq-999": Game("q", "qq", protocol=999),
@@ -62,3 +84,32 @@ GAMES = {
     "line-cut": Game("q", "qqc", relay="--delay 10 --cut 6 9", seconds=18, lag=6),
     "line-none": Game("q", "qqc", smooth=True),
 }
+GAMES |= both("talk", players="qcq", spread=0.7, bots=False, cvars="teamplay 1", extra=TALK, expect=TALK_HEARD)
+GAMES |= both("talk15", players="qcq", spread=0.7, bots=False, cvars="teamplay 1", protocol=15, extra=TALK, expect=TALK_HEARD)
+# One comes late, one leaves and returns, one dies without a goodbye, one stops for longer than the server waits, one for less.
+GAMES |= both("leave", players="qqcqcq", slots=8, cvars="net_messagetimeout 3", late=0.7, seconds=18,
+              extra={1: [(5, "disconnect"), (8, "connect @")], 2: [(5, "disconnect"), (8, "connect @")], 3: [(6, "die")], 4: [(6, "die")], 5: [(5, "hang 1.5")]},
+              expect=expect(server=["bot3 removed", "bot4 removed"], c0=["bot3 left the server", "bot4 left the server"], c5=["no [Dd]isconnected"]))
+GAMES |= both("hang", players="qqc", slots=4, cvars="net_messagetimeout 3", seconds=16, bots=False, lag=9,
+              extra={1: [(5, "hang 6")], 2: [(5, "hang 6")]},
+              expect=expect(server=["bot1 removed", "bot2 removed"], c0=["bot1 left the server"]))
+# Two places, four want in; the fourth comes when one has left.
+GAMES |= both("crowd", players="qqqcq", slots=2, seconds=14, spread=0.3, bots=False,
+              extra={1: [(6, "disconnect")], 4: [(8, "connect @")], "absent": [2, 3, 4], "refused": [2, 3, 4]},
+              expect=expect(c0=["bot4 joined the server"], c2=["Server is full"], c3=["Server is full"], c4=["Server is full"]))
+GAMES |= both("kick", players="qqqc", slots=4, seconds=14, spread=0.7, bots=False,
+              extra={"server": [(8, "kick bot1"), (9, "kick # 3 go away"), (10, "kick BOT3 bye")], 0: [(5, "kick bot3")]},
+              expect=expect(c1=["Kicked by"], c2=["Kicked by .*: go away"], c3=["no Kicked by bot0", "Kicked by .*: bye"], c0=["bot1 left the server", "bot2 left the server"]))
+GAMES |= both("ban", players="qcqc", slots=6, seconds=18, bots=False,
+              extra={"server": [(4, "ban 127.0.0.1"), (4.1, "ban"), (11, "ban off"), (11.1, "ban")], 1: [(6, "disconnect"), (6.5, "connect @"), (13, "connect @")],
+                     2: [(6, "disconnect"), (6.5, "connect @"), (13, "connect @")], "refused": [1, 2]},
+              expect=expect(server=["Banning 127.0.0.1", "Banning not active"], c1=["You have been banned"], c2=["You have been banned"]))
+# Damaged messages may throw a player out, never harm the program or somebody else. bot0 has a good line.
+AGAIN = [(3 + 0.8 * i, "connect @") for i in range(20)]
+GAMES |= {f"foes-mangle{i}": Game("q", "qqqq", slots=6, seconds=20, protocol=p, relay=f"--mangle {m} --seed {i}", direct=(0,), cvars="net_messagetimeout 4",
+                                  extra={1: AGAIN, 2: AGAIN, 3: AGAIN, "refused": [1, 2, 3], "unchecked": [1, 2, 3]})
+          for i, (p, m) in enumerate([(999, 0.3), (999, 5), (666, 1), (15, 1), (15, 10)])}
+GAMES |= {f"foes-{k}": Game("q", "qqc", slots=8, seconds=20, hostile=k, cvars=c) for k, c in
+          [("garbage", ""), ("player", "")]}
+GAMES["foes-crowd"] = Game("q", "qq", slots=8, seconds=22, late=10, hostile="crowd")
+GAMES["foes-coop"] = Game("q", "qqc", slots=8, map="start", seconds=20, hostile="player garbage", cvars="coop 1;deathmatch 0", bots=False)
