@@ -96,7 +96,7 @@ void main() {
     float thick = max(clamp(body * 5.0, 0.0, 1.0), clamp(drops, 0.0, 1.0));
     cover = wet * mix(0.80, 0.96, thick);
     color = mix(vec3(0.40, 0.035, 0.025), vec3(0.20, 0.014, 0.012), thick) * mix(1.0, 0.62, dry);
-    rough = mix(0.13, 0.55, dry);
+    rough = mix(0.58, 0.75, dry);                  // smoother blood mirrors lamps and looks like milk
     tilt = -(i_x * c.x + i_y * c.y) * 0.25 * wet * (1.0 - thick);
   }
   cover *= p.life;

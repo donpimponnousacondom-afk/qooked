@@ -355,7 +355,7 @@ priv fn Effects.add_flash(mut e: Effects, a: model.Alias, d: q.DrawEnt, time: f6
     e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size, life: 0.35 + 0.65 * k, color, glow: (if big < 0.6 { 5.0 } else { 18.0 }) * k, kind: FX_STAR, seed: f.seed })
     e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size: size * 2.4, color: if blue { q.v3(0.25, 0.5, 1.0) } else { q.v3(1.0, 0.5, 0.18) }, glow: 0.7 * k, kind: FX_GLOW, seed: f.seed })
     // From behind, as one sees the own gun, the flame would only be a round blob before the target.
-    if !blue && !mine { e.items.push(FxItem { pos: muzzle, dir: ax.forward.scale(size * 2.0), size: size * 0.42, color, glow: 20.0 * k, kind: FX_JET, seed: f.seed }) }
+    if !blue && !mine { e.items.push(FxItem { pos: muzzle, dir: ax.forward.scale(size * 1.5), size: size * 0.42, color, glow: 20.0 * k, kind: FX_JET, seed: f.seed }) }
 }
 
 /// The gun in the hands: its flash, and the light of powerups. The player's own body tells, or where there is none (pictures without a
