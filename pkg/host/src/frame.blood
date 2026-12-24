@@ -264,7 +264,8 @@ priv fn Game.listen(mut g: Game) {
         ear.underwater = g.cl.eye_contents <= q.CONTENTS_WATER && g.cl.eye_contents >= q.CONTENTS_LAVA
     }
     let cmds: Vec<q.SndCmd> = g.sounds.clone()
-    g.mixer.frame(mut g.cx, cmds, ear, g.cx.frametime)
+    let still: bool = g.sv.active && (g.sv.paused || (g.sv.maxclients == 1 && g.ui.dest != .Game))
+    g.mixer.frame(mut g.cx, cmds, ear, g.cx.frametime, still)
 }
 
 priv fn Game.count_fps(mut g: Game) {
