@@ -1,20 +1,364 @@
-// What is where, and what is in the way (world.c).
+// What is where, and what is in the way (world.c). Entities hang in the lists of a small tree of areas, so that a move looks only
+// at what is near.
+//
+// Entities never clip against themselves or their owner. Lines of sight check for open air and water, bullets do not.
 namespace sv
 
-pub struct Area {}
+const AREA_DEPTH: u32 = 4
+const UNLINKED: u32 = 0xffff_ffff
+
+/// areanode_t. `axis` is -1 at the end of the tree. The two lists of a node are rings: their heads are the links
+/// `max_edicts + 2 * node` (triggers) and one more (solids).
+@derive(Copy)
+struct AreaNode { axis: i32, dist: f32, children: [u32; 2] }
+
+pub struct Area {
+    nodes: Vec<AreaNode> = []
+    /// Link n belongs to entity n; the heads of the lists follow.
+    next: Vec<u32> = []
+    prev: Vec<u32> = []
+    heads: u32 = 0
+    /// Lent to the outermost `touch_links`, so that a step does not allocate.
+    found: Vec<u32> = []
+}
 
 /// SV_ClearWorld: after the map is loaded, before the first link.
-pub fn clear_world(mut sv: Server) {}
+pub fn clear_world(mut sv: Server) {
+    let nodes: u32 = (2u32 << AREA_DEPTH) - 1
+    let links = sv.vm.max_edicts + 2 * nodes
+    sv.area.nodes.clear()
+    sv.area.next.clear()
+    sv.area.prev.clear()
+    sv.area.heads = sv.vm.max_edicts
+    for i in 0..links {
+        let l = if i < sv.vm.max_edicts { UNLINKED } else { i }
+        sv.area.next.push(l)
+        sv.area.prev.push(l)
+    }
+    let world = sv.worldmodel
+    if world >= sv.models.list.len().to_u32() { return }
+    let mins = sv.models.list[world].mins
+    let maxs = sv.models.list[world].maxs
+    let _ = create_area_node(mut sv.area, 0, mins, maxs)
+}
+
+/// SV_CreateAreaNode
+fn create_area_node(mut a: Area, depth: u32, mins: q.Vec3, maxs: q.Vec3) -> u32 {
+    let at = a.nodes.len().to_u32()
+    a.nodes.push(AreaNode { axis: -1, dist: 0.0, children: [0, 0] })
+    if depth == AREA_DEPTH { return at }
+    let size = maxs.sub(mins)
+    let axis: u64 = if size.x > size.y { 0 } else { 1 }
+    let dist: f32 = 0.5 * (maxs.at(axis) + mins.at(axis))
+    let mins2 = mins
+    let maxs1 = maxs
+    mins2.set(axis, dist)
+    maxs1.set(axis, dist)
+    let above = create_area_node(mut a, depth + 1, mins2, maxs)
+    let below = create_area_node(mut a, depth + 1, mins, maxs1)
+    a.nodes[at] = AreaNode { axis: axis.to_i32(), dist, children: [above, below] }
+    at
+}
+
 /// SV_UnlinkEdict
-pub fn unlink_edict(mut sv: Server, e: u32) {}
+pub fn unlink_edict(mut sv: Server, e: u32) {
+    if e >= sv.area.heads { return }
+    let next = sv.area.next[e]
+    if next == UNLINKED { return }
+    let prev = sv.area.prev[e]
+    sv.area.prev[next] = prev
+    sv.area.next[prev] = next
+    sv.area.next[e] = UNLINKED
+    sv.area.prev[e] = UNLINKED
+}
+
 /// SV_LinkEdict: call it whenever an entity changes origin, mins, maxs or solid. With `touch` it runs the touch functions of the
 /// triggers it now stands in.
-pub fn link_edict(mut cx: q.Ctx, mut sv: Server, e: u32, touch: bool) fails { q.Stop } {}
-/// SV_PointContents, SV_TruePointContents: a CONTENTS_ value. The first one says water for currents.
-pub fn point_contents(sv: Server, p: q.Vec3) -> i32 { q.CONTENTS_EMPTY }
-pub fn true_point_contents(sv: Server, p: q.Vec3) -> i32 { q.CONTENTS_EMPTY }
+pub fn link_edict(mut cx: q.Ctx, mut sv: Server, e: u32, touch: bool) fails { q.Stop } {
+    unlink_edict(mut sv, e)
+    if e == 0 || sv.vm.free[e] { return }
+
+    let origin = sv.vm.v(e, progs.E_ORIGIN)
+    let absmin = origin.add(sv.vm.v(e, progs.E_MINS))
+    let absmax = origin.add(sv.vm.v(e, progs.E_MAXS))
+    if sv.vm.f(e, progs.E_FLAGS).to_i32() & q.FL_ITEM != 0 {
+        // Items are easier to pick up, also from shelves.
+        absmin.x -= 15.0
+        absmin.y -= 15.0
+        absmax.x += 15.0
+        absmax.y += 15.0
+    } else {
+        // A move stops an epsilon away from an edge, so boxes that do not quite touch must count.
+        absmin.x -= 1.0
+        absmin.y -= 1.0
+        absmin.z -= 1.0
+        absmax.x += 1.0
+        absmax.y += 1.0
+        absmax.z += 1.0
+    }
+    sv.vm.set_v(e, progs.E_ABSMIN, absmin)
+    sv.vm.set_v(e, progs.E_ABSMAX, absmax)
+
+    sv.ents[e].num_leafs = 0
+    if sv.vm.f(e, progs.E_MODELINDEX) != 0.0 && sv.world_bsp < sv.models.bsps.len().to_u32() {
+        find_touched_leafs(mut sv.ents[e], sv.models.bsps[sv.world_bsp], 0, absmin, absmax)
+    }
+
+    let solid = sv.vm.f(e, progs.E_SOLID)
+    if solid == 0.0 { return }
+
+    // The first node that the box crosses.
+    if sv.area.nodes.len() == 0 { return }
+    let node: u32 = 0
+    while sv.area.nodes[node].axis >= 0 {
+        let axis = sv.area.nodes[node].axis.to_u64()
+        let dist = sv.area.nodes[node].dist
+        if absmin.at(axis) > dist {
+            node = sv.area.nodes[node].children[0]
+        } else if absmax.at(axis) < dist {
+            node = sv.area.nodes[node].children[1]
+        } else { break }
+    }
+
+    // At the end of the list, before its head.
+    let head = sv.area.heads + 2 * node + (if solid == q.SOLID_TRIGGER.to_f32() { 0u32 } else { 1u32 })
+    let last = sv.area.prev[head]
+    sv.area.next[e] = head
+    sv.area.prev[e] = last
+    sv.area.next[last] = e
+    sv.area.prev[head] = e
+
+    if touch { touch_links(mut cx, mut sv, e)? }
+}
+
+/// SV_FindTouchedLeafs: which leafs of the map an entity is in, for the visibility test. No more than fit in `Ent.leafnums`.
+fn find_touched_leafs(mut ent: Ent, b: model.Bsp, start: i32, absmin: q.Vec3, absmax: q.Vec3) {
+    let num: i32 = start
+    if b.nodes.len() == 0 { return }
+    while num >= 0 {
+        if ent.num_leafs == 32 { return }
+        let at = num.to_u32()
+        let sides = box_on_plane_side(absmin, absmax, b.planes[b.nodes[at].plane])
+        let front = b.nodes[at].children[0]
+        let behind = b.nodes[at].children[1]
+        if sides == 3 {
+            find_touched_leafs(mut ent, b, front, absmin, absmax)
+            num = behind
+        } else if sides == 1 {
+            num = front
+        } else if sides == 2 {
+            num = behind
+        } else { return }
+    }
+    let leaf = (-1 - num).to_u32()
+    if b.leafs[leaf].contents == q.CONTENTS_SOLID || ent.num_leafs == 32 { return }
+    ent.leafnums[ent.num_leafs] = leaf - 1
+    ent.num_leafs += 1
+}
+
+/// BOX_ON_PLANE_SIDE: 1 in front, 2 behind, 3 both.
+pub fn box_on_plane_side(mins: q.Vec3, maxs: q.Vec3, p: model.Plane) -> i32 {
+    if p.kind < 3 {
+        let axis = p.kind.to_u64()
+        if p.dist <= mins.at(axis) { return 1 }
+        if p.dist >= maxs.at(axis) { return 2 }
+        return 3
+    }
+    let n = p.normal
+    let nx = p.signbits & 1 != 0
+    let ny = p.signbits & 2 != 0
+    let nz = p.signbits & 4 != 0
+    let far = q.v3(if nx { mins.x } else { maxs.x }, if ny { mins.y } else { maxs.y }, if nz { mins.z } else { maxs.z })
+    let near = q.v3(if nx { maxs.x } else { mins.x }, if ny { maxs.y } else { mins.y }, if nz { maxs.z } else { mins.z })
+    let sides: i32 = if n.dot(far) >= p.dist { 1 } else { 0 }
+    if n.dot(near) < p.dist { sides | 2 } else { sides }
+}
+
+/// Whether trigger `t` has a touch function and its box meets the one of `e`.
+fn trigger_meets(vm: progs.Vm, e: u32, t: u32) -> bool {
+    if t == e || vm.u(t, progs.E_TOUCH) == 0 || vm.f(t, progs.E_SOLID) != q.SOLID_TRIGGER.to_f32() { return false }
+    boxes_meet(vm.v(e, progs.E_ABSMIN), vm.v(e, progs.E_ABSMAX), vm.v(t, progs.E_ABSMIN), vm.v(t, progs.E_ABSMAX))
+}
+
+@inline
+fn boxes_meet(amin: q.Vec3, amax: q.Vec3, bmin: q.Vec3, bmax: q.Vec3) -> bool {
+    !(amin.x > bmax.x || amin.y > bmax.y || amin.z > bmax.z || amax.x < bmin.x || amax.y < bmin.y || amax.z < bmin.z)
+}
+
+/// SV_AreaTriggerEdicts: the triggers that `e` stands in, in the order in which C touches them.
+fn area_triggers(sv: Server, e: u32, node: u32, mut found: Vec<u32>) {
+    let head = sv.area.heads + 2 * node
+    let l = sv.area.next[head]
+    while l != head {
+        if trigger_meets(sv.vm, e, l) { found.push(l) }
+        l = sv.area.next[l]
+    }
+    let axis = sv.area.nodes[node].axis
+    if axis < 0 { return }
+    let dist = sv.area.nodes[node].dist
+    if sv.vm.v(e, progs.E_ABSMAX).at(axis.to_u64()) > dist { area_triggers(sv, e, sv.area.nodes[node].children[0], mut found) }
+    if sv.vm.v(e, progs.E_ABSMIN).at(axis.to_u64()) < dist { area_triggers(sv, e, sv.area.nodes[node].children[1], mut found) }
+}
+
+/// SV_TouchLinks: lists the triggers first, because their functions may change the lists of the tree.
+fn touch_links(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
+    let found = std.mem.take(mut sv.area.found)
+    found.clear()
+    area_triggers(sv, e, 0, mut found)
+    for i in 0..found.len() {
+        let t = found[i]
+        // An earlier touch may have changed this one.
+        if !trigger_meets(sv.vm, e, t) { continue }
+        let old_self = sv.vm.gu(progs.G_SELF)
+        let old_other = sv.vm.gu(progs.G_OTHER)
+        sv.vm.set_gu(progs.G_SELF, t)
+        sv.vm.set_gu(progs.G_OTHER, e)
+        sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
+        let func = sv.vm.u(t, progs.E_TOUCH)
+        execute(mut cx, mut sv, func)?
+        sv.vm.set_gu(progs.G_SELF, old_self)
+        sv.vm.set_gu(progs.G_OTHER, old_other)
+    }
+    sv.area.found = move found
+}
+
+/// SV_PointContents: a CONTENTS_ value. Says water for currents.
+pub fn point_contents(sv: Server, p: q.Vec3) -> i32 {
+    let c = true_point_contents(sv, p)
+    if c <= q.CONTENTS_CURRENT_0 && c >= q.CONTENTS_CURRENT_DOWN { q.CONTENTS_WATER } else { c }
+}
+
+/// SV_TruePointContents
+pub fn true_point_contents(sv: Server, p: q.Vec3) -> i32 {
+    if sv.world_bsp >= sv.models.bsps.len().to_u32() { return q.CONTENTS_SOLID }
+    let last = sv.models.bsps[sv.world_bsp].submodels[0].hulls[0].lastclip
+    hull_contents(sv.models.bsps[sv.world_bsp].planes, sv.models.bsps[sv.world_bsp].hull0, 0, last, 0, p)
+}
+
 /// SV_TestEntityPosition: true if the entity is stuck in something solid.
-pub fn test_entity_position(sv: Server, e: u32) -> bool { false }
+pub fn test_entity_position(sv: Server, e: u32) -> bool {
+    let origin = sv.vm.v(e, progs.E_ORIGIN)
+    move_box(sv, origin, sv.vm.v(e, progs.E_MINS), sv.vm.v(e, progs.E_MAXS), origin, q.MOVE_NORMAL, e).startsolid
+}
+
+/// The brush model that a SOLID_BSP entity has. `.None` if it moves in another way than MOVETYPE_PUSH or has no such model: C ends the
+/// game with "SOLID_BSP without MOVETYPE_PUSH", here it is as solid as its box.
+fn brush_of(sv: Server, e: u32) -> Option<model.What> {
+    if sv.vm.f(e, progs.E_MOVETYPE) != q.MOVETYPE_PUSH.to_f32() { return .None }
+    let index = sv.vm.f(e, progs.E_MODELINDEX).to_i32()
+    if index <= 0 || index.to_u64() >= sv.model_at.len() { return .None }
+    let at = sv.model_at[index.to_u64()]
+    if at.to_u64() >= sv.models.list.len() { return .None }
+    match sv.models.list[at].what { .Brush { bsp, sub } => .Some(.Brush { bsp, sub }), _ => .None }
+}
+
+/// SV_ClipMoveToEntity with SV_HullForEntity: moves a box against one entity.
+pub fn clip_to_entity(sv: Server, e: u32, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3) -> Trace {
+    let tr = Trace { allsolid: true, endpos: end }
+    let offset = sv.vm.v(e, progs.E_ORIGIN)
+    let solid = sv.vm.f(e, progs.E_SOLID)
+    let brush: Option<model.What> = if solid == q.SOLID_BSP.to_f32() { brush_of(sv, e) } else { .None }
+    if brush is .Some(.Brush { bsp, sub }) {
+        // The hull depends on the size: a point, the player, or something large.
+        let width: f32 = maxs.x - mins.x
+        let which: u32 = if width < 3.0 { 0 } else if width <= 32.0 { 1 } else { 2 }
+        let hull = sv.models.bsps[bsp].submodels[sub].hulls[which]
+        offset = hull.clip_mins.sub(mins).add(offset)
+        let from = start.sub(offset)
+        let to = end.sub(offset)
+        let f = hull.firstclip
+        let l = hull.lastclip
+        if hull.kind == .Point {
+            let _ = hull_check(sv.models.bsps[bsp].planes, sv.models.bsps[bsp].hull0, f, l, f, 0.0, 1.0, from, to, mut tr)
+        } else {
+            let _ = hull_check(sv.models.bsps[bsp].planes, sv.models.bsps[bsp].clipnodes, f, l, f, 0.0, 1.0, from, to, mut tr)
+        }
+    } else {
+        let hullmins = sv.vm.v(e, progs.E_MINS).sub(maxs)
+        let hullmaxs = sv.vm.v(e, progs.E_MAXS).sub(mins)
+        box_check(hullmins, hullmaxs, start.sub(offset), end.sub(offset), mut tr)
+    }
+    if tr.fraction != 1.0 { tr.endpos = tr.endpos.add(offset) }
+    if tr.fraction < 1.0 || tr.startsolid { tr.ent = .Some(e) }
+    tr
+}
+
+/// moveclip_t
+@derive(Copy)
+struct MoveClip {
+    /// Around the whole move.
+    boxmins: q.Vec3
+    boxmaxs: q.Vec3
+    mins: q.Vec3
+    maxs: q.Vec3
+    /// The size against monsters.
+    mins2: q.Vec3
+    maxs2: q.Vec3
+    start: q.Vec3
+    end: q.Vec3
+    kind: i32
+    pass: u32
+    pass_owner: u32
+    /// The entity that is ignored has a size.
+    pass_sized: bool
+}
+
+/// SV_ClipToLinks
+fn clip_to_links(sv: Server, node: u32, c: MoveClip, mut tr: Trace) {
+    let head = sv.area.heads + 2 * node + 1
+    let l = head
+    while true {
+        l = sv.area.next[l]
+        if l == head { break }
+        let solid = sv.vm.f(l, progs.E_SOLID)
+        // C ends the program for a trigger in this list. It means that solid changed without a new link.
+        if solid == 0.0 || l == c.pass || solid == q.SOLID_TRIGGER.to_f32() { continue }
+        if c.kind == q.MOVE_NOMONSTERS && solid != q.SOLID_BSP.to_f32() { continue }
+        if !boxes_meet(c.boxmins, c.boxmaxs, sv.vm.v(l, progs.E_ABSMIN), sv.vm.v(l, progs.E_ABSMAX)) { continue }
+        // Points never meet things with a size.
+        if c.pass_sized && sv.vm.f(l, progs.E_SIZE) == 0.0 { continue }
+        if tr.allsolid { return }
+        // Nor what the entity has shot, nor who shot it.
+        if sv.vm.u(l, progs.E_OWNER) == c.pass || c.pass_owner == l { continue }
+
+        let monster = sv.vm.f(l, progs.E_FLAGS).to_i32() & q.FL_MONSTER != 0
+        let hit = if monster { clip_to_entity(sv, l, c.start, c.mins2, c.maxs2, c.end) } else { clip_to_entity(sv, l, c.start, c.mins, c.maxs, c.end) }
+        if hit.allsolid || hit.startsolid || hit.fraction < tr.fraction {
+            hit.ent = .Some(l)
+            if tr.startsolid { hit.startsolid = true }
+            tr = hit
+        }
+    }
+    let axis = sv.area.nodes[node].axis
+    if axis < 0 { return }
+    let dist = sv.area.nodes[node].dist
+    if c.boxmaxs.at(axis.to_u64()) > dist { clip_to_links(sv, sv.area.nodes[node].children[0], c, mut tr) }
+    if c.boxmins.at(axis.to_u64()) < dist { clip_to_links(sv, sv.area.nodes[node].children[1], c, mut tr) }
+}
+
 /// SV_Move: moves a box from start to end and tells what it hits. `kind` is q.MOVE_NORMAL, MOVE_NOMONSTERS or MOVE_MISSILE.
-/// `pass` is the entity that is ignored with all it owns.
-pub fn move_box(sv: Server, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, kind: i32, pass: u32) -> Trace { Trace { endpos: end } }
+/// `pass` is the entity that is ignored with all it owns. As in C, passing the world (0) ignores everything without an owner.
+pub fn move_box(sv: Server, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, kind: i32, pass: u32) -> Trace {
+    let tr = clip_to_entity(sv, 0, start, mins, maxs, end)
+    if sv.area.nodes.len() == 0 { return tr }
+    let missile = kind == q.MOVE_MISSILE
+    let mins2 = if missile { q.v3(-15.0, -15.0, -15.0) } else { mins }
+    let maxs2 = if missile { q.v3(15.0, 15.0, 15.0) } else { maxs }
+    let boxmins = q.v3(
+        (if end.x > start.x { start.x } else { end.x }) + mins2.x - 1.0
+        (if end.y > start.y { start.y } else { end.y }) + mins2.y - 1.0
+        (if end.z > start.z { start.z } else { end.z }) + mins2.z - 1.0
+    )
+    let boxmaxs = q.v3(
+        (if end.x > start.x { end.x } else { start.x }) + maxs2.x + 1.0
+        (if end.y > start.y { end.y } else { start.y }) + maxs2.y + 1.0
+        (if end.z > start.z { end.z } else { start.z }) + maxs2.z + 1.0
+    )
+    let clip = MoveClip {
+        boxmins, boxmaxs, mins, maxs, mins2, maxs2, start, end, kind, pass
+        pass_owner: sv.vm.u(pass, progs.E_OWNER)
+        pass_sized: sv.vm.f(pass, progs.E_SIZE) != 0.0
+    }
+    clip_to_links(sv, 0, clip, mut tr)
+    tr
+}

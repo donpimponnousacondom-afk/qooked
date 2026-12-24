@@ -1,35 +1,395 @@
-// Starts maps, talks to clients (sv_main.c).
+// Starts maps, lets clients in and out, runs a frame (sv_main.c, and Host_ServerFrame and its neighbours in host.c).
+// What goes into the messages is in main_send.blood.
 namespace sv
 
-pub struct Main {}
+/// Room for each player's name in the machine's texts, so that `netname` follows a change of name (client->name in C).
+const NAME_ROOM: u64 = 32
+/// The cvar max_edicts of QuakeSpasm, unless the host adds one of that name.
+const DEFAULT_MAX_EDICTS: i32 = 8192
+
+pub struct Main {
+    /// The host sets it while the console or a menu covers a single player game: the world stands still (key_dest != key_game).
+    pub frozen: bool = false
+    /// No player sits at this machine (ca_dedicated).
+    pub dedicated: bool = false
+    /// The map was started with `nomonsters`: it can't be saved.
+    pub nomonsters: bool = false
+    /// When each client connected, in real time.
+    connected_at: Vec<f64> = []
+    /// The string_t of each client's name.
+    name_at: Vec<i32> = []
+    /// "Packet overflow!" was printed then (dev_overflows.packetsize).
+    overflow_at: f64 = -1000.0
+    /// Leafs that the client can see whose datagram is being written.
+    fat: Vec<u8> = []
+}
 
 /// SV_Init: call once.
 pub fn Server.new() -> Server { Server {} }
 
+/// Whether the world waits for the player to close the console or the menu. Never with more than one player.
+fn stands_still(sv: Server) -> bool { sv.maxclients <= 1 && sv.main.frozen }
+
+/// svs.clients: as many slots as `maxclients` says.
+fn fit_clients(mut sv: Server) {
+    if sv.maxclients < 1 { sv.maxclients = 1 }
+    if sv.maxclients > q.MAX_SCOREBOARD.to_u32() { sv.maxclients = q.MAX_SCOREBOARD.to_u32() }
+    let want: u64 = sv.maxclients.to_u64()
+    while sv.clients.len() < want { sv.clients.push(Client { edict: sv.clients.len().to_u32() + 1, old_frags: 0 }) }
+    while sv.clients.len() > want { let _ = sv.clients.pop() ?? break }
+    while sv.main.connected_at.len() < want { sv.main.connected_at.push(0.0) }
+}
+
+/// Every text and message of the server speaks the protocol of the map.
+fn set_message_flags(mut sv: Server) {
+    let flags: u32 = sv.protocolflags
+    sv.datagram.flags = flags
+    sv.reliable.flags = flags
+    for i in 0..sv.clients.len() { sv.clients[i].message.flags = flags }
+}
+
+/// Host_ClearMemory: forgets the map. Clients, `serverflags` and the loaded models stay.
+fn clear_map(mut sv: Server) {
+    sv.active = false
+    sv.paused = false
+    sv.loadgame = false
+    sv.time = 0.0
+    sv.lastcheck = 0
+    sv.lastchecktime = 0.0
+    sv.name = ""
+    sv.modelname = ""
+    sv.state = .Loading
+    sv.vm = progs.Vm {}
+    sv.ents = []
+    sv.worldmodel = 0
+    sv.world_bsp = 0
+    sv.model_precache = []
+    sv.model_at = []
+    sv.sound_precache = []
+    sv.lightstyles = []
+    sv.datagram.clear()
+    sv.reliable.clear()
+    sv.signon = []
+}
+
+/// NET_SendToAll for a message that must not wait behind others.
+fn send_to_all(mut sv: Server, data: Vec<u8>) {
+    for i in 0..sv.clients.len() {
+        if !sv.clients[i].active { continue }
+        sv.clients[i].outbox.push(q.Packet { reliable: true, data: data.clone() })
+        sv.clients[i].can_send = false
+    }
+}
+
+/// SV_SendReconnect: tells the clients that a new map comes. The host does the same with its own client.
+fn send_reconnect(mut sv: Server) {
+    let m = q.Msg.new(128)
+    m.char(q.SVC_STUFFTEXT)
+    m.string("reconnect\n")
+    send_to_all(mut sv, m.data)
+}
+
 /// SV_SpawnServer: loads a map by its name without folder ("start") and runs two frames so that everything settles. Clients stay
 /// connected and get their signon again. A missing map prints a line and leaves the server inactive. `cx.cv` holds skill, deathmatch,
-/// coop, teamplay, maxplayers.
-pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {}
-/// SV_SaveSpawnparms: before a change of map.
-pub fn save_spawnparms(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {}
-/// SV_ConnectClient: a new connection takes a free slot. `.None` when the server is full.
-pub fn connect_client(mut cx: q.Ctx, mut sv: Server, conn: u32, address: str, local: bool) -> Option<u32> fails { q.Stop } { .None }
-/// SV_DropClient. `crash`: the connection is already gone, or the program must not run.
-pub fn drop_client(mut cx: q.Ctx, mut sv: Server, c: u32, crash: bool) fails { q.Stop } {}
-/// Host_ServerFrame: reads what clients sent, moves the world by `cx.frametime`, writes to every client.
-pub fn frame(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {}
-/// Host_ShutdownServer: says goodbye to everybody and empties the server.
-pub fn shutdown(mut cx: q.Ctx, mut sv: Server, crash: bool) {}
+/// coop, teamplay; `sv.maxclients` the number of slots. Afterwards `cx.frametime` is 0.1, as in C.
+pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {
+    if cx.cv.text(.Hostname) == "" { cx.cv.set(.Hostname, "UNNAMED") }
+    cx.dprint("SpawnServer: $name\n")
+    sv.changelevel_issued = false
+    if sv.active { send_reconnect(mut sv) }
 
-/// SV_ClientPrintf, SV_BroadcastPrintf
-pub fn client_print(mut sv: Server, c: u32, s: str) {}
-pub fn broadcast(mut sv: Server, s: str) {}
-/// Host_ClientCommands: text for the client's console (svc_stufftext).
-pub fn client_stuff(mut sv: Server, c: u32, s: str) {}
-/// SV_StartParticle, SV_StartSound. `volume` 0..255.
-pub fn start_particle(mut sv: Server, org: q.Vec3, dir: q.Vec3, color: i32, count: i32) {}
-pub fn start_sound(mut cx: q.Ctx, mut sv: Server, e: u32, channel: i32, sample: str, volume: i32, atten: f32) fails { q.Stop } {}
-/// SV_ModelIndex: number for a precached name, 0 for "". A name that is not precached ends the game.
-pub fn model_index(sv: Server, name: str) -> i32 fails { q.Stop } { 0 }
-/// The message buffer of the signon that is being written, with room for `n` bytes (SV_ReserveSignonSpace).
-pub fn signon_room(mut sv: Server, n: u64) -> u64 { 0 }
+    if cx.cv.on(.Coop) { cx.cv.set(.Deathmatch, "0") }
+    let skill: i32 = (cx.cv.f(.Skill).to_f64() + 0.5).to_i32()
+    sv.skill = if skill < 0 { 0 } else if skill > 3 { 3 } else { skill }
+    cx.cv.set_f(.Skill, sv.skill.to_f32())
+
+    clear_map(mut sv)
+    fit_clients(mut sv)
+    sv.name = name.clone()
+    let wanted: i32 = cx.cv.i(.SvProtocol)
+    if wanted != q.PROTOCOL_NETQUAKE && wanted != q.PROTOCOL_FITZQUAKE && wanted != q.PROTOCOL_RMQ {
+        fail q.Stop.Error("Bad protocol version request $wanted. Accepted values: ${q.PROTOCOL_NETQUAKE}, ${q.PROTOCOL_FITZQUAKE}, ${q.PROTOCOL_RMQ}.")
+    }
+    sv.protocol = wanted
+    // QuakeSpasm asks for PRFL_INT32COORD, sixteenths of a unit. Floats keep slow movement smooth.
+    sv.protocolflags = if wanted == q.PROTOCOL_RMQ { q.PRFL_FLOATCOORD | q.PRFL_SHORTANGLE } else { 0 }
+    set_message_flags(mut sv)
+
+    load_progs(mut cx, mut sv)?
+    let most: i32 = cx.cv.value_of("max_edicts").to_i32()
+    if most == 0 { most = DEFAULT_MAX_EDICTS }
+    most = std.num.clamp(most, q.MIN_EDICTS, q.MAX_EDICTS)
+    sv.vm.alloc_edicts(most.to_u32(), sv.maxclients + 1)
+    sv.ents = Vec.with_capacity(most.to_u64())
+    for _ in 0..most { sv.ents.push(Ent {}) }
+    sv.main.name_at = []
+    for c in 0..sv.maxclients {
+        sv.clients[c].edict = c + 1
+        sv.main.name_at.push(sv.vm.strings.len().to_i32())
+        for _ in 0..NAME_ROOM { sv.vm.strings.push(0) }
+        let old: str = sv.clients[c].name.clone()
+        set_client_name(mut sv, c, old)
+    }
+    let _ = signon_room(mut sv, 0)
+
+    sv.state = .Loading
+    sv.vm.loading = true
+    sv.main.nomonsters = cx.cv.on(.Nomonsters)
+    sv.time = 1.0
+    for _ in 0..q.MAX_LIGHTSTYLES { sv.lightstyles.push("") }
+
+    sv.modelname = "maps/$name.bsp"
+    let found: Option<u32> = sv.models.load_world(mut cx, sv.modelname)
+    let world: u32 = found ?? {
+        cx.print("Couldn't spawn server ${sv.modelname}\n")
+        sv.active = false
+        return
+    }
+    sv.worldmodel = world
+    sv.world_bsp = sv.models.bsp_of(world) ?? 0
+    clear_world(mut sv)
+
+    sv.sound_precache.push("")
+    sv.model_precache.push("")
+    sv.model_at.push(0)
+    let map_file: str = sv.modelname.clone()
+    sv.model_precache.push(map_file)
+    sv.model_at.push(world)
+    for i in 1..sv.models.bsps[sv.world_bsp].submodels.len() {
+        let sub: str = "*$i"
+        let at: u32 = sv.models.load(mut cx, sub)
+        sv.model_precache.push(sub)
+        sv.model_at.push(at)
+    }
+
+    // The world itself
+    sv.vm.clear_edict(0)
+    let model_text: i32 = sv.vm.new_text(sv.modelname)
+    sv.vm.set_i(0, progs.E_MODEL, model_text)
+    sv.vm.set_f(0, progs.E_MODELINDEX, 1.0)
+    sv.vm.set_f(0, progs.E_SOLID, q.SOLID_BSP.to_f32())
+    sv.vm.set_f(0, progs.E_MOVETYPE, q.MOVETYPE_PUSH.to_f32())
+    if cx.cv.on(.Coop) { sv.vm.set_gf(progs.G_COOP, cx.cv.f(.Coop)) } else { sv.vm.set_gf(progs.G_DEATHMATCH, cx.cv.f(.Deathmatch)) }
+    let map_text: i32 = sv.vm.new_text(name)
+    sv.vm.set_gi(progs.G_MAPNAME, map_text)
+    // What was achieved on other maps (sigils)
+    sv.vm.set_gf(progs.G_SERVERFLAGS, sv.serverflags.to_f32())
+
+    let text: str = sv.models.bsps[sv.world_bsp].entities.clone()
+    load_entities(mut cx, mut sv, text)?
+    sv.active = true
+    // From here on a precache is an error.
+    sv.state = .Active
+    sv.vm.loading = false
+
+    // Two frames, so that everything settles
+    cx.frametime = 0.1
+    physics(mut cx, mut sv)?
+    physics(mut cx, mut sv)?
+
+    create_baselines(mut sv)?
+    let size: u64 = 0
+    for m in sv.signon { size += m.len() }
+    if size > 63998 { cx.dprint("$size byte signon buffer exceeds QS limit of 63998.\n") }
+    else if size > 7998 { cx.dprint("$size byte signon buffer exceeds standard limit of 7998.\n") }
+
+    for c in 0..sv.maxclients { if sv.clients[c].active { send_serverinfo(mut cx, mut sv, c) } }
+    cx.dprint("Server spawned.\n")
+}
+
+/// SV_SaveSpawnparms: before a change of map.
+pub fn save_spawnparms(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    sv.serverflags = sv.vm.gf(progs.G_SERVERFLAGS).to_i32()
+    for c in 0..sv.maxclients {
+        sv.host_client = c
+        if !sv.clients[c].active { continue }
+        sv.vm.set_gu(progs.G_SELF, sv.clients[c].edict)
+        let func: u32 = sv.vm.gu(progs.G_SETCHANGEPARMS)
+        execute(mut cx, mut sv, func)?
+        read_parms(mut sv, c)
+    }
+}
+
+/// parm1..parm16 of the program become the parms of a client.
+fn read_parms(mut sv: Server, c: u32) {
+    for i in 0..16u32 { sv.clients[c].spawn_parms[i] = sv.vm.gf(progs.G_PARM1 + i) }
+}
+
+/// Host_Map_f without the client's part: a new game on a map. ".bsp" at the end of the name is fine.
+pub fn start_map(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {
+    shutdown(mut cx, mut sv, false)
+    sv.serverflags = 0
+    let level: str = if name.ends_with(".bsp") { name[0..name.len() - 4].clone() } else { name.clone() }
+    spawn_server(mut cx, mut sv, level)?
+}
+
+/// Host_Changelevel_f: goes to another map and takes all players along.
+pub fn changelevel(mut cx: q.Ctx, mut sv: Server, level: str) fails { q.Stop } {
+    if !sv.active {
+        cx.print("Only the server may changelevel\n")
+        return
+    }
+    if !cx.files.has("maps/$level.bsp") { fail q.Stop.Error("cannot find map maps/$level.bsp") }
+    save_spawnparms(mut cx, mut sv)?
+    spawn_server(mut cx, mut sv, level)?
+    if !sv.active { fail q.Stop.Error("cannot run map $level") }
+}
+
+/// Host_Restart_f: the same map again, for a player who died. Players come back with what they brought into the map.
+pub fn restart(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    if !sv.active { return }
+    let level: str = sv.name.clone()
+    spawn_server(mut cx, mut sv, level)?
+    if !sv.active { fail q.Stop.Error("cannot restart map $level") }
+}
+
+/// SV_ConnectClient: a new connection takes a free slot. `.None` when the server is full. A slot is free again when the host has
+/// closed its old connection and set `conn` to 0; a local client may take over the slot of the local client before it.
+pub fn connect_client(mut cx: q.Ctx, mut sv: Server, conn: u32, address: str, local: bool) -> Option<u32> fails { q.Stop } {
+    fit_clients(mut sv)
+    let c: u32 = 0
+    while c < sv.maxclients {
+        let old: bool = sv.clients[c].closing && sv.clients[c].conn != 0
+        if !sv.clients[c].active && (!old || (local && sv.clients[c].local)) { break }
+        c += 1
+    }
+    if c >= sv.maxclients || !sv.active { return .None }
+    cx.dprint("Client $address connected\n")
+
+    let parms: [f32; 16] = sv.clients[c].spawn_parms
+    let fresh = Client { active: true, conn, address: address.clone(), local, edict: c + 1 }
+    fresh.message.flags = sv.protocolflags
+    fresh.last_message = cx.realtime
+    sv.clients[c] = move fresh
+    sv.main.connected_at[c] = cx.realtime
+    set_client_name(mut sv, c, "unconnected")
+    if sv.loadgame {
+        sv.clients[c].spawn_parms = parms
+    } else {
+        let func: u32 = sv.vm.gu(progs.G_SETNEWPARMS)
+        execute(mut cx, mut sv, func)?
+        read_parms(mut sv, c)
+    }
+    send_serverinfo(mut cx, mut sv, c)
+    .Some(c)
+}
+
+/// The first 31 characters of a name go to the client and to the machine's copy, where `netname` points to.
+fn set_client_name(mut sv: Server, c: u32, name: str) {
+    let b: Vec<u8> = q.to_bytes(name)
+    let n: u64 = std.num.min(b.len(), NAME_ROOM - 1)
+    sv.clients[c].name = q.from_bytes(b.view_of()[0..n])
+    if c.to_u64() >= sv.main.name_at.len() { return }
+    let at: u64 = sv.main.name_at[c].to_u64()
+    if at + NAME_ROOM > sv.vm.strings.len() { return }
+    for i in 0..NAME_ROOM { sv.vm.strings[at + i] = if i < n { b[i] } else { 0 } }
+}
+
+/// SV_DropClient. `crash`: the connection is already gone, or the program must not run.
+pub fn drop_client(mut cx: q.Ctx, mut sv: Server, c: u32, crash: bool) fails { q.Stop } {
+    if !sv.clients[c].active { return }
+    if !crash {
+        if sv.clients[c].can_send {
+            sv.clients[c].message.byte(q.SVC_DISCONNECT)
+            send_message(mut cx, mut sv, c)
+        }
+        if sv.clients[c].spawned && sv.active {
+            // The program leaves a body behind, among other things.
+            let self_before: u32 = sv.vm.gu(progs.G_SELF)
+            sv.vm.set_gu(progs.G_SELF, sv.clients[c].edict)
+            let func: u32 = sv.vm.gu(progs.G_CLIENTDISCONNECT)
+            // A program that fails here must not keep the client alive.
+            sv.clients[c].spawned = false
+            let ran = try execute(mut cx, mut sv, func)
+            sv.vm.set_gu(progs.G_SELF, self_before)
+            if ran is .Err(e) {
+                release_client(mut sv, c)
+                fail e
+            }
+        }
+        cx.dprint("Client ${sv.clients[c].name} removed\n")
+    } else {
+        sv.clients[c].outbox = []
+    }
+    release_client(mut sv, c)
+}
+
+/// The end of SV_DropClient: the slot is free, the body stays, everybody hears of it.
+fn release_client(mut sv: Server, c: u32) {
+    sv.clients[c].closing = true
+    sv.clients[c].active = false
+    sv.clients[c].spawned = false
+    sv.clients[c].dropasap = false
+    sv.clients[c].inbox = []
+    sv.clients[c].message.clear()
+    sv.clients[c].old_frags = 0 - 999999
+    set_client_name(mut sv, c, "")
+    for i in 0..sv.maxclients {
+        if !sv.clients[i].active { continue }
+        write_client_gone(mut sv.clients[i].message, c)
+    }
+}
+fn write_client_gone(mut m: q.Msg, c: u32) {
+    let n: i32 = c.to_i32()
+    m.byte(q.SVC_UPDATENAME)
+    m.byte(n)
+    m.string("")
+    m.byte(q.SVC_UPDATEFRAGS)
+    m.byte(n)
+    m.short(0)
+    m.byte(q.SVC_UPDATECOLORS)
+    m.byte(n)
+    m.byte(0)
+}
+
+/// Cvar changes that players should know about (Host_Callback_Notify).
+fn announce_cvars(mut cx: q.Ctx, mut sv: Server) {
+    let changed: Vec<u64> = std.mem.take(mut cx.cv.notices)
+    for i in changed { broadcast(mut sv, "\"${cx.cv.list[i].name}\" changed to \"${cx.cv.list[i].text}\"\n") }
+}
+
+/// Host_ServerFrame: reads what clients sent, moves the world by `cx.frametime`, writes to every client.
+pub fn frame(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    if !sv.active {
+        cx.cv.notices.clear()
+        return
+    }
+    sv.vm.set_gf(progs.G_FRAMETIME, cx.frametime.to_f32())
+    sv.datagram.clear()
+    announce_cvars(mut cx, mut sv)
+    run_clients(mut cx, mut sv)?
+    if !sv.paused && !stands_still(sv) { physics(mut cx, mut sv)? }
+    send_client_messages(mut cx, mut sv)?
+}
+
+/// Host_ShutdownServer: says goodbye to everybody and empties the server. What waits in the outboxes still has to be carried; the
+/// connections are marked with `closing`.
+pub fn shutdown(mut cx: q.Ctx, mut sv: Server, crash: bool) {
+    if !sv.active { return }
+    // Pending messages first: they may hold the final score.
+    let bye = q.Msg.new(4)
+    bye.byte(q.SVC_DISCONNECT)
+    for c in 0..sv.maxclients {
+        if !sv.clients[c].active { continue }
+        if !sv.clients[c].message.is_empty() && !sv.clients[c].message.overflowed { send_message(mut cx, mut sv, c) }
+        sv.clients[c].outbox.push(q.Packet { reliable: true, data: bye.data.clone() })
+        // The goodbye is out: `drop_client` need not add another one.
+        sv.clients[c].can_send = false
+    }
+    for c in 0..sv.maxclients {
+        if !sv.clients[c].active { continue }
+        sv.host_client = c
+        let last: Vec<q.Packet> = std.mem.take(mut sv.clients[c].outbox)
+        let gone = try drop_client(mut cx, mut sv, c, crash)
+        if gone is .Err(_) { cx.dprint("ClientDisconnect failed\n") }
+        sv.clients[c].outbox = move last
+    }
+    // memset (svs.clients), except for what the host still needs
+    for c in 0..sv.maxclients {
+        let left = Client { edict: c + 1, conn: sv.clients[c].conn, local: sv.clients[c].local, closing: sv.clients[c].closing }
+        left.outbox = std.mem.take(mut sv.clients[c].outbox)
+        left.address = sv.clients[c].address.clone()
+        sv.clients[c] = move left
+    }
+    clear_map(mut sv)
+}

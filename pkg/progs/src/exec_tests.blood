@@ -1,0 +1,198 @@
+// The interpreter against QuakeSpasm's pr_exec.c, compiled with gcc -O2. The C program that made the numbers ran the same loops
+// over the same operands and hashed the same cells; every NaN counts as the same number.
+namespace progs
+
+const PROGS: str = "data/progs.dat"
+
+priv fn hash_word(h: u32, x: u32) -> u32 {
+    let out: u32 = h
+    for i in 0u32..4 { out = (out ^ ((x >> (i * 8)) & 255)).wrapping_mul(16777619) }
+    out
+}
+const HASH_START: u32 = 2166136261
+priv fn canon(x: u32) -> u32 { if x & 0x7fff_ffff > 0x7f80_0000 { 0x7fc0_0000 } else { x } }
+
+priv fn put_statement(mut vm: Vm, at: u64, s: Stmt) {
+    vm.code.raw[at] = s
+    vm.code.st = fuse(vm.code.raw)
+}
+priv fn stmt(op: u16, a: u16, b: u16, c: u16) -> Stmt { Stmt { op, a, b, c } }
+
+/// Runs a function without builtins to its end.
+priv fn exec(mut vm: Vm, f: u32) -> str {
+    let d: u32 = vm.enter(f)
+    match vm.run(d) {
+        .Done => "done"
+        .Builtin(n) => "builtin $n"
+        .Fault(why) => why
+    }
+}
+
+struct GridRow { op: u16, want: [u32; 3] }
+const GRID: [GridRow; 39] = [
+    GridRow { op: 1, want: [0x607448f1, 0xd878f03e, 0x292fee98] }
+    GridRow { op: 2, want: [0x32c6cb9d, 0x9c282212, 0xe8480f66] }
+    GridRow { op: 3, want: [0x27d80e82, 0xbfa52afe, 0x090a71bf] }
+    GridRow { op: 4, want: [0x49df8486, 0xf7a753b5, 0x090a71bf] }
+    GridRow { op: 5, want: [0xe32c2eca, 0xba8e01cb, 0xaece0549] }
+    GridRow { op: 6, want: [0x8fe724a5, 0xb308b443, 0x2b1da280] }
+    GridRow { op: 7, want: [0x065bc336, 0x5e0993c1, 0x84b3eaa3] }
+    GridRow { op: 8, want: [0xceebf834, 0x4148eb7f, 0xf0938731] }
+    GridRow { op: 9, want: [0x514af567, 0xf33831c0, 0x62cbc48c] }
+    GridRow { op: 10, want: [0x0ef1b4ed, 0xe20fe7b5, 0x0062909c] }
+    GridRow { op: 11, want: [0xc45e5969, 0xe20fe7b5, 0x18b19684] }
+    GridRow { op: 13, want: [0x181f2018, 0xe20fe7b5, 0xd624d5c9] }
+    GridRow { op: 14, want: [0x181f2018, 0xe20fe7b5, 0xd624d5c9] }
+    GridRow { op: 15, want: [0x68c96e20, 0x8afd0630, 0x63629451] }
+    GridRow { op: 16, want: [0x71695244, 0x8afd0630, 0xf224aea9] }
+    GridRow { op: 18, want: [0xb5f538dd, 0x8afd0630, 0x09f1fc2c] }
+    GridRow { op: 19, want: [0xb5f538dd, 0x8afd0630, 0x09f1fc2c] }
+    GridRow { op: 20, want: [0x61486fcc, 0xe487d51d, 0x0062909c] }
+    GridRow { op: 21, want: [0x4f5d6e78, 0x6c5f43e4, 0x0062909c] }
+    GridRow { op: 22, want: [0xd76607e0, 0xe487d51d, 0x09f1fc2c] }
+    GridRow { op: 23, want: [0x4bf52ad4, 0x6c5f43e4, 0x09f1fc2c] }
+    GridRow { op: 31, want: [0xd99a6d6f, 0x21dd15d5, 0xa18570b4] }
+    GridRow { op: 32, want: [0x3a1c2b8f, 0x24e4674d, 0xa18570b4] }
+    GridRow { op: 33, want: [0xd99a6d6f, 0x21dd15d5, 0xa18570b4] }
+    GridRow { op: 34, want: [0xd99a6d6f, 0x21dd15d5, 0xa18570b4] }
+    GridRow { op: 35, want: [0xd99a6d6f, 0x21dd15d5, 0xa18570b4] }
+    GridRow { op: 36, want: [0xd99a6d6f, 0x21dd15d5, 0xa18570b4] }
+    GridRow { op: 44, want: [0x85299015, 0x5d57633d, 0x9d6ac264] }
+    GridRow { op: 45, want: [0xc45e5969, 0xe20fe7b5, 0x09f1fc2c] }
+    GridRow { op: 47, want: [0x45e7dac8, 0xe18b30f4, 0xd2a5f4c5] }
+    GridRow { op: 48, want: [0x45e7dac8, 0xe18b30f4, 0xd2a5f4c5] }
+    GridRow { op: 62, want: [0xe2d9a2dc, 0xb8980cf8, 0x7a66f281] }
+    GridRow { op: 63, want: [0x37d65bbc, 0x8afd0630, 0x7a66f281] }
+    GridRow { op: 64, want: [0xbd21263f, 0x322671a0, 0xbd7347f6] }
+    GridRow { op: 65, want: [0x3f9d0a4b, 0x5aa45679, 0xbd7347f6] }
+    GridRow { op: 43, want: [0x374963b3, 0x2b0cda19, 0xb0d8f6d0] }
+    GridRow { op: 12, want: [0x1343abe5, 0xe123f64d, 0x5ec148e1] }
+    GridRow { op: 17, want: [0x395f6ea9, 0x54a85e6d, 0x2fe34249] }
+    GridRow { op: 46, want: [0x551489a5, 0x964c8019, 0x3d7d8625] }
+]
+const VALS: [u32; 23] = [
+    0, 0x80000000, 0x3f800000, 0xbf800000, 0x3dcccccd, 0x406ccccd, 0xc06ccccd, 0x501502f9, 0xd01502f9, 0x4f000000, 0xcf000000, 0x4effffff
+    0x4b800001, 0x7f800000, 0xff800000, 0x7fc00000, 0xffc00000, 0x7f800001, 1, 0x3f7fffff, 0x7f7fffff, 0x437f0000, 0x45800400
+]
+const TEXTS: [u32; 10] = [0, 1, 5, 100, 101, 2000, 2001, 2002, 41000, 41611]
+/// Operands that do not overlap, and two ways in which they do.
+const LAYOUTS: [[u64; 3]; 3] = [[100, 110, 120], [100, 101, 100], [100, 100, 101]]
+
+test "every opcode that works on globals gives what C gives" {
+    provide { std.sys.Host } {
+        let vm: Vm = load(std.sys.Fs.read(PROGS)?)?
+        vm.code.fns[1] = FnRec { first: 1, parm_start: 0, locals: 0, numparms: 0, sizes: 0 }
+        let wrong: str = ""
+        for row in GRID {
+            for l in 0u64..3 {
+                let a: u64 = LAYOUTS[l][0]
+                let b: u64 = LAYOUTS[l][1]
+                let c: u64 = LAYOUTS[l][2]
+                put_statement(mut vm, 1, stmt(row.op, a.to_u16(), b.to_u16(), c.to_u16()))
+                put_statement(mut vm, 2, stmt(OP_DONE, 0, 0, 0))
+                let texts: bool = row.op == OP_EQ_S || row.op == OP_NE_S || row.op == OP_NOT_S
+                let n: u64 = if texts { TEXTS.len() } else { VALS.len() }
+                let h: u32 = HASH_START
+                for i in 0..n {
+                    for j in 0..n {
+                        for k in 95u64..130 { vm.globals[k] = 0x11110000 + k.to_u32() }
+                        for k in 0u64..3 { vm.globals[b + k] = if texts { TEXTS[(j + k) % n] } else { VALS[(j + k * 5) % n] } }
+                        for k in 0u64..3 { vm.globals[a + k] = if texts { TEXTS[(i + k) % n] } else { VALS[(i + k * 3) % n] } }
+                        assert(exec(mut vm, 1) == "done")
+                        for k in 95u64..130 {
+                            let x: u32 = canon(vm.globals[k])
+                            if row.op == OP_NE_S && k == c { x = if x == 0 { 0 } else { 1 } }
+                            h = hash_word(h, x)
+                        }
+                        if row.op == OP_RETURN {
+                            for k in 1u64..4 { h = hash_word(h, canon(vm.globals[k])) }
+                        }
+                    }
+                }
+                if h != row.want[l] { wrong.push(" ${OP_NAMES[row.op]}/$l") }
+            }
+        }
+        assert(wrong == "")
+    }
+}
+
+/// The builtins of the C program: plausible results from a sequence of random numbers.
+priv fn fake_builtin(mut vm: Vm, mut rng: q.Rand, n: u32) {
+    let r: i32 = rng.next()
+    match n {
+        14 | 17 | 18 | 20 | 47 => vm.set_gi(OFS_RETURN, r & 7)
+        26 | 27 | 81 => vm.set_gi(OFS_RETURN, 0)
+        1 | 12 | 15 | 9 => vm.set_gv(OFS_RETURN, q.v3(((r & 63) - 32).to_f32(), (((r >> 6) & 63) - 32).to_f32(), ((r >> 9) - 32).to_f32()))
+        _ => vm.set_gf(OFS_RETURN, (r % 5).to_f32())
+    }
+}
+
+/// Entities with a value of the right type in every field.
+priv fn random_entities(mut vm: Vm, mut rng: q.Rand) {
+    vm.alloc_edicts(64, 64)
+    for e in 0u32..64 {
+        for i in 1..vm.fields.len() {
+            let n: u64 = vm.fields[i].name.len()
+            if n > 1 && vm.fields[i].name.byte(n - 2) == '_' { continue }
+            let f: u32 = vm.fields[i].ofs
+            let r: i32 = rng.next()
+            match vm.fields[i].kind {
+                EV_STRING => vm.set_i(e, f, if r & 1 == 1 { 0 } else { r % 1000 })
+                EV_FLOAT => vm.set_f(e, f, ((r % 200) - 20).to_f32())
+                EV_VECTOR => {
+                    for k in 0u32..3 {
+                        let x: i32 = rng.next()
+                        vm.set_f(e, f + k, ((x % 400) - 200).to_f32())
+                    }
+                }
+                EV_ENTITY => vm.set_i(e, f, r & 7)
+                _ => {}
+            }
+        }
+    }
+}
+
+test "every function of LibreQuake leaves the state that C leaves" {
+    provide { std.sys.Host } {
+        let vm: Vm = load(std.sys.Fs.read(PROGS)?)?
+        let rng: q.Rand = q.Rand {}
+        random_entities(mut vm, mut rng)
+        // Addresses are private numbers of each machine.
+        let skip: Vec<bool> = Vec.filled(65536, false)
+        for s in vm.code.raw { if s.op == OP_ADDRESS { skip[s.c] = true } }
+        let all: u32 = HASH_START
+        let calls: u32 = 0
+        let faults: u32 = 0
+        for f in 1u32..vm.funcs.len().to_u32() {
+            if vm.funcs[f].first <= 0 { continue }
+            vm.set_gu(G_SELF, 1 + (f & 7))
+            vm.set_gu(G_OTHER, 1 + (f * 3 & 7))
+            vm.set_gf(G_TIME, 10.0)
+            let bad: bool = false
+            let d: u32 = vm.enter(f)
+            while true {
+                match vm.run(d) {
+                    .Done => { break }
+                    .Builtin(n) => {
+                        calls += 1
+                        fake_builtin(mut vm, mut rng, n)
+                    }
+                    .Fault(why) => {
+                        bad = true
+                        faults += 1
+                        for c in why.chars() { all = hash_word(all, c) }
+                        vm.unwind()
+                        break
+                    }
+                }
+            }
+            let h: u32 = HASH_START
+            for i in 0..vm.num_globals.to_u64() { if !skip[i] { h = hash_word(h, canon(vm.globals[i])) } }
+            if f & 15 == 0 || bad { for x in vm.cells { h = hash_word(h, canon(x)) } }
+            all = hash_word(all, h)
+        }
+        assert(calls == 5162)
+        assert(faults == 109)
+        assert(all == 0x63ed8579)
+    }
+}

@@ -1,0 +1,525 @@
+// What the server says: messages to clients (the second half of sv_main.c).
+namespace sv
+
+const SIGNON_SIZE: u64 = 31500
+const MAX_ENT_LEAFS: u32 = 32
+/// Room that one entity may need in a datagram, with float coordinates and angles.
+const ENTITY_ROOM: u64 = 40
+
+/// The first 1023 characters, the size of the buffer that C prints into.
+fn cut(s: str, n: u64) -> str {
+    if s.len() <= n { return s.clone() }
+    let b: Vec<u8> = q.to_bytes(s)
+    q.from_bytes(b.view_of()[0..std.num.min(b.len(), n)])
+}
+
+/// SV_ClientPrintf
+pub fn client_print(mut sv: Server, c: u32, s: str) {
+    sv.clients[c].message.byte(q.SVC_PRINT)
+    sv.clients[c].message.string(cut(s, 1023))
+}
+/// SV_BroadcastPrintf
+pub fn broadcast(mut sv: Server, s: str) {
+    for c in 0..sv.clients.len() {
+        if sv.clients[c].active && sv.clients[c].spawned { client_print(mut sv, c.to_u32(), s) }
+    }
+}
+/// Host_ClientCommands: text for the client's console (svc_stufftext).
+pub fn client_stuff(mut sv: Server, c: u32, s: str) {
+    sv.clients[c].message.byte(q.SVC_STUFFTEXT)
+    sv.clients[c].message.string(cut(s, 1023))
+}
+
+/// SV_StartParticle
+pub fn start_particle(mut sv: Server, org: q.Vec3, dir: q.Vec3, color: i32, count: i32) {
+    if sv.datagram.room() < 18 { return }
+    sv.datagram.byte(q.SVC_PARTICLE)
+    sv.datagram.coord3(org)
+    for i in 0..3u64 { sv.datagram.char(std.num.clamp((dir.at(i) * 16.0).to_i32(), 0 - 128, 127)) }
+    sv.datagram.byte(count)
+    sv.datagram.byte(color)
+}
+
+/// The number of a precached sound, 0 if it is not one.
+pub fn sound_index(sv: Server, name: str) -> u32 {
+    for i in 1..sv.sound_precache.len() { if sv.sound_precache[i] == name { return i.to_u32() } }
+    0
+}
+
+/// SV_StartSound. `volume` 0..255.
+pub fn start_sound(mut cx: q.Ctx, mut sv: Server, e: u32, channel: i32, sample: str, volume: i32, atten: f32) fails { q.Stop } {
+    if volume < 0 || volume > 255 { fail q.Stop.Error("SV_StartSound: volume = $volume") }
+    if !(atten >= 0.0 && atten <= 4.0) { fail q.Stop.Error("SV_StartSound: attenuation = ${q.fmt_f(atten.to_f64(), 0, 6)}") }
+    if channel < 0 || channel > 7 { fail q.Stop.Error("SV_StartSound: channel = $channel") }
+    if sv.datagram.room() < 21 { return }
+    let num: i32 = sound_index(sv, sample).to_i32()
+    if num == 0 {
+        cx.print("SV_StartSound: $sample not precached\n")
+        return
+    }
+    let mask: i32 = 0
+    if volume != q.DEFAULT_SOUND_PACKET_VOLUME { mask |= q.SND_VOLUME }
+    if atten != q.DEFAULT_SOUND_PACKET_ATTENUATION { mask |= q.SND_ATTENUATION }
+    let narrow: bool = sv.protocol == q.PROTOCOL_NETQUAKE
+    if e >= 8192 {
+        if narrow { return }
+        mask |= q.SND_LARGEENTITY
+    }
+    if num >= 256 {
+        if narrow { return }
+        mask |= q.SND_LARGESOUND
+    }
+    let ent: i32 = e.to_i32()
+    sv.datagram.byte(q.SVC_SOUND)
+    sv.datagram.byte(mask)
+    if mask & q.SND_VOLUME != 0 { sv.datagram.byte(volume) }
+    if mask & q.SND_ATTENUATION != 0 { sv.datagram.byte((atten * 64.0).to_i32()) }
+    if mask & q.SND_LARGEENTITY != 0 {
+        sv.datagram.short(ent)
+        sv.datagram.byte(channel)
+    } else {
+        sv.datagram.short((ent << 3) | channel)
+    }
+    if mask & q.SND_LARGESOUND != 0 { sv.datagram.short(num) } else { sv.datagram.byte(num) }
+    let middle = center(sv.vm, e)
+    sv.datagram.coord3(middle)
+}
+
+/// The middle of an entity's box.
+fn center(vm: progs.Vm, e: u32) -> q.Vec3 {
+    let org = vm.v(e, progs.E_ORIGIN)
+    let sum = vm.v(e, progs.E_MINS).add(vm.v(e, progs.E_MAXS))
+    org.add(sum.scale(0.5))
+}
+
+/// SV_ModelIndex: number for a precached name, 0 for "". A name that is not precached ends the game.
+pub fn model_index(sv: Server, name: str) -> i32 fails { q.Stop } {
+    if name.len() == 0 { return 0 }
+    for i in 1..sv.model_precache.len() { if sv.model_precache[i] == name { return i.to_i32() } }
+    fail q.Stop.Error("SV_ModelIndex: model $name not precached")
+}
+
+/// The message buffer of the signon that is being written, with room for `n` bytes (SV_ReserveSignonSpace).
+pub fn signon_room(mut sv: Server, n: u64) -> u64 {
+    let have: u64 = sv.signon.len()
+    if have > 0 && sv.signon[have - 1].room() >= n { return have - 1 }
+    let m = q.Msg.new(SIGNON_SIZE)
+    m.flags = sv.protocolflags
+    sv.signon.push(move m)
+    have
+}
+
+/// SV_SendServerinfo: the first message to a client, when it connects and with every new map.
+fn send_serverinfo(mut cx: q.Ctx, mut sv: Server, c: u32) {
+    let m: q.Msg = std.mem.replace(mut sv.clients[c].message, q.Msg.new(1))
+    // What was meant for the map before this one is of no use if it does not fit with the new names.
+    if m.overflowed { m.clear() }
+    m.flags = sv.protocolflags
+    m.byte(q.SVC_PRINT)
+    m.string("\u{2}\nFITZQUAKE 0.85 SERVER (${sv.vm.crc} CRC)\n")
+    m.byte(q.SVC_SERVERINFO)
+    m.long(sv.protocol)
+    if sv.protocol == q.PROTOCOL_RMQ { m.long(sv.protocolflags.to_i32()) }
+    m.byte(sv.maxclients.to_i32())
+    m.byte(if !cx.cv.on(.Coop) && cx.cv.on(.Deathmatch) { q.GAME_DEATHMATCH } else { q.GAME_COOP })
+    m.string(sv.vm.s(0, progs.E_MESSAGE))
+    // Protocol 15 has one byte for a model or sound.
+    let narrow: bool = sv.protocol == q.PROTOCOL_NETQUAKE
+    for i in 1..sv.model_precache.len() { if !narrow || i < 256 { m.string(sv.model_precache[i]) } }
+    m.byte(0)
+    for i in 1..sv.sound_precache.len() { if !narrow || i < 256 { m.string(sv.sound_precache[i]) } }
+    m.byte(0)
+    let track: i32 = sv.vm.f(0, progs.E_SOUNDS).to_i32()
+    m.byte(q.SVC_CDTRACK)
+    m.byte(track)
+    m.byte(track)
+    m.byte(q.SVC_SETVIEW)
+    m.short(sv.clients[c].edict.to_i32())
+    m.byte(q.SVC_SIGNONNUM)
+    m.byte(1)
+    sv.clients[c].message = move m
+    sv.clients[c].sendsignon = .Flush
+    sv.clients[c].signonidx = 0
+    sv.clients[c].spawned = false
+}
+
+/// SV_CreateBaseline: how every entity looks at the start. Updates say only what differs from it.
+fn create_baselines(mut sv: Server) fails { q.Stop } {
+    let wide: bool = sv.protocol != q.PROTOCOL_NETQUAKE
+    let player: i32 = model_index(sv, "progs/player.mdl")?
+    for e in 0..sv.vm.num_edicts {
+        if sv.vm.free[e] { continue }
+        let is_player: bool = e > 0 && e <= sv.maxclients
+        if e > sv.maxclients && sv.vm.f(e, progs.E_MODELINDEX) == 0.0 { continue }
+        let b = q.EntityState {
+            origin: sv.vm.v(e, progs.E_ORIGIN)
+            angles: sv.vm.v(e, progs.E_ANGLES)
+            frame: sv.vm.f(e, progs.E_FRAME).to_i32()
+            skin: sv.vm.f(e, progs.E_SKIN).to_i32()
+        }
+        if is_player {
+            b.colormap = e.to_i32()
+            b.modelindex = player
+        } else {
+            let name: str = sv.vm.s(e, progs.E_MODEL)
+            b.modelindex = model_index(sv, name)?
+            b.alpha = sv.ents[e].alpha
+            if sv.protocol == q.PROTOCOL_RMQ && sv.vm.opt.scale is .Some(f) { b.scale = q.scale_encode(sv.vm.f(e, f)) }
+        }
+        let bits: i32 = 0
+        if wide {
+            if b.modelindex & 0xff00 != 0 { bits |= q.B_LARGEMODEL }
+            if b.frame & 0xff00 != 0 { bits |= q.B_LARGEFRAME }
+            if b.alpha != q.ENTALPHA_DEFAULT { bits |= q.B_ALPHA }
+            if b.scale != q.ENTSCALE_DEFAULT { bits |= q.B_SCALE }
+        } else {
+            if b.modelindex & 0xff00 != 0 { b.modelindex = 0 }
+            if b.frame & 0xff00 != 0 { b.frame = 0 }
+            b.alpha = q.ENTALPHA_DEFAULT
+            b.scale = q.ENTSCALE_DEFAULT
+        }
+        sv.ents[e].baseline = b
+        let at: u64 = signon_room(mut sv, 35)
+        write_baseline(mut sv.signon[at], e, b, bits)
+    }
+}
+fn write_baseline(mut m: q.Msg, e: u32, b: q.EntityState, bits: i32) {
+    m.byte(if bits != 0 { q.SVC_SPAWNBASELINE2 } else { q.SVC_SPAWNBASELINE })
+    m.short(e.to_i32())
+    if bits != 0 { m.byte(bits) }
+    write_state(mut m, b, bits)
+}
+/// The part that baselines and static entities share: model, frame, colours, place, and what `bits` (B_...) adds.
+pub fn write_state(mut m: q.Msg, b: q.EntityState, bits: i32) {
+    if bits & q.B_LARGEMODEL != 0 { m.short(b.modelindex) } else { m.byte(b.modelindex) }
+    if bits & q.B_LARGEFRAME != 0 { m.short(b.frame) } else { m.byte(b.frame) }
+    m.byte(b.colormap)
+    m.byte(b.skin)
+    m.coord(b.origin.x)
+    m.angle(b.angles.x)
+    m.coord(b.origin.y)
+    m.angle(b.angles.y)
+    m.coord(b.origin.z)
+    m.angle(b.angles.z)
+    if bits & q.B_ALPHA != 0 { m.byte(b.alpha) }
+    if bits & q.B_SCALE != 0 { m.byte(b.scale) }
+}
+
+/// SV_VisibleToClient: whether entity `other` touches a leaf that can be seen from the eyes of entity `client`.
+pub fn visible_to(mut sv: Server, client: u32, other: u32) -> bool {
+    look_from(mut sv, client)
+    in_fat_pvs(sv.main.fat, sv.ents[other])
+}
+fn look_from(mut sv: Server, e: u32) {
+    let eyes = sv.vm.v(e, progs.E_ORIGIN).add(sv.vm.v(e, progs.E_VIEW_OFS))
+    sv.models.bsps[sv.world_bsp].fat_pvs(eyes, mut sv.main.fat)
+}
+fn in_fat_pvs(pvs: [u8], ent: Ent) -> bool {
+    for i in 0..ent.num_leafs {
+        let leaf: u32 = ent.leafnums[i]
+        let at: u64 = (leaf >> 3).to_u64()
+        if at < pvs.len() && pvs[at].to_u32() & (1u32 << (leaf & 7)) != 0 { return true }
+    }
+    false
+}
+
+/// SV_WriteEntitiesToClient: everything that client entity `me` may see and that differs from its baseline.
+fn write_entities(mut cx: q.Ctx, mut sv: Server, me: u32, mut m: q.Msg) {
+    look_from(mut sv, me)
+    let wide: bool = sv.protocol != q.PROTOCOL_NETQUAKE
+    let mask: i32 = sv.vm.effects_mask
+    for e in 1..sv.vm.num_edicts {
+        let modelindex: i32 = sv.vm.f(e, progs.E_MODELINDEX).to_i32()
+        // The player itself always goes out.
+        if e != me {
+            if sv.vm.f(e, progs.E_MODELINDEX) == 0.0 || !has_text(sv.vm, sv.vm.i(e, progs.E_MODEL)) { continue }
+            if !wide && modelindex & 0xff00 != 0 { continue }
+            // An entity in too many leafs to list them all counts as visible: big lifts, things that turn.
+            if sv.ents[e].num_leafs < MAX_ENT_LEAFS && !in_fat_pvs(sv.main.fat, sv.ents[e]) { continue }
+        }
+        if m.room() < ENTITY_ROOM {
+            if sv.main.overflow_at + 3.0 < cx.realtime {
+                cx.print("Packet overflow!\n")
+                sv.main.overflow_at = cx.realtime
+            }
+            return
+        }
+
+        let base: q.EntityState = sv.ents[e].baseline
+        let org = sv.vm.v(e, progs.E_ORIGIN)
+        let ang = sv.vm.v(e, progs.E_ANGLES)
+        let frame: f32 = sv.vm.f(e, progs.E_FRAME)
+        let effects: i32 = sv.vm.f(e, progs.E_EFFECTS).to_i32()
+        let bits: i32 = 0
+        if moved(org.x, base.origin.x) { bits |= q.U_ORIGIN1 }
+        if moved(org.y, base.origin.y) { bits |= q.U_ORIGIN2 }
+        if moved(org.z, base.origin.z) { bits |= q.U_ORIGIN3 }
+        if ang.x != base.angles.x { bits |= q.U_ANGLE1 }
+        if ang.y != base.angles.y { bits |= q.U_ANGLE2 }
+        if ang.z != base.angles.z { bits |= q.U_ANGLE3 }
+        if sv.vm.f(e, progs.E_MOVETYPE) == q.MOVETYPE_STEP.to_f32() { bits |= q.U_STEP }
+        if base.colormap.to_f32() != sv.vm.f(e, progs.E_COLORMAP) { bits |= q.U_COLORMAP }
+        if base.skin.to_f32() != sv.vm.f(e, progs.E_SKIN) { bits |= q.U_SKIN }
+        if base.frame.to_f32() != frame { bits |= q.U_FRAME }
+        if (base.effects ^ effects) & mask != 0 { bits |= q.U_EFFECTS }
+        if base.modelindex.to_f32() != sv.vm.f(e, progs.E_MODELINDEX) { bits |= q.U_MODEL }
+
+        if sv.vm.opt.alpha is .Some(f) { sv.ents[e].alpha = q.alpha_encode(sv.vm.f(e, f)) }
+        let alpha: i32 = sv.ents[e].alpha
+        // Something invisible still counts if it has an effect.
+        if alpha == q.ENTALPHA_ZERO && effects & mask == 0 { continue }
+        let scale: i32 = if sv.vm.opt.scale is .Some(f) { q.scale_encode(sv.vm.f(e, f)) } else { q.ENTSCALE_DEFAULT }
+        sv.ents[e].scale = scale
+
+        if wide {
+            if base.alpha != alpha { bits |= q.U_ALPHA }
+            if base.scale != scale { bits |= q.U_SCALE }
+            if bits & q.U_FRAME != 0 && frame.to_i32() & 0xff00 != 0 { bits |= q.U_FRAME2 }
+            if bits & q.U_MODEL != 0 && modelindex & 0xff00 != 0 { bits |= q.U_MODEL2 }
+            if sv.ents[e].sendinterval { bits |= q.U_LERPFINISH }
+            if bits >= 65536 { bits |= q.U_EXTEND1 }
+            if bits >= 16777216 { bits |= q.U_EXTEND2 }
+        }
+        if e >= 256 { bits |= q.U_LONGENTITY }
+        if bits >= 256 { bits |= q.U_MOREBITS }
+
+        m.byte(bits | q.U_SIGNAL)
+        if bits & q.U_MOREBITS != 0 { m.byte(bits >> 8) }
+        if bits & q.U_EXTEND1 != 0 { m.byte(bits >> 16) }
+        if bits & q.U_EXTEND2 != 0 { m.byte(bits >> 24) }
+        if bits & q.U_LONGENTITY != 0 { m.short(e.to_i32()) } else { m.byte(e.to_i32()) }
+        if bits & q.U_MODEL != 0 { m.byte(modelindex) }
+        if bits & q.U_FRAME != 0 { m.byte(frame.to_i32()) }
+        if bits & q.U_COLORMAP != 0 { m.byte(sv.vm.f(e, progs.E_COLORMAP).to_i32()) }
+        if bits & q.U_SKIN != 0 { m.byte(sv.vm.f(e, progs.E_SKIN).to_i32()) }
+        if bits & q.U_EFFECTS != 0 { m.byte(effects & mask) }
+        if bits & q.U_ORIGIN1 != 0 { m.coord(org.x) }
+        if bits & q.U_ANGLE1 != 0 { m.angle(ang.x) }
+        if bits & q.U_ORIGIN2 != 0 { m.coord(org.y) }
+        if bits & q.U_ANGLE2 != 0 { m.angle(ang.y) }
+        if bits & q.U_ORIGIN3 != 0 { m.coord(org.z) }
+        if bits & q.U_ANGLE3 != 0 { m.angle(ang.z) }
+        if bits & q.U_ALPHA != 0 { m.byte(alpha) }
+        if bits & q.U_SCALE != 0 { m.byte(scale) }
+        if bits & q.U_FRAME2 != 0 { m.byte(frame.to_i32() >> 8) }
+        if bits & q.U_MODEL2 != 0 { m.byte(modelindex >> 8) }
+        if bits & q.U_LERPFINISH != 0 {
+            let left: f64 = (sv.vm.f(e, progs.E_NEXTTHINK).to_f64() - sv.time) * 255.0
+            m.byte(if left > 0.0 { (left + 0.5).to_i32() } else { (left - 0.5).to_i32() })
+        }
+    }
+}
+/// Further than a tenth of a unit from the baseline.
+fn moved(now: f32, base: f32) -> bool {
+    let miss: f64 = (now - base).to_f64()
+    miss < 0.0 - 0.1 || miss > 0.1
+}
+/// Whether a string_t is something else than "".
+fn has_text(vm: progs.Vm, ofs: i32) -> bool { ofs > 0 && ofs.to_u64() < vm.strings.len() && vm.strings[ofs.to_u64()] != 0 }
+
+/// SV_WriteClientdataToMessage: what only the player itself knows: view, health, ammunition.
+fn write_clientdata(mut cx: q.Ctx, mut sv: Server, e: u32, mut m: q.Msg) fails { q.Stop } {
+    let take: f32 = sv.vm.f(e, progs.E_DMG_TAKE)
+    let save: f32 = sv.vm.f(e, progs.E_DMG_SAVE)
+    if take != 0.0 || save != 0.0 {
+        let other: u32 = sv.vm.u(e, progs.E_DMG_INFLICTOR)
+        m.byte(q.SVC_DAMAGE)
+        m.byte(save.to_i32())
+        m.byte(take.to_i32())
+        m.coord3(center(sv.vm, if other < sv.vm.max_edicts { other } else { 0 }))
+        sv.vm.set_f(e, progs.E_DMG_TAKE, 0.0)
+        sv.vm.set_f(e, progs.E_DMG_SAVE, 0.0)
+    }
+    set_ideal_pitch(cx, mut sv, e)
+    if sv.vm.f(e, progs.E_FIXANGLE) != 0.0 {
+        let a = sv.vm.v(e, progs.E_ANGLES)
+        m.byte(q.SVC_SETANGLE)
+        m.angle(a.x)
+        m.angle(a.y)
+        m.angle(a.z)
+        sv.vm.set_f(e, progs.E_FIXANGLE, 0.0)
+    }
+
+    let view_z: f32 = sv.vm.v(e, progs.E_VIEW_OFS).z
+    let ideal: f32 = sv.vm.f(e, progs.E_IDEALPITCH)
+    let punch = sv.vm.v(e, progs.E_PUNCHANGLE)
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    let weaponframe: f32 = sv.vm.f(e, progs.E_WEAPONFRAME)
+    let armor: f32 = sv.vm.f(e, progs.E_ARMORVALUE)
+    let ammo: i32 = sv.vm.f(e, progs.E_CURRENTAMMO).to_i32()
+    let shells: i32 = sv.vm.f(e, progs.E_AMMO_SHELLS).to_i32()
+    let nails: i32 = sv.vm.f(e, progs.E_AMMO_NAILS).to_i32()
+    let rockets: i32 = sv.vm.f(e, progs.E_AMMO_ROCKETS).to_i32()
+    let cells: i32 = sv.vm.f(e, progs.E_AMMO_CELLS).to_i32()
+    let gun: i32 = model_index(sv, sv.vm.s(e, progs.E_WEAPONMODEL))?
+    let alpha: i32 = sv.ents[e].alpha
+    // The high bits of the items hold the sigils, or the second set of items of a mission pack.
+    let items: i32 = sv.vm.f(e, progs.E_ITEMS).to_i32()
+    if sv.vm.opt.items2 is .Some(f) { items |= shifted(sv.vm.f(e, f).to_i32(), 23) }
+    else { items |= shifted(sv.vm.gf(progs.G_SERVERFLAGS).to_i32(), 28) }
+
+    let bits: i32 = q.SU_ITEMS | q.SU_WEAPON
+    if view_z != q.DEFAULT_VIEWHEIGHT.to_f32() { bits |= q.SU_VIEWHEIGHT }
+    if ideal != 0.0 { bits |= q.SU_IDEALPITCH }
+    if sv.vm.f(e, progs.E_FLAGS).to_i32() & q.FL_ONGROUND != 0 { bits |= q.SU_ONGROUND }
+    if sv.vm.f(e, progs.E_WATERLEVEL) >= 2.0 { bits |= q.SU_INWATER }
+    for i in 0..3i32 {
+        if punch.at(i.to_u64()) != 0.0 { bits |= q.SU_PUNCH1 << i }
+        if vel.at(i.to_u64()) != 0.0 { bits |= q.SU_VELOCITY1 << i }
+    }
+    if weaponframe != 0.0 { bits |= q.SU_WEAPONFRAME }
+    if armor != 0.0 { bits |= q.SU_ARMOR }
+    if sv.protocol != q.PROTOCOL_NETQUAKE {
+        if gun & 0xff00 != 0 { bits |= q.SU_WEAPON2 }
+        if armor.to_i32() & 0xff00 != 0 { bits |= q.SU_ARMOR2 }
+        if ammo & 0xff00 != 0 { bits |= q.SU_AMMO2 }
+        if shells & 0xff00 != 0 { bits |= q.SU_SHELLS2 }
+        if nails & 0xff00 != 0 { bits |= q.SU_NAILS2 }
+        if rockets & 0xff00 != 0 { bits |= q.SU_ROCKETS2 }
+        if cells & 0xff00 != 0 { bits |= q.SU_CELLS2 }
+        if bits & q.SU_WEAPONFRAME != 0 && weaponframe.to_i32() & 0xff00 != 0 { bits |= q.SU_WEAPONFRAME2 }
+        if alpha != q.ENTALPHA_DEFAULT { bits |= q.SU_WEAPONALPHA }
+        if bits >= 65536 { bits |= q.SU_EXTEND1 }
+        if bits >= 16777216 { bits |= q.SU_EXTEND2 }
+    }
+
+    m.byte(q.SVC_CLIENTDATA)
+    m.short(bits)
+    if bits & q.SU_EXTEND1 != 0 { m.byte(bits >> 16) }
+    if bits & q.SU_EXTEND2 != 0 { m.byte(bits >> 24) }
+    if bits & q.SU_VIEWHEIGHT != 0 { m.char(view_z.to_i32()) }
+    if bits & q.SU_IDEALPITCH != 0 { m.char(ideal.to_i32()) }
+    for i in 0..3i32 {
+        if bits & (q.SU_PUNCH1 << i) != 0 { m.char(punch.at(i.to_u64()).to_i32()) }
+        if bits & (q.SU_VELOCITY1 << i) != 0 { m.char((vel.at(i.to_u64()) / 16.0).to_i32()) }
+    }
+    m.long(items)
+    if bits & q.SU_WEAPONFRAME != 0 { m.byte(weaponframe.to_i32()) }
+    if bits & q.SU_ARMOR != 0 { m.byte(armor.to_i32()) }
+    m.byte(gun)
+    m.short(sv.vm.f(e, progs.E_HEALTH).to_i32())
+    m.byte(ammo)
+    m.byte(shells)
+    m.byte(nails)
+    m.byte(rockets)
+    m.byte(cells)
+    let weapon: i32 = sv.vm.f(e, progs.E_WEAPON).to_i32()
+    m.byte(if is_mission_pack(cx) { lowest_bit(weapon) } else { weapon })
+    if bits & q.SU_WEAPON2 != 0 { m.byte(gun >> 8) }
+    if bits & q.SU_ARMOR2 != 0 { m.byte(armor.to_i32() >> 8) }
+    if bits & q.SU_AMMO2 != 0 { m.byte(ammo >> 8) }
+    if bits & q.SU_SHELLS2 != 0 { m.byte(shells >> 8) }
+    if bits & q.SU_NAILS2 != 0 { m.byte(nails >> 8) }
+    if bits & q.SU_ROCKETS2 != 0 { m.byte(rockets >> 8) }
+    if bits & q.SU_CELLS2 != 0 { m.byte(cells >> 8) }
+    if bits & q.SU_WEAPONFRAME2 != 0 { m.byte(weaponframe.to_i32() >> 8) }
+    if bits & q.SU_WEAPONALPHA != 0 { m.byte(alpha) }
+}
+/// `x << n`, dropping the bits that fall out.
+fn shifted(x: i32, n: u32) -> i32 { (x.to_u32().to_u64() << n).to_u32().to_i32() }
+fn lowest_bit(x: i32) -> i32 {
+    for i in 0..32u32 { if (x.to_u32() >> i) & 1 != 0 { return i.to_i32() } }
+    0
+}
+/// Mission packs, where `weapon` holds one bit of 32 (!standard_quake).
+fn is_mission_pack(cx: q.Ctx) -> bool { is_hipnotic(cx) || is_rogue(cx) }
+fn is_hipnotic(cx: q.Ctx) -> bool { cx.files.game == "hipnotic" || cx.files.game == "quoth" }
+fn is_rogue(cx: q.Ctx) -> bool { cx.files.game == "rogue" }
+
+/// NET_SendMessage: the reliable messages of a client go out.
+fn send_message(mut cx: q.Ctx, mut sv: Server, c: u32) {
+    let data: Vec<u8> = std.mem.take(mut sv.clients[c].message.data)
+    sv.clients[c].message.clear()
+    sv.clients[c].outbox.push(q.Packet { reliable: true, data })
+    sv.clients[c].can_send = false
+    sv.clients[c].last_message = cx.realtime
+}
+
+/// SV_SendClientDatagram: where everything is now. It may get lost.
+fn send_datagram(mut cx: q.Ctx, mut sv: Server, c: u32) fails { q.Stop } {
+    // Bigger packets than the MTU would be cut into pieces on the way.
+    let m = q.Msg.new(if sv.clients[c].local { q.MAX_DATAGRAM.to_u64() } else { q.DATAGRAM_MTU.to_u64() })
+    m.flags = sv.protocolflags
+    m.byte(q.SVC_TIME)
+    m.float(sv.time.to_f32())
+    let e: u32 = sv.clients[c].edict
+    write_clientdata(mut cx, mut sv, e, mut m)?
+    write_entities(mut cx, mut sv, e, mut m)
+    if m.len() + sv.datagram.len() < m.max { m.bytes(sv.datagram.data) }
+    sv.clients[c].outbox.push(q.Packet { reliable: false, data: std.mem.take(mut m.data) })
+}
+
+/// SV_UpdateToReliableMessages: scores, and what programs wrote for everybody.
+fn update_reliable(mut sv: Server) {
+    for i in 0..sv.maxclients {
+        let frags: f32 = sv.vm.f(sv.clients[i].edict, progs.E_FRAGS)
+        if sv.clients[i].old_frags.to_f32() == frags { continue }
+        for j in 0..sv.maxclients {
+            if !sv.clients[j].active { continue }
+            sv.clients[j].message.byte(q.SVC_UPDATEFRAGS)
+            sv.clients[j].message.byte(i.to_i32())
+            sv.clients[j].message.short(frags.to_i32())
+        }
+        sv.clients[i].old_frags = frags.to_i32()
+    }
+    for j in 0..sv.maxclients { if sv.clients[j].active { sv.clients[j].message.bytes(sv.reliable.data) } }
+    sv.reliable.clear()
+}
+
+/// SV_SendClientMessages
+fn send_client_messages(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    update_reliable(mut sv)
+    for c in 0..sv.maxclients {
+        if !sv.clients[c].active { continue }
+        sv.host_client = c
+        if sv.clients[c].spawned {
+            send_datagram(mut cx, mut sv, c)?
+        } else {
+            // Not in the game yet: the next part of the signon if the client asked for it, or a sign of life.
+            if sv.clients[c].sendsignon == .None {
+                if cx.realtime - sv.clients[c].last_message > 5.0 {
+                    sv.clients[c].outbox.push(q.Packet { reliable: false, data: [q.SVC_NOP.to_u8()] })
+                    sv.clients[c].last_message = cx.realtime
+                }
+                continue
+            }
+            if sv.clients[c].sendsignon == .Buffers { add_signon(mut sv, c) }
+            if sv.clients[c].sendsignon == .Msg && sv.clients[c].message.room() > 2 {
+                sv.clients[c].message.byte(q.SVC_SIGNONNUM)
+                sv.clients[c].message.byte(2)
+                sv.clients[c].sendsignon = .Flush
+            }
+        }
+        // Only on a connection that has not got anything through for a long time.
+        if sv.clients[c].message.overflowed {
+            drop_client(mut cx, mut sv, c, true)?
+            sv.clients[c].message.overflowed = false
+            continue
+        }
+        if sv.clients[c].message.is_empty() && !sv.clients[c].dropasap { continue }
+        if !sv.clients[c].can_send { continue }
+        if sv.clients[c].dropasap {
+            drop_client(mut cx, mut sv, c, false)?
+            continue
+        }
+        send_message(mut cx, mut sv, c)
+        if sv.clients[c].sendsignon == .Flush { sv.clients[c].sendsignon = .None }
+    }
+    // SV_CleanupEnts: a muzzle flash lasts one frame.
+    for e in 1..sv.vm.num_edicts {
+        let effects: i32 = sv.vm.f(e, progs.E_EFFECTS).to_i32()
+        sv.vm.set_f(e, progs.E_EFFECTS, (effects & ~q.EF_MUZZLEFLASH).to_f32())
+    }
+}
+
+/// The state of the map, as many buffers as fit. A remote client gets one at a time.
+fn add_signon(mut sv: Server, c: u32) {
+    while sv.clients[c].signonidx.to_u64() < sv.signon.len() {
+        let at: u32 = sv.clients[c].signonidx
+        if sv.clients[c].message.room() < sv.signon[at].len() { break }
+        sv.clients[c].message.bytes(sv.signon[at].data)
+        sv.clients[c].signonidx = at + 1
+        if !sv.clients[c].local { break }
+    }
+    if sv.clients[c].signonidx.to_u64() == sv.signon.len() { sv.clients[c].sendsignon = .Msg }
+}

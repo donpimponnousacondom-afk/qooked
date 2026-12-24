@@ -115,8 +115,9 @@ fn whole_degrees(y: f64, x: f64) -> f32 {
 /// CL_UpdateTEnts: cuts every beam into pieces of 30 units.
 fn update_beams(mut cx: q.Ctx, mut c: Client) {
     c.p.temps.clear()
-    // Beams stand still while the game is paused.
-    cx.rng.seed = (c.st.time * 1000.0).to_i32().to_u32()
+    // C seeds rand() with the time here, so that beams stand still in a pause. That would also give the server the same numbers again
+    // and again, so only a pause gets numbers of its own.
+    let still: q.Rand = q.Rand { seed: (c.st.time * 1000.0).to_i32().to_u32() }
     for i in 0..c.p.beams.len() {
         let b: Beam = c.p.beams[i]
         if b.model.is_none() || b.endtime.to_f64() < c.st.time { continue }
@@ -137,8 +138,8 @@ fn update_beams(mut cx: q.Ctx, mut c: Client) {
         let d: f32 = dist.normalize()
         while d > 0.0 {
             if c.p.temps.len() >= q.MAX_TEMP_ENTITIES.to_u64() { return }
-            let roll: i32 = cx.rng.next() % 360
-            c.p.temps.push(Ent { origin: org, angles: q.v3(pitch, yaw, roll.to_f32()), model: b.model })
+            let roll: i32 = if c.st.paused { still.next() } else { cx.rng.next() }
+            c.p.temps.push(Ent { origin: org, angles: q.v3(pitch, yaw, (roll % 360).to_f32()), model: b.model })
             org = org.ma(30.0, dist)
             d -= 30.0
         }

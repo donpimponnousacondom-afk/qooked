@@ -1,13 +1,138 @@
-// Runs programs and spawns what the map text says (PR_ExecuteProgram, ED_LoadFromFile, ED_Free).
+// Runs programs and spawns what the map text says (PR_ExecuteProgram, PR_RunError, PR_LoadProgs, ED_LoadFromFile, ED_Alloc, ED_Free).
 namespace sv
 
 /// PR_ExecuteProgram: runs a function to its end, with every builtin it calls. Function 0 is an error, as in C.
-pub fn execute(mut cx: q.Ctx, mut sv: Server, func: u32) fails { q.Stop } {}
+/// Whatever fails in here, the machine is usable afterwards: all running programs are dropped first.
+pub fn execute(mut cx: q.Ctx, mut sv: Server, func: u32) fails { q.Stop } {
+    if func == 0 || func.to_u64() >= sv.vm.funcs.len() {
+        if sv.vm.globals.len() > 0 {
+            let me: u32 = sv.vm.gu(progs.G_SELF)
+            if me != 0 && me < sv.vm.num_edicts { cx.print(sv.vm.print_edict(me)) }
+        }
+        sv.vm.unwind()
+        fail q.Stop.Error("PR_ExecuteProgram: NULL function")
+    }
+    sv.vm.trace = false
+    let first: i32 = sv.vm.funcs[func].first
+    if first < 0 {
+        // Map text or a think field that names a builtin. C runs whatever lies before the statements.
+        call_or_unwind(mut cx, mut sv, (0 - first).to_u32())?
+        return
+    }
+    let depth: u32 = sv.vm.enter(func)
+    while true {
+        let step: progs.Step = sv.vm.run(depth)
+        if sv.vm.trace_out.len() > 0 { cx.print(std.mem.take(mut sv.vm.trace_out)) }
+        match step {
+            .Done => return
+            .Builtin(n) => call_or_unwind(mut cx, mut sv, n)?
+            .Fault(why) => run_error(mut cx, mut sv, why)?
+        }
+    }
+}
+
+priv fn call_or_unwind(mut cx: q.Ctx, mut sv: Server, n: u32) fails { q.Stop } {
+    call_builtin(mut cx, mut sv, n) catch {
+        e => {
+            sv.vm.unwind()
+            fail e
+        }
+    }
+}
+
+/// PR_RunError: says where the program was, drops it and ends the game.
+pub fn run_error(mut cx: q.Ctx, mut sv: Server, why: str) fails { q.Stop } {
+    cx.print(sv.vm.run_error(why))
+    sv.vm.unwind()
+    fail q.Stop.Error("Program error")
+}
+
 /// ED_Alloc: a fresh entity. No room left ends the game.
-pub fn alloc_edict(mut cx: q.Ctx, mut sv: Server) -> u32 fails { q.Stop } { 0 }
+pub fn alloc_edict(mut cx: q.Ctx, mut sv: Server) -> u32 fails { q.Stop } {
+    let before: u32 = sv.vm.num_edicts
+    let .Some(e) = sv.vm.alloc(sv.maxclients + 1, sv.time) else {
+        fail q.Stop.Error(sv.vm.err.clone())
+    }
+    // A used one keeps its baseline, as in C.
+    if e >= before { sv.ents[e] = Ent {} }
+    e
+}
+
 /// ED_Free: takes an entity out of the world.
-pub fn free_edict(mut sv: Server, e: u32) {}
+pub fn free_edict(mut sv: Server, e: u32) {
+    unlink_edict(mut sv, e)
+    sv.vm.release(e, sv.time)
+    sv.ents[e].alpha = q.ENTALPHA_DEFAULT
+    sv.ents[e].scale = q.ENTSCALE_DEFAULT
+}
+
+/// ED_ParseEdict, with the part of the entity that belongs to the engine. Use it instead of `vm.parse_edict` for maps and saved games.
+pub fn parse_edict(mut cx: q.Ctx, mut sv: Server, mut p: q.Parser, e: u32) -> Option<bool> {
+    let got: Option<bool> = sv.vm.parse_edict(mut cx, mut p, e)
+    sv.ents[e].alpha = sv.vm.alpha[e].to_i32()
+    got
+}
+
+/// Whether the skill or deathmatch leaves out an entity with these spawnflags.
+priv fn left_out(cx: q.Ctx, skill: i32, flags: i32) -> bool {
+    if cx.cv.on(.Deathmatch) { return flags & q.SPAWNFLAG_NOT_DEATHMATCH != 0 }
+    (skill == 0 && flags & q.SPAWNFLAG_NOT_EASY != 0)
+        || (skill == 1 && flags & q.SPAWNFLAG_NOT_MEDIUM != 0)
+        || (skill >= 2 && flags & q.SPAWNFLAG_NOT_HARD != 0)
+}
+
 /// ED_LoadFromFile: spawns the entities of a map, or none that the skill or deathmatch leaves out.
-pub fn load_entities(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {}
-/// PR_LoadProgs with the engine's checks: puts a new machine into `sv.vm`.
-pub fn load_progs(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {}
+pub fn load_entities(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
+    sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
+    let p: q.Parser = q.Parser.new(text)
+    let inhibited: u32 = 0
+    let first: bool = true
+    while true {
+        let .Some(word) = p.next() else { break }
+        if word != "{" { fail q.Stop.Error("ED_LoadFromFile: found $word when expecting {") }
+        let e: u32 = 0
+        if !first { e = alloc_edict(mut cx, mut sv)? }
+        first = false
+        let .Some(_) = parse_edict(mut cx, mut sv, mut p, e) else { fail q.Stop.Error(sv.vm.err.clone()) }
+
+        // Things of other skill levels, and what deathmatch does not want.
+        if left_out(cx, sv.skill, sv.vm.f(e, progs.E_SPAWNFLAGS).to_i32()) {
+            free_edict(mut sv, e)
+            inhibited += 1
+            continue
+        }
+        if sv.vm.u(e, progs.E_CLASSNAME) == 0 {
+            cx.print("No classname for:\n")
+            cx.print(sv.vm.print_edict(e))
+            free_edict(mut sv, e)
+            continue
+        }
+        let name: str = sv.vm.s(e, progs.E_CLASSNAME)
+        if cx.cv.on(.Nomonsters) && name.starts_with("monster_") {
+            free_edict(mut sv, e)
+            inhibited += 1
+            continue
+        }
+        let .Some(func) = sv.vm.function(name) else {
+            cx.print("No spawn function for:\n")
+            cx.print(sv.vm.print_edict(e))
+            free_edict(mut sv, e)
+            continue
+        }
+        let _ = signon_room(mut sv, 512)
+        sv.vm.set_gu(progs.G_SELF, e)
+        execute(mut cx, mut sv, func)?
+    }
+    cx.dprint("$inhibited entities inhibited\n")
+}
+
+/// PR_LoadProgs with the engine's checks: puts a new machine into `sv.vm`. Everything the builtins remember starts afresh.
+pub fn load_progs(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let .Some(data) = cx.files.load("progs.dat") else { fail q.Stop.Error("PR_LoadProgs: couldn't load progs.dat") }
+    cx.dprint("Programs occupy ${data.len() / 1024}K.\n")
+    sv.vm = progs.load(data) catch { progs.BadProgs { why } => fail q.Stop.Error(why) }
+    sv.bi = Builtins {}
+    // Only in the 2021 progs numbers 90 and 91 are theirs. Everywhere else they belong to DarkPlaces.
+    if sv.vm.function("ex_CheckPlayerEXFlags") is .Some(f) { sv.bi.rerelease = sv.vm.funcs[f].first == 0 - 90 }
+    load_texts(mut cx, mut sv.bi)
+}
