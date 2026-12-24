@@ -189,7 +189,7 @@ Look at the pictures at full size before you call something good. `--validate` t
 **A console command**
 
 1. A line `name|help` in `pkg/q/src/cmdnames.blood`, in alphabetical order. Completion, `cmdlist` and `apropos` use it.
-2. The code where it belongs: a `match` arm in `pkg/host/src/commands.blood` (and the name in its list `COMMANDS`), or in `command` of `ui`, `cl`, `snd` or `sv.console_command`. The first who knows the name wins.
+2. The code where it belongs: a `match` arm in `pkg/host/src/commands.blood`, or in `command` of `ui`, `cl`, `snd` or `sv.console_command`. The first who knows the name wins.
 
 **A function that QuakeC can call (builtin)**
 

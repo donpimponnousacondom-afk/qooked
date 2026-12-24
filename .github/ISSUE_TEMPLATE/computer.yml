@@ -4,8 +4,8 @@ body:
   - type: textarea
     id: bench
     attributes:
-      label: The report of `./qooked --bench`
-      description: It plays three demos as fast as it can, prints a report and leaves it in `~/.local/share/qooked/id1/bench.txt`.
+      label: The report of `./qooked --measure -fullscreen`
+      description: It plays a demo at every level of quality, about three minutes in all, and leaves `report.txt` and some pictures in `~/.local/share/qooked/id1/measure`.
       render: text
   - type: input
     id: system

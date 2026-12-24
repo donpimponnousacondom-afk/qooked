@@ -2,7 +2,7 @@
 
 Thank you for looking. The most useful help right now:
 
-- **Play it on a real graphics card** and tell us how it went, good or bad. So far only a driver for the CPU has drawn the picture.
+- **Play it on a real graphics card** and tell us how it went, good or bad. So far only a driver for the CPU has drawn the picture. `./qooked --measure -fullscreen` writes a report with most of what we want to know.
 - **Play the original Quake with it,** if you own a copy.
 - **Listen to it.** The sounds were measured, not heard.
 - Take something from the [roadmap](docs/roadmap.md).

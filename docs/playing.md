@@ -348,7 +348,7 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 | `qooked0000.png` and so on | pictures of the screen |
 | `history.txt` | what you typed in the console |
 | `qconsole.log` | the text of the console, if you started with `-condebug` |
-| `bench.txt` | the last report of `--bench` |
+| `bench.txt`, `measure/` | the last report of `--bench`, and what `--measure` found |
 
 If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too.
 
@@ -389,6 +389,7 @@ Mods for QuakeSpasm that need its extensions should work: more entities, big map
 | `-skill N` | 0 easy to 3 nightmare |
 | `+command` | what follows is a line for the console, up to the next `+` or `-`: `+map lq_e1m1 +fov 100` |
 | `--bench [DEMO]` | measures the speed, see below |
+| `--measure [DEMO]` | measures it at every level of quality, see below |
 | `--validate` | for developers: the validation layer checks how Qooked uses Vulkan |
 | `--help`, `--version` | |
 
@@ -397,6 +398,8 @@ Two variables help packages and scripts: `QOOKED_DATA` names the folder of the g
 The program ends with 0 when all was well, 1 when the game could not go on (no window, no Vulkan), 2 for a wrong option and 3 without game data.
 
 **How fast is it?** `./qooked --bench` plays LibreQuake's three demos without a limit, then prints frames per second, the slowest hundredth, and the time of every part of the picture. `./qooked --bench demo1 -fullscreen +r_quality 3` measures one of them your way. Your settings stay as they are.
+
+`./qooked --measure -fullscreen` plays the first demo at all five levels of quality. That takes about three minutes and leaves a report and some pictures in the folder `measure`, beside your settings. We would like to [see it](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose), whatever your card.
 
 ## When it does not work
 
