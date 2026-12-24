@@ -37,7 +37,7 @@ pub fn Pace.next(p: Pace, mut r: Rig) -> f64 {
 }
 
 /// One frame of the random player.
-pub fn Player.play(mut p: Player, mut r: Rig, h: Habits) needs { std.sys.Stdio } {
+pub fn Player.play(mut p: Player, mut r: Rig, h: Habits) {
     let me_there: bool = r.g.sv.active && r.g.cl.cls.signon == 4
     let dead: bool = me_there && r.g.sv.vm.f(ME, progs.E_HEALTH) <= 0.0
     // Somebody else opened it, or an error did.

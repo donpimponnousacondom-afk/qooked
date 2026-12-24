@@ -1,8 +1,8 @@
 namespace qooked
 
 test "the command line" {
-    let o: Options = options(["-game", "ad", "-width", "800", "-window", "-nosound", "+map", "start", "+cl_minpitch", "-70", "-condebug"])?
-    assert o.games == ["ad"] && o.width == 800 && o.full == 0 && !o.sound && o.condebug && !o.bench
+    let o: Options = options(["-game", "ad", "-width", "800", "-window", "-nosound", "-gpu", "2", "+map", "start", "+cl_minpitch", "-70", "-condebug"])?
+    assert o.games == ["ad"] && o.width == 800 && o.full == 0 && !o.sound && o.gpu == 2 && o.condebug && !o.bench
     o = options(["-dedicated", "4", "+map", "e1m1"])?
     assert o.dedicated
     o = options(["--bench", "demo1", "demo2", "-fullscreen"])?

@@ -286,6 +286,9 @@ pub fn menu_mouse(mut cx: q.Ctx, mut u: Ui, x: f32, y: f32, held: bool) {
     if u.menu.page == .Quit || u.menu.page == .Confirm { u.menu.yes = spot.item == 1 } else { put_at(mut u, spot.item) }
 }
 
+/// The window moved or changed its size under the mouse: a new place, but nobody pointed at anything.
+pub fn mouse_rests(mut u: Ui, x: f32, y: f32) { u.menu.mouse = [x, y] }
+
 priv fn hot_at(u: Ui) -> Option<Hot> {
     let x: f32 = u.menu.mouse[0]
     let y: f32 = u.menu.mouse[1]
