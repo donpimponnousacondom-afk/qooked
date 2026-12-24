@@ -19,6 +19,15 @@ for f in COPYING CREDITS README-IMPORTANT-LICENCE-INFO misc-docs/COPYING misc-do
   [ -s "$id1/docs/$f" ] || stop "$id1/docs/$f is missing, LibreQuake may not be passed on without it"
 done
 
+# Nothing but the data and the photographs that our own scripts fetch goes to others: no pak of the real Quake, no picture that somebody tried.
+known() { # FILE SCRIPT: SCRIPT names this file's SHA-256
+  local sum
+  sum=$(sha256sum < "$1")
+  grep -qF "${sum%% *}" "$root/tools/$2" || stop "$1 is not one of the files that tools/$2 fetches, so it may not be passed on"
+}
+for f in "$root"/assets/qooked/gfx/env/*; do if [ -e "$f" ]; then known "$f" get-skies.sh; fi; done
+for f in "$id1"/*.pak; do known "$f" get-data.sh; done
+
 name=qooked-v$version-windows-x64
 mkdir -p "$out"
 out=$(cd "$out" && pwd)

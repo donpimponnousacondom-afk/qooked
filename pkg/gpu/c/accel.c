@@ -225,7 +225,7 @@ uint32_t qvk_tlas_build(uint32_t tlas, const Instance *in, size_t n) {
     char *map;
     /* The build reads the instances straight from the staging memory. */
     if (!gk_staging(n ? n * sizeof *in : 64, 256, &buf, &at, &map)) return 1;
-    memcpy(map, in, n * sizeof *in);
+    if (n) memcpy(map, in, n * sizeof *in);
     uint64_t addr = g.slot[g.cur].up.b.addr + at;
     if (!scratch(t->scratch, &sc)) return 1;
     VkCommandBuffer cmd = gk_cmd();
