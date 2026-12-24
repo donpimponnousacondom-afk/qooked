@@ -116,7 +116,9 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
             if a.len() == 2 { g.changelevel(a.at(1))? } else { g.cx.print("changelevel <levelname> : continue game on a new level\n") }
         }
         "restart" => g.restart()?
-        "reconnect" => g.reconnect()
+        "reconnect" => g.join_again()?
+        // Private: what the server sends before a new map.
+        "reconnect_now" => g.reconnect()
         "connect" => if g.dedicated { g.cx.print("A dedicated server cannot join a game\n") } else { g.connect(a.at(1))? }
         "disconnect" => {
             g.disconnect()
@@ -132,7 +134,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
             if maps.len() == 0 { g.cx.print("no maps\n") } else {
                 let pick: u64 = g.cx.rng.next().to_u64() % maps.len()
                 g.cx.print("Starting map ${maps[pick]}...\n")
-                g.cx.cmd.add("map ${maps[pick]}\n")
+                g.cx.cmd.add("map \"${maps[pick]}\"\n")
             }
         }
         "mods" => g.list_mods()

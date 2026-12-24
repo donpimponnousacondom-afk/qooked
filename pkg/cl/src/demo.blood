@@ -271,7 +271,7 @@ fn print_tracepos(mut cx: q.Ctx, c: Client) {
     cx.print("Tracepos: (${w.x.to_i32()} ${w.y.to_i32()} ${w.z.to_i32()})\n")
 }
 
-/// record, stop, playdemo, timedemo, startdemos, demos, stopdemo, entities, tracepos, viewpos, reconnect: true if it was one of them.
+/// record, stop, playdemo, timedemo, startdemos, demos, stopdemo, entities, tracepos, viewpos, reconnect_now: true if it was one of them.
 /// A finished recording leaves in `take_recording`; the host writes it. playdemo, timedemo, demos and stopdemo leave the game: if a
 /// server runs in this program and `cls.playing` is set or `cls.state` is `.Disconnected` afterwards, the host shuts it down.
 pub fn demo_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool fails { q.Stop } {
@@ -304,7 +304,7 @@ pub fn demo_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool fails { q.S
         "tracepos" => print_tracepos(mut cx, c)
         "viewpos" => print_viewpos(mut cx, c)
         // A demo of more than one map holds this too.
-        "reconnect" => { if !c.cls.playing { clear_signons(mut c) } }
+        "reconnect_now" => { if !c.cls.playing { clear_signons(mut c) } }
         _ => { return false }
     }
     true

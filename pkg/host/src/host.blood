@@ -73,6 +73,10 @@ pub struct Game {
     answer: Option<Answer> = .None
     /// A connection over the network that is not open yet, 0 for none.
     dialing: u32 = 0
+    /// The last server on another machine, for `reconnect`.
+    last_server: str = ""
+    /// The game appeared in this frame (the last signon).
+    arrived: bool = false
     /// Every connection that a client of our server has.
     guests: Vec<u32> = []
     searching: bool = false
