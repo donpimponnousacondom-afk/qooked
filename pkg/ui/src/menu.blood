@@ -453,6 +453,12 @@ priv fn box_column(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, x:
     m_pic(mut cx, mut u, mut out, k, "gfx/box_b$side.lmp", x, y + 8.0 * (lines + 1).to_f32())
 }
 
+/// Darkens a strip behind small text: the world and the status bar show through a menu.
+priv fn shade_strip(u: Ui, mut out: Vec<q.Quad>, k: Canvas, y: f32, h: f32) {
+    let x: f32 = std.f32.max(k.px(-8.0), 0.0)
+    fill(mut out, x, k.py(y), std.f32.min(336.0 * k.s, u.w - x), h * k.s, black_alpha(0.6))
+}
+
 /// The plaque and the title that most pages have.
 priv fn m_head(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, title: str) {
     m_pic(mut cx, mut u, mut out, k, "gfx/qplaque.lmp", 16.0, 4.0)
@@ -518,11 +524,12 @@ priv fn draw_page(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) 
 
 /// M_Load_Draw, M_Save_Draw
 priv fn saves_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, title: str) {
-    m_title(mut cx, mut u, mut out, k, title, 4.0)
+    shade_strip(u, mut out, k, 28.0, 168.0)
+    m_title(mut cx, mut u, mut out, k, title, 0.0)
     for i in 0..20u64 {
         let y: f32 = 32.0 + 8.0 * i.to_f32()
         let line: str = save_line(u, i) ?? "--- UNUSED SLOT ---"
-        m_print(mut out, k, 16.0, y, line)
+        if i.to_i32() == at(u) { m_white(mut out, k, 16.0, y, line) } else { m_print(mut out, k, 16.0, y, line) }
         hot(mut u, k, 8.0, y, 304.0, 8.0, i.to_i32())
     }
     m_char(mut out, k, 8.0, 32.0 + 8.0 * at(u).to_f32(), arrow(cx))

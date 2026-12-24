@@ -295,6 +295,8 @@ test "the finale prints letter by letter, other centre text goes away" {
     u.dest = .Game
     u.con.height = 0.0
     cx.cv.set(.Crosshair, "0")
+    // The status bar has text too.
+    cx.cv.set(.Viewsize, "120")
     c.st.center = "Two words\nand more"
     c.st.center_start = 5.0
     c.st.center_off = 7.0
@@ -324,6 +326,7 @@ test "notify lines fade and go" {
     let cx = q.Ctx.new()
     let u = plain(mut cx)
     let c = playing_client()
+    cx.cv.set(.Viewsize, "120")
     let out: Vec<q.Quad> = []
     cx.cv.set(.Crosshair, "0")
     frames(mut cx, mut u, c, mut out, 100)
