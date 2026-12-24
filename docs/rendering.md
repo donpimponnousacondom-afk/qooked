@@ -140,7 +140,8 @@ mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, bla
   because the original lifts the darkest places with a brown veil over the whole view: without that, half of its lakes are black.
 - **Without rays** (`r_rt 0`, `r_quality 0`) the picture has to stay within a fifth of the ray traced one. Joints of the relief darken the light map (`direct_flat.comp`), a
   map's fog is lit a little everywhere (`BLIND`), liquids take the light of the ground below them and glitter only with lamps that one can see. Halls with large lava pools miss the fifth: there
-  the light map gives the walls more than our bounced light, and the picture is up to a half brighter. Water and slime that one cannot see through get at least a quarter of the light of a normal wall:
+  the light map gives the walls more than our bounced light, and the picture is up to a half brighter.
+  At the start of six maps it was 0.84 to 1.09 times as bright in four, 0.7 in front of a wall of `lq_e3m1`, and 1.5 in the nearly black room of `lq_e4m3`. Water and slime that one cannot see through get at least a quarter of the light of a normal wall:
   no light map covers them. A map without any light data is evenly lit in every mode, as bright as Quake shows it.
 - **The gun** never gets less light than Quake gives it (24 of 255), or it is a black shape in a dark room.
 - **Ammo and health boxes** (`ITEM_GLOW`) keep a third of the light map that Quake gives them wherever they lie. With rays alone a box in a corner without a lamp
