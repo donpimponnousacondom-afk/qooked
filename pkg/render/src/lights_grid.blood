@@ -32,8 +32,8 @@ pub fn sight(nodes: [model.Node], planes: [model.Plane], leafs: [model.Leaf], fr
     if piece.dot(piece) < 0.04 { q.CONTENTS_EMPTY } else { c }
 }
 
-/// Whether nothing of the map stands between two places.
-pub fn clear_sight(b: model.Bsp, a: q.Vec3, c: q.Vec3) -> bool { sight(b.nodes, b.planes, b.leafs, 0, a, c) == q.CONTENTS_EMPTY }
+/// Whether nothing of the map stands between two places. A broken map may have no nodes at all.
+pub fn clear_sight(b: model.Bsp, a: q.Vec3, c: q.Vec3) -> bool { b.nodes.is_empty() || sight(b.nodes, b.planes, b.leafs, 0, a, c) == q.CONTENTS_EMPTY }
 
 /// How much of a lamp's `color` arrives at a surface that faces it. The same as light_arrives() in lights.glsl.
 pub fn Lamp.reach(l: Lamp, p: q.Vec3) -> f32 {
@@ -113,7 +113,7 @@ pub fn LightGrid.add_rest(mut g: LightGrid, rest: [Rest]) {
         }
     }
 }
-/// The same light everywhere, for a map without light data.
+/// The same light in every cell.
 pub fn LightGrid.fill_rest(mut g: LightGrid, light: q.Vec3) {
     for i in 0..g.cells.len() / 2 { g.cells[i * 2 + 1] = g.cells[i * 2 + 1] & 255 | pack_rest(light) }
 }

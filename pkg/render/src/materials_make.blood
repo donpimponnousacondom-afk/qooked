@@ -55,6 +55,8 @@ struct MatMaker {
     rgb: Vec<[f32; 3]> = []
     pixels: Vec<u8> = []
     orders: Vec<MatOrder> = []
+    /// Base colours of the pictures that the last `run` could not draw. Whoever ordered them frees their images.
+    failed: Vec<u32> = []
 }
 
 /// Measures a picture. `holes`: index 255 does not count.
@@ -214,23 +216,34 @@ fn mip_count(w: u32, h: u32) -> u32 {
 /// How many textures go through the passes together: enough to keep the GPU busy, few enough for the working images.
 const TOGETHER: u64 = 48
 
-/// Draws everything that was ordered.
+/// Draws everything that was ordered. False: there was no memory for the pictures in `failed`.
 fn MatMaker.run(mut k: MatMaker) -> bool needs { gpu.Vk } {
-    let good: bool = true
+    k.failed.clear()
     if k.orders.len() > 0 {
         while k.pixels.len() % 4 != 0 { k.pixels.push(0) }
         let src: u32 = gpu.Vk.buf_new(k.pixels.len(), gpu.GPU)
         let jobs: u32 = gpu.Vk.buf_new(TOGETHER * JOB_WORDS * 4 * (k.orders.len() / TOGETHER + 1), gpu.GPU)
-        good = src != 0 && jobs != 0
-        if good {
+        if src == 0 || jobs == 0 {
+            for o in k.orders { k.failed.push(o.albedo) }
+        } else {
             let _ = gpu.Vk.buf_put_u8(src, 0, k.pixels)
             let from: u64 = 0
+            let many: u64 = TOGETHER
             while from < k.orders.len() {
-                let to: u64 = std.num.min(from + TOGETHER, k.orders.len())
+                let to: u64 = std.num.min(from + many, k.orders.len())
                 let ok: bool = k.run_some(from, to, src, jobs)
-                good = good && ok
                 // Views and working images come back only when the GPU is through with them.
-                if to < k.orders.len() { let _ = gpu.Vk.wait_idle() }
+                if to < k.orders.len() || !ok {
+                    // What was freed goes with the next work that is sent, so there has to be some.
+                    gpu.Vk.buf_fill(jobs, 0, 4, 0)
+                    let _ = gpu.Vk.wait_idle()
+                }
+                // Fewer at a time need less memory.
+                if !ok && to - from > 1 {
+                    many = (to - from) / 2
+                    continue
+                }
+                if !ok { k.failed.push(k.orders[from].albedo) }
                 from = to
             }
         }
@@ -239,7 +252,7 @@ fn MatMaker.run(mut k: MatMaker) -> bool needs { gpu.Vk } {
     }
     k.orders.clear()
     k.pixels.clear()
-    good
+    k.failed.is_empty()
 }
 
 fn MatMaker.run_some(k: MatMaker, from: u64, to: u64, src: u32, jobs: u32) -> bool needs { gpu.Vk } {
@@ -273,7 +286,7 @@ fn MatMaker.run_some(k: MatMaker, from: u64, to: u64, src: u32, jobs: u32) -> bo
         k.pass(k.height, from, to, mut push)
         for h in heights { gpu.Vk.img_mips(h) }
         k.pass(k.make, from, to, mut push)
-        k.all_mips(from, to, mut push, mut temps)
+        good = k.all_mips(from, to, mut push, mut temps)
     }
     for t in temps { gpu.Vk.img_free(t) }
     for w in works { gpu.Vk.img_free(w) }
@@ -296,13 +309,14 @@ fn MatMaker.pass(k: MatMaker, pipe: u32, from: u64, to: u64, mut push: [u32; 14]
     gpu.Vk.barrier()
 }
 
-/// The smaller sizes, level by level, so that all textures share one wait for each level.
-fn MatMaker.all_mips(k: MatMaker, from: u64, to: u64, mut push: [u32; 14], mut temps: Vec<u32>) needs { gpu.Vk } {
+/// The smaller sizes, level by level, so that all textures share one wait for each level. False: there was no room for a view.
+fn MatMaker.all_mips(k: MatMaker, from: u64, to: u64, mut push: [u32; 14], mut temps: Vec<u32>) -> bool needs { gpu.Vk } {
     // The three views that the level before wrote, for each texture.
     let above: Vec<[u32; 3]> = []
     for i in from..to {
         let v: [u32; 3] = [gpu.Vk.img_view(k.orders[i].albedo, 0), gpu.Vk.img_view(k.orders[i].normal, 0), gpu.Vk.img_view(k.orders[i].surface, 0)]
         for t in v { temps.push(t) }
+        if v[0] == 0 || v[1] == 0 || v[2] == 0 { return false }
         above.push(v)
     }
     for level in 1u32..15 {
@@ -314,6 +328,7 @@ fn MatMaker.all_mips(k: MatMaker, from: u64, to: u64, mut push: [u32; 14], mut t
             any = true
             let v: [u32; 3] = [gpu.Vk.img_view(k.orders[i].albedo, level), gpu.Vk.img_view(k.orders[i].normal, level), gpu.Vk.img_view(k.orders[i].surface, level)]
             for t in v { temps.push(t) }
+            if v[0] == 0 || v[1] == 0 || v[2] == 0 { return false }
             let at: u64 = i - from
             push[6] = at.to_u32()
             push[7] = level
@@ -327,6 +342,7 @@ fn MatMaker.all_mips(k: MatMaker, from: u64, to: u64, mut push: [u32; 14], mut t
         if !any { break }
         gpu.Vk.barrier()
     }
+    true
 }
 
 /// The tiling pictures of fine detail (shaders/mat_detail.comp), one for each `Recipe.fine_kind`.

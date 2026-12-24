@@ -4,19 +4,19 @@
 // Where the middle of a pixel lies in the picture, 0..1, without the jitter it was drawn with.
 vec2 px_uv(ivec2 px) { return (vec2(px) + 0.5 - F.jitter) / vec2(F.size); }
 // Direction through a point of the picture, scaled so that eye + dir * viewz is the surface. Not normalised.
-vec3 view_ray(vec2 uv) { return F.fwd + F.right * (F.tan_x * (2.0 * uv.x - 1.0)) - F.up * (F.tan_y * (2.0 * uv.y - 1.0)); }
+vec3 view_ray(vec2 uv) { return F.fwd + F.right * (F.tan_x * (2.0 * uv.x - 1.0 - F.shift.x)) - F.up * (F.tan_y * (2.0 * uv.y - 1.0 - F.shift.y)); }
 vec3 px_pos(ivec2 px, float viewz) { return F.eye + view_ray(px_uv(px)) * viewz; }
-vec3 prev_view_ray(vec2 uv) { return F.prev_fwd + F.prev_right * (F.prev_tan_x * (2.0 * uv.x - 1.0)) - F.prev_up * (F.prev_tan_y * (2.0 * uv.y - 1.0)); }
+vec3 prev_view_ray(vec2 uv) { return F.prev_fwd + F.prev_right * (F.prev_tan_x * (2.0 * uv.x - 1.0 - F.prev_shift.x)) - F.prev_up * (F.prev_tan_y * (2.0 * uv.y - 1.0 - F.prev_shift.y)); }
 // World to picture: xy uv, z view depth.
 vec3 project(vec3 p) {
   vec3 d = p - F.eye;
   float z = dot(d, F.fwd);
-  return vec3(0.5 + 0.5 * dot(d, F.right) / (F.tan_x * z), 0.5 - 0.5 * dot(d, F.up) / (F.tan_y * z), z);
+  return vec3(0.5 + 0.5 * F.shift + 0.5 * vec2(dot(d, F.right) / F.tan_x, -dot(d, F.up) / F.tan_y) / z, z);
 }
 // Where a direction pointed in the last frame, for what is endlessly far away. Going through a place would round it off far from the map's middle.
 vec3 prev_project_dir(vec3 d) {
   float z = dot(d, F.prev_fwd);
-  return vec3(0.5 + 0.5 * dot(d, F.prev_right) / (F.prev_tan_x * z), 0.5 - 0.5 * dot(d, F.prev_up) / (F.prev_tan_y * z), z);
+  return vec3(0.5 + 0.5 * F.prev_shift + 0.5 * vec2(dot(d, F.prev_right) / F.prev_tan_x, -dot(d, F.prev_up) / F.prev_tan_y) / z, z);
 }
 vec3 prev_project(vec3 p) {
   return prev_project_dir(p - F.prev_eye);

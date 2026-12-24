@@ -108,7 +108,7 @@ fn check_skies(names: [str]) needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys
             assert near(a, whole, 0.03)
         }
         if pictures {
-            let a: u64 = fr.d.spare[3]
+            let a: u64 = fr.d.spare[1]
             let lo: u32 = (a & 0xffff_ffff).to_u32()
             let hi: u32 = (a >> 32).to_u32()
             gpu.Vk.barrier()
@@ -196,20 +196,6 @@ test "clouds drift on without a jump when their shift starts again at 0" {
     }
 }
 
-test "a sky of a few pixels is a sky too" {
-    let pal: Vec<q.Vec3> = [q.Vec3 {}, q.v3(0.25, 0.5, 0.125)]
-    for size in [(2u32, 1u32), (2u32, 2u32), (4u32, 4u32), (5u32, 1u32), (8u32, 2u32), (1u32, 4u32)] {
-        let tex: model.Texture = model.Texture { name: "sky", w: size.0, h: size.1, pixels: [], kind: .Sky, anim_total: 0, anim_min: 0, anim_max: 0, anim_next: 0, anim_alt: .None }
-        for _ in 0..size.0 * size.1 { tex.pixels.push(1) }
-        for front in [false, true] {
-            let l: SkyLayer = sky_layer(tex, pal, front)
-            assert l.px.len() == (size.0 / 2 * size.1 * 4).to_u64()
-            assert size.0 < 2 || std.f32.abs(l.average.y - 0.5) < 0.0001
-            let _ = look_of(mut l, SkyLayer {}, SkyKeys {}, q.Vec3 {})
-        }
-    }
-}
-
 test "a sky of one colour stays that colour in every mip" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let cx: q.Ctx = test_cx("sky_")?
@@ -238,5 +224,20 @@ test "a sky of one colour stays that colour in every mip" {
             }
         }
         test_end()
+    }
+}
+
+test "a sky texture of any size is read, however small" {
+    let pal: Vec<q.Vec3> = []
+    for i in 0u32..256 { pal.push(q.v3(i.to_f32() / 255.0, 0.1, 0.1)) }
+    for w in 1u64..9 {
+        for h in 1u64..9 {
+            let t: model.Texture = model.Texture { name: "sky", w: w.to_u32(), h: h.to_u32(), pixels: Vec.filled(w * h, 200u8), kind: .Sky, anim_total: 0, anim_min: 0, anim_max: 0, anim_next: 0, anim_alt: .None }
+            for front in [false, true] {
+                let l: SkyLayer = sky_layer(t, pal, front)
+                assert l.px.len() == w / 2 * h * 4
+                if w > 1 { assert std.f32.abs(l.average.x - 200.0 / 255.0) < 0.001 }
+            }
+        }
     }
 }

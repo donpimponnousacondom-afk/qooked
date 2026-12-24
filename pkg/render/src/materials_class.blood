@@ -153,7 +153,8 @@ pub fn kind_of_wall(full: str) -> u32 {
     let k: u32 = STUFF_STONE
     if name.starts_with("sky") { return STUFF_SKY }
     let liquid: bool = name.starts_with("*") || name.starts_with("!")
-    if name.starts_with("+") && name.len() > 2 { name = name[2..].clone() }
+    // Cut as bytes of Quake: the second one may be a letter that takes two bytes here.
+    if name.starts_with("+") && name.len() > 2 { name = q.fixed_name(q.to_bytes(name), 2, 14) }
     if name.starts_with("{") || liquid { name = name[1..].clone() }
     if says(name, ["skip", "^clip", "^hint", "^trigger", "^light", "^qr", "^char", "^black", "^origin"], STUFF_PLAIN, mut k) {
         if name != "light2" { return k }
