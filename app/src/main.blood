@@ -28,6 +28,7 @@ usage: qooked [options] [+command ...]
   -skill N           0 easy to 3 nightmare
   +command ...       console commands to run at the start, such as  +map start
   --bench [DEMO]     play the demos as fast as possible and write a report
+  --measure [DEMO]   the same with demo1 at every level of quality, and take pictures: folder measure beside the settings
   --validate         check the use of Vulkan (for developers; needs the validation layer)
   --help, --version
 
@@ -49,6 +50,8 @@ pub struct Options {
     pub condebug: bool = false
     pub dedicated: bool = false
     pub bench: bool = false
+    /// --bench at every level of quality.
+    pub measure: bool = false
     pub demos: Vec<str> = []
     pub validate: bool = false
     pub help: bool = false
@@ -102,8 +105,9 @@ pub fn options(args: Vec<str>) -> Options fails { Usage } {
             "-dedicated" => { o.dedicated = true; if value(args, i).is_some() { used = 2 } }
             "-listen" => { if value(args, i).is_some() { used = 2 } }
             "-port" | "-skill" => { let _ = needed(args, i)?; used = 2 }
-            "--bench" => {
+            "--bench" | "--measure" => {
                 o.bench = true
+                o.measure = a == "--measure"
                 while value(args, i + used - 1) is .Some(d) { o.demos.push(d.clone()); used += 1 }
             }
             "--validate" => o.validate = true

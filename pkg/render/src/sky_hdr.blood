@@ -98,20 +98,3 @@ priv fn hdr_row(d: [u8], start: u64, w: u64, mut row: [u8]) -> u64 fails { Rende
     }
     at
 }
-
-/// The panorama gfx/env/<name>.hdr, if there is one. A broken one is told and left out.
-fn Sky.load_pano(mut s: Sky, mut cx: q.Ctx, name: str) needs { gpu.Vk } fails { RenderError } {
-    let file: str = "gfx/env/$name.hdr"
-    let .Some(at) = cx.files.find(file) else { return }
-    let read: Result<HdrPicture, RenderError> = try read_hdr(cx.files.view(at))
-    match read {
-        .Err(e) => cx.warn("$file: ${e.why}\n")
-        .Ok(p) => {
-            // Half floats end at 65504.
-            for v in mut p.px { v = std.f32.min(v, 60000.0) }
-            s.pano = made(gpu.Vk.img_new(gpu.ImageDesc { w: p.w, h: p.h, mips: 0, format: gpu.FMT_RGBA16F, usage: gpu.USE_SAMPLED }))?
-            if gpu.Vk.img_put_f32(s.pano, 0, 0, p.px.view_of()) != 0 { fail RenderError { why: gpu.error_text() } }
-            gpu.Vk.img_mips(s.pano)
-        }
-    }
-}

@@ -14,6 +14,9 @@ struct Seen {
 // next to nothing. So for light that bounces (not for what a mirror shows) a texture may count as bright as real stone, in its own hue and with its own
 // light and dark places. r_bounce_scale: 0 as painted, 1 a mean of 0.18. Bright textures stay as they are.
 float bounce_lift = 0.0;
+// The eye sees lava dimmer than it is, or a pool would be a white hole in the picture. What it lights gets the full heat: LAVA_HEAT.
+vec3 lava_heat = vec3(1);
+#define LAVA_HEAT vec3(1.15, 1.8, 1.15)
 vec3 bounce_albedo(vec3 albedo, uint material, vec2 uv) {
   if (bounce_lift <= 0.0) return albedo;
   float mean = luminance(to_linear(textureLod(S2D(F.materials.at[material].albedo, LINEAR_REPEAT), uv, 12.0).rgb));
@@ -100,6 +103,7 @@ Seen see(vec3 org, vec3 dir, uint mask, float rough, float sky_rough) {
   if (at.face == NONE || F.faces.at[at.face].light == NONE) e = old = inst.light;
   else e = lightmap_change(at.face, at.local, old);
   vec3 was, moving = moving_change(at.pos, at.n, was);
+  if (at.kind == KIND_LAVA) m.glow *= lava_heat;
   s.light = left * (m.glow + m.albedo * (e + moving + inst.glow));
   s.before = left * (m.glow + m.albedo * (old + was + inst.glow));
   return s;

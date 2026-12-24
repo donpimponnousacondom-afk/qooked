@@ -10,6 +10,7 @@ priv const COLUMNS: [(str, u64); 11] = [
 ]
 
 /// More registers than this and too few pixels are in flight. Navi 31 hands them out by the dozen: 11 times 12.
+/// reference.comp may be slow: it draws one picture for minutes.
 priv const MOST: f64 = 132.0
 
 /// One stage of a pipeline: the numbers that Mesa's driver for AMD gives.
@@ -49,7 +50,7 @@ priv fn pipelines_run() needs { std.sys.Fs, std.sys.Stdio, gpu.Vk, render.Pod } 
     for p in r.sh.all {
         let n: u32 = gpu.Vk.pipe_stats(p.1, mut text)
         for m in read_made(p.0, std.text.from_utf8_slice(text[0..n.to_u64()]) ?? "") {
-            let over: bool = m.num("Scratch size") > 0.0 || m.num("Spilled VGPRs") > 0.0 || m.num("VGPRs") > MOST
+            let over: bool = m.num("Scratch size") > 0.0 || m.num("Spilled VGPRs") > 0.0 || m.num("VGPRs") > MOST && m.name != "reference.comp"
             if over { bad += 1 }
             let line: str = ""
             for c in COLUMNS { line = "$line${cell(m.num(c.0), c.1)}" }
