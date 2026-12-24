@@ -1,0 +1,328 @@
+// Builtins that print, handle texts and settings, precache, and write messages (the other half of pr_cmds.c).
+namespace sv
+
+/// PF_VarString: all parameters from `first` on as one text, at most 1023 characters.
+priv fn var_string(mut cx: q.Ctx, sv: Server, first: u32) -> str {
+    let out: str = ""
+    if first >= sv.vm.argc { return out }
+    let format: str = localize(sv.bi, sv.vm.gs(progs.OFS_PARM0 + first * 3))
+    if has_placeholders(sv.bi, format) { out = loc_format(sv, format, first) }
+    else {
+        out = format
+        for i in first + 1..sv.vm.argc { out.push(localize(sv.bi, sv.vm.gs(progs.OFS_PARM0 + i * 3))) }
+    }
+    if out.len() > 1023 {
+        let b: Vec<u8> = q.to_bytes(out)
+        if b.len() > 1023 {
+            cx.warn("PF_VarString: overflow (string truncated)\n")
+            out = q.from_bytes(b.view_of()[0..1023])
+        }
+    }
+    out
+}
+
+/// `%f %f %f`
+priv fn vec6(v: q.Vec3) -> str {
+    "${q.fmt_f(v.x.to_f64(), 0, 6)} ${q.fmt_f(v.y.to_f64(), 0, 6)} ${q.fmt_f(v.z.to_f64(), 0, 6)}"
+}
+
+priv fn print_self(mut cx: q.Ctx, sv: Server, what: str, s: str) {
+    let f: u64 = sv.vm.xfunction.to_u64()
+    let name: str = if f < sv.vm.funcs.len() { sv.vm.funcs[f].name.clone() } else { "" }
+    cx.print("======$what ERROR in $name:\n$s\n")
+    let e: u32 = sv.vm.gu(progs.G_SELF)
+    if e < sv.vm.num_edicts { cx.print(sv.vm.print_edict(e)) }
+}
+
+priv fn pf_error(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let s: str = var_string(mut cx, sv, 0)
+    print_self(mut cx, sv, "SERVER", s)
+    fail q.Stop.Error("Program error")
+}
+
+/// The entity goes, the level goes on (johnfitz).
+priv fn pf_objerror(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let s: str = var_string(mut cx, sv, 0)
+    print_self(mut cx, sv, "OBJECT", s)
+    let e: u32 = ent_arg(mut cx, mut sv, progs.G_SELF)?
+    free_edict(mut sv, e)
+}
+
+/// C crashes here on purpose, to wake a debugger.
+priv fn pf_break(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } { run_error(mut cx, mut sv, "break statement")? }
+
+priv fn pf_bprint(mut cx: q.Ctx, mut sv: Server) {
+    let s: str = var_string(mut cx, sv, 0)
+    broadcast(mut sv, s)
+}
+
+/// PF_sprint and PF_centerprint
+priv fn pf_sprint(mut cx: q.Ctx, mut sv: Server, svc: i32) {
+    let s: str = var_string(mut cx, sv, 1)
+    let .Some(c) = client_arg(sv, progs.OFS_PARM0) else {
+        cx.print("tried to sprint to a non-client\n")
+        return
+    }
+    sv.clients[c].message.char(svc)
+    sv.clients[c].message.string(s)
+}
+
+priv fn pf_dprint(mut cx: q.Ctx, mut sv: Server) {
+    let s: str = var_string(mut cx, sv, 0)
+    cx.dprint(s)
+}
+
+/// ED_PrintEdicts
+priv fn pf_coredump(mut cx: q.Ctx, mut sv: Server) {
+    if !sv.active { return }
+    cx.print("${sv.vm.num_edicts} entities\n")
+    for e in 0u32..sv.vm.num_edicts { cx.print(sv.vm.print_edict(e)) }
+}
+
+priv fn pf_eprint(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    cx.print(sv.vm.print_edict(e))
+}
+
+/// The text of `ftos`: whole numbers bare, others as `%5.1f`.
+priv fn float_text(v: f32) -> str {
+    if v == v.to_i32().to_f32() { "${v.to_i32()}" } else { q.fmt_f(v.to_f64(), 5, 1) }
+}
+
+priv fn pf_ftos(mut sv: Server) {
+    let at: i32 = sv.vm.temp_text(float_text(sv.vm.gf(progs.OFS_PARM0)))
+    sv.vm.set_gi(progs.OFS_RETURN, at)
+}
+
+/// The text of `vtos`: `'%5.1f %5.1f %5.1f'`
+priv fn vector_text(v: q.Vec3) -> str {
+    "'${q.fmt_f(v.x.to_f64(), 5, 1)} ${q.fmt_f(v.y.to_f64(), 5, 1)} ${q.fmt_f(v.z.to_f64(), 5, 1)}'"
+}
+
+priv fn pf_vtos(mut sv: Server) {
+    let at: i32 = sv.vm.temp_text(vector_text(sv.vm.gv(progs.OFS_PARM0)))
+    sv.vm.set_gi(progs.OFS_RETURN, at)
+}
+
+priv fn pf_cvar(mut cx: q.Ctx, mut sv: Server) {
+    let name: str = sv.vm.gs(progs.OFS_PARM0)
+    // How a mod asks whether there is a `checkextension`. QuakeSpasm has none, so it has no such cvar.
+    let v: f32 = if name == "pr_checkextension" { 1.0 } else { cx.cv.value_of(name) }
+    sv.vm.set_gf(progs.OFS_RETURN, v)
+}
+
+priv fn pf_cvar_set(mut cx: q.Ctx, mut sv: Server) {
+    let name: str = sv.vm.gs(progs.OFS_PARM0)
+    let ok: bool = cx.cv.set_name(name, sv.vm.gs(progs.OFS_PARM1))
+    if !ok { cx.print("Cvar_Set: variable $name not found\n") }
+}
+
+priv fn pf_stuffcmd(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let .Some(c) = client_arg(sv, progs.OFS_PARM0) else { return run_error(mut cx, mut sv, "Parm 0 not a client")? }
+    let s: str = sv.vm.gs(progs.OFS_PARM1)
+    client_stuff(mut sv, c, s)
+}
+
+/// The checks of PF_precache_sound and _model. The result of the call is its parameter.
+priv fn precache_name(mut cx: q.Ctx, mut sv: Server) -> str fails { q.Stop } {
+    if sv.state != .Loading { run_error(mut cx, mut sv, "PF_Precache_*: Precache can only be done in spawn functions")? }
+    let s: str = sv.vm.gs(progs.OFS_PARM0)
+    sv.vm.set_gi(progs.OFS_RETURN, sv.vm.gi(progs.OFS_PARM0))
+    // PR_CheckEmptyString. Characters of the second colour are below zero in C.
+    if s.len() == 0 || s.byte(0) <= ' ' || s.byte(0) >= 128 { run_error(mut cx, mut sv, "Bad string")? }
+    s
+}
+
+priv fn pf_precache_sound(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let s: str = precache_name(mut cx, mut sv)?
+    if sv.sound_precache.len() == 0 { sv.sound_precache.push("") }
+    for i in 0..sv.sound_precache.len() { if sv.sound_precache[i] == s { return } }
+    if sv.sound_precache.len() >= q.MAX_SOUNDS.to_u64() { run_error(mut cx, mut sv, "PF_precache_sound: overflow")? }
+    sv.sound_precache.push(s)
+}
+
+priv fn pf_precache_model(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let s: str = precache_name(mut cx, mut sv)?
+    if sv.model_precache.len() == 0 { sv.model_precache.push("") }
+    for i in 0..sv.model_precache.len() { if sv.model_precache[i] == s { return } }
+    if sv.model_precache.len() >= q.MAX_MODELS.to_u64() { run_error(mut cx, mut sv, "PF_precache_model: overflow")? }
+    while sv.model_at.len() < sv.model_precache.len() { sv.model_at.push(0) }
+    let at: u32 = sv.models.load(mut cx, s)
+    sv.model_at.push(at)
+    sv.model_precache.push(s)
+}
+
+priv fn pf_lightstyle(mut cx: q.Ctx, mut sv: Server) {
+    let style: i32 = sv.vm.gf(progs.OFS_PARM0).to_i32()
+    let val: str = sv.vm.gs(progs.OFS_PARM1)
+    if style < 0 || style >= q.MAX_LIGHTSTYLES {
+        if cx.cv.on(.Developer) { cx.warn("PF_lightstyle: invalid style $style\n") }
+        return
+    }
+    while sv.lightstyles.len() <= style.to_u64() { sv.lightstyles.push("") }
+    sv.lightstyles[style.to_u64()] = val.clone()
+    if sv.state != .Active { return }
+    for c in 0..std.num.min(sv.maxclients.to_u64(), sv.clients.len()) {
+        if sv.clients[c].active || sv.clients[c].spawned {
+            sv.clients[c].message.char(q.SVC_LIGHTSTYLE)
+            sv.clients[c].message.char(style)
+            sv.clients[c].message.string(val)
+        }
+    }
+}
+
+priv fn pf_particle(mut sv: Server) {
+    let org: q.Vec3 = sv.vm.gv(progs.OFS_PARM0)
+    let dir: q.Vec3 = sv.vm.gv(progs.OFS_PARM1)
+    let color: i32 = sv.vm.gf(progs.OFS_PARM2).to_i32()
+    let count: i32 = sv.vm.gf(progs.OFS_PARM3).to_i32()
+    start_particle(mut sv, org, dir, color, count)
+}
+
+priv fn pf_sound(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    let channel: i32 = sv.vm.gf(progs.OFS_PARM1).to_i32()
+    let sample: str = sv.vm.gs(progs.OFS_PARM2)
+    let volume: i32 = (sv.vm.gf(progs.OFS_PARM3) * 255.0).to_i32()
+    let atten: f32 = sv.vm.gf(progs.OFS_PARM4)
+    start_sound(mut cx, mut sv, e, channel, sample, volume, atten)?
+}
+
+/// The number of a precached sound.
+priv fn sound_number(sv: Server, name: str) -> Option<i32> {
+    for i in 0..sv.sound_precache.len() { if sv.sound_precache[i] == name { return .Some(i.to_i32()) } }
+    .None
+}
+
+/// A sound that plays as long as the map does. It becomes part of what every client gets when it joins.
+priv fn pf_ambientsound(mut cx: q.Ctx, mut sv: Server) {
+    let pos: q.Vec3 = sv.vm.gv(progs.OFS_PARM0)
+    let name: str = sv.vm.gs(progs.OFS_PARM1)
+    let volume: f32 = sv.vm.gf(progs.OFS_PARM2)
+    let atten: f32 = sv.vm.gf(progs.OFS_PARM3)
+    let .Some(num) = sound_number(sv, name) else {
+        cx.print("no precache: $name\n")
+        return
+    }
+    let large: bool = num > 255
+    if large && sv.protocol == q.PROTOCOL_NETQUAKE { return }
+    let flags: u32 = sv.protocolflags
+    let s: u64 = signon_room(mut sv, 17)
+    if s >= sv.signon.len() { return }
+    sv.signon[s].flags = flags
+    sv.signon[s].byte(if large { q.SVC_SPAWNSTATICSOUND2 } else { q.SVC_SPAWNSTATICSOUND })
+    sv.signon[s].coord3(pos)
+    if large { sv.signon[s].short(num) } else { sv.signon[s].byte(num) }
+    sv.signon[s].byte((volume * 255.0).to_i32())
+    sv.signon[s].byte((atten * 64.0).to_i32())
+}
+
+/// PF_localsound with SV_LocalSound: a sound that only one player hears, without a place.
+priv fn pf_localsound(mut cx: q.Ctx, mut sv: Server) {
+    let name: str = sv.vm.gs(progs.OFS_PARM1)
+    let .Some(c) = client_arg(sv, progs.OFS_PARM0) else {
+        cx.print("tried to localsound to a non-client\n")
+        return
+    }
+    let num: i32 = sound_number(sv, name) ?? 0
+    if num == 0 {
+        cx.print("SV_LocalSound: $name not precached\n")
+        return
+    }
+    let large: bool = num >= 256
+    if (large && sv.protocol == q.PROTOCOL_NETQUAKE) || sv.clients[c].message.room() < 4 { return }
+    sv.clients[c].message.byte(q.SVC_LOCALSOUND)
+    sv.clients[c].message.byte(if large { q.SND_LARGESOUND } else { 0 })
+    if large { sv.clients[c].message.short(num) } else { sv.clients[c].message.byte(num) }
+}
+
+/// PF_WriteByte (52) to PF_WriteEntity (59), into the buffer that parameter 0 names (WriteDest).
+priv fn pf_write(mut cx: q.Ctx, mut sv: Server, n: u32) fails { q.Stop } {
+    let v: f32 = sv.vm.gf(progs.OFS_PARM1)
+    let ent: i32 = 0
+    let text: str = ""
+    if n == 58 { text = localize(sv.bi, sv.vm.gs(progs.OFS_PARM1)) }
+    if n == 59 { ent = sv.vm.gi(progs.OFS_PARM1) }
+    let flags: u32 = sv.protocolflags
+    match sv.vm.gf(progs.OFS_PARM0).to_i32() {
+        0 => put(mut sv.datagram, flags, n, v, ent, text)
+        1 => {
+            let .Some(c) = client_arg(sv, progs.G_MSG_ENTITY) else { return run_error(mut cx, mut sv, "WriteDest: not a client")? }
+            put(mut sv.clients[c].message, flags, n, v, ent, text)
+        }
+        2 => put(mut sv.reliable, flags, n, v, ent, text)
+        3 => {
+            let s: u64 = if sv.signon.len() == 0 { signon_room(mut sv, 0) } else { sv.signon.len() - 1 }
+            if s < sv.signon.len() { put(mut sv.signon[s], flags, n, v, ent, text) }
+        }
+        _ => run_error(mut cx, mut sv, "WriteDest: bad destination")?
+    }
+}
+
+priv fn put(mut m: q.Msg, flags: u32, n: u32, v: f32, ent: i32, text: str) {
+    m.flags = flags
+    match n {
+        52 => m.byte(v.to_i32())
+        53 => m.char(v.to_i32())
+        54 => m.short(v.to_i32())
+        55 => m.long(v.to_i32())
+        56 => m.coord(v)
+        57 => m.angle(v)
+        58 => m.string(text)
+        _ => m.short(ent)
+    }
+}
+
+/// PF_makestatic: the entity becomes a picture of itself that clients get when they join, and is gone from the server.
+priv fn pf_makestatic(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    if sv.ents[e].alpha == q.ENTALPHA_ZERO {
+        free_edict(mut sv, e)
+        return
+    }
+    let model: i32 = model_index(sv, sv.vm.s(e, progs.E_MODEL))?
+    let frame: i32 = sv.vm.f(e, progs.E_FRAME).to_i32()
+    let bits: i32 = 0
+    if sv.protocol == q.PROTOCOL_NETQUAKE {
+        if model & 0xff00 != 0 || frame & 0xff00 != 0 {
+            free_edict(mut sv, e)
+            return
+        }
+    } else {
+        if model & 0xff00 != 0 { bits |= q.B_LARGEMODEL }
+        if frame & 0xff00 != 0 { bits |= q.B_LARGEFRAME }
+        if sv.ents[e].alpha != q.ENTALPHA_DEFAULT { bits |= q.B_ALPHA }
+        if sv.protocol == q.PROTOCOL_RMQ {
+            let scale: i32 = q.ENTSCALE_DEFAULT
+            if sv.vm.opt.scale is .Some(f) { scale = q.scale_encode(sv.vm.f(e, f)) }
+            sv.ents[e].scale = scale
+            if scale != q.ENTSCALE_DEFAULT { bits |= q.B_SCALE }
+        }
+    }
+    let alpha: i32 = sv.ents[e].alpha
+    let scale: i32 = sv.ents[e].scale
+    let origin: q.Vec3 = sv.vm.v(e, progs.E_ORIGIN)
+    let angles: q.Vec3 = sv.vm.v(e, progs.E_ANGLES)
+    let colormap: i32 = sv.vm.f(e, progs.E_COLORMAP).to_i32()
+    let skin: i32 = sv.vm.f(e, progs.E_SKIN).to_i32()
+    let flags: u32 = sv.protocolflags
+    let s: u64 = signon_room(mut sv, 34)
+    if s < sv.signon.len() {
+        sv.signon[s].flags = flags
+        if bits != 0 {
+            sv.signon[s].byte(q.SVC_SPAWNSTATIC2)
+            sv.signon[s].byte(bits)
+        } else { sv.signon[s].byte(q.SVC_SPAWNSTATIC) }
+        if bits & q.B_LARGEMODEL != 0 { sv.signon[s].short(model) } else { sv.signon[s].byte(model) }
+        if bits & q.B_LARGEFRAME != 0 { sv.signon[s].short(frame) } else { sv.signon[s].byte(frame) }
+        sv.signon[s].byte(colormap)
+        sv.signon[s].byte(skin)
+        for i in 0..3 {
+            sv.signon[s].coord(origin.at(i))
+            sv.signon[s].angle(angles.at(i))
+        }
+        if bits & q.B_ALPHA != 0 { sv.signon[s].byte(alpha) }
+        if bits & q.B_SCALE != 0 { sv.signon[s].byte(scale) }
+    }
+    free_edict(mut sv, e)
+}

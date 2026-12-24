@@ -17,6 +17,8 @@ pub struct Files {
     pub game: str = "id1"
 }
 
+pub fn Files.new() -> Files { Files {} }
+
 pub struct BadPack { pub why: str }
 
 priv fn file_key(name: str) -> str {

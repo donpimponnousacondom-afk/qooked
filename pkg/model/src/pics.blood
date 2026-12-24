@@ -52,7 +52,7 @@ pub fn load_pic(mut cx: q.Ctx, name: str) -> Option<q.Pic> {
 }
 
 priv fn find_pic(files: q.Files, name: str) -> Option<q.Pic> {
-    if name.contains("/") || name.contains(".") {
+    if name.contains("/") || name.ends_with(".lmp") {
         let .Some(at) = files.find(name) else { return .None }
         return read_pic(name, files.view(at))
     }

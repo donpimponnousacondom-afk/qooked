@@ -1,9 +1,467 @@
 // Commands that a player sends to the server (the server half of host_cmd.c): god, noclip, fly, notarget, give, kill, pause, say,
-// tell, name, color, status, ping, kick, setpos, prespawn, spawn, begin.
+// say_team, tell, name, color, status, ping, kick, setpos, prespawn, spawn, begin. And what the console of a server understands.
 namespace sv
+
+/// What a client may ask for. C compares only the beginning, "sayx" passes and is unknown afterwards.
+const CLIENT_COMMANDS: [str; 20] = ["status", "god", "notarget", "fly", "name", "noclip", "setpos", "say", "say_team", "tell", "color", "kill", "pause", "spawn", "begin", "prespawn", "kick", "ping", "give", "ban"]
+/// The size of the line that `say` builds (MAXCMDLINE).
+const MAX_SAY: u64 = 1024
 
 /// Runs one line for client `c`, as SV_ReadClientMessage does with clc_stringcmd. False if the server has no such command or this
 /// client may not use it.
-pub fn client_command(mut cx: q.Ctx, mut sv: Server, c: u32, line: str) -> bool fails { q.Stop } { false }
-/// The same commands typed at the console of a dedicated server: status, kick, say and so on. Prints to `cx`.
-pub fn console_command(mut cx: q.Ctx, mut sv: Server, line: str) -> bool fails { q.Stop } { false }
+pub fn client_command(mut cx: q.Ctx, mut sv: Server, c: u32, line: str) -> bool fails { q.Stop } {
+    let low: str = std.text.ascii_lower_str(line)
+    let known: bool = false
+    for i in 0..20u64 { if low.starts_with(CLIENT_COMMANDS[i]) { known = true } }
+    if !known {
+        cx.dprint("${sv.clients[c].name} tried to $line\n")
+        return false
+    }
+    let a: q.Args = q.tokenize(line)
+    if a.len() == 0 { return false }
+    let name: str = std.text.ascii_lower_str(a.at(0))
+    sv.host_client = c
+    match name {
+        "status" => status(mut cx, mut sv, .Some(c))
+        "god" => toggle_flag(mut cx, mut sv, c, a, q.FL_GODMODE, "godmode", "god [value] : toggle god mode")
+        "notarget" => toggle_flag(mut cx, mut sv, c, a, q.FL_NOTARGET, "notarget", "notarget [value] : toggle notarget mode")
+        "noclip" => toggle_move(mut cx, mut sv, c, a, q.MOVETYPE_NOCLIP, "noclip", "noclip [value] : toggle noclip mode")
+        "fly" => toggle_move(mut cx, mut sv, c, a, q.MOVETYPE_FLY, "flymode", "fly [value] : toggle fly mode")
+        "setpos" => set_position(mut cx, mut sv, c, a)?
+        "ping" => ping(mut sv, c)
+        "name" => rename(mut cx, mut sv, c, a)
+        "say" => say(mut cx, mut sv, .Some(c), a, false)
+        "say_team" => say(mut cx, mut sv, .Some(c), a, true)
+        "tell" => tell(mut sv, c, a)
+        "color" => color(mut cx, mut sv, c, a)
+        "kill" => kill(mut cx, mut sv, c)?
+        "pause" => pause(cx, mut sv, c)
+        "prespawn" => prespawn(mut cx, mut sv, c)
+        "spawn" => spawn(mut cx, mut sv, c)?
+        "begin" => { sv.clients[c].spawned = true }
+        "kick" => { if !is_deathmatch(sv) { kick(mut cx, mut sv, .Some(c), a)? } }
+        "give" => give_item(cx, mut sv, c, a)
+        _ => {
+            cx.print("Unknown command \"${a.at(0)}\"\n")
+            return false
+        }
+    }
+    true
+}
+
+/// Cheats are for single player and cooperative games.
+fn is_deathmatch(sv: Server) -> bool { sv.vm.gf(progs.G_DEATHMATCH) != 0.0 }
+
+/// Host_God_f and Host_Notarget_f
+fn toggle_flag(mut cx: q.Ctx, mut sv: Server, c: u32, a: q.Args, flag: i32, what: str, usage: str) {
+    if is_deathmatch(sv) { return }
+    if a.len() > 2 {
+        cx.print("$usage. values: 0 = off, 1 = on\n")
+        return
+    }
+    let e: u32 = sv.clients[c].edict
+    let flags: i32 = sv.vm.f(e, progs.E_FLAGS).to_i32()
+    let on: bool = if a.len() == 2 { q.atof(a.at(1)) != 0.0 } else { flags & flag == 0 }
+    if on { flags = flags | flag } else { flags = flags & ~flag }
+    sv.vm.set_f(e, progs.E_FLAGS, flags.to_f32())
+    client_print(mut sv, c, if on { "$what ON\n" } else { "$what OFF\n" })
+}
+
+/// Host_Noclip_f and Host_Fly_f
+fn toggle_move(mut cx: q.Ctx, mut sv: Server, c: u32, a: q.Args, movetype: i32, what: str, usage: str) {
+    if is_deathmatch(sv) { return }
+    if a.len() > 2 {
+        cx.print("$usage. values: 0 = off, 1 = on\n")
+        return
+    }
+    let e: u32 = sv.clients[c].edict
+    let on: bool = if a.len() == 2 { q.atof(a.at(1)) != 0.0 } else { sv.vm.f(e, progs.E_MOVETYPE) != movetype.to_f32() }
+    let next: i32 = if on { movetype } else { q.MOVETYPE_WALK }
+    sv.vm.set_f(e, progs.E_MOVETYPE, next.to_f32())
+    client_print(mut sv, c, if on { "$what ON\n" } else { "$what OFF\n" })
+}
+
+/// Host_SetPos_f
+fn set_position(mut cx: q.Ctx, mut sv: Server, c: u32, a: q.Args) fails { q.Stop } {
+    if is_deathmatch(sv) { return }
+    let e: u32 = sv.clients[c].edict
+    if a.len() != 7 && a.len() != 4 {
+        let o = sv.vm.v(e, progs.E_ORIGIN)
+        let v = sv.vm.v(e, progs.E_V_ANGLE)
+        client_print(mut sv, c, "usage:\n")
+        client_print(mut sv, c, "   setpos <x> <y> <z>\n")
+        client_print(mut sv, c, "   setpos <x> <y> <z> <pitch> <yaw> <roll>\n")
+        client_print(mut sv, c, "current values:\n")
+        client_print(mut sv, c, "   ${o.x.to_i32()} ${o.y.to_i32()} ${o.z.to_i32()} ${v.x.to_i32()} ${v.y.to_i32()} ${v.z.to_i32()}\n")
+        return
+    }
+    if sv.vm.f(e, progs.E_MOVETYPE) != q.MOVETYPE_NOCLIP.to_f32() {
+        sv.vm.set_f(e, progs.E_MOVETYPE, q.MOVETYPE_NOCLIP.to_f32())
+        client_print(mut sv, c, "noclip ON\n")
+    }
+    // Or the player whizzes away from it at once.
+    sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {})
+    sv.vm.set_v(e, progs.E_ORIGIN, three_numbers(a, 1))
+    if a.len() == 7 {
+        sv.vm.set_v(e, progs.E_ANGLES, three_numbers(a, 4))
+        sv.vm.set_f(e, progs.E_FIXANGLE, 1.0)
+    }
+    link_edict(mut cx, mut sv, e, false)?
+}
+fn three_numbers(a: q.Args, at: u64) -> q.Vec3 {
+    q.v3(q.atof(a.at(at)).to_f32(), q.atof(a.at(at + 1)).to_f32(), q.atof(a.at(at + 2)).to_f32())
+}
+
+/// Host_Ping_f
+fn ping(mut sv: Server, c: u32) {
+    client_print(mut sv, c, "Client ping times:\n")
+    for i in 0..sv.maxclients {
+        if !sv.clients[i].active { continue }
+        let total: f32 = 0.0
+        for j in 0..16u32 { total += sv.clients[i].ping_times[j] }
+        total = total / 16.0
+        let ms: str = q.pad_left("${(total * 1000.0).to_i32()}", 4)
+        client_print(mut sv, c, "$ms ${sv.clients[i].name}\n")
+    }
+}
+
+/// Host_Status_f: to a client, or to the console.
+fn status(mut cx: q.Ctx, mut sv: Server, who: Option<u32>) {
+    let active: u32 = 0
+    for i in 0..sv.maxclients { if sv.clients[i].active { active += 1 } }
+    let lines: Vec<str> = []
+    lines.push("host:    ${cx.cv.text(.Hostname)}\n")
+    lines.push("version: 1.09\n")
+    lines.push("map:     ${sv.name}\n")
+    lines.push("players: $active active (${sv.maxclients} max)\n\n")
+    for i in 0..sv.maxclients {
+        if !sv.clients[i].active { continue }
+        let seconds: i32 = (cx.realtime - sv.main.connected_at[i]).to_i32()
+        let minutes: i32 = seconds / 60
+        let hours: i32 = minutes / 60
+        let clock: str = "${q.pad_left("$hours", 2)}:${two_digits(minutes % 60)}:${two_digits(seconds % 60)}"
+        let name: str = pad_name(sv.clients[i].name, 16)
+        let frags: str = q.pad_left("${sv.vm.f(sv.clients[i].edict, progs.E_FRAGS).to_i32()}", 3)
+        lines.push("#${q.pad_right("${i + 1}", 2)} $name  $frags  $clock\n")
+        lines.push("   ${sv.clients[i].address}\n")
+    }
+    for l in lines {
+        if who is .Some(c) { client_print(mut sv, c, l) } else { cx.print(l) }
+    }
+}
+fn two_digits(n: i32) -> str { if n >= 0 && n < 10 { "0$n" } else { "$n" } }
+/// `%-16.16s`, counting letters and not the bytes that Blood needs for bronze ones.
+fn pad_name(name: str, width: u64) -> str {
+    let b: Vec<u8> = q.to_bytes(name)
+    while b.len() < width { b.push(' ') }
+    q.from_bytes(b.view_of()[0..width])
+}
+
+/// Host_Name_f: 15 letters, bronze ones too.
+fn rename(mut cx: q.Ctx, mut sv: Server, c: u32, a: q.Args) {
+    if a.len() == 1 {
+        cx.print("\"name\" is \"${cx.cv.text(.ClName)}\"\n")
+        return
+    }
+    let wanted: str = if a.len() == 2 { a.at(1) } else { a.args.clone() }
+    let name: str = cut_name(wanted)
+    let old: str = sv.clients[c].name.clone()
+    if old != "" && old != "unconnected" && old != name { cx.print("$old renamed to $name\n") }
+    set_client_name(mut sv, c, name)
+    let e: u32 = sv.clients[c].edict
+    sv.vm.set_i(e, progs.E_NETNAME, name_text(sv, c))
+    sv.reliable.byte(q.SVC_UPDATENAME)
+    sv.reliable.byte(c.to_i32())
+    sv.reliable.string(name)
+}
+fn cut_name(s: str) -> str {
+    let b: Vec<u8> = q.to_bytes(s)
+    q.from_bytes(b.view_of()[0..std.num.min(b.len(), 15)])
+}
+/// The string_t of a client's name.
+fn name_text(sv: Server, c: u32) -> i32 { if c.to_u64() < sv.main.name_at.len() { sv.main.name_at[c] } else { 0 } }
+
+/// The text that `say` and `tell` send: without the quotes around it and with one newline at the end.
+fn chat_line(who: str, args: str) -> str {
+    let quoted: bool = args.starts_with("\"")
+    let said: str = if quoted { args[1..].clone() } else { args.clone() }
+    let b: Vec<u8> = q.to_bytes("$who$said")
+    if b.len() >= MAX_SAY - 1 {
+        let out: str = q.from_bytes(b.view_of()[0..MAX_SAY - 2])
+        out.push("\n")
+        return out
+    }
+    let n: u64 = b.len()
+    while n > 0 {
+        let last: u8 = b[n - 1]
+        if last == '"' && quoted { quoted = false }
+        else if last != '\r' && last != '\n' { break }
+        n -= 1
+    }
+    let out: str = q.from_bytes(b.view_of()[0..n])
+    out.push("\n")
+    out
+}
+
+/// Host_Say: from a client, or from the console of a dedicated server. The first byte makes the client beep.
+fn say(mut cx: q.Ctx, mut sv: Server, from: Option<u32>, a: q.Args, team: bool) {
+    if a.len() < 2 { return }
+    let who: str = if from is .Some(c) { "\u{1}${sv.clients[c].name}: " } else { "\u{1}<${cx.cv.text(.Hostname)}> " }
+    let text: str = chat_line(who, a.args)
+    for i in 0..sv.maxclients {
+        if !sv.clients[i].active || !sv.clients[i].spawned { continue }
+        if team && cx.cv.on(.Teamplay) && from is .Some(c) {
+            if sv.vm.f(sv.clients[i].edict, progs.E_TEAM) != sv.vm.f(sv.clients[c].edict, progs.E_TEAM) { continue }
+        }
+        client_print(mut sv, i, text)
+    }
+    if sv.main.dedicated { cx.print(text[1..].clone()) }
+}
+
+/// Host_Tell_f. The name stays in front of the text, as in C.
+fn tell(mut sv: Server, c: u32, a: q.Args) {
+    if a.len() < 3 { return }
+    let text: str = chat_line("${sv.clients[c].name}: ", a.args)
+    for i in 0..sv.maxclients {
+        if !sv.clients[i].active || !sv.clients[i].spawned { continue }
+        if !q.same_nocase(sv.clients[i].name, a.at(1)) { continue }
+        client_print(mut sv, i, text)
+        return
+    }
+}
+
+/// Host_Color_f
+fn color(mut cx: q.Ctx, mut sv: Server, c: u32, a: q.Args) {
+    if a.len() == 1 {
+        let now: i32 = cx.cv.i(.ClColor)
+        cx.print("\"color\" is \"${now >> 4} ${now & 15}\"\n")
+        cx.print("color <0-13> [0-13]\n")
+        return
+    }
+    let top: i32 = q.atoi(a.at(1)) & 15
+    let bottom: i32 = q.atoi(a.at(if a.len() == 2 { 1 } else { 2 })) & 15
+    if top > 13 { top = 13 }
+    if bottom > 13 { bottom = 13 }
+    sv.clients[c].colors = top * 16 + bottom
+    sv.vm.set_f(sv.clients[c].edict, progs.E_TEAM, (bottom + 1).to_f32())
+    sv.reliable.byte(q.SVC_UPDATECOLORS)
+    sv.reliable.byte(c.to_i32())
+    sv.reliable.byte(top * 16 + bottom)
+}
+
+/// Host_Kill_f
+fn kill(mut cx: q.Ctx, mut sv: Server, c: u32) fails { q.Stop } {
+    let e: u32 = sv.clients[c].edict
+    if sv.vm.f(e, progs.E_HEALTH) <= 0.0 {
+        client_print(mut sv, c, "Can't suicide -- already dead!\n")
+        return
+    }
+    sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
+    sv.vm.set_gu(progs.G_SELF, e)
+    let func: u32 = sv.vm.gu(progs.G_CLIENTKILL)
+    execute(mut cx, mut sv, func)?
+}
+
+/// Host_Pause_f
+fn pause(cx: q.Ctx, mut sv: Server, c: u32) {
+    if !cx.cv.on(.Pausable) {
+        client_print(mut sv, c, "Pause not allowed.\n")
+        return
+    }
+    sv.paused = !sv.paused
+    let who: str = sv.vm.s(sv.clients[c].edict, progs.E_NETNAME)
+    broadcast(mut sv, if sv.paused { "$who paused the game\n" } else { "$who unpaused the game\n" })
+    sv.reliable.byte(q.SVC_SETPAUSE)
+    sv.reliable.byte(if sv.paused { 1 } else { 0 })
+}
+
+/// Host_PreSpawn_f: the client has loaded the map's files and wants the state of the map.
+fn prespawn(mut cx: q.Ctx, mut sv: Server, c: u32) {
+    if sv.clients[c].spawned {
+        cx.print("prespawn not valid -- already spawned\n")
+        return
+    }
+    sv.clients[c].sendsignon = .Buffers
+    sv.clients[c].signonidx = 0
+}
+
+/// Host_Spawn_f: the player enters the map. Tells the client who else plays and how the map lights look.
+fn spawn(mut cx: q.Ctx, mut sv: Server, c: u32) fails { q.Stop } {
+    if sv.clients[c].spawned {
+        cx.print("Spawn not valid -- already spawned\n")
+        return
+    }
+    let e: u32 = sv.clients[c].edict
+    if sv.loadgame {
+        // The player of a loaded game is complete. The world waited for the client.
+        sv.paused = false
+    } else {
+        sv.vm.clear_edict(e)
+        sv.vm.set_f(e, progs.E_COLORMAP, e.to_f32())
+        sv.vm.set_f(e, progs.E_TEAM, ((sv.clients[c].colors & 15) + 1).to_f32())
+        sv.vm.set_i(e, progs.E_NETNAME, name_text(sv, c))
+        for i in 0..16u32 { sv.vm.set_gf(progs.G_PARM1 + i, sv.clients[c].spawn_parms[i]) }
+        sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
+        sv.vm.set_gu(progs.G_SELF, e)
+        let connect: u32 = sv.vm.gu(progs.G_CLIENTCONNECT)
+        execute(mut cx, mut sv, connect)?
+        if cx.realtime - sv.main.connected_at[c] <= sv.time { cx.dprint("${sv.clients[c].name} entered the game\n") }
+        let enter: u32 = sv.vm.gu(progs.G_PUTCLIENTINSERVER)
+        execute(mut cx, mut sv, enter)?
+    }
+
+    let m: q.Msg = std.mem.replace(mut sv.clients[c].message, q.Msg.new(1))
+    m.clear()
+    m.byte(q.SVC_TIME)
+    m.float(sv.time.to_f32())
+    for i in 0..sv.maxclients {
+        let n: i32 = i.to_i32()
+        m.byte(q.SVC_UPDATENAME)
+        m.byte(n)
+        m.string(sv.clients[i].name)
+        m.byte(q.SVC_UPDATEFRAGS)
+        m.byte(n)
+        m.short(sv.clients[i].old_frags)
+        m.byte(q.SVC_UPDATECOLORS)
+        m.byte(n)
+        m.byte(sv.clients[i].colors)
+    }
+    for i in 0..q.MAX_LIGHTSTYLES.to_u64() {
+        m.byte(q.SVC_LIGHTSTYLE)
+        m.byte(i.to_i32())
+        m.string(if i < sv.lightstyles.len() { sv.lightstyles[i].clone() } else { "" })
+    }
+    write_stat(mut m, q.STAT_TOTALSECRETS, sv.vm.gf(progs.G_TOTAL_SECRETS))
+    write_stat(mut m, q.STAT_TOTALMONSTERS, sv.vm.gf(progs.G_TOTAL_MONSTERS))
+    write_stat(mut m, q.STAT_SECRETS, sv.vm.gf(progs.G_FOUND_SECRETS))
+    write_stat(mut m, q.STAT_MONSTERS, sv.vm.gf(progs.G_KILLED_MONSTERS))
+    // Never a roll angle: a loaded game may hold one that the client is meant to correct, and the head would stay tilted.
+    let angles = sv.vm.v(e, progs.E_ANGLES)
+    m.byte(q.SVC_SETANGLE)
+    m.angle(angles.x)
+    m.angle(angles.y)
+    m.angle(0.0)
+    let wrote = try write_clientdata(mut cx, mut sv, e, mut m)
+    m.byte(q.SVC_SIGNONNUM)
+    m.byte(3)
+    sv.clients[c].message = move m
+    sv.clients[c].sendsignon = .Flush
+    if wrote is .Err(e) { fail e }
+}
+fn write_stat(mut m: q.Msg, stat: i32, value: f32) {
+    m.byte(q.SVC_UPDATESTAT)
+    m.byte(stat)
+    m.long(value.to_i32())
+}
+
+/// Host_Kick_f: `kick name [why]` or `kick # number [why]`.
+fn kick(mut cx: q.Ctx, mut sv: Server, from: Option<u32>, a: q.Args) fails { q.Stop } {
+    let by_number: bool = a.len() > 2 && a.at(1) == "#"
+    let target: u32 = sv.maxclients
+    if by_number {
+        let n: i32 = q.atof(a.at(2)).to_i32()
+        if n < 1 || n > sv.maxclients.to_i32() { return }
+        target = (n - 1).to_u32()
+        if !sv.clients[target].active { return }
+    } else {
+        for i in 0..sv.maxclients {
+            if sv.clients[i].active && q.same_nocase(sv.clients[i].name, a.at(1)) {
+                target = i
+                break
+            }
+        }
+    }
+    if target >= sv.maxclients { return }
+    // Nobody kicks himself.
+    if from is .Some(c) && c == target { return }
+    let who: str = if from is .Some(c) { sv.clients[c].name.clone() } else if sv.main.dedicated { "Console" } else { cx.cv.text(.ClName) }
+    let why: str = ""
+    if a.len() > 2 {
+        let p = q.Parser.new(a.args)
+        let _ = p.next()
+        if by_number { let _ = p.next() }
+        while p.at < p.src.len() && p.src[p.at] == ' ' { p.at += 1 }
+        why = q.from_bytes(p.src.view_of()[p.at..])
+        client_print(mut sv, target, "Kicked by $who: $why\n")
+    } else {
+        client_print(mut sv, target, "Kicked by $who\n")
+    }
+    drop_client(mut cx, mut sv, target, false)?
+}
+
+/// Commands at the console of a server: map, changelevel, restart, status, kick, say, mapname, sv_protocol, edict, edicts, edictcount,
+/// profile. Prints to `cx`. False if this is no command for the server: then the host looks for its own, or sends the line to the
+/// server it is connected to. With a player at this machine `map` belongs to the host, which first says goodbye to its client and
+/// then calls `start_map`; `say` goes through the client.
+pub fn console_command(mut cx: q.Ctx, mut sv: Server, line: str) -> bool fails { q.Stop } {
+    let a: q.Args = q.tokenize(line)
+    if a.len() == 0 { return false }
+    let name: str = std.text.ascii_lower_str(a.at(0))
+    match name {
+        "sv_protocol" => choose_protocol(mut cx, sv, a)
+        "changelevel" => {
+            if a.len() != 2 { cx.print("changelevel <levelname> : continue game on a new level\n") }
+            else { changelevel(mut cx, mut sv, a.at(1))? }
+        }
+        "restart" => restart(mut cx, mut sv)?
+        "prespawn" | "spawn" | "begin" => cx.print("$name is not valid from the console\n")
+        "map" => {
+            if !sv.main.dedicated { return false }
+            if a.len() < 2 { cx.print(if sv.active { "Current map: ${sv.name}\n" } else { "Server not active\n" }) }
+            else { start_map(mut cx, mut sv, a.at(1))? }
+        }
+        "god" | "notarget" | "noclip" | "fly" | "setpos" | "give" | "kill" | "pause" | "ping" | "tell" => {
+            if !sv.main.dedicated { return false }
+            cx.print("Can't \"$name\", not connected\n")
+        }
+        _ => {
+            if !sv.active { return false }
+            return active_command(mut cx, mut sv, name, a)?
+        }
+    }
+    true
+}
+
+/// Commands that need a map.
+fn active_command(mut cx: q.Ctx, mut sv: Server, name: str, a: q.Args) -> bool fails { q.Stop } {
+    match name {
+        "status" => status(mut cx, mut sv, .None)
+        "mapname" => cx.print("\"mapname\" is \"${sv.name}\"\n")
+        "kick" => kick(mut cx, mut sv, .None, a)?
+        "say" | "say_team" => {
+            if !sv.main.dedicated { return false }
+            say(mut cx, mut sv, .None, a, false)
+        }
+        "edict" => {
+            let e: i32 = q.atoi(a.at(1))
+            if e < 0 || e >= sv.vm.num_edicts.to_i32() { cx.print("Bad edict number\n") } else { cx.print(sv.vm.print_edict(e.to_u32())) }
+        }
+        "edicts" => {
+            cx.print("${sv.vm.num_edicts} entities\n")
+            for e in 0..sv.vm.num_edicts { cx.print(sv.vm.print_edict(e)) }
+        }
+        "edictcount" => cx.print(sv.vm.count_edicts())
+        "profile" => {
+            let text: str = sv.vm.profile()
+            cx.print(text)
+        }
+        _ => return false
+    }
+    true
+}
+
+/// SV_Protocol_f
+fn choose_protocol(mut cx: q.Ctx, sv: Server, a: q.Args) {
+    if a.len() == 1 { cx.print("\"sv_protocol\" is \"${cx.cv.i(.SvProtocol)}\"\n") }
+    else if a.len() != 2 { cx.print("usage: sv_protocol <protocol>\n") }
+    else {
+        let p: i32 = q.atoi(a.at(1))
+        if p != q.PROTOCOL_NETQUAKE && p != q.PROTOCOL_FITZQUAKE && p != q.PROTOCOL_RMQ {
+            cx.print("sv_protocol must be 15 or 666 or 999\n")
+            return
+        }
+        cx.cv.set(.SvProtocol, "$p")
+        if sv.active { cx.print("changes will not take effect until the next level load.\n") }
+    }
+}
+

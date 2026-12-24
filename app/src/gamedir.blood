@@ -1,0 +1,102 @@
+// The game folders on the disk: paks and loose files go into memory (COM_InitFilesystem, COM_AddGameDirectory of common.c), saved
+// games and settings go back (what pkg/host asks for in `wants`).
+namespace qooked.gamedir
+
+/// COM_AddGameDirectory: loose files first, then pak0.pak, pak1.pak and so on, because paks win over loose files.
+pub fn add(mut f: q.Files, dir: str, music: bool) needs { std.sys.Fs } fails { std.sys.IoError, q.BadPack } {
+    add_loose(mut f, dir, "", music)?
+    let n: u64 = 0
+    while exists("$dir/pak$n.pak") {
+        let path: str = "$dir/pak$n.pak"
+        f.add_pack(path, std.sys.Fs.read(path)?)?
+        n += 1
+    }
+    let at: u64 = dir.len()
+    while at > 0 && dir.byte(at - 1) != '/' { at -= 1 }
+    f.game = dir[at..].clone()
+    f.save_dir = dir.clone()
+}
+
+priv fn add_loose(mut f: q.Files, dir: str, under: str, music: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list("$dir/$under")? {
+        let name: str = if under.is_empty() { e.name.clone() } else { "$under/${e.name}" }
+        if e.kind == .Dir {
+            if name == "docs" || e.name.starts_with(".") || (name == "music" && !music) { continue }
+            add_loose(mut f, dir, name, music)?
+        } else if !name.ends_with(".pak") && !name.ends_with(".sav") {
+            f.add_file(name, std.sys.Fs.read("$dir/$name")?)
+        }
+    }
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// The folders beside id1 that hold a game (Modlist_Init).
+pub fn games(base: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let found: Vec<std.sys.DirEntry> = std.sys.Fs.list(base) ?? []
+    for e in found {
+        if e.kind != .Dir || e.name == "id1" { continue }
+        let dir: str = "$base/${e.name}"
+        if exists("$dir/pak0.pak") || exists("$dir/progs.dat") || exists("$dir/maps") { out.push(e.name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// Every game in `list` over id1, or over nothing if id1 is missing.
+pub fn load(base: str, list: Vec<str>, save: str, music: bool) -> q.Files needs { std.sys.Fs } fails { std.sys.IoError, q.BadPack } {
+    let f: q.Files = q.Files.new()
+    add(mut f, "$base/id1", music)?
+    for name in list { if name != "id1" { add(mut f, "$base/$name", music)? } }
+    if save.len() > 0 { f.save_dir = save.clone() }
+    f
+}
+
+/// Carries out what the game asked for. Pictures of the window are left in the result.
+pub fn serve(mut g: host.Game, base: str, music: bool) -> Vec<str> needs { std.sys.Fs } {
+    let shots: Vec<str> = []
+    let wants: Vec<host.Want> = std.mem.take(mut g.wants)
+    for w in wants {
+        match w {
+            .Write { path, data } => write(mut g, path, data)
+            .Load { path } => {
+                let from: str = "${g.cx.files.save_dir}/$path"
+                let data: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(from)?) } catch { std.sys.IoError { .. } => .None }
+                g.loaded(path, data)
+            }
+            .Saves => {
+                let texts: Vec<Option<str>> = []
+                for i in 0..20 {
+                    let got: Vec<u8> = std.sys.Fs.read("${g.cx.files.save_dir}/s$i.sav") ?? []
+                    if got.len() > 0 { texts.push(.Some(q.from_bytes(got))) } else { texts.push(.None) }
+                }
+                g.saves(texts)
+            }
+            .Shot { path } => shots.push(path.clone())
+            .Game { name } => change(mut g, base, name, music)
+        }
+    }
+    shots
+}
+
+priv fn write(mut g: host.Game, path: str, data: Vec<u8>) needs { std.sys.Fs } {
+    let to: str = "${g.cx.files.save_dir}/$path"
+    let ok: bool = try {
+        std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
+        std.sys.Fs.write(to, data)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !ok { g.cx.print("ERROR: couldn't write $to\n") }
+}
+
+priv fn change(mut g: host.Game, base: str, name: str, music: bool) needs { std.sys.Fs } {
+    let files: Option<q.Files> = try { .Some(load(base, [name.clone()], "", music)?) } catch {
+        std.sys.IoError { .. } => .None
+        q.BadPack { .. } => .None
+    }
+    match files {
+        .Some(f) => g.change_game(f)
+        .None => { g.cx.print("Couldn't read the files of $name\n"); g.game_failed() }
+    }
+}

@@ -58,6 +58,8 @@ pub enum Step {
 pub struct Vm {
     /// All globals. Read and write them with `gf`, `gv`, `gi` and `set_...`.
     pub globals: Vec<u32> = []
+    /// Globals of the progs. `globals` is longer: it has a cell for every operand a statement can name.
+    pub num_globals: u32 = 0
     /// Fields of all entities: field `f` of entity `e` is cell `e * stride + f`.
     pub cells: Vec<u32> = []
     /// Cells for each entity.
@@ -66,6 +68,8 @@ pub struct Vm {
     pub max_edicts: u32 = 0
     pub free: Vec<bool> = []
     pub freetime: Vec<f32> = []
+    /// edict_t.alpha, coded as `q.alpha_encode` does it: set by the key "alpha" of a map or saved game, reset by `release`.
+    pub alpha: Vec<u8> = []
     pub defs: Vec<Def> = []
     pub fields: Vec<Def> = []
     pub funcs: Vec<Func> = []
@@ -73,6 +77,8 @@ pub struct Vm {
     pub strings: Vec<u8> = []
     pub opt: OptFields = OptFields {}
     pub crc: u32 = 0
+    /// pr_effects_mask: which bits of the field "effects" the engine may act on.
+    pub effects_mask: i32 = -1
     /// Number of parameters of the current call.
     pub argc: u32 = 0
     /// Running function and statement, for messages.
@@ -80,7 +86,11 @@ pub struct Vm {
     pub xstatement: i32 = 0
     /// While a map loads, programs may write to the world entity (ss_loading).
     pub loading: bool = false
+    /// pr_trace, for the builtins `traceon` and `traceoff`. While it is on, `run` adds each statement to `trace_out`.
     pub trace: bool = false
+    pub trace_out: str = ""
+    /// What Host_Error would say, after `alloc`, `parse_field`, `parse_edict` or `parse_globals` failed.
+    pub err: str = ""
     /// Everything only the interpreter needs.
     pub code: Code = Code {}
 }

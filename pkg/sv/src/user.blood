@@ -1,7 +1,321 @@
 // Players walk, swim and send messages (sv_user.c).
+//
+// The widths of the numbers follow C: `host_frametime` is a double, nearly everything else a float, and a product is rounded where C
+// rounds it. A player who walks the same way must end at the same place, to the last bit.
 namespace sv
 
+const MAX_FORWARD: u64 = 6
+const YAW_TO_RAD: f64 = 6.283185307179586
+
+/// SV_SetIdealPitch: on stairs and slopes the view tilts by itself. Sets `idealpitch` of player `e`.
+pub fn set_ideal_pitch(cx: q.Ctx, mut sv: Server, e: u32) {
+    if sv.vm.f(e, progs.E_FLAGS).to_i32() & q.FL_ONGROUND == 0 { return }
+    let angle: f32 = (sv.vm.v(e, progs.E_ANGLES).y.to_f64() * YAW_TO_RAD / 360.0).to_f32()
+    let sinval: f32 = std.f64.sin(angle.to_f64()).to_f32()
+    let cosval: f32 = std.f64.cos(angle.to_f64()).to_f32()
+    let org = sv.vm.v(e, progs.E_ORIGIN)
+    let view = sv.vm.v(e, progs.E_VIEW_OFS)
+    let z: [f32; 6] = [0.0; 6]
+    for i in 0..MAX_FORWARD {
+        let k: f32 = (i + 3).to_i32().to_f32()
+        let top = q.v3(org.x + cosval * k * 12.0, org.y + sinval * k * 12.0, org.z + view.z)
+        let bottom = q.v3(top.x, top.y, top.z - 160.0)
+        let tr = move_box(sv, top, q.Vec3 {}, q.Vec3 {}, bottom, q.MOVE_NOMONSTERS, e)
+        // Looking at a wall, or near an edge: leave it as it is.
+        if tr.allsolid || tr.fraction == 1.0 { return }
+        z[i] = top.z + tr.fraction * (bottom.z - top.z)
+    }
+    let dir: i32 = 0
+    let steps: i32 = 0
+    for j in 1..MAX_FORWARD {
+        // C stores the difference in an int, so anything below one unit counts as flat.
+        let step: i32 = (z[j] - z[j - 1]).to_i32()
+        if step == 0 { continue }
+        if dir != 0 && step != dir { return }
+        steps += 1
+        dir = step
+    }
+    if dir == 0 {
+        sv.vm.set_f(e, progs.E_IDEALPITCH, 0.0)
+        return
+    }
+    if steps < 2 { return }
+    sv.vm.set_f(e, progs.E_IDEALPITCH, (0 - dir).to_f32() * cx.cv.f(.SvIdealpitchscale))
+}
+
+/// V_CalcRoll: how far the view leans when moving sideways.
+pub fn calc_roll(cx: q.Ctx, angles: q.Vec3, velocity: q.Vec3) -> f32 {
+    let axes = q.angle_vectors(angles)
+    let side: f32 = velocity.dot(axes.right)
+    let sign: f32 = if side < 0.0 { 0.0 - 1.0 } else { 1.0 }
+    side = std.f32.abs(side)
+    let value: f32 = cx.cv.f(.ClRollangle)
+    let speed: f32 = cx.cv.f(.ClRollspeed)
+    if side < speed { side = side * value / speed } else { side = value }
+    side * sign
+}
+
+/// SV_UserFriction
+fn user_friction(cx: q.Ctx, mut sv: Server, e: u32) {
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    let speed: f32 = std.f64.sqrt((vel.x * vel.x + vel.y * vel.y).to_f64()).to_f32()
+    if speed == 0.0 { return }
+    // If the leading edge is over a drop, there is more friction.
+    let org = sv.vm.v(e, progs.E_ORIGIN)
+    let start = q.v3(org.x + vel.x / speed * 16.0, org.y + vel.y / speed * 16.0, org.z + sv.vm.v(e, progs.E_MINS).z)
+    let stop = q.v3(start.x, start.y, start.z - 34.0)
+    let tr = move_box(sv, start, q.Vec3 {}, q.Vec3 {}, stop, q.MOVE_NOMONSTERS, e)
+    let friction: f32 = cx.cv.f(.SvFriction)
+    if tr.fraction == 1.0 { friction = friction * cx.cv.f(.Edgefriction) }
+    let stopspeed: f32 = cx.cv.f(.SvStopspeed)
+    let control: f32 = if speed < stopspeed { stopspeed } else { speed }
+    let newspeed: f32 = (speed.to_f64() - cx.frametime * control.to_f64() * friction.to_f64()).to_f32()
+    if newspeed < 0.0 { newspeed = 0.0 }
+    newspeed = newspeed / speed
+    sv.vm.set_v(e, progs.E_VELOCITY, vel.scale(newspeed))
+}
+
+/// SV_Accelerate
+fn accelerate(cx: q.Ctx, mut sv: Server, e: u32, wishspeed: f32, wishdir: q.Vec3) {
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    let addspeed: f32 = wishspeed - vel.dot(wishdir)
+    if addspeed <= 0.0 { return }
+    let accel: f32 = (cx.cv.f(.SvAccelerate).to_f64() * cx.frametime * wishspeed.to_f64()).to_f32()
+    if accel > addspeed { accel = addspeed }
+    sv.vm.set_v(e, progs.E_VELOCITY, vel.ma(accel, wishdir))
+}
+
+/// SV_AirAccelerate
+fn air_accelerate(cx: q.Ctx, mut sv: Server, e: u32, wishspeed: f32, wishveloc: q.Vec3) {
+    let dir = wishveloc
+    let wishspd: f32 = dir.normalize()
+    if wishspd > 30.0 { wishspd = 30.0 }
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    let addspeed: f32 = wishspd - vel.dot(dir)
+    if addspeed <= 0.0 { return }
+    let rate: f32 = cx.cv.f(.SvAccelerate) * wishspeed
+    let accel: f32 = (rate.to_f64() * cx.frametime).to_f32()
+    if accel > addspeed { accel = addspeed }
+    sv.vm.set_v(e, progs.E_VELOCITY, vel.ma(accel, dir))
+}
+
+/// DropPunchAngle
+fn drop_punch_angle(cx: q.Ctx, mut sv: Server, e: u32) {
+    let punch = sv.vm.v(e, progs.E_PUNCHANGLE)
+    let len: f32 = punch.normalize()
+    len = (len.to_f64() - 10.0 * cx.frametime).to_f32()
+    if len < 0.0 { len = 0.0 }
+    sv.vm.set_v(e, progs.E_PUNCHANGLE, punch.scale(len))
+}
+
+/// SV_WaterMove
+fn water_move(cx: q.Ctx, mut sv: Server, e: u32, cmd: q.UserCmd) {
+    let axes = q.angle_vectors(sv.vm.v(e, progs.E_V_ANGLE))
+    let f = axes.forward
+    let r = axes.right
+    let wish = q.v3(f.x * cmd.forwardmove + r.x * cmd.sidemove, f.y * cmd.forwardmove + r.y * cmd.sidemove, f.z * cmd.forwardmove + r.z * cmd.sidemove)
+    if cmd.forwardmove == 0.0 && cmd.sidemove == 0.0 && cmd.upmove == 0.0 { wish.z -= 60.0 } else { wish.z += cmd.upmove }
+    let maxspeed: f32 = cx.cv.f(.SvMaxspeed)
+    let wishspeed: f32 = wish.length()
+    if wishspeed > maxspeed {
+        wish = wish.scale(maxspeed / wishspeed)
+        wishspeed = maxspeed
+    }
+    wishspeed = (wishspeed.to_f64() * 0.7).to_f32()
+    // Water friction
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    let speed: f32 = vel.length()
+    let newspeed: f32 = 0.0
+    if speed != 0.0 {
+        newspeed = (speed.to_f64() - cx.frametime * speed.to_f64() * cx.cv.f(.SvFriction).to_f64()).to_f32()
+        if newspeed < 0.0 { newspeed = 0.0 }
+        vel = vel.scale(newspeed / speed)
+        sv.vm.set_v(e, progs.E_VELOCITY, vel)
+    }
+    // Water acceleration
+    if wishspeed == 0.0 { return }
+    let addspeed: f32 = wishspeed - newspeed
+    if addspeed <= 0.0 { return }
+    let _ = wish.normalize()
+    let rate: f32 = cx.cv.f(.SvAccelerate) * wishspeed
+    let accel: f32 = (rate.to_f64() * cx.frametime).to_f32()
+    if accel > addspeed { accel = addspeed }
+    sv.vm.set_v(e, progs.E_VELOCITY, vel.ma(accel, wish))
+}
+
+/// SV_WaterJump
+fn water_jump(mut sv: Server, e: u32) {
+    if sv.time > sv.vm.f(e, progs.E_TELEPORT_TIME).to_f64() || sv.vm.f(e, progs.E_WATERLEVEL) == 0.0 {
+        let flags: i32 = sv.vm.f(e, progs.E_FLAGS).to_i32() & ~q.FL_WATERJUMP
+        sv.vm.set_f(e, progs.E_FLAGS, flags.to_f32())
+        sv.vm.set_f(e, progs.E_TELEPORT_TIME, 0.0)
+    }
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    let dir = sv.vm.v(e, progs.E_MOVEDIR)
+    sv.vm.set_v(e, progs.E_VELOCITY, q.v3(dir.x, dir.y, vel.z))
+}
+
+/// SV_NoclipMove
+fn noclip_move(cx: q.Ctx, mut sv: Server, e: u32, cmd: q.UserCmd) {
+    let axes = q.angle_vectors(sv.vm.v(e, progs.E_V_ANGLE))
+    let f = axes.forward
+    let r = axes.right
+    let vel = q.v3(f.x * cmd.forwardmove + r.x * cmd.sidemove, f.y * cmd.forwardmove + r.y * cmd.sidemove, f.z * cmd.forwardmove + r.z * cmd.sidemove)
+    // Doubled to match the speed of running.
+    vel.z += cmd.upmove * 2.0
+    let maxspeed: f32 = cx.cv.f(.SvMaxspeed)
+    if vel.length() > maxspeed {
+        let _ = vel.normalize()
+        vel = vel.scale(maxspeed)
+    }
+    sv.vm.set_v(e, progs.E_VELOCITY, vel)
+}
+
+/// SV_AirMove: walking, and falling with a little control.
+fn air_move(cx: q.Ctx, mut sv: Server, e: u32, cmd: q.UserCmd, onground: bool) {
+    let axes = q.angle_vectors(sv.vm.v(e, progs.E_ANGLES))
+    let f = axes.forward
+    let r = axes.right
+    let fmove: f32 = cmd.forwardmove
+    let smove: f32 = cmd.sidemove
+    // Do not let the player walk back into the teleporter.
+    if sv.time < sv.vm.f(e, progs.E_TELEPORT_TIME).to_f64() && fmove < 0.0 { fmove = 0.0 }
+    let movetype: f32 = sv.vm.f(e, progs.E_MOVETYPE)
+    let up: f32 = if movetype.to_i32() != q.MOVETYPE_WALK { cmd.upmove } else { 0.0 }
+    let wishvel = q.v3(f.x * fmove + r.x * smove, f.y * fmove + r.y * smove, up)
+    let wishdir = wishvel
+    let wishspeed: f32 = wishdir.normalize()
+    let maxspeed: f32 = cx.cv.f(.SvMaxspeed)
+    if wishspeed > maxspeed {
+        wishvel = wishvel.scale(maxspeed / wishspeed)
+        wishspeed = maxspeed
+    }
+    if movetype == q.MOVETYPE_NOCLIP.to_f32() {
+        sv.vm.set_v(e, progs.E_VELOCITY, wishvel)
+    } else if onground {
+        user_friction(cx, mut sv, e)
+        accelerate(cx, mut sv, e, wishspeed, wishdir)
+    } else {
+        air_accelerate(cx, mut sv, e, wishspeed, wishvel)
+    }
+}
+
+/// SV_ClientThink: turns what client `c` wants into a velocity. The physics moves it later.
+pub fn client_think(cx: q.Ctx, mut sv: Server, c: u32) {
+    let e: u32 = sv.clients[c].edict
+    let movetype: f32 = sv.vm.f(e, progs.E_MOVETYPE)
+    if movetype == q.MOVETYPE_NONE.to_f32() { return }
+    let onground: bool = sv.vm.f(e, progs.E_FLAGS).to_i32() & q.FL_ONGROUND != 0
+    drop_punch_angle(cx, mut sv, e)
+    if sv.vm.f(e, progs.E_HEALTH) <= 0.0 { return }
+
+    let cmd: q.UserCmd = sv.clients[c].cmd
+    let v_angle = sv.vm.v(e, progs.E_V_ANGLE).add(sv.vm.v(e, progs.E_PUNCHANGLE))
+    let angles = sv.vm.v(e, progs.E_ANGLES)
+    angles.z = calc_roll(cx, angles, sv.vm.v(e, progs.E_VELOCITY)) * 4.0
+    if sv.vm.f(e, progs.E_FIXANGLE) == 0.0 {
+        // Others see a third of the pitch.
+        let pitch: f32 = v_angle.x
+        angles.x = (-pitch) / 3.0
+        angles.y = v_angle.y
+    }
+    sv.vm.set_v(e, progs.E_ANGLES, angles)
+
+    if sv.vm.f(e, progs.E_FLAGS).to_i32() & q.FL_WATERJUMP != 0 {
+        water_jump(mut sv, e)
+        return
+    }
+    let noclip: bool = movetype == q.MOVETYPE_NOCLIP.to_f32()
+    if noclip && cx.cv.on(.SvAltnoclip) { noclip_move(cx, mut sv, e, cmd) }
+    else if sv.vm.f(e, progs.E_WATERLEVEL) >= 2.0 && !noclip { water_move(cx, mut sv, e, cmd) }
+    else { air_move(cx, mut sv, e, cmd, onground) }
+}
+
+/// SV_ReadClientMove
+fn read_client_move(mut sv: Server, c: u32, mut r: q.MsgReader) {
+    let e: u32 = sv.clients[c].edict
+    let sent: f32 = r.float()
+    let slot: u32 = sv.clients[c].num_pings % 16
+    sv.clients[c].ping_times[slot] = (sv.time - sent.to_f64()).to_f32()
+    sv.clients[c].num_pings = (sv.clients[c].num_pings + 1) & 0xffff
+
+    let narrow: bool = sv.protocol == q.PROTOCOL_NETQUAKE
+    let x: f32 = if narrow { r.angle() } else { r.angle16() }
+    let y: f32 = if narrow { r.angle() } else { r.angle16() }
+    let z: f32 = if narrow { r.angle() } else { r.angle16() }
+    let angle = q.v3(x, y, z)
+    let forward: f32 = r.short().to_f32()
+    let side: f32 = r.short().to_f32()
+    let up: f32 = r.short().to_f32()
+    let bits: i32 = r.byte()
+    let impulse: i32 = r.byte()
+    // C uses what it has read before it finds out that the message was cut off. The client is dropped anyway.
+    if r.bad { return }
+    sv.vm.set_v(e, progs.E_V_ANGLE, angle)
+    sv.clients[c].cmd = q.UserCmd { viewangles: angle, forwardmove: forward, sidemove: side, upmove: up }
+    sv.vm.set_f(e, progs.E_BUTTON0, (bits & 1).to_f32())
+    sv.vm.set_f(e, progs.E_BUTTON2, ((bits & 2) >> 1).to_f32())
+    if impulse != 0 { sv.vm.set_f(e, progs.E_IMPULSE, impulse.to_f32()) }
+}
+
+/// One packet of client `c`. False if the client has to go.
+fn read_client_packet(mut cx: q.Ctx, mut sv: Server, c: u32, move data: Vec<u8>) -> bool fails { q.Stop } {
+    let r = q.MsgReader.new(move data, sv.protocolflags)
+    while true {
+        // A command made the client go away.
+        if !sv.clients[c].active { return false }
+        if r.bad {
+            cx.dprint("SV_ReadClientMessage: badread\n")
+            return false
+        }
+        if r.at_end() { return true }
+        let kind: i32 = r.char()
+        // C takes a byte of 255 for the end of the message.
+        if kind == 0 - 1 { return true }
+        if kind == q.CLC_NOP { continue }
+        if kind == q.CLC_DISCONNECT { return false }
+        if kind == q.CLC_MOVE {
+            read_client_move(mut sv, c, mut r)
+        } else if kind == q.CLC_STRINGCMD {
+            let line: str = r.string()
+            // A text without its end is not a command: C would run what is left in its buffer.
+            if r.bad { continue }
+            let _ = client_command(mut cx, mut sv, c, line)?
+        } else {
+            cx.dprint("SV_ReadClientMessage: unknown command char\n")
+            return false
+        }
+    }
+    true
+}
+
+/// SV_ReadClientMessage: everything that waits in the inbox. False if the client has to go.
+fn read_client_messages(mut cx: q.Ctx, mut sv: Server, c: u32) -> bool fails { q.Stop } {
+    let inbox: Vec<q.Packet> = std.mem.take(mut sv.clients[c].inbox)
+    for i in 0..inbox.len() {
+        let data: Vec<u8> = std.mem.take(mut inbox[i].data)
+        let ok: bool = read_client_packet(mut cx, mut sv, c, move data)?
+        if !ok { return false }
+    }
+    true
+}
+
 /// SV_RunClients
-pub fn run_clients(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {}
-/// SV_SetIdealPitch
-pub fn set_ideal_pitch(mut sv: Server, e: u32) {}
+pub fn run_clients(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    for c in 0..sv.maxclients {
+        if !sv.clients[c].active { continue }
+        sv.host_client = c
+        let ok: bool = read_client_messages(mut cx, mut sv, c)?
+        if !ok {
+            // The client misbehaved, or said goodbye.
+            if sv.clients[c].active { drop_client(mut cx, mut sv, c, false)? }
+            continue
+        }
+        if !sv.clients[c].spawned {
+            // No movement until a new packet comes.
+            sv.clients[c].cmd = q.UserCmd {}
+            continue
+        }
+        if !sv.paused && !stands_still(sv) { client_think(cx, mut sv, c) }
+    }
+}
