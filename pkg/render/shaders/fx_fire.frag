@@ -70,7 +70,10 @@ void main() {
     left *= 1.0 - a;
     if (left < 0.02) break;
   }
-  float hide = 1.0 - left;
+  // The sprite of 1996 was gone after 0.6 s. Whoever stands behind the smoke must stay in sight from then on.
+  float most = mix(1.0, 0.35, smoothstep(0.45, 0.70, age)) * (1.0 - smoothstep(0.75, 1.2, age));
+  sum *= most;
+  float hide = (1.0 - left) * most;
   if (hide < 0.002) discard;
   o = vec4(sum * i_air.a + i_air.rgb * hide, hide);
 }

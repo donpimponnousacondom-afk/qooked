@@ -87,10 +87,8 @@ priv fn add(mut f: q.Files, dir: str, name: str, music: bool) needs { std.sys.Fs
         f.add_pack("$dir/$file", std.sys.Fs.read("$dir/$file")?)?
         n += 1
     }
-    f.game = name.clone()
+    f.enter(name)
     f.save_dir = dir.clone()
-    if q.same_nocase(name, "hipnotic") || q.same_nocase(name, "quoth") { f.hipnotic = true }
-    if q.same_nocase(name, "rogue") { f.rogue = true }
 }
 
 /// Files that the game can read. A folder of Quake often holds other things too, videos for example.

@@ -1,5 +1,15 @@
-/* For the tests only: writes a different number into every field of every struct that crosses the border. */
-#include "qvk_abi.h"
+/* For the tests only. */
+#include "qvk.h"
+
+/* From now on the window has this size. The surface leaves it open, as on Wayland. */
+static uint32_t window_w, window_h;
+static void window_size(uint32_t *w, uint32_t *h) { *w = window_w, *h = window_h; }
+void qvk_test_window(uint32_t w, uint32_t h) {
+    window_w = w, window_h = h;
+    g.hooks.drawable_size = window_size;
+}
+
+/* Writes a different number into every field of every struct that crosses the border. */
 
 void qvk_test_fill(Config *c, Info *i, Stats *s, ImageDesc *d, RasterDesc *r, PassDesc *p, Geom *q, Instance *t) {
     *c = (Config){ .hooks = 1, .width = 2, .height = 3, .vsync = 4, .hdr = 5, .validate = 6, .device = -7, .frames = 8, .careful = 9, .dry = 10 };

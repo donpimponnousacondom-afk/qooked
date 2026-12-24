@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Builds the reference: QuakeSpasm's C code without window, sound and GPU. See docs/parity.md.
 #   tools/parity/build.sh [folder]      default: build/parity, result: <folder>/qsref
-# QS=<folder of quakespasm> (default /var/tmp/qooked-dev/ports/quakespasm) is only read.
+# QS=<folder of quakespasm> (default build/quakespasm) is only read.
 # OPT="-O0" builds with other compiler flags, CC=clang with another compiler.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 to=${1:-$root/build/parity}
-qs=${QS:-/var/tmp/qooked-dev/ports/quakespasm}
+qs=${QS:-$root/build/quakespasm}
+[ -f "$qs/Quake/host.c" ] || { echo "no QuakeSpasm source in $qs: put it there or set QS, see docs/development.md" >&2; exit 1; }
 rm -rf "$to/src" "$to/obj"
 mkdir -p "$to/src" "$to/obj"
 cp "$qs"/Quake/*.[ch] "$qs"/Quake/progdefs.q1 "$to/src/"

@@ -43,9 +43,9 @@ pub fn Input.new() -> Input { Input {} }
 pub fn Input.is_down(i: Input, key: i32) -> bool { key >= 0 && key < 256 && i.held[key.to_u64()] }
 
 /// Takes all waiting events. Call it once a frame. While the game is played (`in_game`) the left stick
-/// walks; otherwise it works as arrow keys. Without `pads` (joy_enable) no gamepad does anything, and a button that was down
-/// goes up. `trigger` is how far a trigger must go to count as pressed (joy_deadzone_trigger).
-pub fn Input.pump(mut i: Input, in_game: bool, pads: bool, trigger: f32) needs { Host } {
+/// walks, which `cl.sticks` sees to; otherwise it works as arrow keys. joy_enable 0 is a gamepad that nobody
+/// touches, and joy_deadzone_trigger says how far a trigger must go to count as pressed.
+pub fn Input.pump(mut i: Input, in_game: bool, cv: q.Cvars) needs { Host } {
     i.begin()
     let full: u64 = i.events.len()
     let n: u64 = full
@@ -58,8 +58,8 @@ pub fn Input.pump(mut i: Input, in_game: bool, pads: bool, trigger: f32) needs {
     }
     let grabbed: bool = Host.info().grabbed
     if !grabbed { i.dx = 0.0; i.dy = 0.0 }
-    let pad: PadState = if pads { Host.pad() } else { PadState {} }
-    i.take_pad(pad, Host.now_ns(), in_game, trigger)
+    let pad: PadState = if cv.on(.JoyEnable) { Host.pad() } else { PadState {} }
+    i.take_pad(pad, Host.now_ns(), in_game, cv.f(.JoyDeadzoneTrigger))
 }
 
 fn Input.begin(mut i: Input) {

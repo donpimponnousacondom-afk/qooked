@@ -146,7 +146,12 @@ fn Game.changelevel(mut g: Game, map: str) fails { q.Stop } {
     }
     if !g.cx.files.has("maps/$map.bsp") {
         // C ends the game, and a dedicated server with it. A slip of the finger should not throw everybody out.
-        if g.dedicated { g.cx.print("cannot find map maps/$map.bsp\n"); return }
+        if g.dedicated {
+            g.cx.print("cannot find map maps/$map.bsp\n")
+            // When the program wants to go there, everybody already looks at the scores and would do so for ever.
+            if g.sv.changelevel_issued { g.restart()? }
+            return
+        }
         fail .Error("cannot find map maps/$map.bsp")
     }
     g.ui.dest = .Game

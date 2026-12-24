@@ -14,6 +14,13 @@ priv fn open_server(mut a: Net, mut s: Socket) needs { std.sys.Net, std.sys.Dns 
     assert false
 }
 
+/// Both ends work once. On a busy machine a packet needs a moment even to itself, and the clock of these tests runs much faster.
+priv fn both(mut a: Net, mut sa: Socket, mut b: Net, mut sb: Socket, now: f64) needs { std.sys.Net, std.sys.Dns, std.sys.Clock } {
+    pump(mut b, mut sb, now)
+    pump(mut a, mut sa, now)
+    std.sys.Clock.sleep(std.time.millis(1))
+}
+
 test "two sockets on this machine" {
     provide { std.sys.Host } {
         let a: Net = Net.new()
@@ -28,8 +35,7 @@ test "two sockets on this machine" {
         let s: u32 = 0
         let now: f64 = 0.0
         while now < 5.0 && (s == 0 || b.status(c) != .Open || b.found().len() == 0) {
-            pump(mut b, mut sb, now)
-            pump(mut a, mut sa, now)
+            both(mut a, mut sa, mut b, mut sb, now)
             if a.accept() is .Some(x) { s = x }
             now += 0.01
         }
@@ -47,8 +53,7 @@ test "two sockets on this machine" {
         let at_a: u64 = 0
         let end: f64 = now + 20.0
         while now < end && (at_b < 2 || at_a < 2 || !a.can_send(s)) {
-            pump(mut a, mut sa, now)
-            pump(mut b, mut sb, now)
+            both(mut a, mut sa, mut b, mut sb, now)
             while b.recv(c) is .Some(p) {
                 assert p.data.len() == (if at_b == 0 { 20000u64 } else { 3 })
                 at_b += 1
@@ -64,12 +69,12 @@ test "two sockets on this machine" {
         pump(mut a, mut sa, now)
         assert sa.port(VIA_SERVER) == old
         let c2: u32 = b.connect(now, "127.0.0.1") ?? 0
-        for i in 0..50 { pump(mut b, mut sb, now); pump(mut a, mut sa, now) }
+        for i in 0..50 { both(mut a, mut sa, mut b, mut sb, now) }
         let s2: u32 = a.accept() ?? 0
         assert b.status(c2) == .Open && s2 != 0
-        for i in 0..50 { pump(mut b, mut sb, now); pump(mut a, mut sa, now) }
+        for i in 0..50 { both(mut a, mut sa, mut b, mut sb, now) }
         a.send(now, s, [41])
-        for i in 0..50 { pump(mut b, mut sb, now); pump(mut a, mut sa, now) }
+        for i in 0..50 { both(mut a, mut sa, mut b, mut sb, now) }
         assert b.recv(c) is .Some && a.can_send(s)
 
         // Closing: the socket stays until the last message has arrived.
@@ -82,8 +87,7 @@ test "two sockets on this machine" {
         assert sa.port(VIA_SERVER) != 0 && a.status(s) == .Closed
         let last: Vec<u8> = []
         for i in 0..50 {
-            pump(mut b, mut sb, now)
-            pump(mut a, mut sa, now)
+            both(mut a, mut sa, mut b, mut sb, now)
             if b.recv(c) is .Some(p) { last.push(p.data[0]) }
         }
         assert last == [42, 43]

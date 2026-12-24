@@ -129,7 +129,8 @@ save() { # F6 until it is done: a game that has just begun cannot be saved yet
     # One at a time: each waits for a picture, and on a slow machine the keys of the next step would come after them all.
     xd key F6
     await 'Saving game to .*quick|^Can.t save' $((end - SECONDS)) || return 1
-    case $said in Saving*) await '^done'; return ;; esac
+    # The file is written right after the word: with the next picture it is there.
+    case $said in Saving*) await '^done' && tick; return ;; esac
     sleep 0.3
   done
   wrong "F6 saved nothing"

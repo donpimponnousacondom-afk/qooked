@@ -179,11 +179,18 @@ def judge(name, g, folder, problems):
                 continue
             if bad in logs[who] and "config.cfg" not in logs[who].split(bad)[1][:120]:
                 problems.append(f"{who}: {logs[who][logs[who].index(bad):][:160].splitlines()[0]}")
-    server, _ = check.read(f"{folder}/server.report")
+    server = []
+    if os.path.exists(f"{folder}/server.report"):
+        server, _ = check.read(f"{folder}/server.report")
+    else:
+        problems.append(f"the server ended before it wrote a report: {logs['server'][-200:]!r}")
     kills = 0
     spoken = []
     for i, kind in enumerate(g.players):
         who = f"client{i}"
+        if not os.path.exists(f"{folder}/{who}.report"):
+            problems.append(f"{who} ({kind}) ended before it wrote a report: {logs[who][-200:]!r}")
+            continue
         mine, frames = check.read(f"{folder}/{who}.report")
         got = check.compare(server, mine, g.lag * g.speed, "bot" if g.hostile else "")
         if g.check and i not in g.extra.get("unchecked", []):
