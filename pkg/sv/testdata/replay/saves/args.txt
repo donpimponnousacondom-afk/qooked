@@ -1,0 +1,1 @@
+-map lq_e0m7 -skill 3 -protocol 666
