@@ -192,7 +192,7 @@ priv fn shot_files(mut cx: q.Ctx, o: ShotOptions) needs { std.sys.Fs } fails { S
 priv fn read_map_files(mut cx: q.Ctx, root: str, map: str) needs { std.sys.Fs } fails { ShotError } {
     for end in ["bsp", "lit", "ent"] { read_into(mut cx, root, "maps/$map.$end")? }
 }
-priv fn read_into(mut cx: q.Ctx, root: str, name: str) needs { std.sys.Fs } fails { ShotError } {
+fn read_into(mut cx: q.Ctx, root: str, name: str) needs { std.sys.Fs } fails { ShotError } {
     let path: str = "$root/$name"
     if !(std.sys.Fs.exists(path) ?? false) { return }
     let d: Vec<u8> = std.sys.Fs.read(path) catch { _ => fail ShotError { why: "cannot read $path" } }
