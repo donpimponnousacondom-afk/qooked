@@ -111,7 +111,7 @@ const char *plat_test_vulkan(void) {
         return said;
     }
     uint64_t surface = 0;
-    if (h->create_surface(vk, &surface) != 1 || !surface) return plat_error();
+    if (h->create_surface(vk, &surface) != 0 || !surface) return plat_error();
 
     int (*devices)(void *, uint32_t *, void **) =
         (int (*)(void *, uint32_t *, void **))h->get_instance_proc_addr(vk, "vkEnumeratePhysicalDevices");

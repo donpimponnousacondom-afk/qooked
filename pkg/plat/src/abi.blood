@@ -124,7 +124,7 @@ pub struct PadState {
 
 /// src/shim.c. Games use `Host` instead.
 pub extern service Sdl {
-    fn open(title: [u8], app_id: [u8], cfg: HostConfig) -> bool = "plat_open"
+    fn open(title: [u8], app_id: [u8], config: HostConfig) -> bool = "plat_open"
     fn close() = "plat_close"
     fn error() -> std.ffi.CStr = "plat_error"
     fn info(mut out: HostInfo) = "plat_info"

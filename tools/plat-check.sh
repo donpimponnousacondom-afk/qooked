@@ -93,6 +93,7 @@ for v in a[0::2]:
     zero = zero + 1 if v == 0 else 0
     longest = max(longest, zero)
 print(f'sound: {len(a) / 96000:.1f} s recorded, longest silence {longest / 48000:.2f} s')
+if longest < 48000: print('the sound went on without focus'); ok = False
 sys.exit(0 if ok else 1)
 P
 [ $bad = 0 ] && echo "platform check passed"

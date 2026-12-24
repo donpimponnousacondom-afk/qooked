@@ -42,8 +42,8 @@ typedef struct PadState {
 } PadState;
 _Static_assert(sizeof(PadState) == 32, "PadState");
 
-/* For the Vulkan layer in pkg/gpu, which has the same declaration. create_surface returns 1 when it
- * worked and 0 when it did not; plat_error() then says why. */
+/* For the Vulkan layer in pkg/gpu, which has the same declaration. create_surface returns 0
+ * when it worked, like Vulkan, and -1 when it did not; plat_error() then says why. */
 typedef struct QvkHooks {
     void *(*get_instance_proc_addr)(void *instance, const char *name);
     const char *const *(*instance_extensions)(uint32_t *count);

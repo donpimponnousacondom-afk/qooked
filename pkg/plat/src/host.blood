@@ -60,8 +60,8 @@ pub service Host {
 
 /// The real window. It opens where `provide` starts and closes however the block ends. `app_id` is a
 /// reversed domain name: Linux desktops use it to find the .desktop file of the program.
-pub layer Host.Sdl(move title: str, move app_id: str, cfg: HostConfig): Host needs { Sdl } fails { HostError } {
-    let opened: bool = sdl_open(title, app_id, cfg)?
+pub layer Host.Sdl(move title: str, move app_id: str, config: HostConfig): Host needs { Sdl } fails { HostError } {
+    let opened: bool = sdl_open(title, app_id, config)?
     defer sdl_close()
 
     fn poll(mut out: [HostEvent]) -> u64 { sdl_poll(mut out) }
@@ -158,8 +158,8 @@ priv fn sdl_ok(ok: bool) needs { Sdl } fails { HostError } {
     if !ok { fail sdl_error() }
 }
 
-priv fn sdl_open(title: str, app_id: str, cfg: HostConfig) -> bool needs { Sdl } fails { HostError } {
-    sdl_ok(Sdl.open(title, app_id, cfg))?
+priv fn sdl_open(title: str, app_id: str, config: HostConfig) -> bool needs { Sdl } fails { HostError } {
+    sdl_ok(Sdl.open(title, app_id, config))?
     let side: u32 = 64
     // A window without its picture is still a window.
     let _ = Sdl.set_icon(icon(side), side)

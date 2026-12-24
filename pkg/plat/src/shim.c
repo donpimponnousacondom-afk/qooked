@@ -175,14 +175,15 @@ static const char *const *vk_extensions(uint32_t *count) { return SDL_Vulkan_Get
 
 static int vk_surface(void *instance, uint64_t *surface) {
     VkSurfaceKHR s = 0;
-    if (!SDL_Vulkan_CreateSurface(g.win, (VkInstance)instance, NULL, &s)) return fail("Vulkan surface");
+    if (!SDL_Vulkan_CreateSurface(g.win, (VkInstance)instance, NULL, &s)) return fail("Vulkan surface") - 1;
     *surface = (uint64_t)s;
-    return 1;
+    return 0;
 }
 
+/* 0 while minimised, when there is nothing to draw into. */
 static void vk_size(uint32_t *w, uint32_t *h) {
     int pw = 0, ph = 0;
-    SDL_GetWindowSizeInPixels(g.win, &pw, &ph);
+    if (!(SDL_GetWindowFlags(g.win) & SDL_WINDOW_MINIMIZED)) SDL_GetWindowSizeInPixels(g.win, &pw, &ph);
     *w = (uint32_t)pw;
     *h = (uint32_t)ph;
 }
