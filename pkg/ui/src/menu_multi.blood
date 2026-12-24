@@ -1,0 +1,450 @@
+// Playing with others: join, search, server list, new game, setup of name and colours (the network half of menu.c).
+// There is only TCP/IP now, so the page that asked for IPX or TCP/IP is gone.
+namespace ui
+
+/// A group of maps that belong together: "e1m1", "e1m2", ... or "dm1", "dm2", ...
+struct Episode { name: str, maps: Vec<str> }
+
+/// svs.maxclientslimit
+const MAX_PLAYERS: i32 = 16
+
+priv fn multi_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    if k == q.K_ESCAPE { show(mut u, .Main); return }
+    if move_cursor(mut u, k, 3, false) || !is_enter(k) { return }
+    let name: str = match at(u) { 0 => "menu_join", 1 => "menu_newgame", _ => "menu_setup" }
+    let _ = menu_open(mut cx, mut u, c, name)
+}
+
+// Text fields -----------------------------------------------------------------------------------------------------------------------
+
+/// Adds a letter to a field of at most `most`.
+priv fn type_into(mut s: str, ch: i32, most: i32) {
+    if ch >= 32 && ch < 256 && ch != 127 && ch != '"' && letters(s) < most { s.push_scalar(ch.to_u32()) }
+}
+priv fn erase(mut s: str) {
+    let n: u64 = s.len()
+    if n == 0 { return }
+    n -= 1
+    while n > 0 && !s.is_char_boundary(n) { n -= 1 }
+    s = s[0..n].clone()
+}
+/// A field in its box with the text cursor behind the text if it is the active one.
+priv fn m_field(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, x: f32, y: f32, width: i32, s: str, active: bool) {
+    m_box(mut cx, mut u, mut out, k, x - 8.0, y - 8.0, width, 1)
+    m_print(mut out, k, x, y, s)
+    if active { m_char(mut out, k, x + 8.0 * letters(s).to_f32(), y, caret(cx)) }
+}
+
+// Setup -----------------------------------------------------------------------------------------------------------------------------
+
+const SETUP_Y: [f32; 5] = [40.0, 56.0, 80.0, 104.0, 140.0]
+
+priv fn open_setup(mut cx: q.Ctx, mut u: Ui) {
+    show(mut u, .Setup)
+    put_at(mut u, 4)
+    u.menu.name = cx.cv.text(.ClName)
+    u.menu.hostname = cx.cv.text(.Hostname)
+    let v: i32 = cx.cv.i(.ClColor)
+    u.menu.top_color = (v >> 4) & 15
+    u.menu.bottom_color = v & 15
+}
+
+priv fn setup_char(mut u: Ui, ch: i32) {
+    if at(u) == 0 { type_into(mut u.menu.hostname, ch, 15) }
+    if at(u) == 1 { type_into(mut u.menu.name, ch, 15) }
+}
+
+/// M_Setup_Key
+priv fn setup_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    if k == q.K_ESCAPE { show(mut u, .Multi); return }
+    let n: i32 = at(u)
+    if k == q.K_BACKSPACE {
+        if n == 0 { erase(mut u.menu.hostname) }
+        if n == 1 { erase(mut u.menu.name) }
+        return
+    }
+    if move_cursor(mut u, k, 5, false) { return }
+    let dir: i32 = if k == q.K_LEFTARROW { -1 } else if k == q.K_RIGHTARROW || is_enter(k) { 1 } else { 0 }
+    if dir == 0 { return }
+    if n == 2 || n == 3 {
+        local_sound(mut u, "misc/menu3.wav")
+        if n == 2 { u.menu.top_color = (u.menu.top_color + dir + 14) % 14 } else { u.menu.bottom_color = (u.menu.bottom_color + dir + 14) % 14 }
+    }
+    if n != 4 || !is_enter(k) { return }
+    if u.menu.name != cx.cv.text(.ClName) { cx.cmd.add("name \"${u.menu.name}\"\n") }
+    if u.menu.hostname != cx.cv.text(.Hostname) { cx.cv.set(.Hostname, u.menu.hostname) }
+    let color: i32 = u.menu.top_color * 16 + u.menu.bottom_color
+    if color != cx.cv.i(.ClColor) { cx.cmd.add("color ${u.menu.top_color} ${u.menu.bottom_color}\n") }
+    show(mut u, .Multi)
+}
+
+/// Draw_TransPicTranslate: the picture of the player in two colours. Every pair is made once.
+priv fn player_pic(mut cx: q.Ctx, mut u: Ui, top: i32, bottom: i32) -> Option<u32> {
+    let name: str = "menuplyr $top $bottom"
+    if u.con.pic_at.lookup(name) is .Some(known) { return known }
+    let .Some(base) = pic(mut cx, mut u, "gfx/menuplyr.lmp") else { return .None }
+    let p: q.Pic = u.pics[base.to_u64()].clone()
+    let pixels: Vec<u8> = p.pixels.clone()
+    for b in mut pixels {
+        if b >= 16 && b < 32 { b = shade(top, b.to_i32() - 16) } else if b >= 96 && b < 112 { b = shade(bottom, b.to_i32() - 96) }
+    }
+    .Some(add_pic(mut u, name, p.w, p.h, pixels))
+}
+/// Rows 8 and up of the palette run from bright to dark, so they are turned around (R_TranslatePlayerSkin).
+priv fn shade(color: i32, n: i32) -> u8 { (color * 16 + (if color < 8 { n } else { 15 - n })).to_u8() }
+
+/// M_Setup_Draw
+priv fn setup_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
+    let n: i32 = at(u)
+    m_head(mut cx, mut u, mut out, k, "gfx/p_multi.lmp")
+    let host: str = u.menu.hostname.clone()
+    let name: str = u.menu.name.clone()
+    m_print(mut out, k, 64.0, 40.0, "Hostname")
+    m_field(mut cx, mut u, mut out, k, 168.0, 40.0, 16, host, n == 0)
+    m_print(mut out, k, 64.0, 56.0, "Your name")
+    m_field(mut cx, mut u, mut out, k, 168.0, 56.0, 16, name, n == 1)
+    m_print(mut out, k, 64.0, 80.0, "Shirt color")
+    m_print(mut out, k, 64.0, 104.0, "Pants color")
+    m_box(mut cx, mut u, mut out, k, 64.0, 132.0, 14, 1)
+    m_print(mut out, k, 72.0, 140.0, "Accept Changes")
+    m_pic(mut cx, mut u, mut out, k, "gfx/bigbox.lmp", 160.0, 64.0)
+    let (top, bottom) = (u.menu.top_color, u.menu.bottom_color)
+    if player_pic(mut cx, mut u, top, bottom) is .Some(p) { draw_pic(u, mut out, p, k.px(172.0), k.py(72.0), k.s, WHITE) }
+    m_char(mut out, k, 56.0, SETUP_Y[n.to_u64()], arrow(cx))
+    for i in 0..5u64 { hot(mut u, k, 56.0, SETUP_Y[i] - 4.0, 104.0, 16.0, i.to_i32()) }
+    hot(mut u, k, 160.0, 34.0, 144.0, 15.0, 0)
+    hot(mut u, k, 160.0, 50.0, 144.0, 14.0, 1)
+    // A click on the shirt or the trousers changes them.
+    hot(mut u, k, 160.0, 64.0, 72.0, 36.0, 2)
+    hot(mut u, k, 160.0, 100.0, 72.0, 36.0, 3)
+}
+
+// Join ------------------------------------------------------------------------------------------------------------------------------
+
+const JOIN_Y: [f32; 3] = [72.0, 92.0, 124.0]
+
+priv fn join_char(mut u: Ui, ch: i32) {
+    if at(u) == 0 && ch >= '0' && ch <= '9' { type_into(mut u.menu.port, ch, 5) }
+    if at(u) == 2 { type_into(mut u.menu.address, ch, 40) }
+}
+
+/// "connect" for an address; without a port of its own it gets the one of the page.
+priv fn connect_to(mut cx: q.Ctx, mut u: Ui, address: str) {
+    let port: str = u.menu.port.clone()
+    menu_close(mut u)
+    u.menu.joining = true
+    let where_to: str = address.clone()
+    if port != "26000" && !port.is_empty() && !address.contains(":") { where_to.push(":$port") }
+    cx.cmd.add("connect \"$where_to\"\n")
+}
+
+/// M_LanConfig_Key
+priv fn join_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    if k == q.K_ESCAPE { show(mut u, .Multi); return }
+    let n: i32 = at(u)
+    if k == q.K_BACKSPACE {
+        if n == 0 { erase(mut u.menu.port) }
+        if n == 2 { erase(mut u.menu.address) }
+        return
+    }
+    if move_cursor(mut u, k, 3, false) || !is_enter(k) {
+        if q.atoi(u.menu.port) > 65535 { u.menu.port = "26000" }
+        return
+    }
+    if n == 1 { start_search(mut cx, mut u) }
+    if n == 2 && !u.menu.address.is_empty() {
+        let address: str = std.text.trim(u.menu.address)
+        connect_to(mut cx, mut u, address)
+    }
+}
+
+/// M_LanConfig_Draw
+priv fn join_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
+    let n: i32 = at(u)
+    m_head(mut cx, mut u, mut out, k, "gfx/p_multi.lmp")
+    let port: str = u.menu.port.clone()
+    let address: str = u.menu.address.clone()
+    m_print(mut out, k, 72.0, 48.0, "Join Game")
+    m_print(mut out, k, 80.0, 72.0, "Port")
+    m_field(mut cx, mut u, mut out, k, 152.0, 72.0, 6, port, n == 0)
+    m_print(mut out, k, 80.0, 92.0, "Search for local games...")
+    m_print(mut out, k, 80.0, 108.0, "Join game at:")
+    // The end of a long address stays in sight.
+    let shown: str = address
+    while letters(shown) > 21 {
+        let first: u64 = 1
+        while !shown.is_char_boundary(first) { first += 1 }
+        shown = shown[first..shown.len()].clone()
+    }
+    m_field(mut cx, mut u, mut out, k, 96.0, 124.0, 22, shown, n == 2)
+    m_char(mut out, k, 72.0, JOIN_Y[n.to_u64()], arrow(cx))
+    if !u.menu.reason.is_empty() { m_mid(mut out, k, 148.0, u.menu.reason, true) }
+    for i in 0..3u64 { hot(mut u, k, 72.0, JOIN_Y[i] - 6.0, 232.0, 20.0, i.to_i32()) }
+}
+
+/// M_Menu_Search_f: the host looks for servers while `wants_servers` is set and clears it when it is done.
+priv fn start_search(mut cx: q.Ctx, mut u: Ui) {
+    show(mut u, .Search)
+    u.menu.entersound = false
+    u.servers.clear()
+    u.wants_servers = true
+    u.menu.search_start = cx.realtime
+    u.menu.search_done = 0.0
+}
+
+/// M_Search_Draw, which also decides what comes next.
+priv fn search_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
+    m_title(mut cx, mut u, mut out, k, "gfx/p_multi.lmp", 4.0)
+    m_box(mut cx, mut u, mut out, k, 108.0, 32.0, 12, 1)
+    m_print(mut out, k, 116.0, 40.0, "Searching...")
+    // Nobody may answer for ever.
+    if cx.realtime - u.menu.search_start > 5.0 { u.wants_servers = false }
+    if u.wants_servers { return }
+    if !u.servers.is_empty() {
+        show(mut u, .Servers)
+        put_at(mut u, 0)
+        return
+    }
+    if u.menu.search_done == 0.0 { u.menu.search_done = cx.realtime }
+    m_white(mut out, k, 72.0, 64.0, "No Quake servers found")
+    if cx.realtime - u.menu.search_done >= 3.0 { show(mut u, .Join) }
+}
+
+/// The first `n` letters, filled up with blanks ("%-15.15s").
+priv fn column(s: str, n: i32) -> str {
+    let out: str = ""
+    let have: i32 = 0
+    for ch in s.chars() { if have < n { out.push_scalar(ch); have += 1 } }
+    while have < n { out.push(" "); have += 1 }
+    out
+}
+
+/// M_ServerList_Draw, NET_SlistPrintServer
+priv fn servers_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
+    m_title(mut cx, mut u, mut out, k, "gfx/p_multi.lmp", 4.0)
+    let count: i32 = u.servers.len().to_i32()
+    let n: i32 = std.num.min(at(u), std.num.max(count - 1, 0))
+    let top: i32 = scroll(mut u, n, count, 18)
+    let end: i32 = std.num.min(top + 18, count)
+    for i in top..end {
+        let s: [str; 4] = u.servers[i.to_u64()].clone()
+        let y: f32 = 32.0 + 8.0 * (i - top).to_f32()
+        m_print(mut out, k, 16.0, y, "${column(s[0], 15)} ${column(s[1], 15)} ${column(s[2], 6)}")
+        hot(mut u, k, 0.0, y, 320.0, 8.0, i)
+    }
+    m_char(mut out, k, 0.0, 32.0 + 8.0 * (n - top).to_f32(), arrow(cx))
+    if n < count { m_mid(mut out, k, 180.0, u.servers[n.to_u64()][3], true) }
+    m_mid(mut out, k, 190.0, "Enter: join   Space: search again", false)
+}
+
+priv fn servers_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    if k == q.K_ESCAPE { u.menu.reason = ""; show(mut u, .Join); return }
+    if k == q.K_SPACE { start_search(mut cx, mut u); return }
+    let count: i32 = u.servers.len().to_i32()
+    if count == 0 || move_cursor(mut u, k, count, true) || !is_enter(k) { return }
+    if at(u) >= count { return }
+    local_sound(mut u, "misc/menu2.wav")
+    let address: str = u.servers[at(u).to_u64()][3].clone()
+    connect_to(mut cx, mut u, address)
+}
+
+// New game --------------------------------------------------------------------------------------------------------------------------
+
+const NEW_GAME_Y: [f32; 9] = [40.0, 56.0, 64.0, 72.0, 80.0, 88.0, 96.0, 112.0, 120.0]
+
+/// The maps there are, in groups. C has three fixed tables for this; here any game finds its own.
+priv fn find_episodes(files: q.Files) -> Vec<Episode> {
+    let out: Vec<Episode> = []
+    for file in files.list("maps/", ".bsp") {
+        let map: str = file[5..file.len() - 4].clone()
+        // Boxes of ammunition and health are maps too. Paths with folders are not levels.
+        if map.starts_with("b_") || map.contains("/") { continue }
+        let end: u64 = map.len()
+        while end > 0 && map.byte(end - 1) >= '0' && map.byte(end - 1) <= '9' { end -= 1 }
+        let group: str = map[0..end].clone()
+        // "e1m" + "1" belongs to "e1".
+        if end >= 2 && end < map.len() && group.ends_with("m") && group.byte(end - 2) >= '0' && group.byte(end - 2) <= '9' {
+            group = group[0..end - 1].clone()
+        }
+        let known: bool = false
+        for e in mut out { if e.name == group { e.maps.push(map.clone()); known = true } }
+        if !known { out.push(Episode { name: group, maps: [map] }) }
+    }
+    for e in mut out { e.maps.sort_by { a, b => number_at_end(a).cmp(number_at_end(b)) } }
+    // The map that every game begins with comes first.
+    let sorted: Vec<Episode> = []
+    for e in out { if e.name == "start" { sorted.push(e.clone()) } }
+    for e in out { if e.name != "start" { sorted.push(e.clone()) } }
+    sorted
+}
+priv fn number_at_end(map: str) -> i32 {
+    let at_digit: u64 = map.len()
+    while at_digit > 0 && map.byte(at_digit - 1) >= '0' && map.byte(at_digit - 1) <= '9' { at_digit -= 1 }
+    q.atoi(map[at_digit..map.len()])
+}
+
+priv fn episode_title(name: str) -> str {
+    match name {
+        "start" => "Welcome"
+        "end" => "Final Level"
+        "e1" => "Doomed Dimension"
+        "e2" => "Realm of Black Magic"
+        "e3" => "Netherworld"
+        "e4" => "The Elder World"
+        "hip1" => "Fortress of the Dead"
+        "hip2" => "Dominion of Darkness"
+        "hip3" => "The Rift"
+        "r1" => "Hell's Fortress"
+        "r2" => "Corridors of Time"
+        "dm" | "lqdm" | "hipdm" | "ctf" => "Deathmatch Arena"
+        "lq_e0" => "Episode 0"
+        "lq_e1" => "Episode 1"
+        "lq_e2" => "Episode 2"
+        "lq_e3" => "Episode 3"
+        "lq_e4" => "Episode 4"
+        "lq_end" => "Final Level"
+        _ => name.clone()
+    }
+}
+
+/// The "message" of a map: its name in the words of its author.
+priv fn map_title(files: q.Files, map: str) -> str {
+    let .Some(at_file) = files.find("maps/$map.bsp") else { return "" }
+    let b: [u8] = files.view(at_file)
+    if b.len() < 12 { return "" }
+    let from_byte: u64 = std.bytes.load_u32_le(b, 4).to_u64()
+    let size: u64 = std.num.min(std.bytes.load_u32_le(b, 8).to_u64(), 4096)
+    if from_byte + size > b.len() { return "" }
+    let text_of: Vec<u8> = []
+    text_of.push_bytes(b[from_byte..from_byte + size])
+    let p: q.Parser = q.Parser.of(text_of)
+    let key: str = ""
+    while p.next() is .Some(word) {
+        if word == "}" { return "" }
+        if word == "{" { continue }
+        if key.is_empty() { key = word; continue }
+        if key == "message" { return word }
+        key = ""
+    }
+    ""
+}
+
+/// M_Menu_GameOptions_f
+priv fn open_new_game(mut cx: q.Ctx, mut u: Ui) {
+    show(mut u, .NewGame)
+    if u.menu.maxplayers < 2 { u.menu.maxplayers = 8 }
+    if u.menu.episodes.is_empty() { u.menu.episodes = find_episodes(cx.files) }
+    name_level(mut cx, mut u)
+}
+priv fn chosen_map(u: Ui) -> str {
+    let e: u64 = u.menu.episode.to_u64()
+    if e >= u.menu.episodes.len() { return "start" }
+    u.menu.episodes[e].maps.get_cloned(u.menu.level.to_u64()) ?? "start"
+}
+priv fn name_level(mut cx: q.Ctx, mut u: Ui) {
+    let map: str = chosen_map(u)
+    u.menu.level_name = map_title(cx.files, map)
+}
+
+/// The value after `v` in 0, step, 2 step, ... most, around the ends.
+priv fn turn(v: f32, dir: i32, step: f32, most: f32) -> f32 {
+    let n: f32 = v + dir.to_f32() * step
+    if n > most { return 0.0 }
+    if n < 0.0 { return most }
+    n
+}
+
+/// M_NetStart_Change
+priv fn new_game_change(mut cx: q.Ctx, mut u: Ui, dir: i32) {
+    let rogue: bool = u.sbar.rogue
+    match at(u) {
+        1 => u.menu.maxplayers = std.num.clamp(u.menu.maxplayers + dir, 2, MAX_PLAYERS)
+        2 => { cx.cv.set(.Coop, if cx.cv.on(.Coop) { "0" } else { "1" }) }
+        3 => turn_cvar(mut cx, .Teamplay, dir, 1.0, if rogue { 6.0 } else { 2.0 })
+        4 => turn_cvar(mut cx, .Skill, dir, 1.0, 3.0)
+        5 => turn_cvar(mut cx, .Fraglimit, dir, 10.0, 100.0)
+        6 => turn_cvar(mut cx, .Timelimit, dir, 5.0, 60.0)
+        7 => {
+            let n: i32 = u.menu.episodes.len().to_i32()
+            if n > 0 { u.menu.episode = (u.menu.episode + dir + n) % n }
+            u.menu.level = 0
+            name_level(mut cx, mut u)
+        }
+        8 => {
+            let e: u64 = u.menu.episode.to_u64()
+            if e >= u.menu.episodes.len() { return }
+            let n: i32 = u.menu.episodes[e].maps.len().to_i32()
+            u.menu.level = (u.menu.level + dir + n) % n
+            name_level(mut cx, mut u)
+        }
+        _ => {}
+    }
+}
+priv fn turn_cvar(mut cx: q.Ctx, id: q.Cv, dir: i32, step: f32, most: f32) {
+    let v: f32 = turn(cx.cv.f(id), dir, step, most)
+    cx.cv.set_f(id, v)
+}
+
+/// M_GameOptions_Key
+priv fn new_game_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    if k == q.K_ESCAPE { show(mut u, .Multi); return }
+    if move_cursor(mut u, k, 9, false) { return }
+    if at(u) == 0 {
+        if !is_enter(k) { return }
+        local_sound(mut u, "misc/menu2.wav")
+        let map: str = chosen_map(u)
+        if c.cls.state == .Connected { cx.cmd.add("disconnect\n") }
+        cx.cmd.add("listen 0\nmaxplayers ${u.menu.maxplayers}\n")
+        cx.cmd.add("map $map\n")
+        u.loading = true
+        menu_close(mut u)
+        return
+    }
+    let dir: i32 = if k == q.K_LEFTARROW { -1 } else if k == q.K_RIGHTARROW || is_enter(k) { 1 } else { 0 }
+    if dir == 0 { return }
+    local_sound(mut u, "misc/menu3.wav")
+    new_game_change(mut cx, mut u, dir)
+}
+
+/// M_GameOptions_Draw
+priv fn new_game_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
+    let n: i32 = at(u)
+    m_head(mut cx, mut u, mut out, k, "gfx/p_multi.lmp")
+    m_box(mut cx, mut u, mut out, k, 152.0, 32.0, 10, 1)
+    m_print(mut out, k, 160.0, 40.0, "begin game")
+    let frags: i32 = cx.cv.i(.Fraglimit)
+    let minutes: i32 = cx.cv.i(.Timelimit)
+    let team: str = match cx.cv.i(.Teamplay) {
+        1 => "No Friendly Fire"
+        2 => "Friendly Fire"
+        3 if u.sbar.rogue => "Tag"
+        4 if u.sbar.rogue => "Capture the Flag"
+        5 if u.sbar.rogue => "One Flag CTF"
+        6 if u.sbar.rogue => "Three Team CTF"
+        _ => "Off"
+    }
+    let skill: str = match cx.cv.i(.Skill) { 0 => "Easy", 1 => "Normal", 2 => "Hard", _ => "Nightmare" }
+    let map: str = chosen_map(u)
+    let e: u64 = u.menu.episode.to_u64()
+    let episode: str = if e < u.menu.episodes.len() { episode_title(u.menu.episodes[e].name) } else { "Welcome" }
+    let players: str = "${u.menu.maxplayers}"
+    let title: str = if u.menu.level_name.is_empty() { map.clone() } else { u.menu.level_name.clone() }
+    let lines: Vec<(f32, str, str)> = [
+        (56.0, "Max players", players)
+        (64.0, "Game Type", if cx.cv.on(.Coop) { "Cooperative" } else { "Deathmatch" })
+        (72.0, "Teamplay", team)
+        (80.0, "Skill", skill)
+        (88.0, "Frag Limit", if frags == 0 { "none" } else { "$frags frags" })
+        (96.0, "Time Limit", if minutes == 0 { "none" } else { "$minutes minutes" })
+        (112.0, "Episode", episode)
+        (120.0, "Level", column(title, 22))
+        (128.0, "", map)
+    ]
+    for (y, label, value) in lines {
+        m_print(mut out, k, 136.0 - 8.0 * letters(label).to_f32(), y, label)
+        m_print(mut out, k, 160.0, y, value)
+    }
+    m_char(mut out, k, 144.0, NEW_GAME_Y[n.to_u64()], arrow(cx))
+    hot(mut u, k, 144.0, 32.0, 112.0, 22.0, 0)
+    for i in 1..9u64 { hot(mut u, k, 40.0, NEW_GAME_Y[i], 272.0, 8.0, i.to_i32()) }
+}

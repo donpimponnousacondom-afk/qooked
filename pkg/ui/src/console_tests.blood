@@ -295,6 +295,8 @@ test "the finale prints letter by letter, other centre text goes away" {
     u.dest = .Game
     u.con.height = 0.0
     cx.cv.set(.Crosshair, "0")
+    // No status bar, which has letters too.
+    cx.cv.set(.Viewsize, "120")
     c.st.center = "Two words\nand more"
     c.st.center_start = 5.0
     c.st.center_off = 7.0
@@ -304,14 +306,14 @@ test "the finale prints letter by letter, other centre text goes away" {
     c.st.time = 7.0
     frames(mut cx, mut u, c, mut out, 1)
     assert read_text(out).is_empty()
+    // It is in the console once, between two bars.
+    assert row(u, 0) == std.text.trim_end(quakebar(u, 40))
+    assert row(u, 2).trim() == "Two words"
     c.st.intermission = 2
     c.st.time = 5.5
     frames(mut cx, mut u, c, mut out, 1)
     // scr_printspeed 8: half a second is 4 letters and the first one.
     assert read_text(out).len() == 1 && read_text(out)[0] == "Two w"
-    // It is in the console once, between two bars.
-    assert row(u, 0) == std.text.trim_end(quakebar(u, 40))
-    assert row(u, 2).trim() == "Two words"
     assert run(mut cx, mut u, c, "condump")
     let files = take_files(mut u)
     assert files.len() == 1 && files[0].name == "condump.txt"
@@ -326,6 +328,8 @@ test "notify lines fade and go" {
     let c = playing_client()
     let out: Vec<q.Quad> = []
     cx.cv.set(.Crosshair, "0")
+    // No status bar, which has letters too.
+    cx.cv.set(.Viewsize, "120")
     frames(mut cx, mut u, c, mut out, 100)
     clear_notify(mut u.con)
     print(mut cx, mut u, "one\ntwo\nthree\nfour\nfive\n")
@@ -338,4 +342,50 @@ test "notify lines fade and go" {
     cx.realtime += 1.0
     frames(mut cx, mut u, c, mut out, 1)
     assert out.is_empty()
+}
+
+test "without game data there is no text, but nothing breaks" {
+    let cx = q.Ctx.new()
+    let u = Ui.new(mut cx)
+    assert cx.take_out().contains("conchars")
+    let c = cl.Client.new()
+    let out: Vec<q.Quad> = []
+    frames(mut cx, mut u, c, mut out, 3)
+    let n: u64 = u.pics.len()
+    reload_pics(mut cx, mut u)
+    assert u.pics.len() <= n && u.pics[0].name == "conchars"
+    // A broken picture is as good as none, and is looked up only once.
+    cx.files.add_file("gfx/pause.lmp", [255u8, 255, 255, 255, 1, 0, 0, 0])
+    assert pic(mut cx, mut u, "gfx/pause.lmp").is_none()
+    let _ = cx.take_out()
+    assert pic(mut cx, mut u, "gfx/pause.lmp").is_none() && cx.take_out().is_empty()
+    draw_pic(u, mut out, 9999, 0.0, 0.0, 1.0, WHITE)
+}
+
+test "Escape opens the menu, and the page for keys takes a bound key" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    u.dest = .Game
+    set_binding(mut u, q.K_F5, "menu_save")
+    press(mut cx, mut u, c, q.K_ESCAPE)
+    assert u.dest == .Menu && !wants_mouse(u) && !wants_text(u)
+    press(mut cx, mut u, c, q.K_F5)
+    assert cx.cmd.text == "menu_save\n"
+    cx.cmd.text = ""
+    assert run(mut cx, mut u, c, "menu_keys")
+    press(mut cx, mut u, c, q.K_ENTER)
+    assert menu_grabs(u)
+    press(mut cx, mut u, c, q.K_F5)
+    assert cx.cmd.text.starts_with("bind \"F5\" ")
+    assert run(mut cx, mut u, c, "toggleconsole")
+    assert u.dest == .Console
+    assert run(mut cx, mut u, c, "togglemenu")
+    assert u.dest == .Game
+    // Any key in a demo opens the menu, but Tab shows the scores.
+    c.cls.playing = true
+    press(mut cx, mut u, c, q.K_TAB)
+    assert u.dest == .Game
+    press(mut cx, mut u, c, 'w')
+    assert u.dest == .Menu
 }

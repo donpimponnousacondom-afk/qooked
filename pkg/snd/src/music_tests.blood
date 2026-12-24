@@ -1,10 +1,201 @@
+// The Vorbis decoder against ffmpeg, the music against the clock, and the whole mixer against its budget.
 namespace snd
 
-const MUSIC_DIR: str = "/var/tmp/qooked-dev/data/librequake/full/id1/music"
+/// LibreQuake's music lies beside the unpacked files that `data` links to.
+const MUSIC_DIR: str = "data/../full/id1/music"
+
+/// What ffmpeg decodes from the first 5 seconds of tracks 2 to 11: the sum of the squares of all left
+/// and all right samples, and the two samples at 200000.
+const FFMPEG: [[f64; 4]; 10] = [
+    [10613.89036, 7974.52769, 0.123344, -0.031713]
+    [477.21774, 1689.06832, 0.077582, -0.014791]
+    [458.82616, 401.29721, 0.027615, -0.014209]
+    [608.83791, 385.31547, -0.005707, -0.054450]
+    [242.43670, 0.97264, -0.043604, 0.000642]
+    [1079.33128, 1254.18677, 0.070367, 0.160193]
+    [27.08296, 28.70832, 0.004377, 0.010185]
+    [1102.25630, 1161.91333, -0.055619, -0.053131]
+    [22.75376, 636.03674, 0.003361, -0.085012]
+    [92.75160, 106.42882, 0.028204, -0.036206]
+]
+
+fn near(a: f64, b: f64, off: f64) -> bool { std.f64.abs(a - b) <= off }
+
+test "the start of every track is what ffmpeg decodes" {
+    provide { std.sys.Host } {
+        for t in 0..10 {
+            let digits: str = if t < 8 { "0${t + 2}" } else { "${t + 2}" }
+            let f = OggVorbis.open(std.sys.Fs.read("$MUSIC_DIR/track$digits.ogg")?)?
+            assert f.dec.rate == 44100 && f.dec.channels == 2
+            let sum: [f64; 2] = [0.0, 0.0]
+            let at: [f64; 2] = [0.0, 0.0]
+            let i: u64 = 0
+            while i < 220500 {
+                let n: u64 = f.read()
+                assert n > 0
+                for j in 0..n {
+                    for c in 0..2 {
+                        let v: f64 = f.dec.pcm[j * 2 + c].to_f64()
+                        if i + j < 220500 { sum[c] += v * v }
+                        if i + j == 200000 { at[c] = v }
+                    }
+                }
+                i += n
+            }
+            for c in 0..2 {
+                // The numbers above are rounded to 0.00001.
+                assert near(sum[c], FFMPEG[t][c], FFMPEG[t][c] * 0.000001 + 0.000006)
+                assert near(at[c], FFMPEG[t][2 + c], 0.000002)
+            }
+        }
+    }
+}
+
+/// The game files with one short track: the first `bytes` of track 11, and a WAV of a tone.
+fn music_files(mut cx: q.Ctx, bytes: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let ogg: Vec<u8> = std.sys.Fs.read("$MUSIC_DIR/track11.ogg")?
+    ogg.truncate(bytes)
+    cx.files.add_file("music/track11.ogg", ogg)
+    cx.files.add_file("music/track03.wav", make_wav(sine(44100, 441.0, 44100, 0.5), 44100, 16, 0 - 1))
+}
+
+test "music: loops, ends, pauses, changes and never runs dry" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        music_files(mut cx, 60000)?
+        cx.cv.set(.Bgmvolume, "1")
+        for rate in [48000u32, 44100] {
+            let m = Mixer.new(rate)
+            let quiet = Listener {}
+            let out: Vec<f32> = Vec.filled((rate / 60).to_u64() * 2, 0.0)
+            // One second of a 441 Hz tone, looped: after five seconds it is still a clean tone.
+            m.frame(mut cx, [.Music { track: 3, looping: true }], quiet, 0.016)
+            assert cx.take_out().contains("ambience/water1.wav")
+            let all: Vec<f32> = []
+            for _ in 0..300 {
+                m.mix(mut out)
+                m.frame(mut cx, [], quiet, 0.016)
+                assert m.music.ahead() > 0.2
+                for i in 0..out.len() / 2 { all.push(out[i * 2]) }
+            }
+            let from: u64 = 2000
+            let calm: f32 = roughness(all, from, from + 4000, 1)
+            assert roughness(all, from, all.len(), 1) < calm * 1.05 + 0.0001
+            let top: f32 = 0.0
+            for s in all { top = std.f32.max(top, std.f32.abs(s)) }
+            assert top > 0.249 && top < 0.2505
+            // Paused: silence, and the music goes on from the same place.
+            m.run(mut cx, .MusicPause(true))
+            for _ in 0..5 { m.frame(mut cx, [], quiet, 0.016); m.mix(mut out) }
+            assert out[out.len() - 2] == 0.0
+            let stood: u64 = m.music.played
+            m.frame(mut cx, [], quiet, 0.016)
+            m.mix(mut out)
+            assert m.music.played == stood
+            m.run(mut cx, .MusicPause(false))
+            for _ in 0..5 { m.frame(mut cx, [], quiet, 0.016); m.mix(mut out) }
+            assert m.music.played > stood
+            // Once through a file that is cut off in the middle of a page.
+            m.frame(mut cx, [.Music { track: 11, looping: false }], quiet, 0.016)
+            assert m.music.name == "music/track11.ogg"
+            let frames: u64 = 0
+            while m.music.playing && frames < 100000 { m.mix(mut out); m.frame(mut cx, [], quiet, 0.016); frames += 1 }
+            let f = OggVorbis.open(cx.files.load("music/track11.ogg") ?? [])?
+            while f.read() > 0 {}
+            let secs: f64 = f.done.to_f64() / 44100.0
+            assert secs > 1.0
+            assert near(m.music.played.to_f64() / rate.to_f64(), secs, 0.002)
+            m.run(mut cx, .Music { track: 9, looping: true })
+            assert cx.take_out() == "Couldn't find a cdrip for track 9\n"
+            m.run(mut cx, .Music { track: 0, looping: true })
+            assert !m.music.playing && cx.take_out() == ""
+        }
+    }
+}
+
+test "damaged Vorbis files never trap" {
+    provide { std.sys.Host } {
+        let good: Vec<u8> = std.sys.Fs.read("$MUSIC_DIR/track11.ogg")?
+        good.truncate(24000)
+        let rng = q.Rand {}
+        // Page checksums keep damage out, so the packets are damaged behind them.
+        let ogg = Ogg.new(good.clone())
+        let packets: Vec<Vec<u8>> = []
+        let pkt: Vec<u8> = []
+        while ogg.next_packet(mut pkt) { packets.push(pkt.clone()) }
+        assert packets.len() > 30
+        let refused: u64 = 0
+        for round in 0..120 {
+            let setup: Vec<u8> = packets[2].clone()
+            if round >= 40 {
+                for _ in 0..2 {
+                    let at: u64 = (rng.next().to_u64() * 7) % (setup.len() - 8)
+                    if at > 7 { setup[at] = rng.next().to_u8() }
+                }
+            }
+            if setup_and_play(packets, setup, mut rng, round < 40) is false { refused += 1 }
+        }
+        assert refused > 0 && refused < 80
+        // And whole files, cut and with wrong bytes.
+        for round in 0..60 {
+            let b: Vec<u8> = good.clone()
+            if round < 20 { b.truncate(round * 397) } else { for _ in 0..3 { b[rng.next().to_u64() % 24000] = rng.next().to_u8() } }
+            let f = OggVorbis.open(b) catch { BadOgg { .. } => continue }
+            while f.read() > 0 {}
+        }
+    }
+}
+
+fn setup_and_play(packets: Vec<Vec<u8>>, setup: Vec<u8>, mut rng: q.Rand, damage: bool) -> bool {
+    let d = Vorbis.new(packets[0]) catch { BadOgg { .. } => return false }
+    let ok: bool = true
+    d.setup(setup) catch { BadOgg { .. } => { ok = false } }
+    if !ok { return false }
+    for i in 3..packets.len() {
+        let p: Vec<u8> = packets[i].clone()
+        if damage && p.len() > 9 { for _ in 0..3 { p[rng.next().to_u64() % (p.len() - 8)] = rng.next().to_u8() } }
+        let _ = d.packet(p)
+    }
+    true
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0, runtime: true)
+fn mix_only(mut m: Mixer, mut out: [f32]) { m.mix(mut out) }
+
+test "mixing allocates nothing, whatever the length" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        game_files(mut cx, "sound")?
+        music_files(mut cx, 400000)?
+        let m = Mixer.new(48000)
+        let cmds: Vec<q.SndCmd> = [.Music { track: 11, looping: true }]
+        let names = cx.files.list("sound/weapons/", ".wav")
+        for i in 0..names.len() {
+            let bare: str = names[i][6..].clone()
+            cmds.push(.Start { ent: i.to_i32() + 2, channel: 1, name: bare, org: q.v3(10.0, 50.0, 0.0), volume: 1.0, atten: 1.0 })
+        }
+        let out: Vec<f32> = Vec.filled(9600, 0.0)
+        let at = Listener { ent: 1, ambient: [200, 200, 0, 0], underwater: true }
+        for i in 0..20 {
+            if i % 5 == 0 { m.frame(mut cx, cmds, at, 0.016) } else { m.frame(mut cx, [], at, 0.016) }
+            for n in [0u64, 1, 2, 126, 1024, 1601, 4800] {
+                let before: u64 = std.perf.heap_allocs()
+                mix_only(mut m, mut out[0..n])
+                assert std.perf.heap_allocs() == before
+            }
+        }
+        assert m.active() > 3
+        // Decoding does not allocate either.
+        let before: u64 = std.perf.heap_allocs()
+        for _ in 0..50 { m.mix(mut out[0..1600]); m.music.update(mut cx, mut m.kernels) }
+        assert std.perf.heap_allocs() == before
+    }
+}
 
 /// Decodes tracks to raw f32 files for a comparison with another decoder:
 /// QOOKED_SND_OUT=<folder> blood test pkg/snd --release -k "decode all"
-test "decode all tracks" {
+/// It does nothing without that folder.
+test "decode all tracks to files" {
     provide { std.sys.Host } {
         if std.sys.Env.var("QOOKED_SND_OUT") is .Some(dir) {
             for t in 2..12 {
@@ -23,6 +214,79 @@ test "decode all tracks" {
                 std.sys.Stdio.eprintln("track$nn: ${f.done} samples, ${secs} s in ${spent.to_f64() / 1.0e9} s, ${secs * 1.0e9 / spent.to_f64()} x real time")
                 std.sys.Fs.write("$dir/track$nn.f32", raw)?
             }
+        }
+    }
+}
+
+/// A minute of a fight, for the ears of a machine: QOOKED_SND_OUT=<folder> writes it to scene.f32.
+test "a scene with everything in it" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        game_files(mut cx, "sound")?
+        cx.files.add_file("music/track04.ogg", std.sys.Fs.read("$MUSIC_DIR/track04.ogg")?)
+        let m = Mixer.new(48000)
+        let start_ns: u64 = std.perf.now_ns()
+        let loops: Vec<str> = []
+        let shots: Vec<str> = []
+        for n in cx.files.list("sound/", ".wav") {
+            let bare: str = n[6..].clone()
+            let i = m.find(bare)
+            let _ = m.load(mut cx, i)
+            if m.sfx[i].loopstart >= 0 && loops.len() < 8 { loops.push(bare) }
+            else if n.contains("/weapons/") || n.contains("/soldier/") || n.contains("/ogre/") || n.contains("/items/") { shots.push(bare) }
+        }
+        let loaded: u64 = std.perf.now_ns() - start_ns
+        assert loops.len() == 8 && shots.len() > 30
+        let cmds: Vec<q.SndCmd> = [.Music { track: 4, looping: true }]
+        for i in 0..40 {
+            let a: f32 = i.to_f32() * 0.7
+            cmds.push(.Static { name: loops[i % 8].clone(), org: q.v3(std.f32.cos(a) * 60.0 * i.to_f32(), std.f32.sin(a) * 60.0 * i.to_f32(), 0.0), volume: 180.0, atten: 128.0 })
+        }
+        let rng = q.Rand {}
+        let out: Vec<f32> = Vec.filled(1600, 0.0)
+        let raw: Vec<u8> = []
+        let spent: u64 = 0
+        let worst: u64 = 0
+        let update: u64 = 0
+        let first: u64 = 0
+        let sum: [f64; 2] = [0.0, 0.0]
+        let top: f32 = 0.0
+        for f in 0..3600 {
+            let t: f32 = f.to_f32() / 60.0
+            let yaw: f32 = t * 0.5
+            if f % 7 == 0 {
+                let i: u64 = rng.next().to_u64() % shots.len()
+                let org = q.v3(rng.both() * 600.0, rng.both() * 600.0, 0.0)
+                cmds.push(.Start { ent: 1 + rng.next() % 12, channel: rng.next() % 4, name: shots[i].clone(), org, volume: 1.0, atten: 1.0 })
+            }
+            let at = Listener {
+                org: q.v3(std.f32.cos(t * 0.2) * 300.0, std.f32.sin(t * 0.2) * 300.0, 0.0)
+                right: q.v3(std.f32.sin(yaw), 0.0 - std.f32.cos(yaw), 0.0)
+                ent: 1
+                ambient: [100, 255, 0, 0]
+                underwater: f % 1800 > 1500
+            }
+            let t0: u64 = std.perf.now_ns()
+            m.frame(mut cx, cmds, at, 1.0 / 60.0)
+            let t1: u64 = std.perf.now_ns()
+            m.mix(mut out)
+            let t2: u64 = std.perf.now_ns()
+            update += t1 - t0
+            spent += t2 - t1
+            if f == 0 { first = t1 - t0 } else { worst = std.num.max(worst, t2 - t0) }
+            cmds.clear()
+            for i in 0..out.len() {
+                top = std.f32.max(top, std.f32.abs(out[i]))
+                sum[i & 1] += out[i].to_f64() * out[i].to_f64()
+                raw.push_u32_le(out[i].to_bits())
+            }
+        }
+        assert top > 0.3 && top < 1.0
+        // Both sides carry sound, within 6 dB of each other.
+        assert sum[0] > 100.0 && sum[0] < sum[1] * 4.0 && sum[1] < sum[0] * 4.0
+        if std.sys.Env.var("QOOKED_SND_OUT") is .Some(dir) {
+            std.sys.Fs.write("$dir/scene.f32", raw)?
+            std.sys.Stdio.eprintln("frame ${update / 3600} ns, mix of 800 samples ${spent / 3600} ns, both at most $worst ns, peak $top; first frame with the music $first ns; all sounds loaded in $loaded ns")
         }
     }
 }

@@ -4,13 +4,13 @@ namespace host
 /// Commands that the engine sends on to the server (Cmd_ForwardToServer).
 priv const FORWARDED: [str; 11] = ["god", "notarget", "fly", "noclip", "setpos", "give", "kill", "say", "say_team", "tell", "ping"]
 /// All commands of this file, for `cmdlist` and `find`.
-pub const COMMANDS: [str; 73] = [
+pub const COMMANDS: [str; 74] = [
     "alias", "ban", "begin", "changelevel", "cmd", "cmdlist", "color", "connect", "cvarlist", "cycle", "demos", "disconnect", "echo",
     "edict", "edictcount", "edicts", "exec", "find", "fly", "game", "games", "give", "god", "inc", "kick", "kill", "listen", "load",
     "map", "mapname", "maps", "maxplayers", "mods", "name", "net_stats", "noclip", "notarget", "path", "pause", "ping", "play",
     "playvol", "port", "prespawn", "profile", "quit", "randmap", "reconnect", "record", "reset", "resetall", "resetcfg", "restart",
     "save", "say", "say_team", "set", "seta", "setpos", "slist", "spawn", "startdemos", "status", "stopdemo", "stopsound",
-    "stuffcmds", "tell", "toggle", "unalias", "version", "wait", "writeconfig", "apropos",
+    "stuffcmds", "tell", "toggle", "unalias", "version", "viewangles", "wait", "writeconfig", "apropos",
 ]
 
 /// Cbuf_Execute: until the buffer is empty, a `wait` was read, or a saved game has to be fetched.
@@ -141,6 +141,13 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "edictcount" => g.edictcount()
         "profile" => if g.sv.active { g.cx.print(g.sv.vm.profile()) }
 
+        // For scripts: looks somewhere at once.
+        "viewangles" => {
+            if a.len() == 4 {
+                g.cl.st.viewangles = q.v3(q.atof(a.at(1)).to_f32(), q.atof(a.at(2)).to_f32(), q.atof(a.at(3)).to_f32())
+                cl.stop_pitch_drift(mut g.cl)
+            } else { g.cx.print("viewangles pitch yaw roll\n") }
+        }
         "play" => for i in 1..std.num.max(a.len(), 1) { g.cl.sounds.push(q.SndCmd.Local { name: with_extension(a.at(i), ".wav") }) }
         "playvol" => {
             let i: u64 = 1

@@ -14,12 +14,12 @@ priv fn line_key(mut cx: q.Ctx, mut u: Ui, key: i32) {
             u.con.tab = ""
             if u.con.pos > 0 {
                 u.con.pos -= 1
-                cut(mut u.con.line, u.con.pos)
+                cut_byte(mut u.con.line, u.con.pos)
             }
         }
         q.K_DEL => {
             u.con.tab = ""
-            if u.con.pos < n { cut(mut u.con.line, u.con.pos) }
+            if u.con.pos < n { cut_byte(mut u.con.line, u.con.pos) }
         }
         q.K_HOME => if ctrl { u.con.back = most_back(u.con) } else { u.con.pos = 0 }
         q.K_END => if ctrl { u.con.back = 0 } else { u.con.pos = n }
@@ -53,7 +53,7 @@ priv fn scroll_step(k: Console, page: bool) -> u64 {
     if page && rows > 6 { rows - 4 } else { 2 }
 }
 
-priv fn cut(mut line: Vec<u8>, at: u64) { let _ = line.remove_copy(at) ?? 0 }
+priv fn cut_byte(mut line: Vec<u8>, at: u64) { let _ = line.remove_copy(at) ?? 0 }
 
 priv fn line_set(mut k: Console, s: str) {
     k.line = q.to_bytes(s)
