@@ -234,6 +234,8 @@ pub struct Frame {
     pub cut: bool = true
     /// The size of the picture or the settings changed: passes make their images anew.
     pub cut_size: bool = true
+    /// What the window shows, `gpu.Info.swap_hdr`: 0 sRGB, 1 scRGB, 2 HDR10. `result` is encoded for it.
+    pub screen: u32 = 0
 }
 
 /// The settings of a frame, from r_quality and the single r_ cvars (docs/rendering.md).

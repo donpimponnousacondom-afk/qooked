@@ -70,6 +70,7 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
     }
     if st != gpu.FRAME_OK { return st }
 
+    r.fr.screen = r.info.swap_hdr
     r.geo.begin(mut cx, mut r.fr, sc, w, h)?
     if r.fr.cut_size {
         r.geo.resize(mut cx, mut r.fr)?
