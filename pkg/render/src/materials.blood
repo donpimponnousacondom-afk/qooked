@@ -98,7 +98,7 @@ fn Materials.make(mut m: Materials, at: u32, px: [u8], w: u32, h: u32, scale: u3
     let share: f32 = if whole { 1.0 } else { o.stats.glow }
     let rec: Material = Material {
         albedo: o.albedo, normal: o.normal, surface: o.surface, flags
-        glow: q.v3(r.glow, r.glow, r.glow), relief: r.relief, size: [w.to_f32(), h.to_f32()]
+        glow: if kind == STUFF_LAVA { q.v3(0.8, 1.5, 1.1).scale(r.glow) } else { q.v3(r.glow, r.glow, r.glow) }, relief: r.relief, size: [w.to_f32(), h.to_f32()]
         reflectance: r.reflectance, detail: r.fine_strength, average: q.v3(o.stats.average[0], o.stats.average[1], o.stats.average[2]), average_glow: share, kind
     }
     if share > 0.0 { rec.flags |= MAT_GLOWS }

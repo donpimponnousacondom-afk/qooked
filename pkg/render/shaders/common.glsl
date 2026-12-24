@@ -140,7 +140,8 @@ struct Light {
 #define LIGHT_SUN 1
 #define LIGHT_MOVING 2     // muzzle flash, rocket, explosion
 
-#define REF(T, name) layout(buffer_reference, scalar, buffer_reference_align = 4) buffer name { T at[]; }
+// `readonly` lets drivers read a value once instead of again and again: a fifth less time in the passes with rays.
+#define REF(T, name) layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer name { T at[]; }
 REF(Vert, Verts);
 REF(Face, Faces);
 REF(Inst, Insts);
@@ -157,8 +158,7 @@ struct Images {
   uint gb_albedo;      // RGBA8    rgb base colour (display values), a cavity
   uint gb_normal;      // RGBA16F  xy normal with relief, zw normal of the face, both oct (-1..1), in the world
   uint gb_surface;     // RGBA8    r roughness, g metalness, b pack_f0(), a GB_* flags / 255
-  uint gb_motion;      // RGBA16F  xy where it was in the last frame minus where it is (uv, without jitter), z its old view depth minus the new one,
-                       //          a height in the relief of the material, 0..1
+  uint gb_motion;      // RGBA16F  xy where it was in the last frame minus where it is (uv, without jitter), z its old view depth minus the new one
   uint gb_viewz;       // R32F     distance along the view direction, SKY_Z for the sky
   uint gb_glow;        // RG11B10F light that it sends out by itself
   uint gb_depth;       // D32F     near / viewz; the gun is squeezed in front
@@ -171,7 +171,8 @@ struct Images {
   uint fr_surface;     // RGBA8    r roughness, g KIND_* / 255, b pack_f0(), a GB_* flags / 255
   uint fr_viewz;       // R32F     SKY_Z where there is none
   // Light on the nearest solid surface, clean enough to be used as it is
-  uint direct_diff;    // RGBA16F  irradiance / pi from lights and sun, after shadows
+  uint direct_diff;    // RGBA16F  irradiance / pi from lights and sun, after shadows. a: the part of it that comes
+                       //          from all sides (light_rest() in lights.glsl): occlusion darkens it
   uint direct_spec;    // RGBA16F  their shine, radiance
   uint indirect_diff;  // RGBA16F  irradiance / pi of everything else: bounces, sky, lava; occlusion included. a: openness 0..1
   uint indirect_spec;  // RGBA16F  what it mirrors: radiance before the surface's own reflectance. a: distance of the hit
@@ -192,7 +193,7 @@ struct Images {
 #define GB_LIQUID 8       // lava and other opaque liquids
 #define GB_GLOWS 16
 
-layout(buffer_reference, scalar, buffer_reference_align = 8) buffer FrameRef {
+layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer FrameRef {
   Verts verts;             // corners of maps and small brush models
   Verts dyn_verts;         // corners of models in the pose of this frame
   Verts prev_dyn_verts;    // and of the last

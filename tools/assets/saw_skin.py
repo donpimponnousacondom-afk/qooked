@@ -261,17 +261,19 @@ def splash(patch, p, c, g, much):
     """Blood that the work throws back: a closed coat on the bar, thinner towards the engine, drops and runs on hands and tank."""
     if patch.mat in ("glow", "rope"):
         return c, g
-    near = {"bar": 0.70, "chain": 0.62, "tooth": 0.75}.get(patch.mat)
+    near = {"bar": 0.56, "chain": 0.52, "tooth": 0.70}.get(patch.mat)
     if near is None:
         near = np.clip(0.42 + 0.030 * p[:, 0], 0.10, 0.50)
         if patch.bone != "saw":
             near = np.full(len(p), 0.36)
     coat = 0.62 * noise(p * np.array([0.8, 1, 0.5]), 0.75, 51) + 0.38 * noise(p, 2.1, 52)
+    if patch.mat in ("bar", "chain"):                                     # the chain smears it along the bar, steel shows between the streaks
+        coat = 0.35 * coat + 0.40 * noise(p * np.array([0.16, 1, 1.6]), 1.0, 54) + 0.25 * noise(p * np.array([0.35, 1, 4.5]), 1.0, 55)
     drop = noise(p * np.array([1.0, 1, 0.6]), 2.6, 53, 2)
     wet = np.maximum(step(0.0, 0.05, coat - (1 - near * much) + 0.12), step(0.80 - 0.25 * near * much, 0.84 - 0.25 * near * much, drop))
     thick = step(0.02, 0.22, coat - (1 - near * much) + 0.12)
-    colour = np.asarray((104, 7, 5), "f4") * (1 - 0.45 * thick)[:, None]
-    return mix(c, colour, wet * 0.93), None if g is None else g * (1 - 0.55 * wet)
+    colour = np.asarray((104, 7, 5), "f4") * ((1 - 0.45 * thick) * (0.72 + 0.56 * noise(p * np.array([0.4, 1, 1.4]), 1.7, 56)))[:, None]
+    return mix(c, colour, wet * (0.72 + 0.22 * thick)), None if g is None else g * (1 - 0.55 * wet)
 
 
 def material(patch, p, n, uv, ao, edge, phase, much=0.0):

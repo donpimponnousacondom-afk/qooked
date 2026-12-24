@@ -36,6 +36,8 @@ pub struct Saw {
     /// The chain has something between its teeth: where, which way out of it, and what it is.
     pub bites: bool = false
     pub at: Vec3 = Vec3 {}
+    /// The same on the surface itself: where a cut is drawn.
+    pub wall: Vec3 = Vec3 {}
     pub normal: Vec3 = Vec3 { z: 1.0 }
     pub stuff: SawStuff = .Stone
 }

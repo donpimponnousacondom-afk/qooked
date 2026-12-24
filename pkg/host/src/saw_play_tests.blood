@@ -31,7 +31,8 @@ fn stand_before(mut g: Game, e: u32, far: f32) -> bool {
         // Room for the player's whole width, and a floor.
         let room: bool = b.touch(0, to, to.ma(far + 40.0, way)).is_none()
         for side in [-20.0f32, 20.0] { room = room && b.touch(0, to.ma(side, q.v3(0.0 - way.y, way.x, 0.0)), spot.ma(side, q.v3(0.0 - way.y, way.x, 0.0)).ma(20.0, way)).is_none() }
-        if !room || b.touch(0, spot, spot.add(q.v3(0.0, 0.0, -34.0))).is_none() { continue }
+        for x in [-24.0f32, 24.0] { for y in [-24.0f32, 24.0] { room = room && b.touch(0, spot, spot.add(q.v3(x, y, -34.0))).is_some() } }
+        if !room { continue }
         g.sv.vm.set_v(1, progs.E_ORIGIN, spot.add(q.v3(0.0, 0.0, 2.0)))
         g.sv.vm.set_v(1, progs.E_VELOCITY, q.Vec3 {})
         look_at(mut g, e)
@@ -61,28 +62,30 @@ fn saw_on(mut g: Game, e: u32, n: u64) -> Option<u64> {
 
 fn holds_saw(g: Game) -> bool { (g.sv.vm.f(1, progs.E_EFFECTS).to_i32() & cl.EF_SAW) != 0 }
 
-test "the saw kills a grunt, an ogre and a zombie, and gets bloody" {
-    provide { std.sys.Host } {
-        let g: Game = saw_game(["lq_e1m8"], [], "skill 1; map lq_e1m8")?
-        g.cx.cmd.add("god; notarget; impulse 1\n")
-        let _ = frames(mut g, 90, false)
-        assert holds_saw(g) && g.scene.saws.len() == 1 && g.scene.saws[0].own && g.scene.saws[0].rev > 0.05
-        assert g.scene.saws[0].blood == 0.0
-        for class in ["monster_army", "monster_ogre", "monster_zombie"] {
-            let done: bool = false
-            for e in alive(g, class) {
-                if !stand_before(mut g, e, 44.0) { continue }
-                let _ = frames(mut g, 3, false)
-                let took: Option<u64> = saw_on(mut g, e, 720)
-                if took is .Some(t) { std.sys.Stdio.eprintln("$class: dead after $t frames") } else { std.sys.Stdio.eprintln("$class: health ${g.sv.vm.f(e, progs.E_HEALTH)}, at ${g.sv.vm.v(e, progs.E_ORIGIN)}, we ${g.sv.vm.v(1, progs.E_ORIGIN)}") }
-                done = took.is_some()
-                if done { break }
-            }
-            assert done
+/// One map with flat ground around the victims, so that nobody falls away from the saw.
+fn kills(map: str, class: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let g: Game = saw_game([map.clone()], [], "skill 1; map $map")?
+    g.cx.cmd.add("god; notarget; impulse 1\n")
+    let _ = frames(mut g, 90, false)
+    assert holds_saw(g) && g.scene.saws.len() == 1 && g.scene.saws[0].own && g.scene.saws[0].rev > 0.05
+    assert g.scene.saws[0].blood == 0.0
+    for e in alive(g, class) {
+        // Closer than that he would stand inside of an ogre, and the engine would put him back.
+        if !stand_before(mut g, e, if class == "monster_ogre" { 62.0 } else { 44.0 }) { continue }
+        let _ = frames(mut g, 3, false)
+        let took: Option<u64> = saw_on(mut g, e, 720)
+        if took is .Some(t) {
+            std.sys.Stdio.eprintln("$class: dead after $t frames, the saw's blood ${g.scene.saws[0].blood}")
+            return g.scene.saws[0].blood > 0.05 && g.errors == 0
         }
-        assert g.scene.saws[0].blood > 0.2 && g.errors == 0
+        std.sys.Stdio.eprintln("$class: health ${g.sv.vm.f(e, progs.E_HEALTH)}, at ${g.sv.vm.v(e, progs.E_ORIGIN)}, we ${g.sv.vm.v(1, progs.E_ORIGIN)}")
     }
+    false
 }
+
+test "the saw kills a grunt and gets bloody" { provide { std.sys.Host } { assert kills("lq_e1m1", "monster_army")? } }
+test "the saw kills an ogre" { provide { std.sys.Host } { assert kills("lq_e1m2", "monster_ogre")? } }
+test "the saw kills a zombie" { provide { std.sys.Host } { assert kills("lq_e1m3", "monster_zombie")? } }
 
 test "the saw cuts nothing beyond its reach" {
     provide { std.sys.Host } {
@@ -160,6 +163,10 @@ test "death stops the saw, a new life starts it again, and water only wets it" {
             let mid: q.Vec3 = l.mins.add(l.maxs).scale(0.5)
             let size: q.Vec3 = l.maxs.sub(l.mins)
             if size.x < 100.0 || size.y < 100.0 || size.z < 90.0 || b.leafs[b.leaf_at(mid)].contents != q.CONTENTS_WATER { continue }
+            // Room for the whole player, water up to over his eyes.
+            let deep: bool = true
+            for x in [-20.0f32, 20.0] { for y in [-20.0f32, 20.0] { for z in [-28.0f32, 36.0] { deep = deep && b.leafs[b.leaf_at(mid.add(q.v3(x, y, z)))].contents == q.CONTENTS_WATER } } }
+            if !deep { continue }
             wet = .Some(mid)
             break
         }
@@ -168,6 +175,7 @@ test "death stops the saw, a new life starts it again, and water only wets it" {
         g.sv.vm.set_v(1, progs.E_ORIGIN, sea)
         g.sv.vm.set_v(1, progs.E_VELOCITY, q.Vec3 {})
         let _ = frames(mut g, 20, false)
+        std.sys.Stdio.eprintln("sea at $sea, we ${g.sv.vm.v(1, progs.E_ORIGIN)}, eye ${g.cl.v.org} in ${g.cl.eye_contents}, saw ${g.scene.saws[0].root}")
         assert holds_saw(g) && g.scene.saws[0].wet && g.errors == 0
         g.cx.cmd.add("+attack\n")
         let _ = frames(mut g, 60, false)

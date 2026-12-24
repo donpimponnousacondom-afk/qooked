@@ -1,0 +1,66 @@
+// The engine and the springs of the chainsaw, without a game.
+namespace cl
+
+/// Lets an engine run for a while at 72 pictures a second.
+fn run_for(mut s: SawEngine, mut time: f64, seconds: f64, speed: f32, bites: bool) {
+    let end: f64 = time + seconds
+    while time < end {
+        time += 1.0 / 72.0
+        if bites { s.bit = time }
+        run_engine(mut s, time, 1.0 / 72.0, speed, bites, true)
+    }
+}
+
+test "the engine idles, revs, labours, and the chain runs only when it revs" {
+    let s: SawEngine = SawEngine {}
+    let time: f64 = 10.0
+    run_for(mut s, mut time, 1.5, 0.12, false)
+    assert std.f32.abs(s.now.rev - 0.12) < 0.01 && s.now.pace == 0.0 && s.now.load < 0.01
+    run_for(mut s, mut time, 0.5, 1.0, false)
+    let free: f32 = s.now.pace
+    assert s.now.rev > 0.95 && free > 50.0
+    run_for(mut s, mut time, 0.8, 1.0, true)
+    assert s.now.bites && s.now.load > 0.95 && s.now.rev < 0.9 && s.now.pace < free
+    run_for(mut s, mut time, 0.1, 0.12, false)
+    let popped: bool = s.now.pop > 0.0
+    for _ in 0..40 { run_for(mut s, mut time, 0.02, 0.12, false); popped = popped || s.now.pop > 0.0 }
+    assert popped
+    run_for(mut s, mut time, 2.0, 0.12, false)
+    assert s.now.pace == 0.0 && !s.now.bites && s.now.load < 0.01
+    assert s.now.chain >= 0.0 && s.now.chain < 2.0
+}
+
+test "blood washes off under water" {
+    let s: SawEngine = SawEngine {}
+    let time: f64 = 10.0
+    s.now.blood = 1.0
+    run_for(mut s, mut time, 1.0, 0.12, false)
+    assert s.now.blood == 1.0
+    s.now.wet = true
+    run_for(mut s, mut time, 3.0, 0.12, false)
+    assert s.now.blood == 0.0
+}
+
+test "springs come to rest where they should, also when pictures are rare" {
+    for dt in [1.0f32 / 500.0, 1.0 / 60.0, 1.0 / 10.0] {
+        let x: f32 = 0.0
+        let v: f32 = 0.0
+        let far: f32 = 0.0
+        let t: f32 = 0.0
+        while t < 2.0 {
+            spring(mut x, mut v, 1.0, dt, 24.0, 0.65)
+            far = std.f32.max(far, x)
+            t += dt
+        }
+        assert std.f32.abs(x - 1.0) < 0.001 && far < 1.12
+    }
+}
+
+test "the noise of the shaking stays within its bounds and never jumps" {
+    let old: f32 = hum(5.0, 20.0, 3)
+    for i in 1..5000u32 {
+        let x: f32 = hum(5.0 + i.to_f64() * 0.001, 20.0, 3)
+        assert std.f32.abs(x) <= 1.0 && std.f32.abs(x - old) < 0.08
+        old = x
+    }
+}
