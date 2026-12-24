@@ -116,6 +116,6 @@ void main() {
     now = mix(was.rgb, now, 1.0 / (n + 1.0));
     t = mix(was.a, t, max(1.0 / (n + 1.0), 0.1));
   }
-  imageStore(img2d[pc.to], px, vec4(now, t));
+  imageStore(img2d[pc.to], px, to_half(vec4(now, t)));
   imageStore(img2d[pc.to_m], px, vec4(quick, square, n + 1.0, 0.0));
 }

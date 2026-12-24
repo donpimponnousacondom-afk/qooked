@@ -6,6 +6,7 @@
 #include "material.glsl"
 #include "lights.glsl"
 #include "rays.glsl"
+#include "water.glsl"
 
 layout(location = 0) in vec3 in_pos;
 layout(location = 1) in vec3 in_prev;
@@ -68,6 +69,8 @@ Drawn drawn_surface() {
   else {
     Material m = F.materials.at[hit_material(i, in_face)];
     vec2 uv = in_uv;
+    // Liquids swing as they did in 1996.
+    if (!model && d.kind >= KIND_WATER && d.kind <= KIND_TELEPORT) uv = quake_warp(uv * m.size, F.time) / m.size;
     float relief_open = 1.0;
     if (!model && m.relief > 0.0 && d.kind == KIND_SOLID) {
       vec3 v = F.eye - in_pos;

@@ -45,7 +45,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError, q.BadPack } {
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Dns } fails { std.sys.IoError, q.BadPack } {
     let o: Options = Options { args: args.clone() }
     let base: str = o.get("-basedir", std.sys.Env.var("QOOKED_DATA") ?? "data")
     let games: Vec<str> = []
@@ -60,13 +60,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let frames: u64 = q.atoi(o.get("--frames", "200")).to_u64()
     let script: Vec<Line> = if o.has("--script") { read_script(q.from_bytes(std.sys.Fs.read(o.get("--script", ""))?)) } else { [] }
     if o.has("--parity") {
-        g.cx.cmd.text = ""
-        g.ui.dest = .Game
-        g.cl.cls.demonum = -1
-        g.cx.cmd.add("sv_protocol ${o.get("--protocol", "666")}\nskill ${o.get("--skill", "1")}\n")
-        g.sv.main.rmq_flags = q.PRFL_INT32COORD | q.PRFL_SHORTANGLE
-        // Where Qooked's settings start differently from QuakeSpasm's.
-        g.cx.cmd.add("cl_alwaysrun 0\nv_gunkick 1\nm_forward 1\nhostname UNNAMED\nhost_maxfps 72\ncrosshair 0\n")
+        g.like_reference(o.get("--protocol", "666"), o.get("--skill", "1"))
     } else if o.has("--map") || o.has("--demo") {
         // Settings as in the real program, but no demo loop.
         g.cl.cls.demonum = -1
@@ -86,13 +80,18 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let played: bool = false
     let begun: u64 = std.sys.Clock.now()
     let mix: Vec<f32> = Vec.filled(1600, 0.0)
+    // With other machines. Then a frame also takes as long as it says.
+    let wired: bool = o.has("--net")
+    let wire: net.Socket = net.Socket.new()
     while frame < frames && !g.quit {
         while next < script.len() && script[next].frame <= frame {
             g.cx.cmd.add("${script[next].text}\n")
             next += 1
         }
         g.trace.detailed = in_ranges(wanted, frame)
+        if wired { net.pump(mut g.net, mut wire, g.cx.realtime) }
         let _ = g.frame(dt)
+        if wired { net.pump(mut g.net, mut wire, g.cx.realtime) }
         trace.push(std.mem.take(mut g.trace.text))
         detail.push(std.mem.take(mut g.trace.detail))
         clc.push(std.mem.take(mut g.trace.clc))
@@ -102,6 +101,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         if g.cl.cls.playing { played = true }
         if g.halted { continue }
         frame += 1
+        if wired { std.sys.Clock.sleep(std.time.nanos((dt * 1.0e9).to_u64())) }
         if o.has("--demo") && played && !g.cl.cls.playing { break }
     }
     let ms: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e6
@@ -111,6 +111,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     if o.has("--detailout") { std.sys.write_text(o.get("--detailout", ""), detail)? }
     if o.has("--clc") { std.sys.write_text(o.get("--clc", ""), clc)? }
     g.shutdown()
+    if wired { net.pump(mut g.net, mut wire, g.cx.realtime); wire.close() }
     let _ = qooked.gamedir.serve(mut g, mut setup, "")
     if g.errors > 0 { 1 } else { 0 }
 }
