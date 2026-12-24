@@ -2,6 +2,12 @@
 
 What changed, for people who play Qooked and for those who build on it. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the numbers follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+
+- Menu, console, status bar and crosshair fit the window from the first start on. LibreQuake used to fix them at a size that is small on a large screen. If you have chosen a size, it stays.
+
 ## [0.1.0] - 2026-12-24
 
 The first version: all of Quake, for Linux.

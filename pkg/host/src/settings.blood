@@ -40,9 +40,20 @@ fn Game.exec(mut g: Game, a: q.Args) {
         return
     }
     g.cx.print("execing $name\n")
+    // How large letters and pictures have to be depends on the window, and that is something game data cannot know. LibreQuake asks for 3
+    // in a file made for other engines. Up to 0.1.0 this got into config.cfg too, where all four at 3 are nobody's choice: the menu
+    // leaves the crosshair alone.
+    if q.same_nocase(name, "default.cfg") || own && g.all_sizes_at_3(found) { found.push("\nsizes_fit\n") }
     // A `wait` in it leaves the rest for a later frame, so only a command behind its last line knows that all of it was read.
     if own { found.push("\nsettings_read\n") }
     g.cx.cmd.insert(found)
+}
+/// The sizes that 0 fits to the window.
+priv const SIZES: [q.Cv; 4] = [.ScrMenuscale, .ScrConscale, .ScrSbarscale, .ScrCrosshairscale]
+fn Game.fit_sizes(mut g: Game) { for id in SIZES { g.cx.cv.set(id, "0") } }
+priv fn Game.all_sizes_at_3(g: Game, text: str) -> bool {
+    for id in SIZES { if !text.contains("${g.cx.cv.list[id.tag()].name} \"3\"\n") { return false } }
+    true
 }
 
 fn Game.echo(mut g: Game, a: q.Args) {
