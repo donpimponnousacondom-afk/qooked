@@ -406,7 +406,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RAo, "r_ao", "1", true, false)
         cvar_def(.RGi, "r_gi", "1", true, false)
         cvar_def(.RGiScale, "r_gi_scale", "1", true, false)
-        cvar_def(.RBounceScale, "r_bounce_scale", "0", true, false)
+        cvar_def(.RBounceScale, "r_bounce_scale", "1", true, false)
         cvar_def(.RReflections, "r_reflections", "1", true, false)
         cvar_def(.RIbl, "r_ibl", "1", true, false)
         cvar_def(.RSkyhdr, "r_skyhdr", "0", true, false)

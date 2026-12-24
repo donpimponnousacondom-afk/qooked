@@ -72,6 +72,13 @@ static LONG WINAPI crashed(EXCEPTION_POINTERS *e) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+/* Windows counts this in steps of about 16 ms: good for a whole demo, not for one frame. */
+uint64_t plat_worked_ns(void) {
+    FILETIME began, ended, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &began, &ended, &kernel, &user)) return 0;
+    return ((((uint64_t)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime) + (((uint64_t)user.dwHighDateTime << 32) | user.dwLowDateTime)) * 100;
+}
+
 __attribute__((constructor)) static void before_main(void) {
     ULONG spare = 65536; /* for crashed(), when it is the stack that ran out */
     SetThreadStackGuarantee(&spare);

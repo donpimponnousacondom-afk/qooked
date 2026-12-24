@@ -15,6 +15,8 @@ pub service Host {
 
     /// Nanoseconds since the start. Never goes back.
     fn now_ns() -> u64
+    /// Nanoseconds that this thread has worked so far; waiting for the card does not count. 0 if the system does not tell.
+    fn worked_ns() -> u64
     /// Exact to a few microseconds, for a frame limiter.
     fn sleep_ns(ns: u64)
 
@@ -70,6 +72,7 @@ pub layer Host.Sdl(move title: str, move app_id: str, config: HostConfig): Host 
     fn info() -> HostInfo { sdl_info() }
     fn vk_hooks() -> u64 { Sdl.vk_hooks() }
     fn now_ns() -> u64 { Sdl.now_ns() }
+    fn worked_ns() -> u64 { Sdl.worked_ns() }
     fn sleep_ns(ns: u64) { Sdl.sleep_ns(ns) }
     fn grab_mouse(on: bool) fails { HostError } { sdl_ok(Sdl.grab_mouse(on))? }
     fn show_cursor(on: bool) fails { HostError } { sdl_ok(Sdl.show_cursor(on))? }
@@ -99,6 +102,7 @@ pub layer Host.Null: Host {
     fn info() -> HostInfo { HostInfo {} }
     fn vk_hooks() -> u64 { 0 }
     fn now_ns() -> u64 { 0 }
+    fn worked_ns() -> u64 { 0 }
     fn sleep_ns(_ns: u64) {}
     fn grab_mouse(_on: bool) fails { HostError } {}
     fn show_cursor(_on: bool) fails { HostError } {}

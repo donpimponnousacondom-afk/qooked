@@ -174,7 +174,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_ao` | 1 | darkness in corners and under things |
 | `r_gi` | 1 | light that bounces from wall to wall |
 | `r_gi_scale` | 1 | how strong it is |
-| `r_bounce_scale` | 0 | how much light the walls give back: 0 as they are painted, 1 as real stone does. Quake's textures are darker than that |
+| `r_bounce_scale` | 1 | how much light the walls give back: 1 as real stone does, 0 as they are painted. Quake's textures are darker than stone |
 | `r_reflections` | 1 | mirrors in water, metal and wet stone |
 | `r_ibl` | 1 | light and shine from the sky |
 | `r_skyhdr` | 0 | the name of a photographed sky for every map, see below; 0 keeps the sky of the map |

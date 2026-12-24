@@ -102,19 +102,13 @@ pub fn missing(f: q.Files, demos: Vec<str>) -> Vec<str> {
     out
 }
 
-/// Nanoseconds that this thread has worked so far; waiting for the card does not count. 0 where Linux does not tell.
-fn worked() -> u64 needs { std.sys.Fs } {
-    let t: str = std.sys.Fs.read_text("/proc/thread-self/schedstat") ?? ""
-    std.num.parse_u64(t.split(" ")[0].trim()) ?? 0
-}
-
 /// After every frame. `took` is the time since the last one, `game` the part of the game without the picture, both in nanoseconds.
 /// True when everything has been played.
-pub fn Bench.step(mut b: Bench, mut g: host.Game, took: u64, game: u64) -> bool needs { std.sys.Fs, gpu.Vk } {
+pub fn Bench.step(mut b: Bench, mut g: host.Game, took: u64, game: u64) -> bool needs { std.sys.Fs, plat.Host, gpu.Vk } {
     if b.running && (g.cl.cls.playing || g.cx.cmd.text.len() > 0) {
         if g.cl.cls.signon < 4 { return false }
         b.seen += 1
-        if b.seen == WARM { b.cpu_from = worked() }
+        if b.seen == WARM { b.cpu_from = plat.Host.worked_ns() }
         if b.seen <= WARM { return false }
         if b.all {
             b.spent += took.to_f64() / 1.0e9
@@ -136,7 +130,7 @@ pub fn Bench.step(mut b: Bench, mut g: host.Game, took: u64, game: u64) -> bool 
     }
     if b.running {
         b.running = false
-        b.now.cpu = (worked() - b.cpu_from).to_f64() / 1.0e6
+        b.now.cpu = (plat.Host.worked_ns() - b.cpu_from).to_f64() / 1.0e6
         let one: Run = std.mem.replace(mut b.now, Run { demo: "" })
         b.done.push(one)
     }

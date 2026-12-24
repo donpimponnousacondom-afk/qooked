@@ -3,10 +3,12 @@
  *
  * Every function runs on the main thread. One that can fail returns false and leaves the reason in
  * plat_error(). Blood owns main(), so SDL_MAIN_HANDLED comes before SDL_main.h. */
+#define _POSIX_C_SOURCE 200809L /* clock_gettime */
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_vulkan.h>
+#include <time.h>
 #include "plat.h"
 
 #define MAX_PADS 8
@@ -477,6 +479,12 @@ bool plat_rumble(uint32_t pad, float low, float high, uint32_t ms) {
 /* Time ---------------------------------------------------------------------------------------- */
 
 uint64_t plat_now_ns(void) { return SDL_GetTicksNS(); }
+#ifndef _WIN32 /* windows.c has the other one */
+uint64_t plat_worked_ns(void) {
+    struct timespec t;
+    return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) ? 0 : (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
+#endif
 void plat_sleep_ns(uint64_t ns) { SDL_DelayPrecise(ns); }
 
 /* Sound --------------------------------------------------------------------------------------- */

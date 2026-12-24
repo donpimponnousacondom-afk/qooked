@@ -9,6 +9,7 @@ layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo, p: plat.PadStat
     fn info() -> plat.HostInfo { i }
     fn vk_hooks() -> u64 { 0 }
     fn now_ns() -> u64 { 5_000_000_000 }
+    fn worked_ns() -> u64 { 0 }
     fn sleep_ns(_ns: u64) {}
     fn grab_mouse(_on: bool) {}
     fn show_cursor(_on: bool) {}

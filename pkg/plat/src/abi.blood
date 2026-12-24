@@ -146,6 +146,7 @@ pub extern service Sdl {
     fn pad_mappings(file: [u8]) -> u32 = "plat_pad_mappings"
     fn rumble(pad: u32, low: f32, high: f32, ms: u32) -> bool = "plat_rumble"
     fn now_ns() -> u64 = "plat_now_ns"
+    fn worked_ns() -> u64 = "plat_worked_ns"
     fn sleep_ns(ns: u64) = "plat_sleep_ns"
     fn audio_push(pcm: [f32]) -> bool = "plat_audio_push"
     fn audio_queued() -> u64 = "plat_audio_queued"

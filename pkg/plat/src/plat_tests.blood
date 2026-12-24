@@ -150,6 +150,19 @@ test "time stamps never go back, although X11 gives wrong ones" {
     }
 }
 
+test "the clock of work counts work and no sleep" {
+    provide { Sdl } {
+        let a: u64 = Sdl.worked_ns()
+        Sdl.sleep_ns(60_000_000)
+        let b: u64 = Sdl.worked_ns()
+        assert b - a < 40_000_000
+        let sum: u64 = 0
+        let end: u64 = Sdl.now_ns() + 5_000_000_000
+        while Sdl.worked_ns() < b + 40_000_000 && Sdl.now_ns() < end { for i in 0..10_000 { sum ^= i * i } }
+        assert Sdl.worked_ns() >= b + 40_000_000 && sum != 1
+    }
+}
+
 test "a tap that X11 reports twice is one click" {
     provide { Sdl, TestKit } {
         provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
