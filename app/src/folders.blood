@@ -13,6 +13,7 @@ pub struct Places {
     /// $XDG_DATA_HOME or ~/.local/share
     pub share: str = ""
     pub home: str = ""
+    pub windows: bool = false
 }
 
 /// The answer of `base`: a folder that holds `id1`, or nothing, and every place that was looked at.
@@ -26,6 +27,14 @@ pub fn places(args: Vec<str>) -> Places needs { std.sys.Env, std.sys.Fs } {
     let p: Places = Places { variable: std.sys.Env.var("QOOKED_DATA") ?? "", program: program_folder(), share, home }
     for i in 0..args.len() { if args[i] == "-basedir" && i + 1 < args.len() { p.given = args[i + 1].clone() } }
     p
+}
+
+/// The same on Windows, where SDL knows both folders: that of the program and the player's own, %APPDATA%/qooked.
+pub fn on_windows(mut p: Places, program: str, save: str) {
+    p.windows = true
+    p.program = program.clone()
+    p.share = std.path.parent(save) ?? ""
+    p.home = ""
 }
 
 /// The folder that this program was started from, links followed.
@@ -51,6 +60,11 @@ pub fn base(p: Places) -> Found needs { std.sys.Fs } {
         list.push("${up(p.program)}/share/qooked")
     }
     if p.share.len() > 0 { list.push("${p.share}/qooked") }
+    if p.windows {
+        list.push("C:/Program Files (x86)/Steam/steamapps/common/Quake")
+        list.push("C:/Program Files/Steam/steamapps/common/Quake")
+        return first_of(mut f, list)
+    }
     list.push("/usr/share/qooked")
     list.push("/usr/share/games/quake")
     if p.share.len() > 0 { list.push("${p.share}/Steam/steamapps/common/Quake") }
@@ -61,12 +75,15 @@ pub fn base(p: Places) -> Found needs { std.sys.Fs } {
         list.push("${p.home}/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Quake")
         list.push("${p.home}/snap/steam/common/.local/share/Steam/steamapps/common/Quake")
     }
+    first_of(mut f, list)
+}
+priv fn first_of(mut f: Found, list: Vec<str>) -> Found needs { std.sys.Fs } {
     for dir in list {
-        if try_base(mut f, dir) { return f }
+        if try_base(mut f, dir) { break }
         // The version of 2021 in the same folder.
-        if dir.ends_with("/Quake") && try_base(mut f, "$dir/rerelease") { return f }
+        if dir.ends_with("/Quake") && try_base(mut f, "$dir/rerelease") { break }
     }
-    f
+    f.clone()
 }
 
 priv fn try_base(mut f: Found, dir: str) -> bool needs { std.sys.Fs } {

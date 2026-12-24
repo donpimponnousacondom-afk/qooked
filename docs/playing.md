@@ -29,9 +29,12 @@ Everything that the program writes goes to `~/.local/share/qooked/id1`, or the n
 | `config.cfg` | settings and keys |
 | `*.sav`, `*.dem` | saved games, recorded demos |
 | `qooked0000.png` | pictures (`screenshot`, F12) |
-| `history.txt` | the last lines of the console |
 | `qconsole.log` | the text of the console, with `-condebug` |
 | `bench.txt` | the last report of `--bench` |
+
+`history.txt`, the last lines of the console, lies beside these folders, because all games share it. A mod without a `config.cfg` begins with the one of `id1`.
+
+The files of a game are read once, when the program starts or when `game` changes to it. A map, a config file or a demo that somebody puts into the folder later is there in the next start; what the program itself writes is there at once.
 
 ## Window
 

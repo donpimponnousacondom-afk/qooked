@@ -92,10 +92,10 @@ finish() { # CODE: waits for the end of the game
 }
 tick() { # the game has worked off all keys up to here, however slow it is: F8 makes it say so, see start
   local n end=$((SECONDS + 60)) had
-  had=$(grep -c '^tick$' "$log")
+  had=$(grep -c '^tick *$' "$log")
   xd key F8
   while [ $SECONDS -lt $end ]; do
-    [ "$(grep -c '^tick$' "$log")" -gt "$had" ] && return 0
+    [ "$(grep -c '^tick *$' "$log")" -gt "$had" ] && return 0
     kill -0 "$run" 2>/dev/null || { wrong "the game ended"; return 1; }
     sleep 0.05
   done
@@ -162,7 +162,7 @@ play() {
   [ "$(saved weapon | cut -d. -f1)" = 128 ] && ok "the chainsaw is in the hands" || wrong "weapon $(saved weapon) instead of the chainsaw"
   local at=$(saved origin)
   xd keydown s; sleep 1; xd keyup s
-  xd key F9; await 'Loading game' 20; await 'Using protocol' 20; sleep 2; snap 06_loaded
+  xd key F9; await 'Loading game' 20; await 'Using protocol' 20; tick; tick; snap 06_loaded
   save; [ "$at" = "$(saved origin)" ] && ok "loading brought the player back" || wrong "loaded at $(saved origin), saved at $at"
   open_console; timeout 10 xdotool type --delay 25 "map $map"; tick; tick; snap 07_console
   xd key Return; await 'Using protocol' 40; save 40; snap 08_next_map
@@ -261,9 +261,9 @@ menus() { # what the first part leaves out, on a map from the command line
   keys F3; sleep 1; snap 11_load_page
   xd key Home; keys Down Down Return; await 'Loading game from .*s2' 20; await 'Using protocol' 20; sleep 1
   save 30; [ "$at" = "$(saved origin)" ] && ok "slot 2 brings the player back" || wrong "slot 2 leads to $(saved origin) instead of $at"
-  enter 'changelevel lq_e1m2'; await 'Using protocol' 40; save 40; snap 12_next_level
-  enter 'playdemo demo1'; await 'Playing demo from demo1' 20; sleep 4; snap 13_demo
-  line 'stopdemo'; sleep 1
+  enter 'changelevel lq_e1m2'; await 'Using protocol' 40; save 40; tick; tick; snap 12_next_level
+  enter 'playdemo demo1'; await 'Playing demo from demo1' 20; await 'Using protocol' 40; tick; sleep 2; tick; snap 13_demo
+  enter 'stopdemo'; tick                             # there is nothing behind the console now
   keys Escape; sleep 1; snap 14_menu
   xd key Home; xd key Up; xd key Return; sleep 1.5; snap 15_quit; xd key Left; xd key Return
   finish 0

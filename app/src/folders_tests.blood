@@ -56,3 +56,20 @@ test "files: our own over id1, a mod over both, the player's settings last, and 
         assert low == 1 && high == 2
     }
 }
+
+test "on Windows: beside the program first, then the player's own folder, and nothing of Linux" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-folders")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        make(root, ["game/id1/pak0.pak", "Roaming/qooked/id1/pak0.pak"])?
+        let p: Places = Places { home: "$root/home" }
+        on_windows(mut p, "$root/game", "$root/Roaming/qooked")
+        assert base(p).base == "$root/game"
+        assert save(p, "id1") == "$root/Roaming/qooked/id1"
+        p.program = "$root/elsewhere"
+        assert base(p).base == "$root/Roaming/qooked"
+        p.share = "$root/nobody"
+        for l in base(p).looked { assert !l.starts_with("/usr") }
+    }
+}

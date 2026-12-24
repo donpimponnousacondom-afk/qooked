@@ -19,8 +19,11 @@ pub struct Fog {
     pub haze: f32 = 0.0
 }
 
-/// Optical thickness of the haze per unit with r_fog_density 1: at the far end of a hall of 1000 units a fortieth is gone.
-pub const HAZE: f32 = 0.000025
+/// Optical thickness of the haze per unit with r_fog_density 1: at the far end of a hall of 1000 units an eightieth is gone.
+pub const HAZE: f32 = 0.00002
+
+/// Light in a map's fog when there are no rays to ask.
+pub const BLIND: f32 = 0.15
 
 /// Cells across, down and into the depth for `Quality.fog` 1..3.
 pub fn fog_size(level: u32) -> [u32; 3] {
@@ -69,8 +72,9 @@ pub fn Fog.run(mut f: Fog, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails
     gpu.Vk.dispatch(f.p_light, x, y, f.dim[2], p.view_of())
     gpu.Vk.barrier()
     f.haze = HAZE * std.f32.clamp(cx.cv.f(.RFogDensity), 0.0, 20.0)
-    // A map's fog is never quite black where no light reaches it. Without rays nobody knows where the sky is seen: half of it, then.
-    let base: f32 = if fr.rays { 0.1 } else { 0.5 }
+    // A map's fog is never quite black where no light reaches it. Without rays nobody knows where the sky is seen, and a guess that is too bright
+    // hangs as a grey curtain in every dark doorway.
+    let base: f32 = if fr.rays { 0.1 } else { BLIND }
     let s: Vec<u32> = push(fr, [f.light, f.fog, f.dim[0], f.dim[1], f.dim[2], bits(f.haze), bits(base)])
     gpu.Vk.dispatch(f.p_sum, x, y, 1, s.view_of())
     gpu.Vk.barrier()
