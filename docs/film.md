@@ -57,7 +57,7 @@ scipy and Pillow, the font Cantarell (Debian: `fonts-cantarell`), and the game d
 
 Two computers share the work with `--part 1/2` and `--part 2/2`; `--part 1-3/5` gives the first one more. Then bring the files in `parts/`
 together and join. A shot whose camera, script or settings change is drawn again by itself. **After a change of the renderer delete the
-folder `parts/`**, the program cannot know about it. `--scale` is the setting `r_scale`: 0.5 draws half the width and height and lets the
+folder `parts/`**, the program cannot know about it. `--scale` is the setting `r_renderscale`: 0.5 draws half the width and height and lets the
 renderer scale it up over time.
 
 A shot has a `name`, a `map` (or `demo`), `from` = its first picture in the scene, and `end` = the second of the film where the next shot

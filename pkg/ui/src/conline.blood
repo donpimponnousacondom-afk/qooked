@@ -21,15 +21,15 @@ priv fn line_key(mut cx: q.Ctx, mut u: Ui, key: i32) {
             u.con.tab = ""
             if u.con.pos < n { cut_byte(mut u.con.line, u.con.pos) }
         }
-        q.K_HOME => if ctrl { u.con.back = most_back(u.con) } else { u.con.pos = 0 }
-        q.K_END => if ctrl { u.con.back = 0 } else { u.con.pos = n }
+        q.K_HOME => if ctrl { u.con.back = most_back(u.con) } else { move_to(mut u.con, 0) }
+        q.K_END => if ctrl { u.con.back = 0 } else { move_to(mut u.con, n) }
         q.K_PGUP | q.K_MWHEELUP => u.con.back = std.num.min(u.con.back + scroll_step(u.con, ctrl), most_back(u.con))
         q.K_PGDN | q.K_MWHEELDOWN => {
             let step: u64 = scroll_step(u.con, ctrl)
             u.con.back = if u.con.back > step { u.con.back - step } else { 0 }
         }
         q.K_LEFTARROW => if u.con.pos > 0 {
-            u.con.pos -= 1
+            move_to(mut u.con, u.con.pos - 1)
             u.con.blink = cx.realtime
         }
         q.K_RIGHTARROW => line_right(cx, mut u)
@@ -54,6 +54,12 @@ priv fn scroll_step(k: Console, page: bool) -> u64 {
 }
 
 priv fn cut_byte(mut line: Vec<u8>, at: u64) { let _ = line.remove_copy(at) ?? 0 }
+
+/// The cursor goes somewhere else, so the next Tab begins with the word that is there.
+priv fn move_to(mut k: Console, pos: u64) {
+    k.pos = pos
+    k.tab = ""
+}
 
 priv fn line_set(mut k: Console, s: str) {
     k.line = q.to_bytes(s)
@@ -82,7 +88,7 @@ priv fn remember(mut k: Console, s: str) {
 /// At the end of the line, the right arrow brings back the last command letter by letter.
 priv fn line_right(cx: q.Ctx, mut u: Ui) {
     if u.con.pos < u.con.line.len() {
-        u.con.pos += 1
+        move_to(mut u.con, u.con.pos + 1)
         u.con.blink = cx.realtime
         return
     }
@@ -90,7 +96,7 @@ priv fn line_right(cx: q.Ctx, mut u: Ui) {
     let last: Vec<u8> = q.to_bytes(u.con.history[u.con.history.len() - 1])
     if u.con.pos >= last.len() { return }
     u.con.line.push(last[u.con.pos])
-    u.con.pos += 1
+    move_to(mut u.con, u.con.pos + 1)
 }
 
 priv fn history_step(mut u: Ui, up: bool) {
@@ -218,7 +224,8 @@ priv fn common_start(list: Vec<Match>) -> str {
     for m in list {
         let n: u64 = 0
         while n < best.len() && n < m.name.len() && small(best.byte(n)) == small(m.name.byte(n)) { n += 1 }
-        best = best[0..n].clone()
+        // Two letters with accents may begin with the same byte.
+        best = best[0..best.floor_char_boundary(n)].clone()
     }
     best
 }
