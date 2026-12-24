@@ -196,7 +196,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_wateralpha` | 1 | how solid water and slime look: from 0 to 0.99 you choose, 1 leaves it to the map. In a map that was not made for clear water they are always solid |
 | `r_slimealpha` | 0 | the same for slime alone; 0 and 1 are like water |
 | `r_waterwarp` | 1 | the picture sways under water |
-| `r_particles`, `r_particle_scale` | 1 | sparks, smoke and blood, and their size |
+| `r_particles`, `r_particle_scale` | 1 | sparks, smoke and blood, and how many of them |
 | `r_decals` | 1 | burns, bullet holes and blood on the walls |
 | `r_lerpmodels`, `r_lerpmove` | 1 | monsters move smoothly; 0 is jerky as in 1996 |
 | `r_dynamic` | 1 | explosions and muzzle flashes light the room |
