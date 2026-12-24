@@ -13,7 +13,7 @@
 
 ## Start
 
-You need a 64-bit PC with Linux and a graphics card with a driver for Vulkan 1.3. For the full picture the card has to know ray queries: NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer ones do. On others Qooked uses the light that is stored in the maps. [Hardware](hardware.md) has a list of cards. This page is about Linux. For Windows 11 there is an alpha to try, with a text of its own in the zip; the rest is on the [roadmap](roadmap.md).
+You need a 64-bit PC with Linux and a graphics card with a driver for Vulkan 1.3. For the full picture the card has to know ray queries: NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer ones do. On others Qooked uses the light that is stored in the maps. [Hardware](hardware.md) has a list of cards. For Windows 11 there is an [alpha](#the-alpha-for-windows).
 
 Take one of the two archives from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases), unpack it and start the program:
 
@@ -28,6 +28,18 @@ cd qooked-*-linux-x86_64-librequake
 Then choose Solo and New Game. The first map is a hall: three gates set the skill, the gates behind them lead to the episodes.
 
 The words of the big menus are pictures of the game data. With the original it says Single Player instead of Solo, Multiplayer instead of Online, and Help instead of Manual.
+
+### The alpha for Windows
+
+It is for trying, and only for Windows 11. Take the newest file among the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases) that ends in `-windows-x64.zip`; LibreQuake is inside. Unpack all of it into one folder and start `qooked.exe`. Windows warns you, because the program is not signed: click "More info", then "Run anyway".
+
+This page is written for Linux, but most of it holds for Windows too. What differs:
+
+- Settings, saved games and pictures lie in `%APPDATA%\qooked`. The file `qooked.log` beside them has the text of the console, also without `-condebug`.
+- `measure.bat` does what `--measure` does, and opens the folder with the report.
+- The processor needs AVX2.
+- Of Steam it finds only the usual folders on drive C. For any other copy of Quake use `-basedir`.
+- Nobody has tried servers and network games there yet. The [roadmap](roadmap.md) says what else is missing.
 
 ## Game data
 
@@ -220,7 +232,7 @@ While you work in another window, Qooked draws 30 frames a second and is silent.
 | `r_sdr_white` | 203 | HDR: brightness of menus and white walls in nits |
 | `r_hdr_peak` | 1000 | HDR: the brightest your screen can show in nits |
 
-For HDR on Linux you need a Wayland desktop with HDR turned on in its settings, and a graphics driver that passes it on (Debian 13's own is too old). Under X11 the picture is always SDR. Then set `r_hdr_peak` to what your screen can do; its data sheet or a review tells you. If white menus blind you, lower `r_sdr_white`.
+For HDR on Linux you need a Wayland desktop with HDR turned on in its settings, and a graphics driver that passes it on (Debian 13's own is too old). Under X11 the picture is always SDR. The line of the console that begins with `Vulkan` says at the start what your screen gets. Then set `r_hdr_peak` to what your screen can do; its data sheet or a review tells you. If white menus blind you, lower `r_sdr_white`.
 
 ### View and status bar
 
@@ -346,9 +358,10 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 | `config.cfg`, `autoexec.cfg` | settings and keys, and your own additions |
 | `NAME.sav`, `NAME.dem` | saved games and demos |
 | `qooked0000.png` and so on | pictures of the screen |
-| `history.txt` | what you typed in the console |
 | `qconsole.log` | the text of the console, if you started with `-condebug` |
 | `bench.txt`, `measure/` | the last report of `--bench`, and what `--measure` found |
+
+`history.txt`, what you typed in the console, lies one folder higher, because all games share it.
 
 If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too.
 
@@ -365,6 +378,8 @@ mods              // which folders are there
 game mymod
 game id1          // back
 ```
+
+A mod begins with your settings of `id1` and keeps its own from then on. Qooked reads the files of a game when it starts, or when `game` changes to it. What you put into the folder later is there the next time.
 
 Mods for QuakeSpasm that need its extensions should work: more entities, big maps (BSP2, 2PSB), coloured light (`.lit`), fog and skies, transparent things, the builtins that QuakeSpasm has. A mod with its own `progs.dat` has no chainsaw. Music as `.mp3`, `.flac` or `.opus`, replacement textures and maps of Half-Life or Quake 64 do not work.
 

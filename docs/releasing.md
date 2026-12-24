@@ -67,7 +67,7 @@ A tag is the number with a `v` in front: `v0.1.0`.
 
 Nothing that was compiled earlier is used anywhere. Every download has its checksum in the script that fetches it, and the actions of others are named by commit, not by tag.
 
-All of this is for Linux on x86-64. Windows is on the [roadmap](roadmap.md); versions for trying it come from a workflow of their own, on the branch `project/windows`.
+All of this is for Linux on x86-64. Windows is on the [roadmap](roadmap.md). Its alphas come from a workflow of their own, `.github/workflows/windows.yml`: a push to the branch `project/windows` builds and tries one, and publishes it as a pre-release if the message of the commit holds `[publish]`. The number of the next one is `VERSION` in that file.
 
 ## When something goes wrong
 

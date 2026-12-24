@@ -25,7 +25,7 @@ Qooked is Quake, the shooter from 1996, ported to the programming language [Bloo
 ./qooked -basedir ~/games/quake
 ```
 
-**You have Windows 11?** This page is about Linux, but there is an alpha for Windows to try: the newest file among the releases that ends in `-windows-x64.zip`. Unpack all of it and start `qooked.exe`. The [roadmap](docs/roadmap.md) says what is missing there.
+**You have Windows 11?** There is an alpha to try, see [how to start it](docs/playing.md#the-alpha-for-windows). Everything else here is about Linux.
 
 The [guide for players](docs/playing.md) explains the settings, network games, saved games and mods.
 
