@@ -1,38 +1,339 @@
 // Puts the 2D layer together (gl_screen.c).
 namespace ui
 
-/// Con_Init, Key_Init, M_Init, Sbar_Init, Draw_Init: reads pictures and sets the first bindings.
+pub const VERSION: str = "0.1"
+
+/// Con_Init, Key_Init, M_Init, Sbar_Init, Draw_Init: reads pictures and adds the settings that only the screen knows. Keys get
+/// their commands from default.cfg.
 pub fn Ui.new(mut cx: q.Ctx) -> Ui {
     let u = Ui {}
+    cx.cv.add("scr_conwidth", "0", true, false)
+    cx.cv.add("scr_conalpha", "0.75", true, false)
+    cx.cv.add("con_logcenterprint", "1", false, false)
     load_first_pics(mut cx, mut u)
     resize(mut cx, mut u, 1280.0, 720.0)
     sbar_init(mut cx, mut u)
     u
 }
+
 pub fn resize(mut cx: q.Ctx, mut u: Ui, w: f32, h: f32) {
     u.w = std.f32.max(w, 1.0)
     u.h = std.f32.max(h, 1.0)
-    u.scale = menu_scale(cx, u)
+    fit(cx, mut u)
 }
-/// Text for the console (the host hands over cx.take_out() every frame). Control characters 1 and 2 at the start make it bronze.
-pub fn print(mut cx: q.Ctx, mut u: Ui, s: str) {}
-/// Key_Event: a key went down or up (K_ constants of q). Bound commands go to `cx.cmd`.
-pub fn key_event(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32, down: bool) {}
-/// Char_Event: a typed character, 32..255 (console, chat, menu fields).
-pub fn char_event(mut cx: q.Ctx, mut u: Ui, ch: i32) {}
+/// Scales and line width follow the window and the cvars.
+priv fn fit(cx: q.Ctx, mut u: Ui) {
+    u.scale = menu_scale(cx, u)
+    let columns: u64 = (u.w / con_scale(cx, u) / 8.0).to_u64()
+    con_resize(mut u.con, if columns > 6 { columns - 2 } else { 4 })
+}
+
+/// con_forcedup: there is no world to see yet.
+priv fn is_forced(c: cl.Client) -> bool { c.st.worldmodel.is_none() || c.cls.signon != 4 }
+
+/// Con_ToggleConsole_f
+priv fn toggle_console(mut cx: q.Ctx, mut u: Ui, c: cl.Client) {
+    if u.dest == .Console {
+        line_set(mut u.con, "")
+        u.con.hist = u.con.history.len()
+        u.con.back = 0
+        if c.cls.state == .Connected { u.dest = .Game } else { let _ = menu_open(mut cx, mut u, c, "menu_main") }
+    } else {
+        if u.dest == .Menu { menu_close(mut u) }
+        u.dest = .Console
+        u.con.came_alone = false
+    }
+    u.loading = false
+    clear_notify(mut u.con)
+}
+
+/// M_ToggleMenu_f
+priv fn toggle_menu(mut cx: q.Ctx, mut u: Ui, c: cl.Client) {
+    match u.dest {
+        .Menu => menu_close(mut u)
+        .Console => toggle_console(mut cx, mut u, c)
+        _ => { let _ = menu_open(mut cx, mut u, c, "menu_main") }
+    }
+}
+
 /// toggleconsole, clear, condump, bind, unbind, unbindall, bindlist, messagemode, messagemode2, sizeup, sizedown, screenshot,
-/// menu_*, togglemenu, help, +showscores, -showscores: true if it was one of them.
-pub fn command(mut cx: q.Ctx, mut u: Ui, c: cl.Client, a: q.Args) -> bool { false }
-/// "bind" lines for config.cfg.
-pub fn bindings_config(u: Ui) -> str { "" }
-/// SCR_CalcRefdef: which part of the window shows the world, with fov_x and fov_y for it (scr_viewsize, fov, zoom, status bar style).
-pub fn view_of(cx: q.Ctx, u: Ui, c: cl.Client) -> q.View { q.View { w: u.w, h: u.h } }
-/// Everything 2D for this frame, back to front: status bar, centre text, notify lines, crosshair, frame rate, turtle and net icons,
-/// pause, console, menu, loading. SCR_UpdateScreen without the world.
-pub fn draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) { out.clear() }
+/// menu_*, togglemenu, help, +showscores, -showscores, +zoom, -zoom: true if it was one of them.
+pub fn command(mut cx: q.Ctx, mut u: Ui, c: cl.Client, a: q.Args) -> bool {
+    if a.len() == 0 { return false }
+    let name: str = a.at(0)
+    match name {
+        "toggleconsole" => toggle_console(mut cx, mut u, c)
+        "togglemenu" => toggle_menu(mut cx, mut u, c)
+        "clear" => con_clear(mut u.con)
+        "condump" => {
+            u.con.files.push(WantFile { name: "condump.txt", data: con_dump(u.con) })
+            cx.print("Dumped console text to condump.txt.\n")
+        }
+        "messagemode" | "messagemode2" => if c.cls.state == .Connected && !c.cls.playing {
+            u.con.chat_team = name == "messagemode2"
+            u.dest = .Message
+        }
+        "sizeup" => cx.cv.set_f(.Viewsize, std.f32.min(cx.cv.f(.Viewsize) + 10.0, 120.0))
+        "sizedown" => cx.cv.set_f(.Viewsize, std.f32.max(cx.cv.f(.Viewsize) - 10.0, 30.0))
+        "screenshot" => u.wants_shot = true
+        "+showscores" => u.con.showscores = true
+        "-showscores" => u.con.showscores = false
+        "+zoom" => u.con.zoom_on = true
+        "-zoom" => u.con.zoom_on = false
+        "bind" | "unbind" | "unbindall" | "bindlist" => { let _ = bind_command(mut cx, mut u, a) }
+        _ => return (name == "help" || name.starts_with("menu_")) && menu_open(mut cx, mut u, c, name)
+    }
+    true
+}
+
+/// SCR_CalcRefdef: which part of the window shows the world, with fov_x and fov_y for it.
+pub fn view_of(cx: q.Ctx, u: Ui, c: cl.Client) -> q.View {
+    let size: f32 = std.f32.clamp(cx.cv.f(.Viewsize), 30.0, 100.0) / 100.0
+    let bar: f32 = std.f32.floor(sbar_lines(cx, u, c))
+    // Whole pixels, and never so small that the icons do not fit.
+    let w: f32 = std.f32.floor(std.f32.min(std.f32.max(u.w * size, 96.0), u.w))
+    let h: f32 = std.f32.max(std.f32.min(std.f32.floor(u.h * size), u.h - bar), 1.0)
+    let fov: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
+    if u.con.zoom > 0.0 {
+        let near: f32 = std.f32.clamp(cx.cv.f(.ZoomFov), 10.0, 170.0)
+        fov += (near - fov) * std.f32.smoothstep(0.0, 1.0, u.con.zoom)
+    }
+    let fov_x: f32 = if cx.cv.on(.FovAdapt) { adapt_fovx(fov, u.w, u.h) } else { fov }
+    q.View {
+        x: std.f32.floor((u.w - w) / 2.0), y: std.f32.floor((u.h - bar - h) / 2.0), w, h
+        fov_x, fov_y: calc_fovy(fov_x, w, h)
+    }
+}
+const HALF_RAD: f64 = 3.14159265358979323846 / 360.0
+/// AdaptFovx: `fov_x` is meant for a 4:3 screen; a wider one shows more at the sides.
+pub fn adapt_fovx(fov_x: f32, w: f32, h: f32) -> f32 {
+    if h / w == 0.75 { return fov_x }
+    (std.f64.atan(0.75 / (h / w).to_f64() * std.f64.tan(fov_x.to_f64() * HALF_RAD)) / HALF_RAD).to_f32()
+}
+/// CalcFovy
+pub fn calc_fovy(fov_x: f32, w: f32, h: f32) -> f32 {
+    (std.f64.atan(h.to_f64() / (w.to_f64() / std.f64.tan(fov_x.to_f64() * HALF_RAD))) / HALF_RAD).to_f32()
+}
+
 /// SCR_ModalMessage: asks yes or no; the answer runs `yes` from the command buffer.
-pub fn ask(mut u: Ui, text: str, yes: str) {}
+pub fn ask(mut u: Ui, text: str, yes: str) {
+    u.con.ask_text = text.clone()
+    u.con.ask_yes = yes.clone()
+}
+/// A question waits for its answer. A single player game should stand still meanwhile.
+pub fn asking(u: Ui) -> bool { !u.con.ask_text.is_empty() }
+priv fn answer(mut cx: q.Ctx, mut u: Ui, yes: bool) {
+    if yes { cx.cmd.add("${u.con.ask_yes}\n") }
+    u.con.ask_text = ""
+}
+
 /// The game wants the mouse for looking around: no menu, no console.
-pub fn wants_mouse(u: Ui) -> bool { u.dest == .Game }
+pub fn wants_mouse(u: Ui) -> bool { u.dest == .Game && !u.con.forced && !asking(u) }
 /// Typed text is wanted now.
-pub fn wants_text(u: Ui) -> bool { u.dest != .Game }
+pub fn wants_text(u: Ui) -> bool { u.dest != .Game || asking(u) }
+
+/// Key_UpdateForDest: without a connection the keys belong to the console, and once there is one they go back to the game.
+priv fn update_dest(mut u: Ui, c: cl.Client) {
+    if u.dest == .Console && u.con.came_alone && c.cls.state == .Connected {
+        u.con.came_alone = false
+        u.dest = .Game
+    } else if u.dest == .Game && c.cls.state != .Connected {
+        u.con.came_alone = true
+        u.dest = .Console
+    } else if u.dest == .Menu || u.dest == .Message {
+        u.con.came_alone = false
+    }
+}
+
+/// SCR_SetUpToDrawConsole: opens or closes the console a bit further.
+priv fn move_console(cx: q.Ctx, mut u: Ui) {
+    if u.loading {
+        u.con.height = 0.0
+        return
+    }
+    if u.con.forced {
+        u.con.height = u.h
+        return
+    }
+    let goal: f32 = if u.dest == .Console { std.f32.floor(u.h / 2.0) } else { 0.0 }
+    let speed: f32 = if cx.cv.f(.ScrConspeed) > 0.0 { cx.cv.f(.ScrConspeed) } else { 1.0e6 }
+    let slow: f32 = if cx.cv.f(.HostTimescale) > 0.0 { cx.cv.f(.HostTimescale) } else { 1.0 }
+    // 600 lines are the measure, so that it takes the same time in every window.
+    let step: f32 = speed * (u.h / 600.0) * cx.frametime.to_f32() / slow
+    if u.con.height > goal {
+        u.con.height = std.f32.max(u.con.height - step, goal)
+    } else {
+        u.con.height = std.f32.min(u.con.height + step, goal)
+    }
+}
+
+/// Everything 2D for this frame, back to front. SCR_UpdateScreen without the world.
+pub fn draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
+    out.clear()
+    fit(cx, mut u)
+    u.con.forced = is_forced(c)
+    update_dest(mut u, c)
+    move_console(cx, mut u)
+    let zoom_step: f32 = cx.frametime.to_f32() * 8.0
+    u.con.zoom = std.f32.clamp(if u.con.zoom_on { u.con.zoom + zoom_step } else { u.con.zoom - zoom_step }, 0.0, 1.0)
+    if c.st.center != u.con.seen_center || c.st.center_start != u.con.seen_center_start {
+        u.con.seen_center = c.st.center.clone()
+        u.con.seen_center_start = c.st.center_start
+        if !c.st.center.is_empty() { log_center(mut cx, mut u, c.st.gametype == 1, c.st.center) }
+    }
+
+    let v: q.View = view_of(cx, u, c)
+    if !u.con.forced { draw_border(mut cx, mut u, c, mut out, v) }
+    if asking(u) {
+        if u.con.forced { draw_background(mut cx, mut u, mut out, u.h) } else { sbar_draw(mut cx, mut u, c, mut out) }
+        fade_screen(u, mut out)
+        draw_centered(cx, u, mut out, u.con.ask_text, 70.0, 1000000)
+    } else if u.loading {
+        if u.con.forced { draw_background(mut cx, mut u, mut out, u.h) }
+        plaque(mut cx, mut u, mut out, "gfx/loading.lmp")
+        if !u.con.forced { sbar_draw(mut cx, mut u, c, mut out) }
+    } else if c.st.intermission == 1 && u.dest == .Game && !u.con.forced {
+        sbar_draw(mut cx, mut u, c, mut out)
+    } else if c.st.intermission == 2 && u.dest == .Game && !u.con.forced {
+        sbar_draw(mut cx, mut u, c, mut out)
+        draw_center_print(cx, u, c, mut out)
+    } else {
+        if !u.con.forced {
+            draw_crosshair(cx, u, c, mut out, v)
+            draw_icons(mut cx, mut u, c, mut out, v)
+            if c.st.paused && cx.cv.on(.Showpause) { plaque(mut cx, mut u, mut out, "gfx/pause.lmp") }
+            draw_center_print(cx, u, c, mut out)
+            sbar_draw(mut cx, mut u, c, mut out)
+            draw_corner(cx, u, c, mut out)
+        }
+        if u.con.height > 0.0 {
+            let lines: f32 = std.f32.round(u.con.height)
+            draw_console(mut cx, mut u, mut out, lines)
+        } else if u.dest == .Game || u.dest == .Message {
+            draw_notify(cx, u, mut out)
+        }
+        if u.dest == .Menu { menu_draw(mut cx, mut u, c, mut out) }
+    }
+}
+
+/// Draw_FadeScreen
+pub fn fade_screen(u: Ui, mut out: Vec<q.Quad>) { fill(mut out, 0.0, 0.0, u.w, u.h, black_alpha(0.5)) }
+
+/// SCR_TileClear: the frame around a view that is smaller than the window.
+priv fn draw_border(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>, v: q.View) {
+    if v.x <= 0.0 && v.y <= 0.0 { return }
+    let .Some(at) = pic(mut cx, mut u, "backtile") else { return }
+    let s: f32 = con_scale(cx, u)
+    let bottom: f32 = u.h - std.f32.floor(sbar_lines(cx, u, c))
+    tile(u, mut out, at, 0.0, 0.0, v.x, bottom, s)
+    tile(u, mut out, at, v.x + v.w, 0.0, u.w - v.x - v.w, bottom, s)
+    tile(u, mut out, at, v.x, 0.0, v.w, v.y, s)
+    tile(u, mut out, at, v.x, v.y + v.h, v.w, bottom - v.y - v.h, s)
+}
+
+/// SCR_DrawPause, SCR_DrawLoading
+priv fn plaque(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, name: str) {
+    let .Some(at) = pic(mut cx, mut u, name) else { return }
+    let m: Canvas = menu_canvas(cx, u)
+    let (w, h) = pic_size(u, at)
+    draw_pic(u, mut out, at, m.px((320.0 - w) / 2.0), m.py((192.0 - h) / 2.0), m.s, WHITE)
+}
+
+/// SCR_DrawCenterString and SCR_DrawNotifyString: lines of up to 40 letters in the middle of the menu layout, `remaining` letters
+/// at most. Longer lines wrap.
+priv fn draw_centered(cx: q.Ctx, u: Ui, mut out: Vec<q.Quad>, s: str, top: f32, remaining: i64) {
+    let m: Canvas = menu_canvas(cx, u)
+    let y: f32 = top
+    let left: i64 = remaining
+    for l in wrap(s, 40) {
+        let n: u64 = l.len()
+        let x: f32 = (320.0 - n.to_f32() * 8.0) / 2.0
+        for i in 0..n {
+            if left <= 0 { return }
+            left -= 1
+            char_at(mut out, m.px(x + i.to_f32() * 8.0), m.py(y), m.s, l[i].to_u32(), WHITE)
+        }
+        y += 8.0
+    }
+}
+/// COM_WordWrap, as lines of Quake bytes.
+priv fn wrap(s: str, columns: u64) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let b: Vec<u8> = q.to_bytes(s)
+    let from: u64 = 0
+    loop {
+        let end: u64 = from
+        let space: u64 = 0
+        while end < b.len() && b[end] != 10 && end - from < columns {
+            if b[end] == 32 { space = end }
+            end += 1
+        }
+        let next: u64 = end + 1
+        if end < b.len() && b[end] != 10 {
+            if b[end] != 32 && space > from {
+                end = space
+                next = space + 1
+            } else if b[end] != 32 {
+                next = end
+            }
+        }
+        let line: Vec<u8> = []
+        line.push_bytes(b.view_of()[from..end])
+        out.push(line)
+        if end >= b.len() { break }
+        from = next
+    }
+    out
+}
+
+/// SCR_CheckDrawCenterString. In the finale the letters come one by one.
+priv fn draw_center_print(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
+    if c.st.center.is_empty() || u.dest != .Game || c.st.paused { return }
+    if c.st.time >= c.st.center_off && c.st.intermission == 0 { return }
+    let letters: i64 = 1000000
+    if c.st.intermission != 0 {
+        letters = (cx.cv.f(.ScrPrintspeed).to_f64() * (c.st.time - c.st.center_start)).to_i64() + 1
+    }
+    let top: f32 = if wrap(c.st.center, 40).len() <= 4 { 70.0 } else { 48.0 }
+    if cx.cv.on(.Crosshair) { top -= 8.0 }
+    draw_centered(cx, u, mut out, c.st.center, top, letters)
+}
+
+/// SCR_DrawCrosshair: a "+" in the middle of the view.
+priv fn draw_crosshair(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>, v: q.View) {
+    if !cx.cv.on(.Crosshair) || c.st.intermission != 0 { return }
+    let s: f32 = crosshair_scale(cx, u)
+    char_at(mut out, v.x + v.w / 2.0 - 4.0 * s, v.y + v.h / 2.0 - 4.0 * s, s, '+', WHITE)
+}
+
+/// SCR_DrawNet, SCR_DrawTurtle: nothing comes from the server, or the computer is too slow.
+priv fn draw_icons(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>, v: q.View) {
+    let s: f32 = con_scale(cx, u)
+    if cx.realtime - c.st.last_received_message >= 0.3 && !c.cls.playing {
+        if pic(mut cx, mut u, "net") is .Some(at) { draw_pic(u, mut out, at, v.x + 64.0 * s, v.y, s, WHITE) }
+    }
+    if !cx.cv.on(.Showturtle) || cx.frametime < 0.1 {
+        u.con.turtle = 0
+        return
+    }
+    u.con.turtle += 1
+    if u.con.turtle < 3 { return }
+    if pic(mut cx, mut u, "turtle") is .Some(at) { draw_pic(u, mut out, at, v.x, v.y, s, WHITE) }
+}
+
+/// SCR_DrawFPS, SCR_DrawClock: bottom right.
+priv fn draw_corner(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
+    let s: f32 = con_scale(cx, u)
+    let y: f32 = u.h - 8.0 * s
+    if cx.cv.f(.ScrClock) == 1.0 {
+        let t: i64 = c.st.time.to_i64()
+        let sec: i64 = t % 60
+        let now: str = "${t / 60}:${sec / 10}${sec % 10}"
+        text(mut out, u.w - now.len().to_f32() * 8.0 * s, y, s, now, WHITE)
+        y -= 8.0 * s
+    }
+    if cx.cv.on(.ScrShowfps) {
+        let now: str = "${q.fmt_f(u.fps.to_f64(), 4, 0)} fps"
+        text(mut out, u.w - now.len().to_f32() * 8.0 * s, y, s, now, WHITE)
+    }
+}

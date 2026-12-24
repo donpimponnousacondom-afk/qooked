@@ -1,8 +1,15 @@
-// The console: text with scroll back, notify lines, the input line with history and completion (console.c).
+// The console: text with scroll back, notify lines and their drawing (console.c). The input line is in conline.blood.
 namespace ui
 
 /// A file the console wants written into the game folder.
 pub struct WantFile { pub name: str, pub data: Vec<u8> }
+
+/// How much text it keeps (CON_TEXTSIZE).
+const CON_TEXT: u64 = 262144
+const CON_TOTAL: u64 = 6898
+const NOTIFY_LINES: u64 = 4
+const MAX_LINE: u64 = 254
+const MAX_HISTORY: u64 = 64
 
 pub struct Console {
     /// draw.blood: what `pic` has looked up so far, and sounds for the host.
@@ -12,4 +19,331 @@ pub struct Console {
     pub showscores: bool = false
     /// keybindings[], one command for each key number, empty for none.
     pub binds: Vec<str> = Vec.filled(q.MAX_KEYS, "")
+    /// keydown[]
+    pub down: Vec<bool> = Vec.filled(q.MAX_KEYS, false)
+
+    // Text: a ring of lines, each `width` bytes, bronze letters with bit 7 set.
+    /// con_linewidth, con_totallines
+    pub width: u64 = 38
+    pub total: u64 = CON_TOTAL
+    pub cells: Vec<u8> = Vec.filled(CON_TEXT, 32u8)
+    /// con_current: number of the newest line, counted from the start. con_x: where the next letter goes.
+    pub current: u64 = 0
+    pub x: u64 = 0
+    /// The last thing was a carriage return: the next text replaces the line.
+    pub cr: bool = false
+    /// con_times: when each of the last lines came, 0 for "do not show".
+    pub times: [f64; 4] = [0.0; 4]
+    /// Everything printed, to wrap it again when the width changes.
+    pub raw: Vec<u8> = []
+    /// con_backscroll, con_vislines (in units of the console layout)
+    pub back: u64 = 0
+    pub vis: f32 = 0.0
+    pub last_center: str = ""
+    pub seen_center: str = ""
+    pub seen_center_start: f64 = -1.0
+
+    // Input line
+    pub line: Vec<u8> = []
+    pub pos: u64 = 0
+    pub overwrite: bool = false
+    /// key_blinktime
+    pub blink: f64 = 0.0
+    pub history: Vec<str> = []
+    /// Which line of `history` shows; its length means the new line, which waits in `draft`.
+    pub hist: u64 = 0
+    pub draft: str = ""
+    /// key_tabpartial: what was typed before the first Tab, and where the word starts.
+    pub tab: str = ""
+    pub tab_from: u64 = 0
+
+    // Chat
+    pub chat: Vec<u8> = []
+    pub chat_team: bool = false
+
+    // Screen
+    /// con_forcedup: nothing to see behind it, so it fills the window.
+    pub forced: bool = true
+    /// Key_UpdateForDest: the console came by itself and goes by itself.
+    pub came_alone: bool = true
+    /// scr_con_current in pixels
+    pub height: f32 = 0.0
+    pub zoom_on: bool = false
+    pub zoom: f32 = 0.0
+    pub turtle: u64 = 0
+    pub ask_text: str = ""
+    pub ask_yes: str = ""
+    pub files: Vec<WantFile> = []
+    pub paste: bool = false
+}
+
+/// Con_CheckResize: the text wraps at the new width, scroll back included.
+priv fn con_resize(mut k: Console, width: u64) {
+    if width == k.width || width == 0 { return }
+    k.width = width
+    k.total = CON_TEXT / width
+    for b in mut k.cells { b = 32 }
+    k.current = 0
+    k.x = 0
+    k.cr = false
+    k.back = 0
+    let raw: Vec<u8> = std.mem.take(mut k.raw)
+    put(mut k, raw, 0.0)
+    clear_notify(mut k)
+}
+
+/// Con_ClearNotify
+pub fn clear_notify(mut k: Console) { k.times = [0.0; 4] }
+
+/// Con_Linefeed
+priv fn line_feed(mut k: Console) {
+    k.x = 0
+    k.current += 1
+    let from: u64 = (k.current % k.total) * k.width
+    for i in from..from + k.width { k.cells[i] = 32 }
+    if k.back > 0 {
+        k.back += 1
+        k.back = std.num.min(k.back, most_back(k))
+    }
+}
+
+/// How far up one can scroll: until the first line is in view.
+priv fn most_back(k: Console) -> u64 {
+    let lines: u64 = std.num.min(k.current, k.total - 1)
+    let rows: u64 = (k.vis / 8.0).to_u64()
+    if lines + 4 > rows { lines + 4 - rows } else { 0 }
+}
+
+/// Con_Print. `now` is when the lines came, 0 keeps them out of the notify area. A 1 or 2 at the start of a line makes that line
+/// bronze, because the text of a whole frame arrives in one piece.
+priv fn put(mut k: Console, bytes: [u8], now: f64) {
+    let n: u64 = bytes.len()
+    let mask: u8 = 0
+    let boundary: bool = true
+    let fresh: bool = true
+    for i in 0..n {
+        let c: u8 = bytes[i]
+        if c == 0 { continue }
+        if fresh && (c == 1 || c == 2) {
+            mask = 128
+            fresh = false
+            continue
+        }
+        fresh = false
+        // Bronze text keeps its spaces as 160.
+        if (c & 127) <= 32 {
+            boundary = true
+        } else if boundary {
+            let l: u64 = 0
+            while l < k.width && i + l < n && (bytes[i + l] & 127) > 32 { l += 1 }
+            if l != k.width && k.x + l > k.width { k.x = 0 }
+            boundary = false
+        }
+        if k.cr {
+            if k.current > 0 { k.current -= 1 }
+            k.cr = false
+        }
+        if k.x == 0 {
+            line_feed(mut k)
+            k.times[k.current % NOTIFY_LINES] = now
+        }
+        k.raw.push(if c == 10 || c == 13 { c } else { c | mask })
+        if c == 10 {
+            k.x = 0
+            mask = 0
+            fresh = true
+        } else if c == 13 {
+            k.x = 0
+            k.cr = true
+        } else {
+            k.cells[(k.current % k.total) * k.width + k.x] = c | mask
+            k.x += 1
+            if k.x >= k.width { k.x = 0 }
+        }
+    }
+    if k.raw.len() > CON_TEXT {
+        let keep: u64 = k.raw.len() - CON_TEXT / 2
+        while keep < k.raw.len() && k.raw[keep] != 10 { keep += 1 }
+        let rest: Vec<u8> = []
+        if keep + 1 < k.raw.len() { rest.push_bytes(k.raw.view_of()[keep + 1..]) }
+        k.raw = rest
+    }
+}
+
+/// Text for the console (the host hands over cx.take_out() every frame). Control characters 1 and 2 at the start of a line make it
+/// bronze, and 1 plays the chat sound.
+pub fn print(mut cx: q.Ctx, mut u: Ui, s: str) {
+    if s.is_empty() { return }
+    let bytes: Vec<u8> = q.to_bytes(s)
+    let talk: bool = bytes[0] == 1
+    for i in 1..bytes.len() { if bytes[i] == 1 && bytes[i - 1] == 10 { talk = true } }
+    if talk { local_sound(mut u, "misc/talk.wav") }
+    // Time 0 means "not shown", and the clock may stand at 0 in the first frame.
+    put(mut u.con, bytes, std.f64.max(cx.realtime, 0.001))
+}
+
+/// Con_Quakebar: a line of `len` characters, with a newline unless it fills the width.
+pub fn quakebar(u: Ui, len: u64) -> str {
+    let n: u64 = std.num.max(std.num.min(std.num.min(len, 40), u.con.width), 2)
+    let out: str = "\u{1d}"
+    for _ in 0..n - 2 { out.push("\u{1e}") }
+    out.push("\u{1f}")
+    if n < u.con.width { out.push("\n") }
+    out
+}
+
+/// Con_CenterPrintf: every line gets spaces in front that put it into the middle of `width` characters.
+pub fn center_lines(u: Ui, width: u64, s: str) -> str {
+    let w: u64 = std.num.min(width, u.con.width)
+    let out: str = ""
+    for l in s.split("\n") {
+        let n: u64 = q.to_bytes(l).len()
+        if n < w { out.push(std.text.repeat(" ", (w - n) / 2)) }
+        out.push(l)
+        out.push("\n")
+    }
+    out
+}
+
+/// Con_LogCenterPrint: centre text also goes to the console, between two bars, but not as notify lines.
+priv fn log_center(mut cx: q.Ctx, mut u: Ui, deathmatch: bool, s: str) {
+    if s == u.con.last_center { return }
+    let how: f32 = cx.cv.value_of("con_logcenterprint")
+    if deathmatch && how != 2.0 { return }
+    u.con.last_center = s.clone()
+    if how == 0.0 { return }
+    let bar: str = quakebar(u, 40)
+    let body: str = center_lines(u, 40, s)
+    // What a script prints just before must stay in view, so only these lines keep out of it.
+    put(mut u.con, q.to_bytes("$bar$body$bar"), 0.0)
+}
+
+/// Con_Clear_f
+priv fn con_clear(mut k: Console) {
+    for b in mut k.cells { b = 32 }
+    k.raw.clear()
+    k.current = 0
+    k.x = 0
+    k.cr = false
+    k.back = 0
+    clear_notify(mut k)
+}
+
+/// Con_Dump_f: the text without the empty lines at the start, in plain letters.
+priv fn con_dump(k: Console) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let from: u64 = if k.current >= k.total { k.current - k.total + 1 } else { 1 }
+    let begun: bool = false
+    for i in from..k.current + 1 {
+        let at: u64 = (i % k.total) * k.width
+        let end: u64 = k.width
+        while end > 0 && k.cells[at + end - 1] == 32 { end -= 1 }
+        if end == 0 && !begun { continue }
+        begun = true
+        for j in 0..end { out.push(k.cells[at + j] & 127) }
+        out.push(10)
+    }
+    out
+}
+/// Files to write into the game folder since the last call, for now only condump.txt.
+pub fn take_files(mut u: Ui) -> Vec<WantFile> { std.mem.take(mut u.con.files) }
+
+/// One line of the ring at `x, y` pixels.
+priv fn draw_line(k: Console, mut out: Vec<q.Quad>, line: u64, x: f32, y: f32, s: f32, color: u32) {
+    let at: u64 = (line % k.total) * k.width
+    for j in 0..k.width {
+        let c: u8 = k.cells[at + j]
+        if c != 32 { char_at(mut out, x + (j + 1).to_f32() * 8.0 * s, y, s, c.to_u32(), color) }
+    }
+}
+
+/// Con_DrawNotify: the last lines over the game, which fade away in their last third of a second, and the chat line.
+priv fn draw_notify(cx: q.Ctx, u: Ui, mut out: Vec<q.Quad>) {
+    let s: f32 = con_scale(cx, u)
+    let y: f32 = 0.0
+    let stay: f64 = cx.cv.f(.ConNotifytime).to_f64()
+    let first: u64 = if u.con.current >= NOTIFY_LINES { u.con.current - NOTIFY_LINES + 1 } else { 1 }
+    for i in first..u.con.current + 1 {
+        let came: f64 = u.con.times[i % NOTIFY_LINES]
+        if came == 0.0 { continue }
+        let left: f64 = stay - (cx.realtime - came)
+        if left < 0.0 { continue }
+        let alpha: f32 = std.f32.min((left / 0.33).to_f32(), 1.0)
+        draw_line(u.con, mut out, i, 0.0, y, s, white_alpha(alpha))
+        y += 8.0 * s
+    }
+    if u.dest != .Message { return }
+    let label: str = if u.con.chat_team { "say_team:" } else { "say:" }
+    text(mut out, 8.0 * s, y, s, label, WHITE)
+    let x: u64 = label.len() + 2
+    // A long message shows its end.
+    let room: u64 = if u.con.width > x + 1 { u.con.width - x - 1 } else { 1 }
+    let n: u64 = u.con.chat.len()
+    for i in (if n > room { n - room } else { 0 })..n {
+        char_at(mut out, x.to_f32() * 8.0 * s, y, s, u.con.chat[i].to_u32(), WHITE)
+        x += 1
+    }
+    char_at(mut out, x.to_f32() * 8.0 * s, y, s, 10 + ((cx.realtime * 4.0).to_i64() & 1).to_u32(), WHITE)
+}
+
+/// Con_DrawConsole: `lines` pixels of it hang down from the top of the window.
+priv fn draw_console(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, lines: f32) {
+    if lines <= 0.0 { return }
+    let s: f32 = con_scale(cx, u)
+    draw_background(mut cx, mut u, mut out, lines)
+    u.con.vis = lines / s
+    u.con.back = std.num.min(u.con.back, most_back(u.con))
+
+    // Rows count from the bottom edge: 1 the version, 2 the input line, then the text.
+    let step: f32 = 8.0 * s
+    let rows: u64 = std.f32.ceil(lines / step).to_u64()
+    let hidden: u64 = if u.con.back > 0 { 2 } else { 0 }
+    for r in 3 + hidden..rows + 1 {
+        let up: u64 = r - 3 + u.con.back
+        if up >= u.con.current || up >= u.con.total { break }
+        draw_line(u.con, mut out, u.con.current - up, 0.0, lines - r.to_f32() * step, s, WHITE)
+    }
+    if u.con.back > 0 {
+        let x: u64 = 0
+        while x < u.con.width {
+            char_at(mut out, (x + 1).to_f32() * step, lines - 3.0 * step, s, '^', WHITE)
+            x += 4
+        }
+    }
+    draw_input(cx, u, mut out, lines - 2.0 * step, s)
+    let ver: str = "Qooked $VERSION"
+    text(mut out, (u.con.width + 1 - ver.len()).to_f32() * step, lines - step, s, bronze(ver), white_alpha(0.8))
+}
+
+/// Draw_ConsoleBackground: the picture slides down with the console.
+priv fn draw_background(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, lines: f32) {
+    let alpha: f32 = if u.con.forced { 1.0 } else { cx.cv.value_of("scr_conalpha") }
+    if alpha <= 0.0 { return }
+    if pic(mut cx, mut u, "gfx/conback.lmp") is .Some(at) {
+        out.push(q.Quad { x: 0.0, y: 0.0, w: u.w, h: lines, v0: 1.0 - lines / u.h, color: white_alpha(alpha), pic: at })
+    } else {
+        fill(mut out, 0.0, 0.0, u.w, lines, black_alpha(alpha))
+    }
+}
+
+/// Con_DrawInput: the prompt, the line, which moves left when it is too long, and the cursor.
+priv fn draw_input(cx: q.Ctx, u: Ui, mut out: Vec<q.Quad>, y: f32, s: f32) {
+    if u.dest != .Console && !u.con.forced { return }
+    let step: f32 = 8.0 * s
+    // Column 0 is the prompt, so letter i of the line is in column i + 1.
+    let at: u64 = u.con.pos + 1
+    let skip: u64 = if at >= u.con.width { 1 + at - u.con.width } else { 0 }
+    for i in 0..u.con.width {
+        let j: u64 = i + skip
+        if j > u.con.line.len() { break }
+        let c: u8 = if j == 0 { ']' } else { u.con.line[j - 1] }
+        char_at(mut out, (i + 1).to_f32() * step, y, s, c.to_u32(), WHITE)
+    }
+    let phase: i64 = ((cx.realtime - u.con.blink) * 4.0).to_i64()
+    if phase & 1 == 0 {
+        let name: str = if u.con.overwrite { "cursor_over" } else { "cursor_insert" }
+        if u.con.pic_at.lookup(name) is .Some(.Some(cursor)) {
+            draw_pic(u, mut out, cursor, (at - skip + 1).to_f32() * step, y, s, WHITE)
+        }
+    }
 }
