@@ -113,6 +113,10 @@ pub fn LightGrid.add_rest(mut g: LightGrid, rest: [Rest]) {
         }
     }
 }
+/// The same light everywhere, for a map without light data.
+pub fn LightGrid.fill_rest(mut g: LightGrid, light: q.Vec3) {
+    for i in 0..g.cells.len() / 2 { g.cells[i * 2 + 1] = g.cells[i * 2 + 1] & 255 | pack_rest(light) }
+}
 /// Bits 8 to 31: red, green and blue as (n / 255) ^ 2 * 4.
 priv fn pack_rest(c: q.Vec3) -> u32 { rest_bits(c.x) << 8 | rest_bits(c.y) << 16 | rest_bits(c.z) << 24 }
 priv fn rest_bits(x: f32) -> u32 { std.f32.clamp(std.f32.sqrt(x * 0.25) * 255.0 + 0.5, 0.0, 255.0).to_u32() }
