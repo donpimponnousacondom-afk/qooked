@@ -24,7 +24,7 @@ priv fn without_gun(line: str) -> str {
     if !line.starts_with("C ") { return line.clone() }
     let w: Vec<str> = line.split(" ")
     let out: str = ""
-    for i in 0..w.len() { if i != 15 { out.push(w[i]); out.push(" ") } }
+    for i in 0..w.len() { if i != 16 { out.push(w[i]); out.push(" ") } }
     out
 }
 
@@ -66,10 +66,10 @@ priv fn beside(play: str, start: str, maps: Vec<str>, frames: u64, protocol: str
         answer(mut g, mut saved)
         if g.halted { continue }
         frame += 1
+        if g.errors > 0 { return "frame $frame: ${g.log}" }
         let lines: str = std.mem.take(mut g.trace.text)
         for l in lines.lines() { mine.push(without_gun(l)) }
     }
-    if g.errors > 0 { return "${g.errors} errors" }
     if parity.first_difference(mine, golden, "MSCN") is .Some(why) { return why }
     // The first line that is missing would be the next one of the golden file.
     let whole: u64 = 0
@@ -79,7 +79,7 @@ priv fn beside(play: str, start: str, maps: Vec<str>, frames: u64, protocol: str
 }
 
 test "walking through the start map to the first level is that of C" {
-    provide { std.sys.Host } { assert beside("walk", "map start", ["start", "lq_e1m1"], 2200, "666", "1")? == "the same" }
+    provide { std.sys.Host } { assert beside("walk", "map start", ["start", "lq_e1m1", "lq_e2m1"], 2200, "666", "1")? == "the same" }
 }
 test "a fight is that of C" {
     provide { std.sys.Host } { assert beside("fight", "map lq_e1m1", ["lq_e1m1"], 3000, "666", "2")? == "the same" }

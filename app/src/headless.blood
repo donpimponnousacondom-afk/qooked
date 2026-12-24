@@ -44,7 +44,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, q.BadPack } {
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Dns } fails { std.sys.IoError, q.BadPack } {
     let o: Options = Options { args: args.clone() }
     let base: str = o.get("-basedir", "/var/tmp/qooked-dev/data/librequake/full")
     let games: Vec<str> = []
@@ -78,13 +78,18 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let played: bool = false
     let begun: u64 = std.sys.Clock.now()
     let mix: Vec<f32> = Vec.filled(1600, 0.0)
+    // With other machines. Then a frame also takes as long as it says.
+    let wired: bool = o.has("--net")
+    let wire: net.Socket = net.Socket.new()
     while frame < frames && !g.quit {
         while next < script.len() && script[next].frame <= frame {
             g.cx.cmd.add("${script[next].text}\n")
             next += 1
         }
         g.trace.detailed = in_ranges(wanted, frame)
+        if wired { net.pump(mut g.net, mut wire, g.cx.realtime) }
         let _ = g.frame(dt)
+        if wired { net.pump(mut g.net, mut wire, g.cx.realtime) }
         trace.push(std.mem.take(mut g.trace.text))
         detail.push(std.mem.take(mut g.trace.detail))
         clc.push(std.mem.take(mut g.trace.clc))
@@ -94,6 +99,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         if g.cl.cls.playing { played = true }
         if g.halted { continue }
         frame += 1
+        if wired { std.sys.Clock.sleep(std.time.nanos((dt * 1.0e9).to_u64())) }
         if o.has("--demo") && played && !g.cl.cls.playing { break }
     }
     let ms: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e6
@@ -103,6 +109,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     if o.has("--detailout") { std.sys.write_text(o.get("--detailout", ""), detail)? }
     if o.has("--clc") { std.sys.write_text(o.get("--clc", ""), clc)? }
     g.shutdown()
+    if wired { net.pump(mut g.net, mut wire, g.cx.realtime); wire.close() }
     let _ = qooked.gamedir.serve(mut g, base, g.audible)
     if g.errors > 0 { 1 } else { 0 }
 }
