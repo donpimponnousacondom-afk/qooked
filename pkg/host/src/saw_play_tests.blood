@@ -1,0 +1,217 @@
+// The chainsaw played without a window, with our own game program: what it kills, what it leaves alone, and what it survives.
+namespace host
+
+/// A game with assets/qooked over the free data, as players have it, past the start of a map.
+fn saw_game(maps: Vec<str>, args: Vec<str>, start: str) -> Game needs { std.sys.Fs } fails { std.sys.IoError } {
+    let g: Game = game_with(maps, args)?
+    g.cx.files.add_file("progs.dat", std.sys.Fs.read("assets/qooked/progs.dat")?)
+    for n in ["v_saw.mdl", "g_saw.mdl"] { g.cx.files.add_file("progs/$n", std.sys.Fs.read("assets/qooked/progs/$n")?) }
+    g.cx.cmd.text = ""
+    g.cl.cls.demonum = -1
+    g.cx.cmd.add("$start\n")
+    let _ = frames(mut g, 60, false)
+    g
+}
+
+/// The entities of a class that live.
+fn alive(g: Game, class: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for e in 1..g.sv.vm.num_edicts { if g.sv.vm.s(e, progs.E_CLASSNAME) == class && g.sv.vm.f(e, progs.E_HEALTH) > 0.0 { out.push(e) } }
+    out
+}
+
+/// Puts the player `far` units before entity `e`, on open ground, and turns their eyes to it.
+fn stand_before(mut g: Game, e: u32, far: f32) -> bool {
+    let to: q.Vec3 = g.sv.vm.v(e, progs.E_ORIGIN)
+    let b: model.Bsp = g.sv.models.bsps[g.sv.world_bsp]
+    for i in 0u32..16 {
+        let yaw: f32 = i.to_f32() * 22.5
+        let way: q.Vec3 = q.angle_vectors(q.v3(0.0, yaw, 0.0)).forward
+        let spot: q.Vec3 = to.ma(far, way)
+        // Room for the player's whole width, and a floor.
+        let room: bool = b.touch(0, to, to.ma(far + 40.0, way)).is_none()
+        for side in [-20.0f32, 20.0] { room = room && b.touch(0, to.ma(side, q.v3(0.0 - way.y, way.x, 0.0)), spot.ma(side, q.v3(0.0 - way.y, way.x, 0.0)).ma(20.0, way)).is_none() }
+        if !room || b.touch(0, spot, spot.add(q.v3(0.0, 0.0, -34.0))).is_none() { continue }
+        g.sv.vm.set_v(1, progs.E_ORIGIN, spot.add(q.v3(0.0, 0.0, 2.0)))
+        g.sv.vm.set_v(1, progs.E_VELOCITY, q.Vec3 {})
+        look_at(mut g, e)
+        return true
+    }
+    false
+}
+fn look_at(mut g: Game, e: u32) {
+    let d: q.Vec3 = g.sv.vm.v(e, progs.E_ORIGIN).sub(g.sv.vm.v(1, progs.E_ORIGIN))
+    let yaw: f64 = std.f64.atan2(d.y.to_f64(), d.x.to_f64()) * 180.0 / std.f64.PI
+    g.cl.st.viewangles = q.v3(0.0, yaw.to_f32(), 0.0)
+}
+
+/// Saws until `e` is dead or `n` frames are over. How many frames it took.
+fn saw_on(mut g: Game, e: u32, n: u64) -> Option<u64> {
+    g.cx.cmd.add("+attack\n")
+    let out: Option<u64> = .None
+    for i in 0..n {
+        look_at(mut g, e)
+        let _ = frames(mut g, 1, false)
+        if g.sv.vm.f(e, progs.E_HEALTH) <= 0.0 { out = .Some(i); break }
+    }
+    g.cx.cmd.add("-attack\n")
+    let _ = frames(mut g, 80, false)
+    out
+}
+
+fn holds_saw(g: Game) -> bool { (g.sv.vm.f(1, progs.E_EFFECTS).to_i32() & cl.EF_SAW) != 0 }
+
+test "the saw kills a grunt, an ogre and a zombie, and gets bloody" {
+    provide { std.sys.Host } {
+        let g: Game = saw_game(["lq_e1m8"], [], "skill 1; map lq_e1m8")?
+        g.cx.cmd.add("god; notarget; impulse 1\n")
+        let _ = frames(mut g, 90, false)
+        assert holds_saw(g) && g.scene.saws.len() == 1 && g.scene.saws[0].own && g.scene.saws[0].rev > 0.05
+        assert g.scene.saws[0].blood == 0.0
+        for class in ["monster_army", "monster_ogre", "monster_zombie"] {
+            let done: bool = false
+            for e in alive(g, class) {
+                if !stand_before(mut g, e, 44.0) { continue }
+                let _ = frames(mut g, 3, false)
+                let took: Option<u64> = saw_on(mut g, e, 720)
+                if took is .Some(t) { std.sys.Stdio.eprintln("$class: dead after $t frames") } else { std.sys.Stdio.eprintln("$class: health ${g.sv.vm.f(e, progs.E_HEALTH)}, at ${g.sv.vm.v(e, progs.E_ORIGIN)}, we ${g.sv.vm.v(1, progs.E_ORIGIN)}") }
+                done = took.is_some()
+                if done { break }
+            }
+            assert done
+        }
+        assert g.scene.saws[0].blood > 0.2 && g.errors == 0
+    }
+}
+
+test "the saw cuts nothing beyond its reach" {
+    provide { std.sys.Host } {
+        let g: Game = saw_game(["lq_e1m8"], [], "skill 1; map lq_e1m8")?
+        g.cx.cmd.add("god; notarget; impulse 1\n")
+        let _ = frames(mut g, 90, false)
+        let tried: u64 = 0
+        for e in alive(g, "monster_ogre") {
+            if !stand_before(mut g, e, 130.0) { continue }
+            let before: f32 = g.sv.vm.f(e, progs.E_HEALTH)
+            assert saw_on(mut g, e, 100).is_none()
+            assert g.sv.vm.f(e, progs.E_HEALTH) == before
+            assert g.scene.saws[0].blood == 0.0 && !g.scene.saws[0].bites
+            tried += 1
+        }
+        assert tried > 0
+    }
+}
+
+test "the saw comes along to the next map, into a saved game and back out of it" {
+    provide { std.sys.Host } {
+        let g: Game = saw_game(["lq_e1m1", "lq_e1m2"], [], "map lq_e1m1")?
+        g.cx.cmd.add("god; notarget; impulse 1\n")
+        let _ = frames(mut g, 90, false)
+        assert holds_saw(g)
+        g.cx.cmd.add("changelevel lq_e1m2\n")
+        let _ = frames(mut g, 160, false)
+        assert g.sv.name == "lq_e1m2" && g.errors == 0
+        g.cx.cmd.add("impulse 1\n")
+        let _ = frames(mut g, 90, false)
+        if !holds_saw(g) { g.cx.cmd.add("impulse 1\n") }
+        let _ = frames(mut g, 90, false)
+        assert holds_saw(g) && g.scene.saws.len() == 1
+        // Saved while it revs.
+        let saved: Map<str, Vec<u8>> = Map.new()
+        g.cx.cmd.add("+attack\n")
+        for _ in 0..40 { let _ = g.frame(1.0 / 72.0); answer(mut g, mut saved) }
+        g.cx.cmd.add("save saw\n")
+        for _ in 0..3 { let _ = g.frame(1.0 / 72.0); answer(mut g, mut saved) }
+        g.cx.cmd.add("-attack; impulse 2\n")
+        for _ in 0..90 { let _ = g.frame(1.0 / 72.0); answer(mut g, mut saved) }
+        assert !holds_saw(g) && g.scene.saws.is_empty()
+        g.cx.cmd.add("load saw\n")
+        for _ in 0..160 { let _ = g.frame(1.0 / 72.0); answer(mut g, mut saved) }
+        assert g.errors == 0 && holds_saw(g) && g.scene.saws.len() == 1 && g.scene.saws[0].rev > 0.05
+    }
+}
+
+test "death stops the saw, a new life starts it again, and water only wets it" {
+    provide { std.sys.Host } {
+        let g: Game = saw_game(["lq_e1m4"], [], "map lq_e1m4")?
+        g.cx.cmd.add("notarget; impulse 1\n")
+        let _ = frames(mut g, 90, false)
+        assert holds_saw(g)
+        g.cx.cmd.add("+attack\n")
+        let _ = frames(mut g, 30, false)
+        g.cx.cmd.add("kill\n")
+        let _ = frames(mut g, 20, false)
+        assert !holds_saw(g) && g.scene.saws.is_empty()
+        g.cx.cmd.add("-attack\n")
+        let _ = frames(mut g, 160, false)
+        g.cx.cmd.add("+attack\n")
+        let _ = frames(mut g, 10, false)
+        g.cx.cmd.add("-attack\n")
+        let _ = frames(mut g, 160, false)
+        assert g.cl.st.stats[q.STAT_HEALTH.to_u64()] > 0
+        g.cx.cmd.add("god; notarget; impulse 1\n")
+        let _ = frames(mut g, 90, false)
+        assert holds_saw(g) && g.scene.saws.len() == 1
+        // Dismal Shores has a sea: look for a place deep in it.
+        let b: model.Bsp = g.sv.models.bsps[g.sv.world_bsp]
+        let wet: Option<q.Vec3> = .None
+        for l in b.leafs {
+            if l.contents != q.CONTENTS_WATER { continue }
+            let mid: q.Vec3 = l.mins.add(l.maxs).scale(0.5)
+            let size: q.Vec3 = l.maxs.sub(l.mins)
+            if size.x < 100.0 || size.y < 100.0 || size.z < 90.0 || b.leafs[b.leaf_at(mid)].contents != q.CONTENTS_WATER { continue }
+            wet = .Some(mid)
+            break
+        }
+        assert wet.is_some()
+        let sea: q.Vec3 = wet ?? q.Vec3 {}
+        g.sv.vm.set_v(1, progs.E_ORIGIN, sea)
+        g.sv.vm.set_v(1, progs.E_VELOCITY, q.Vec3 {})
+        let _ = frames(mut g, 20, false)
+        assert holds_saw(g) && g.scene.saws[0].wet && g.errors == 0
+        g.cx.cmd.add("+attack\n")
+        let _ = frames(mut g, 60, false)
+        assert g.scene.saws[0].rev > 0.6
+        g.cx.cmd.add("-attack\n")
+    }
+}
+
+test "in deathmatch one sees and feels the saw of another player" {
+    provide { std.sys.Host } {
+        let here: Game = saw_game(["lqdm1", "lq_e1m1"], ["-listen", "4", "-port", "26931"], "deathmatch 1; map lq_e1m1")?
+        let guest: Game = saw_game(["lq_e1m1"], [], "")?
+        let a: net.Socket = net.Socket.new()
+        let b: net.Socket = net.Socket.new()
+        let seen: u64 = 0
+        let bitten: u64 = 0
+        let least: f32 = 100.0
+        for i in 0..620 {
+            if i == 10 { guest.cx.cmd.add("name guest; connect 127.0.0.1:26931\n") }
+            if i == 250 { here.cx.cmd.add("impulse 1\n") }
+            if i == 340 {
+                assert guest.cl.cls.signon == 4
+                // Both on the open ground where the first one stands.
+                let to: q.Vec3 = here.sv.vm.v(2, progs.E_ORIGIN)
+                assert stand_before(mut here, 2, 48.0)
+                here.sv.vm.set_v(2, progs.E_ORIGIN, to)
+                here.cx.cmd.add("+attack\n")
+            }
+            if i >= 340 && here.sv.vm.f(2, progs.E_HEALTH) > 0.0 { look_at(mut here, 2) }
+            net.pump(mut here.net, mut a, here.cx.realtime)
+            let _ = here.frame(1.0 / 72.0)
+            net.pump(mut here.net, mut a, here.cx.realtime)
+            net.pump(mut guest.net, mut b, guest.cx.realtime)
+            let _ = guest.frame(1.0 / 72.0)
+            net.pump(mut guest.net, mut b, guest.cx.realtime)
+            if i > 340 {
+                for s in guest.scene.saws { if !s.own && s.id == 1 { seen += 1; if s.bites { bitten += 1 } } }
+                least = std.f32.min(least, here.sv.vm.f(2, progs.E_HEALTH))
+            }
+        }
+        a.close()
+        b.close()
+        std.sys.Stdio.eprintln("deathmatch: the guest saw the saw $seen times, $bitten of them biting; health down to $least")
+        assert here.errors == 0 && guest.errors == 0
+        assert seen > 60 && bitten > 5 && least <= 0.0
+    }
+}

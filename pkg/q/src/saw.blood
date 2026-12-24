@@ -1,0 +1,50 @@
+// The chainsaw as the client sees it: what its engine does, how it is held, what it bites. The renderer makes smoke, sparks, blood and
+// cuts of it (pkg/render/src/effects_saw.blood); pkg/cl/src/saw.blood fills it in.
+namespace q
+
+/// What the chain is in.
+@repr(u32) @derive(Copy, Eq, Show, std.EnumTag)
+pub enum SawStuff { Stone, Metal, Wood, Flesh }
+
+@derive(Copy)
+pub struct Saw {
+    /// The number of the player who holds it.
+    pub id: u32 = 0
+    /// It is in our own hands, drawn as `Scene.gun`.
+    pub own: bool = false
+    /// The space of the saw (tools/assets/saw_mesh.py) in the world: the root of the bar, then where one unit along the bar, to its left
+    /// and up leads. At wide fields of view they are not all of one length.
+    pub root: Vec3 = Vec3 {}
+    pub ahead: Vec3 = Vec3 { x: 1.0 }
+    pub left: Vec3 = Vec3 { y: 1.0 }
+    pub up: Vec3 = Vec3 { z: 1.0 }
+    /// Speed of whoever holds it: smoke stays behind.
+    pub speed: Vec3 = Vec3 {}
+    /// Speed of the engine, 0 off, 0.12 idle, 1 full; and how hard it works, 0..1.
+    pub rev: f32 = 0.0
+    pub load: f32 = 0.0
+    /// Where the chain is, in teeth, and how many run past in a second.
+    pub chain: f32 = 0.0
+    pub pace: f32 = 0.0
+    /// 0 clean, 1 dripping.
+    pub blood: f32 = 0.0
+    /// The exhaust: 0 cold, 1 red-hot. `pop`: it spits a flame, 1 new, 0 gone.
+    pub heat: f32 = 0.0
+    pub pop: f32 = 0.0
+    /// The saw is under water.
+    pub wet: bool = false
+    /// The chain has something between its teeth: where, which way out of it, and what it is.
+    pub bites: bool = false
+    pub at: Vec3 = Vec3 {}
+    pub normal: Vec3 = Vec3 { z: 1.0 }
+    pub stuff: SawStuff = .Stone
+}
+
+/// A place of the saw's own space in the world.
+pub fn Saw.place(s: Saw, x: f32, y: f32, z: f32) -> Vec3 { s.root.ma(x, s.ahead).ma(y, s.left).ma(z, s.up) }
+
+/// The two ends of the exhaust.
+pub fn Saw.pipe(s: Saw, i: u32) -> Vec3 { if i == 0 { s.place(-11.9, 6.3, 8.3) } else { s.place(-11.9, -2.7, 8.3) } }
+
+/// The bar: from its root to the tip.
+pub const SAW_BAR: f32 = 29.7

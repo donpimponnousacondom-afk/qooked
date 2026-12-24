@@ -43,7 +43,7 @@ priv fn Film.take(mut f: Film, r: Rig) {
 }
 
 /// Plays on a map at random and records it, from the start of the map or from the middle, then compares.
-pub fn record(mut r: Rig, map: str, seconds: f64) needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+pub fn record(mut r: Rig, map: str, seconds: f64) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let late: bool = r.once_in(2)
     r.step(1.0 / 72.0)
     if late { r.say("map $map"); r.steps(200 + r.pick(400)); r.say("record x") } else { r.say("record x $map") }
@@ -108,7 +108,7 @@ pub fn record(mut r: Rig, map: str, seconds: f64) needs { std.sys.Stdio, std.sys
 }
 
 /// The program after its start: the demos one after the other, from the last to the first again.
-pub fn intro(mut r: Rig) needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+pub fn intro(mut r: Rig) needs { std.sys.Stdio } fails { std.sys.IoError } {
     r.g.cl.cls.demonum = 0
     // quake.rc says "startdemos demo1 demo2 demo3".
     let seen: Vec<str> = []
