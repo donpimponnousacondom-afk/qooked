@@ -70,3 +70,10 @@ test "a broken pack leaves nothing behind" {
     f.add_pack("good.pak", pak(["one.cfg", "two.cfg"]))?
     assert f.load_text("one.cfg") == .Some("one.cfg") && f.load_text("two.cfg") == .Some("two.cfg")
 }
+
+test "a pack brings no compiled shaders" {
+    let f = Files.new()
+    f.add_file("shaders/a.comp.spv", to_bytes("ours"))
+    f.add_pack("mod.pak", pak(["shaders/a.comp.spv", "SHADERS\\B.SPV", "maps/a.bsp"]))?
+    assert f.load_text("shaders/a.comp.spv") == .Some("ours") && !f.has("shaders/b.spv") && f.has("maps/a.bsp")
+}

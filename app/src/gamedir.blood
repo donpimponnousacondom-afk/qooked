@@ -92,15 +92,16 @@ priv fn add(mut f: q.Files, dir: str, name: str, music: bool) needs { std.sys.Fs
 }
 
 /// Files that the game can read. A folder of Quake often holds other things too, videos for example.
-priv const USEFUL: [str; 21] = [
-    ".bsp", ".lit", ".ent", ".vis", ".mdl", ".spr", ".wav", ".lmp", ".wad", ".dat", ".cfg", ".rc", ".dem", ".loc", ".txt", ".spv", ".raw", ".hdr", ".tga", ".fgd", ".way"
+priv const USEFUL: [str; 20] = [
+    ".bsp", ".lit", ".ent", ".vis", ".mdl", ".spr", ".wav", ".lmp", ".wad", ".dat", ".cfg", ".rc", ".dem", ".loc", ".txt", ".raw", ".hdr", ".tga", ".fgd", ".way"
 ]
 priv fn useful(name: str) -> bool {
     for end in USEFUL { if name.ends_with(end) { return true } }
     false
 }
 
-/// `all`: a folder of our own, where everything has a purpose.
+/// `all`: a folder of our own, where everything has a purpose. Only from there come compiled shaders (.spv): those of strangers must not
+/// reach the driver of the graphics card, which trusts them.
 priv fn add_loose(mut f: q.Files, dir: str, under: str, music: bool, all: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
     let from: str = if under.is_empty() { dir.clone() } else { "$dir/$under" }
     for e in std.sys.Fs.list(from)? {
@@ -120,7 +121,7 @@ priv fn add_loose(mut f: q.Files, dir: str, under: str, music: bool, all: bool) 
 }
 
 /// Only the compiled shaders of a game folder, for running somebody else's game program with our renderer.
-pub fn add_shaders(mut f: q.Files, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } { add_loose(mut f, dir, "shaders", false, false)? }
+pub fn add_shaders(mut f: q.Files, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } { add_loose(mut f, dir, "shaders", false, true)? }
 
 priv fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 

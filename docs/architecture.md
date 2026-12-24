@@ -161,7 +161,7 @@ When a game starts, `app/src/gamedir.blood` reads its folders into memory, in la
 3. the player's folder for `id1`, with settings and demos: `~/.local/share/qooked/id1`
 4. for a mod its folder, and then the player's folder for it: `~/.local/share/qooked/<game>`
 
-A later layer wins. Inside of a folder `pak` files win over loose files, as in Quake. After that the game reads only from memory (`cx.files`); what it wants to write goes through `wants`. That goes into the player's folder and nowhere else.
+A later layer wins. Only compiled shaders come from `assets/qooked` alone, because the driver of a graphics card trusts them. Inside of a folder `pak` files win over loose files, as in Quake. After that the game reads only from memory (`cx.files`); what it wants to write goes through `wants`. That goes into the player's folder and nowhere else.
 
 ## Threads
 
