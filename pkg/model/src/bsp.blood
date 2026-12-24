@@ -1,0 +1,547 @@
+// Reading a map: versions 29, 2PSB and BSP2 (Mod_LoadBrushModel and what it calls, gl_model.c).
+//
+// Every number that points somewhere is checked here, once. Whoever uses a `Bsp` may follow plane, face, node,
+// leaf, texture and light numbers without looking, and may walk nodes and clip nodes without fear of a circle.
+namespace model
+
+/// Why a file is not used.
+pub struct BadModel { pub why: str }
+
+pub const VERSION_29: i32 = 29
+/// "BSP2" read as a number.
+pub const VERSION_BSP2: i32 = 0x3250_5342
+/// "2PSB" read as a number.
+pub const VERSION_2PSB: i32 = 0x4253_5032
+
+priv const HEADER_BYTES: u64 = 124
+priv const LUMP_ENTITIES: u64 = 0
+priv const LUMP_PLANES: u64 = 1
+priv const LUMP_TEXTURES: u64 = 2
+priv const LUMP_VERTEXES: u64 = 3
+priv const LUMP_VISIBILITY: u64 = 4
+priv const LUMP_NODES: u64 = 5
+priv const LUMP_TEXINFO: u64 = 6
+priv const LUMP_FACES: u64 = 7
+priv const LUMP_LIGHTING: u64 = 8
+priv const LUMP_CLIPNODES: u64 = 9
+priv const LUMP_LEAFS: u64 = 10
+priv const LUMP_MARKSURFACES: u64 = 11
+priv const LUMP_EDGES: u64 = 12
+priv const LUMP_SURFEDGES: u64 = 13
+priv const LUMP_MODELS: u64 = 14
+
+/// A sky or liquid without a light map.
+pub const TEX_SPECIAL: u32 = 1
+/// The texture of this texinfo is not in the file.
+pub const TEX_MISSING: u32 = 2
+
+/// The deepest tree that is accepted. The deepest one in LibreQuake has 127 levels. Code that walks a tree
+/// calls itself once per level, and a broken file must not use up the stack.
+priv const MAX_DEPTH: u32 = 4096
+
+/// A lump: `count` items from `at` on.
+@derive(Copy)
+priv struct Lump { at: u64, count: u64 }
+
+/// The sizes that differ between the three formats.
+@derive(Copy)
+priv struct Layout {
+    /// Numbers have 32 bits.
+    wide: bool
+    /// Boxes of nodes and leafs are floats.
+    fbox: bool
+    node: u64
+    leaf: u64
+    face: u64
+    clip: u64
+    edge: u64
+    mark: u64
+}
+
+@inline
+priv fn rd_i32(d: [u8], at: u64) -> i32 { std.bytes.load_i32_le(d, at) }
+@inline
+priv fn rd_f32(d: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(d, at)) }
+@inline
+priv fn rd_vec(d: [u8], at: u64) -> q.Vec3 { q.v3(rd_f32(d, at), rd_f32(d, at + 4), rd_f32(d, at + 8)) }
+@inline
+priv fn rd_vec16(d: [u8], at: u64) -> q.Vec3 {
+    q.v3(std.bytes.load_i16_le(d, at).to_f32(), std.bytes.load_i16_le(d, at + 2).to_f32(), std.bytes.load_i16_le(d, at + 4).to_f32())
+}
+/// Neither infinite nor NaN.
+@inline
+priv fn finite(x: f32) -> bool { (x.to_bits() & 0x7f80_0000) != 0x7f80_0000 }
+@inline
+priv fn finite3(v: q.Vec3) -> bool { finite(v.x) && finite(v.y) && finite(v.z) }
+
+priv fn lump(d: [u8], i: u64, item: u64, name: str) -> Lump fails { BadModel } {
+    let at: u64 = std.bytes.load_u32_le(d, 4 + i * 8).to_u64()
+    let len: u64 = std.bytes.load_u32_le(d, 8 + i * 8).to_u64()
+    if at + len > d.len() { fail BadModel { why: "$name is cut off (part $i of the map)" } }
+    if len % item != 0 { fail BadModel { why: "funny lump size in $name (part $i of the map)" } }
+    Lump { at, count: len / item }
+}
+
+/// Cuts a range of numbers to a table with `len` entries.
+@inline
+priv fn cut_span(first: u32, count: u32, len: u64) -> u32 {
+    let f: u64 = first.to_u64()
+    if f >= len { return 0 }
+    std.num.min(count.to_u64(), len - f).to_u32()
+}
+
+/// Mod_LoadBrushModel. `lit` is the content of the .lit file, empty without one. Lines for the console go to `log`.
+pub fn parse_bsp(name: str, d: [u8], lit: [u8], mut log: Vec<str>) -> Bsp fails { BadModel } {
+    if d.len() < HEADER_BYTES { fail BadModel { why: "$name is too short for a map" } }
+    let version: i32 = rd_i32(d, 0)
+    let form: Layout = if version == VERSION_29 {
+        Layout { wide: false, fbox: false, node: 24, leaf: 28, face: 20, clip: 8, edge: 4, mark: 2 }
+    } else if version == VERSION_2PSB {
+        Layout { wide: true, fbox: false, node: 32, leaf: 32, face: 28, clip: 12, edge: 8, mark: 4 }
+    } else if version == VERSION_BSP2 {
+        Layout { wide: true, fbox: true, node: 44, leaf: 44, face: 28, clip: 12, edge: 8, mark: 4 }
+    } else {
+        fail BadModel { why: "$name has unsupported version number ($version)" }
+    }
+    let b: Bsp = Bsp { name: name.clone(), version }
+    let ents: Lump = lump(d, LUMP_ENTITIES, 1, name)?
+    b.entities = q.cstr(d[ents.at..ents.at + ents.count], 0)
+    let tex: Lump = lump(d, LUMP_TEXTURES, 1, name)?
+    load_textures(mut b, d[tex.at..tex.at + tex.count], mut log)?
+    let light: Lump = lump(d, LUMP_LIGHTING, 1, name)?
+    load_lighting(mut b, d[light.at..light.at + light.count], lit, mut log)
+    load_planes(mut b, d)?
+    load_texinfo(mut b, d, mut log)?
+    load_faces(mut b, d, form, mut log)?
+    load_marks(mut b, d, form)?
+    let vis: Lump = lump(d, LUMP_VISIBILITY, 1, name)?
+    b.vis.push_bytes(d[vis.at..vis.at + vis.count])
+    load_leafs(mut b, d, form)?
+    load_nodes(mut b, d, form, mut log)?
+    load_clipnodes(mut b, d, form, mut log)?
+    load_submodels(mut b, d, mut log)?
+    b
+}
+
+/// Mod_LoadLighting: colours from the .lit file if it fits the map, else grey.
+priv fn load_lighting(mut b: Bsp, grey: [u8], lit: [u8], mut log: Vec<str>) {
+    b.light.push_bytes(grey)
+    if lit.len() > 0 {
+        if lit.len() < 8 || lit[0] != 'Q' || lit[1] != 'L' || lit[2] != 'I' || lit[3] != 'T' {
+            log.push("Corrupt .lit file for ${b.name}, ignoring\n")
+        } else if rd_i32(lit, 4) != 1 {
+            log.push("Unknown .lit file version (${rd_i32(lit, 4)}) for ${b.name}\n")
+        } else if lit.len() != 8 + grey.len() * 3 {
+            log.push("Outdated .lit file (${b.name} needs ${8 + grey.len() * 3} bytes, not ${lit.len()})\n")
+        } else {
+            b.light_rgb.push_bytes(lit[8..])
+            return
+        }
+    }
+    let rgb: Vec<u8> = Vec.zeroed_u8(grey.len() * 3)
+    spread_grey(mut rgb, grey)
+    b.light_rgb = rgb
+}
+
+priv fn spread_grey(mut rgb: [u8], grey: [u8]) {
+    for i in 0..grey.len() {
+        let v: u8 = grey[i]
+        rgb[i * 3] = v
+        rgb[i * 3 + 1] = v
+        rgb[i * 3 + 2] = v
+    }
+}
+
+/// Mod_LoadPlanes
+priv fn load_planes(mut b: Bsp, d: [u8]) fails { BadModel } {
+    let l: Lump = lump(d, LUMP_PLANES, 20, b.name)?
+    let out: Vec<Plane> = Vec.with_capacity(l.count)
+    for i in 0..l.count {
+        let at: u64 = l.at + i * 20
+        let normal: q.Vec3 = rd_vec(d, at)
+        let dist: f32 = rd_f32(d, at + 12)
+        if !finite3(normal) || !finite(dist) { fail BadModel { why: "${b.name}: plane $i is not a number" } }
+        let bits: u32 = 0
+        if normal.x < 0.0 { bits |= 1 }
+        if normal.y < 0.0 { bits |= 2 }
+        if normal.z < 0.0 { bits |= 4 }
+        out.push(Plane { normal, dist, kind: std.bytes.load_u32_le(d, at + 16), signbits: bits })
+    }
+    b.planes = out
+}
+
+/// Mod_LoadTexinfo. The two last textures stand for missing ones: the first with a light map, the other without.
+priv fn load_texinfo(mut b: Bsp, d: [u8], mut log: Vec<str>) fails { BadModel } {
+    let l: Lump = lump(d, LUMP_TEXINFO, 40, b.name)?
+    let out: Vec<TexInfo> = Vec.with_capacity(l.count)
+    let named: u64 = b.textures.len() - 2
+    let missing: u64 = 0
+    for i in 0..l.count {
+        let at: u64 = l.at + i * 40
+        let info: TexInfo = TexInfo { s: [0.0; 4], t: [0.0; 4], tex: 0, flags: std.bytes.load_u32_le(d, at + 36) }
+        for k in 0u64..4 {
+            let s: f32 = rd_f32(d, at + k * 4)
+            let t: f32 = rd_f32(d, at + 16 + k * 4)
+            info.s[k] = if finite(s) { s } else { 0.0 }
+            info.t[k] = if finite(t) { t } else { 0.0 }
+        }
+        let tex: u64 = std.bytes.load_u32_le(d, at + 32).to_u64()
+        if tex >= named || b.textures[tex].kind == .NoTexture {
+            info.tex = (if info.flags & TEX_SPECIAL != 0 { named + 1 } else { named }).to_u32()
+            info.flags |= TEX_MISSING
+            missing += 1
+        } else {
+            info.tex = tex.to_u32()
+        }
+        out.push(info)
+    }
+    if missing > 0 { log.push("Mod_LoadTexinfo: $missing texture(s) missing from ${b.name}\n") }
+    b.texinfo = out
+}
+
+/// The corners of the faces in the file: vertexes, edges and the list that joins them.
+@derive(Copy)
+priv struct Corners { verts: Lump, edges: Lump, list: Lump, wide: bool }
+
+/// The position of corner number `i` of the surfedge list.
+@inline
+priv fn corner(d: [u8], c: Corners, i: u64) -> Option<q.Vec3> {
+    if i >= c.list.count { return .None }
+    let e: i64 = rd_i32(d, c.list.at + i * 4).to_i64()
+    // Forward the edge gives its first end, backward its second.
+    let edge: u64 = (if e >= 0 { e } else { 0 - e }).to_u64()
+    if edge >= c.edges.count { return .None }
+    let end: u64 = if e >= 0 { 0 } else { 1 }
+    let v: u64 = if c.wide {
+        std.bytes.load_u32_le(d, c.edges.at + edge * 8 + end * 4).to_u64()
+    } else {
+        std.bytes.load_u16_le(d, c.edges.at + edge * 4 + end * 2).to_u64()
+    }
+    if v >= c.verts.count { return .None }
+    .Some(rd_vec(d, c.verts.at + v * 12))
+}
+
+/// One texture coordinate in double precision, then rounded once: the light tools count that way (CalcSurfaceExtents).
+@inline
+priv fn tex_coord(p: q.Vec3, v: [f32; 4]) -> f32 {
+    (p.x.to_f64() * v[0].to_f64() + p.y.to_f64() * v[1].to_f64() + p.z.to_f64() * v[2].to_f64() + v[3].to_f64()).to_f32()
+}
+
+/// Mod_LoadFaces and CalcSurfaceExtents. A face with fewer than three corners gets its last one again, so that
+/// `numverts` is never below 3.
+priv fn load_faces(mut b: Bsp, d: [u8], form: Layout, mut log: Vec<str>) fails { BadModel } {
+    let l: Lump = lump(d, LUMP_FACES, form.face, b.name)?
+    let c: Corners = Corners {
+        verts: lump(d, LUMP_VERTEXES, 12, b.name)?
+        edges: lump(d, LUMP_EDGES, form.edge, b.name)?
+        list: lump(d, LUMP_SURFEDGES, 4, b.name)?
+        wide: form.wide
+    }
+    for i in 0..c.verts.count {
+        if !finite3(rd_vec(d, c.verts.at + i * 12)) { fail BadModel { why: "${b.name}: vertex $i is not a number" } }
+    }
+    let faces: Vec<Face> = Vec.with_capacity(l.count)
+    let verts: Vec<q.Vec3> = Vec.with_capacity(std.num.min(c.list.count, 1 << 24))
+    let unlit: u64 = 0
+    for i in 0..l.count {
+        let at: u64 = l.at + i * form.face
+        let plane: u64 = 0
+        let side: bool = false
+        let first: u64 = 0
+        let count: u64 = 0
+        let ti: u64 = 0
+        let rest: u64 = 0
+        if form.wide {
+            plane = std.bytes.load_u32_le(d, at).to_u64()
+            side = rd_i32(d, at + 4) != 0
+            first = std.bytes.load_u32_le(d, at + 8).to_u64()
+            count = std.bytes.load_u32_le(d, at + 12).to_u64()
+            ti = std.bytes.load_u32_le(d, at + 16).to_u64()
+            rest = at + 20
+        } else {
+            plane = std.bytes.load_u16_le(d, at).to_u64()
+            side = std.bytes.load_u16_le(d, at + 2) != 0
+            first = std.bytes.load_u32_le(d, at + 4).to_u64()
+            count = std.bytes.load_u16_le(d, at + 8).to_u64()
+            ti = std.bytes.load_u16_le(d, at + 10).to_u64()
+            rest = at + 12
+        }
+        if plane >= b.planes.len() || ti >= b.texinfo.len() || first + count > c.list.count {
+            fail BadModel { why: "${b.name}: face $i points outside of the file" }
+        }
+        let info: TexInfo = b.texinfo[ti]
+        let kind: FaceKind = if info.flags & TEX_MISSING != 0 { .NoTexture } else { b.textures[info.tex].kind }
+        let firstvert: u64 = verts.len()
+        let lo_s: f32 = std.f32.MAX
+        let hi_s: f32 = std.f32.MIN
+        let lo_t: f32 = std.f32.MAX
+        let hi_t: f32 = std.f32.MIN
+        for k in 0..count {
+            let .Some(p) = corner(d, c, first + k) else {
+                fail BadModel { why: "${b.name}: face $i has a corner outside of the file" }
+            }
+            verts.push(p)
+            let s: f32 = tex_coord(p, info.s)
+            let t: f32 = tex_coord(p, info.t)
+            if s < lo_s { lo_s = s }
+            if s > hi_s { hi_s = s }
+            if t < lo_t { lo_t = t }
+            if t > hi_t { hi_t = t }
+        }
+        if count < 3 {
+            log.push("Warning: ${b.name}: face $i has only $count edges\n")
+            let last: q.Vec3 = if count > 0 { verts[verts.len() - 1] } else { q.Vec3 {} }
+            while verts.len() < firstvert + 3 { verts.push(last) }
+        }
+        let f: Face = Face {
+            plane: plane.to_u32(), back: side, texinfo: ti.to_u32()
+            firstvert: firstvert.to_u32(), numverts: (verts.len() - firstvert).to_u32()
+            styles: [d[rest], d[rest + 1], d[rest + 2], d[rest + 3]]
+            lightofs: rd_i32(d, rest + 4), light_w: 1, light_h: 1, light_s: 0, light_t: 0, kind
+        }
+        // Coordinates this large come from a broken file, and only a light map needs exact ones.
+        let sane: bool = count > 0 && lo_s > -1.0e8 && hi_s < 1.0e8 && lo_t > -1.0e8 && hi_t < 1.0e8
+        if sane {
+            let s0: i32 = std.f32.floor(lo_s / 16.0).to_i32()
+            let s1: i32 = std.f32.ceil(hi_s / 16.0).to_i32()
+            let t0: i32 = std.f32.floor(lo_t / 16.0).to_i32()
+            let t1: i32 = std.f32.ceil(hi_t / 16.0).to_i32()
+            f.light_s = s0 * 16
+            f.light_t = t0 * 16
+            f.light_w = (s1 - s0 + 1).to_u32()
+            f.light_h = (t1 - t0 + 1).to_u32()
+        }
+        if info.flags & TEX_SPECIAL == 0 && (!sane && count > 0 || f.light_w > 126 || f.light_h > 126) {
+            fail BadModel { why: "${b.name}: bad surface extents of face $i" }
+        }
+        if !lit_kind(kind, info.flags) || f.lightofs < 0 {
+            f.lightofs = -1
+        } else if f.lightofs.to_u64() + light_bytes(f) > b.light.len() {
+            f.lightofs = -1
+            unlit += 1
+        }
+        faces.push(f)
+    }
+    if unlit > 0 { log.push("Warning: ${b.name}: $unlit faces have light outside of the file\n") }
+    b.faces = faces
+    b.face_verts = verts
+}
+
+/// Not SURF_DRAWTILED: the face can have a light map. Sky never has one, liquids have one in some new maps.
+@inline
+priv fn lit_kind(kind: FaceKind, flags: u32) -> bool {
+    match kind {
+        .Solid => true
+        .Fence => true
+        .Sky => false
+        .NoTexture => true
+        _ => flags & TEX_SPECIAL == 0
+    }
+}
+
+/// How many light styles a face uses: `styles` ends at the first 255.
+pub fn Face.numstyles(f: Face) -> u64 {
+    let n: u64 = 0
+    while n < 4 && f.styles[n] != 255 { n += 1 }
+    n
+}
+
+/// Light samples of a face, all styles together.
+priv fn light_bytes(f: Face) -> u64 { f.light_w.to_u64() * f.light_h.to_u64() * f.numstyles() }
+
+/// Mod_LoadMarksurfaces
+priv fn load_marks(mut b: Bsp, d: [u8], form: Layout) fails { BadModel } {
+    let l: Lump = lump(d, LUMP_MARKSURFACES, form.mark, b.name)?
+    let out: Vec<u32> = Vec.with_capacity(l.count)
+    let faces: u64 = b.faces.len()
+    for i in 0..l.count {
+        let n: u32 = if form.wide { std.bytes.load_u32_le(d, l.at + i * 4) } else { std.bytes.load_u16_le(d, l.at + i * 2).to_u32() }
+        if n.to_u64() >= faces { fail BadModel { why: "${b.name}: bad surface number in marksurfaces" } }
+        out.push(n)
+    }
+    b.marks = out
+}
+
+/// Mod_LoadLeafs
+priv fn load_leafs(mut b: Bsp, d: [u8], form: Layout) fails { BadModel } {
+    let l: Lump = lump(d, LUMP_LEAFS, form.leaf, b.name)?
+    if l.count == 0 { fail BadModel { why: "${b.name} has no leafs" } }
+    let out: Vec<Leaf> = Vec.with_capacity(l.count)
+    let marks: u64 = b.marks.len()
+    for i in 0..l.count {
+        let at: u64 = l.at + i * form.leaf
+        let contents: i32 = rd_i32(d, at)
+        // A leaf is told from a node by the sign of its contents.
+        if contents >= 0 { fail BadModel { why: "${b.name}: leaf $i has contents $contents" } }
+        let vis: i32 = rd_i32(d, at + 4)
+        let boxes: u64 = if form.fbox { 24 } else { 12 }
+        let m: u64 = at + 8 + boxes
+        let first: u32 = if form.wide { std.bytes.load_u32_le(d, m) } else { std.bytes.load_u16_le(d, m).to_u32() }
+        let count: u32 = if form.wide { std.bytes.load_u32_le(d, m + 4) } else { std.bytes.load_u16_le(d, m + 2).to_u32() }
+        let a: u64 = if form.wide { m + 8 } else { m + 4 }
+        out.push(Leaf {
+            contents
+            visofs: if vis >= 0 && vis.to_u64() < b.vis.len() { vis } else { -1 }
+            mins: if form.fbox { rd_vec(d, at + 8) } else { rd_vec16(d, at + 8) }
+            maxs: if form.fbox { rd_vec(d, at + 20) } else { rd_vec16(d, at + 14) }
+            firstmark: first, nummarks: cut_span(first, count, marks)
+            ambient: [d[a], d[a + 1], d[a + 2], d[a + 3]], parent: -1
+        })
+    }
+    b.leafs = out
+}
+
+/// Mod_LoadNodes, Mod_SetParent and Mod_MakeHull0
+priv fn load_nodes(mut b: Bsp, d: [u8], form: Layout, mut log: Vec<str>) fails { BadModel } {
+    let l: Lump = lump(d, LUMP_NODES, form.node, b.name)?
+    let nodes: Vec<Node> = Vec.with_capacity(l.count)
+    let hull: Vec<ClipNode> = Vec.with_capacity(l.count)
+    let faces: u64 = b.faces.len()
+    let leafs: i64 = b.leafs.len().to_i64()
+    let lost: u64 = 0
+    for i in 0..l.count {
+        let at: u64 = l.at + i * form.node
+        let plane: u32 = std.bytes.load_u32_le(d, at)
+        if plane.to_u64() >= b.planes.len() { fail BadModel { why: "${b.name}: node $i has a bad plane" } }
+        let kids: [i32; 2] = [0, 0]
+        let clip: [i32; 2] = [0, 0]
+        for k in 0u64..2 {
+            // Version 29 has 16 bits for a child: what is no node counts from the top, 65535 is leaf 0.
+            let p: i64 = if form.wide { rd_i32(d, at + 4 + k * 4).to_i64() } else { std.bytes.load_u16_le(d, at + 4 + k * 2).to_i64() }
+            if p >= 0 && p < l.count.to_i64() {
+                kids[k] = p.to_i32()
+                clip[k] = p.to_i32()
+            } else {
+                let leaf: i64 = if form.wide { 0 - 1 - p } else { 65535 - p }
+                if leaf < 0 || leaf >= leafs {
+                    leaf = 0
+                    lost += 1
+                }
+                kids[k] = (0 - 1 - leaf).to_i32()
+                clip[k] = b.leafs[leaf.to_u64()].contents
+            }
+        }
+        let box: u64 = if form.wide { at + 12 } else { at + 8 }
+        let f: u64 = box + (if form.fbox { 24 } else { 12 })
+        let first: u32 = if form.wide { std.bytes.load_u32_le(d, f) } else { std.bytes.load_u16_le(d, f).to_u32() }
+        let count: u32 = if form.wide { std.bytes.load_u32_le(d, f + 4) } else { std.bytes.load_u16_le(d, f + 2).to_u32() }
+        nodes.push(Node {
+            plane, children: kids
+            mins: if form.fbox { rd_vec(d, box) } else { rd_vec16(d, box) }
+            maxs: if form.fbox { rd_vec(d, box + 12) } else { rd_vec16(d, box + 6) }
+            firstface: first, numfaces: cut_span(first, count, faces), parent: -1
+        })
+        hull.push(ClipNode { plane, children: clip })
+    }
+    if lost > 0 { log.push("Mod_LoadNodes: $lost invalid leaf numbers in ${b.name}\n") }
+    check_tree(hull, b.name)?
+    for i in 0..nodes.len() {
+        let kids: [i32; 2] = nodes[i].children
+        for k in 0u64..2 {
+            if kids[k] >= 0 { nodes[kids[k].to_u64()].parent = i.to_i32() } else { b.leafs[(-1 - kids[k]).to_u64()].parent = i.to_i32() }
+        }
+    }
+    b.nodes = nodes
+    b.hull0 = hull
+}
+
+/// Refuses a tree with a circle in it, or one so deep that walking it needs too much stack. Children are in range.
+priv fn check_tree(tree: [ClipNode], name: str) fails { BadModel } {
+    let n: u64 = tree.len()
+    // Take away nodes nobody points at until none is left. What is left at the end goes in a circle.
+    let users: Vec<u32> = Vec.filled(n, 0u32)
+    let depth: Vec<u32> = Vec.filled(n, 1u32)
+    for node in tree {
+        if node.children[0] >= 0 { users[node.children[0].to_u64()] += 1 }
+        if node.children[1] >= 0 { users[node.children[1].to_u64()] += 1 }
+    }
+    let queue: Vec<u32> = Vec.with_capacity(n)
+    for i in 0..n { if users[i] == 0 { queue.push(i.to_u32()) } }
+    let at: u64 = 0
+    while at < queue.len() {
+        let i: u64 = queue[at].to_u64()
+        at += 1
+        let below: u32 = depth[i] + 1
+        if below > MAX_DEPTH { fail BadModel { why: "$name: the tree of nodes is too deep" } }
+        for k in 0u64..2 {
+            let kid: i32 = tree[i].children[k]
+            if kid < 0 { continue }
+            let c: u64 = kid.to_u64()
+            if depth[c] < below { depth[c] = below }
+            users[c] -= 1
+            if users[c] == 0 { queue.push(kid.to_u32()) }
+        }
+    }
+    if queue.len() != n { fail BadModel { why: "$name: the tree of nodes goes in a circle" } }
+}
+
+/// Mod_LoadClipnodes
+priv fn load_clipnodes(mut b: Bsp, d: [u8], form: Layout, mut log: Vec<str>) fails { BadModel } {
+    let l: Lump = lump(d, LUMP_CLIPNODES, form.clip, b.name)?
+    let out: Vec<ClipNode> = Vec.with_capacity(l.count)
+    let count: i64 = l.count.to_i64()
+    let lost: u64 = 0
+    for i in 0..l.count {
+        let at: u64 = l.at + i * form.clip
+        let plane: u32 = std.bytes.load_u32_le(d, at)
+        if plane.to_u64() >= b.planes.len() { fail BadModel { why: "${b.name}: clip node $i has a bad plane" } }
+        let kids: [i32; 2] = [0, 0]
+        for k in 0u64..2 {
+            let p: i64 = if form.wide { rd_i32(d, at + 4 + k * 4).to_i64() } else { std.bytes.load_u16_le(d, at + 4 + k * 2).to_i64() }
+            if !form.wide && p >= count { p -= 65536 }
+            if p >= count {
+                p = q.CONTENTS_SOLID.to_i64()
+                lost += 1
+            }
+            kids[k] = p.to_i32()
+        }
+        out.push(ClipNode { plane, children: kids })
+    }
+    if lost > 0 { log.push("Mod_LoadClipnodes: $lost bad node numbers in ${b.name}\n") }
+    check_tree(out, b.name)?
+    b.clipnodes = out
+}
+
+/// RadiusFromBounds
+priv fn radius_from_bounds(mins: q.Vec3, maxs: q.Vec3) -> f32 {
+    mins.neg().max(mins).max(maxs.max(maxs.neg())).length()
+}
+
+/// Mod_LoadSubmodels and the end of Mod_LoadBrushModel. Hull sizes come from Mod_LoadClipnodes.
+priv fn load_submodels(mut b: Bsp, d: [u8], mut log: Vec<str>) fails { BadModel } {
+    let l: Lump = lump(d, LUMP_MODELS, 64, b.name)?
+    if l.count == 0 { fail BadModel { why: "${b.name} has no models" } }
+    let out: Vec<SubModel> = Vec.with_capacity(l.count)
+    let one: q.Vec3 = q.v3(1.0, 1.0, 1.0)
+    let last0: i32 = b.hull0.len().to_i32() - 1
+    let last: i32 = b.clipnodes.len().to_i32() - 1
+    for i in 0..l.count {
+        let at: u64 = l.at + i * 64
+        let mins: q.Vec3 = rd_vec(d, at).sub(one)
+        let maxs: q.Vec3 = rd_vec(d, at + 12).add(one)
+        let origin: q.Vec3 = rd_vec(d, at + 24)
+        if !finite3(mins) || !finite3(maxs) || !finite3(origin) { fail BadModel { why: "${b.name}: model $i has a bad size" } }
+        let head: [i32; 4] = [rd_i32(d, at + 36), rd_i32(d, at + 40), rd_i32(d, at + 44), rd_i32(d, at + 48)]
+        for k in 0u64..4 {
+            if head[k] > (if k == 0 { last0 } else { last }) {
+                // Hull 3 was never used, so its number may be anything.
+                if k < 3 { log.push("Warning: ${b.name}: hull $k of model $i is not there\n") }
+                head[k] = q.CONTENTS_EMPTY
+            }
+        }
+        let first: u32 = std.bytes.load_u32_le(d, at + 56)
+        out.push(SubModel {
+            mins, maxs, origin, headnode: head
+            visleafs: std.num.min(std.bytes.load_u32_le(d, at + 52).to_u64(), b.leafs.len() - 1).to_u32()
+            firstface: first, numfaces: cut_span(first, std.bytes.load_u32_le(d, at + 60), b.faces.len())
+            hulls: [
+                Hull { kind: .Point, firstclip: head[0], lastclip: last0 }
+                Hull { kind: .Clip, firstclip: head[1], lastclip: last, clip_mins: q.v3(-16.0, -16.0, -24.0), clip_maxs: q.v3(16.0, 16.0, 32.0) }
+                Hull { kind: .Clip, firstclip: head[2], lastclip: last, clip_mins: q.v3(-32.0, -32.0, -24.0), clip_maxs: q.v3(32.0, 32.0, 64.0) }
+                Hull { kind: .Clip, firstclip: head[3], lastclip: last }
+            ]
+            radius: radius_from_bounds(mins, maxs)
+        })
+    }
+    b.submodels = out
+}
