@@ -103,6 +103,9 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
     s.put_shift(sc.time)
     s.draw_all(fr)
     let average: q.Vec3 = s.average()?
+    // What one sees stays as bright as the picture, whatever light the mapper gave his sky: a map may light its rocks like at noon under black
+    // clouds, and that is its mood.
+    if s.pano == 0 && look.paint > 0.0 { look.show = std.f32.clamp(look.paint / std.f32.max(sky_lum(average), 0.0001), 0.3, 1.5) }
     // Too dark or too bright for what the mapper set: now that the average is known, set the cube right.
     if s.keys.dome == 0.0 {
         // The mapper gave the sky no light. It still shines a little.
@@ -110,10 +113,7 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
     } else if s.seen {
         let is: f32 = sky_lum(average)
         if is > 0.0001 {
-            look.gain = std.f32.clamp(s.keys.dome / is, 0.2, 60.0)
-            // What one sees stays near the picture: a map may light its rocks like at noon under black clouds, and that is its mood.
-            look.show = std.f32.clamp(std.f32.pow(look.gain, 0.15), 0.85, 1.1)
-            look.gain = look.gain / look.show
+            look.gain = std.f32.clamp(s.keys.dome / is, 0.2, 60.0) / look.show
         }
     }
     look.average = average.scale(look.show)
