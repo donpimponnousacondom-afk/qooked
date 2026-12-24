@@ -44,8 +44,8 @@ void main() {
     break;
   }
   case FX_BLOOD:                                   // drops, and a mist between them
-    if (r1 < 0.22) { size *= 3.4 + 4.0 * age + 2.0 * r2; hide = 0.20 * smoothstep(0.0, 0.5, p.life); streak = 0.02; }
-    else { size *= 0.28 + 0.62 * r2 * r2; hide = 0.92 * smoothstep(0.0, 0.3, p.life); streak = 0.045; core = 1.0; }
+    if (r1 < 0.22) { size *= 3.4 + 4.0 * age + 2.0 * r2; hide = 0.26 * smoothstep(0.0, 0.5, p.life); streak = 0.02; }
+    else { size *= 0.36 + 0.64 * r2 * r2; hide = 0.95 * smoothstep(0.0, 0.3, p.life); streak = 0.045; core = 1.0; }
     tint = mix(p.color, vec3(0.30, 0.010, 0.007), 0.7);
     break;
   case FX_SPARK:
@@ -110,7 +110,7 @@ void main() {
   o_uv = vec3(c.x, c.y * (1.0 + seen / r), seen / r);
   vec3 lit = hide > 0.0 && glow < 4.0 ? fx_light(p.pos, p.b, 0.0) : vec3(0);
   // The particles of 1996 needed no light. A hit must not vanish in a dark room.
-  if (hide > 0.0 && glow < 4.0) lit = max(lit, vec3(kind == FX_BLOOD ? 0.35 : kind == FX_SMOKE ? 0.03 : 0.10));
+  if (hide > 0.0 && glow < 4.0) lit = max(lit, vec3(kind == FX_BLOOD ? 0.70 : kind == FX_SLIME ? 0.60 : kind == FX_SMOKE ? 0.03 : 0.10));
   // And the flash of the own gun must not turn blood into neon.
   if (kind == FX_BLOOD) lit *= min(1.0, 0.9 / max(max3(lit), 1e-3));
   o_air = fx_fog(p.pos);

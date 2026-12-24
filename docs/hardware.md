@@ -1,9 +1,9 @@
 # Which graphics cards Qooked runs on
 
-It has run on two real cards so far, both NVIDIA cards for servers, rented for the test, on Linux and without a window: an L4 (72 W, driver 620.73.04) and an RTX PRO 6000
+It has run on two real cards so far, both NVIDIA cards for servers, rented for the test, on Linux and without a screen: an L4 (72 W, driver 620.73.04) and an RTX PRO 6000
 (Blackwell, the generation of the GeForce RTX 50 series). On the L4 all six test views at all five levels of `r_quality` came out equal to those of lavapipe, Mesa's
 Vulkan on the processor, which it was written with; nothing hung, and on both cards the validation layer had nothing to say at levels 0, 2 and 4. **AMD and Intel cards,
-cards for players, Windows, and a window on a screen are still untested.** For AMD the shaders were compiled with Mesa's driver without a card behind it. The rest of what
+cards for players, Windows, and a real screen are still untested.** For AMD the shaders were compiled with Mesa's driver without a card behind it. The rest of what
 follows is what the program asks for, compared with what drivers offer according to their source code and the Vulkan specification. If it does not start or looks wrong on
 your card, please report the text it prints; on Windows `measure.bat` in the game's folder writes a report by itself.
 
@@ -108,6 +108,11 @@ Of the 2.87 ms of start at level 4, bounces and mirrors take 1.25, direct light 
 cards there are: a GeForce RTX 5070 Ti, for example, has a bit more than a third of its computing units. Nobody has measured a card for players yet, so this is no promise for one.
 
 The program needs 3.6 s from its start to the first picture on the RTX PRO 6000 and 3.3 s on the L4; maps load in 0.1 to 0.7 s.
+
+All these numbers come from `shot`, which draws single views without a window. The game itself has run on the L4 once, with `--measure` in a window of 1920 x 1080 on Xvfb, a screen that exists
+only in memory. All five levels ran to the end and the pictures were right, but it showed only 12 to 13 of them a second, at every level. The main thread was busy 75 to 84 ms for each picture. Without a
+window a whole picture takes 9 to 17 ms on this card, so most of that time must be the way to Xvfb, which cannot use the card. The card itself needed 17 to 26 ms, two to five times as
+much as in the table; we think that it slows down to save power when it has to wait that long. So we do not know yet how fast the game is on a desktop with a real screen: please send us your report.
 
 For AMD there is only a calculation. Mesa's compiler says how many cycles each shader keeps a processor of the RX 6700 XT busy (Mesa 25.0, `RADV_FORCE_FAMILY=navi22`; 80 of them at
 2.42 GHz), and the size of the picture says how often. The compiler guesses that every loop runs eight times and that the caches always have what is asked for; a real card

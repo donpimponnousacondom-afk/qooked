@@ -108,9 +108,6 @@ void main() {
     n *= 1.0 - smoothstep(0.05, 0.08, off);
     fresh = 1.0 / (min(n, pc.longest) + 1.0);
   }
-  // A ray that finds a far lamp just where the surface shines most would leave a bright spot for half a second. In mirrors that is worse than the
-  // loss of a few percent: once there is a mean, no frame may bring more than four times as much.
-  if (n > 4.0) C.rgb *= min(1.0, (4.0 * luminance(oc.rgb) + 1e-6) / max(luminance(C.rgb), 1e-6));
   float quick = max(fresh, 0.25);
   rnd_seed(uvec2(lo), F.frame, 90u);
   imageStore(img2d[pc.to_a], lo, to_half(mix(oa, A, fresh)));

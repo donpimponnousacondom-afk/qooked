@@ -80,6 +80,7 @@ pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk,
     d.g.paced = true
     if d.o.bench { d.bench = qooked.bench.Bench.new(d.o.demos, d.o.measure) }
     d.g.mods = qooked.folders.games(base, d.setup.share)
+    d.g.saved = qooked.gamedir.saved_games(d.g, d.setup)
     if game != "id1" { plat.Host.set_title("Qooked: $game") ?? () }
     d.recall()
     let failed: str = try {

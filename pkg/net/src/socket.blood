@@ -73,6 +73,8 @@ priv fn Net.look_around(mut n: Net) needs { std.sys.Net } {
 
 priv fn Socket.open_wanted(mut s: Socket, mut n: Net, now: f64) needs { std.sys.Net } {
     let want: Vec<u32> = n.wants(now)
+    // Whoever switches it on again wants to hear again why it does not work.
+    if !want.contains(VIA_SERVER) { s.refused = 0 }
     for via in want {
         let have: u16 = s.port(via)
         if via != VIA_SERVER {

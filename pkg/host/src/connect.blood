@@ -189,6 +189,8 @@ fn Game.save(mut g: Game, a: q.Args) {
     let .Some(text) = sv.save_game(mut g.cx, mut g.sv) else { return }
     g.cx.print("Saving game to $path...\n")
     g.write(path, text)
+    let name: str = if path.ends_with(".sav") { path[..path.len() - 4].clone() } else { path }
+    if !g.saved.contains(name) { g.saved.push(name) }
     g.cx.print("done.\n")
 }
 fn good_path(p: str) -> bool { !p.contains("..") && !p.starts_with("/") && !p.contains("\\") && !p.contains(":") && p.len() > 0 }
