@@ -8,7 +8,6 @@ pub struct ViewState {
     /// Client time of the last step of the particles.
     pub part_step: f64 = 0.0
     pub map: MapLook = MapLook {}
-    pub temps: Vec<Temp> = []
     pub flashes: Vec<Flash> = []
     pub flash_count: u32 = 0
     pub looks: Vec<Look> = []
@@ -20,6 +19,8 @@ pub struct ViewState {
     pub gun_org: q.Vec3 = q.Vec3 {}
     pub gun_angles: q.Vec3 = q.Vec3 {}
     pub have_view: bool = false
+    /// The client forgot its state: a new map, or the same one again.
+    pub fresh: bool = true
 
     /// v_dmg_time, v_dmg_roll, v_dmg_pitch, and how hard the hit was, 0..1.
     pub dmg_time: f32 = 0.0
