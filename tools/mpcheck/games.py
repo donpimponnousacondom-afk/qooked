@@ -100,8 +100,8 @@ GAMES |= both("hang", players="qqc", slots=4, cvars="net_messagetimeout 3", seco
               extra={1: [(5, "hang 6")], 2: [(5, "hang 6")]},
               expect=expect(server=["bot1 removed", "bot2 removed"], c0=["bot1 left the server"]))
 # Two places, four want in; the fourth comes when one has left.
-GAMES |= both("crowd", players="qqqcq", slots=2, seconds=14, spread=0.3, bots=False,
-              extra={1: [(6, "disconnect")], 4: [(8, "connect @")], "absent": [2, 3, 4], "refused": [2, 3, 4]},
+GAMES |= both("crowd", players="qqqcq", slots=2, seconds=16, spread=1, bots=False,
+              extra={1: [(7, "disconnect")], 4: [(8, "connect @")], "absent": [2, 3, 4], "refused": [2, 3, 4]},
               expect=expect(c0=["bot4 joined the server"], c2=["Server is full"], c3=["Server is full"], c4=["Server is full"]))
 GAMES |= both("kick", players="qqqc", slots=4, seconds=14, spread=0.7, bots=False,
               extra={"server": [(8, "kick bot1"), (9, "kick # 3 go away"), (10, "kick BOT3 bye")], 0: [(5, "kick bot3")]},
