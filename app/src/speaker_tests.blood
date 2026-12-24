@@ -1,0 +1,6 @@
+namespace qooked.speaker
+
+test "sound is mixed ahead for commands that take long, not for words that look like them" {
+    for text in ["map start\n", "echo hello; Changelevel lq_e1m2", "wait\nload s0\n", "playdemo demo1", "game mymod", "vid_restart\n"] { assert is_slow(text) }
+    for text in ["", "say nice map, load it again\n", "maps\n", "mapname; r_lightmap 1\n", "game_x 1", "echo \"a; map start\"\n", "bind F9 \"load quick\"\n"] { assert !is_slow(text) }
+}

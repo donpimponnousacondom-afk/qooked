@@ -31,6 +31,7 @@ fn Game.exec(mut g: Game, a: q.Args) {
         name = "$name.cfg"
         text = g.cx.files.load_text(name)
     }
+    if text.is_none() && name == "default.cfg" { text = .Some(DEFAULT_CFG.clone()) }
     let .Some(found) = text else { g.cx.print("couldn't exec $name\n"); return }
     g.cx.print("execing $name\n")
     g.cx.cmd.insert(found)
@@ -74,14 +75,14 @@ fn Game.unalias(mut g: Game, a: q.Args) {
 
 fn Game.cmdlist(mut g: Game, a: q.Args) {
     let n: u64 = 0
-    for c in COMMANDS { if c.starts_with(a.at(1)) { g.cx.print("   $c\n"); n += 1 } }
+    for c in q.cmd_names() { if c.name.starts_with(a.at(1)) { g.cx.print("   ${q.pad_right(c.name, 16)} ${c.help}\n"); n += 1 } }
     g.cx.print("$n commands\n")
 }
 fn Game.find(mut g: Game, a: q.Args) {
     if a.len() != 2 { g.cx.print("find <text> : commands, aliases and cvars with this text in their name\n"); return }
     let what: str = std.text.ascii_lower_str(a.at(1))
     let n: u64 = 0
-    for c in COMMANDS { if c.contains(what) { g.cx.print("command $c\n"); n += 1 } }
+    for c in q.cmd_names() { if c.name.contains(what) { g.cx.print("command ${c.name}: ${c.help}\n"); n += 1 } }
     for x in g.cx.cmd.aliases { if std.text.ascii_lower_str(x.name).contains(what) { g.cx.out.push("alias ${x.name}: ${x.text}"); n += 1 } }
     for v in g.cx.cv.list { if std.text.ascii_lower_str(v.name).contains(what) { g.cx.out.push("cvar ${v.name} \"${v.text}\"\n"); n += 1 } }
     g.cx.print("$n found\n")
@@ -127,16 +128,18 @@ fn Game.inc(mut g: Game, a: q.Args) {
     let sum: f32 = g.cx.cv.list[i].value + by
     g.cx.cv.set_at(i, q.fmt_short(sum.to_f64()))
 }
-fn Game.cycle(mut g: Game, a: q.Args) {
-    if a.len() < 3 { g.cx.print("cycle <cvar> <value list>: cycle cvar through a list of values\n"); return }
+fn Game.cycle(mut g: Game, a: q.Args, back: bool) {
+    if a.len() < 3 { g.cx.print("${a.at(0)} <cvar> <value list>: cycle cvar through a list of values\n"); return }
     let .Some(at) = g.setting(a.at(1)) else { return }
-    let next: u64 = 2
-    for i in 2..a.len() {
-        let v: f64 = q.atof(a.argv[i])
-        let same: bool = if v == 0.0 { a.argv[i] == g.cx.cv.list[at].text } else { v.to_f32() == g.cx.cv.list[at].value }
-        if same { if i + 1 < a.len() { next = i + 1 }; break }
+    let n: u64 = a.len() - 2
+    let next: u64 = if back { n - 1 } else { 0 }
+    for i in 0..n {
+        let word: str = a.argv[i + 2].clone()
+        let v: f64 = q.atof(word)
+        let same: bool = if v == 0.0 { word == g.cx.cv.list[at].text } else { v.to_f32() == g.cx.cv.list[at].value }
+        if same { next = if back { (i + n - 1) % n } else { (i + 1) % n }; break }
     }
-    g.cx.cv.set_at(at, a.argv[next])
+    g.cx.cv.set_at(at, a.argv[next + 2])
 }
 fn Game.reset(mut g: Game, a: q.Args) {
     if a.len() != 2 { g.cx.print("reset <cvar> : reset cvar to default\n"); return }
@@ -154,8 +157,10 @@ fn Game.reset_all(mut g: Game, saved_only: bool) {
 /// set, seta: also makes new settings. `seta` keeps them in config.cfg.
 fn Game.set(mut g: Game, a: q.Args, keep: bool) {
     if a.len() < 3 { g.cx.print("${a.at(0)} <cvar> <value>\n"); return }
-    if g.cx.cv.find(a.at(1)).is_none() { g.cx.cv.add(a.at(1), a.at(2), keep, false) }
+    let known: bool = g.cx.cv.find(a.at(1)).is_some()
+    if !known { g.cx.cv.add(a.at(1), a.at(2), keep, false) }
     let .Some(i) = g.cx.cv.find(a.at(1)) else { return }
+    if !known { g.cx.cv.list[i].made = true }
     g.cx.cv.set_at(i, a.at(2))
     if keep { g.cx.cv.list[i].save = true }
 }

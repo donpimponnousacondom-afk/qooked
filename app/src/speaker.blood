@@ -14,7 +14,20 @@ pub fn Speaker.new(hz: u32) -> Speaker { Speaker { on: true, stock: qooked.pace.
 /// The next frame may take long: a map is being loaded.
 priv fn loads(g: host.Game) -> bool {
     if g.ui.loading || (g.cl.cls.state == .Connected && g.cl.cls.signon < 4) { return true }
-    for word in ["map", "changelevel", "load", "restart", "demo", "game ", "vid_restart"] { if g.cx.cmd.text.contains(word) { return true } }
+    is_slow(g.cx.cmd.text)
+}
+
+/// Whether one of the next commands reads a map or starts something over. Only the commands count, not what somebody says.
+fn is_slow(text: str) -> bool {
+    if text.is_empty() { return false }
+    let b: q.CmdBuf = q.CmdBuf { text: text.clone() }
+    for _ in 0u32..50 {
+        let .Some(line) = b.next_line() else { return false }
+        match std.text.ascii_lower_str(q.tokenize(line).at(0)) {
+            "map" | "changelevel" | "load" | "restart" | "randmap" | "playdemo" | "timedemo" | "demos" | "startdemos" | "game" | "vid_restart" => return true
+            _ => {}
+        }
+    }
     false
 }
 

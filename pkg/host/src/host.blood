@@ -219,7 +219,10 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
 // Input. The program calls these before `frame`.
 
 /// Key_Event
-pub fn Game.key(mut g: Game, key: i32, down: bool) { ui.key_event(mut g.cx, mut g.ui, g.cl, key, down) }
+pub fn Game.key(mut g: Game, key: i32, down: bool) {
+    if key == q.K_TAB && down { g.ui.mods = g.mods.clone() }
+    ui.key_event(mut g.cx, mut g.ui, g.cl, key, down)
+}
 /// Char_Event
 pub fn Game.char(mut g: Game, ch: i32) { ui.char_event(mut g.cx, mut g.ui, ch) }
 /// Mouse movement in counts. It does nothing while a menu or the console is open.

@@ -16,13 +16,13 @@ Qooked needs a folder that holds `id1` with `pak0.pak`. [LibreQuake](https://git
 3. `~/.local/share/qooked` (`$XDG_DATA_HOME/qooked`), `/usr/share/qooked`, `/usr/share/games/quake`.
 4. Quake from Steam: the version of 1996 and the one of 2021, also in Flatpak and Snap.
 
-Capital letters in the names do not matter. Mods are folders beside `id1`: `-game NAME`, or `game NAME` in the console.
+Capital letters in the names do not matter. Mods are folders beside `id1`, or in your own folder (see below): `-game NAME`, or `game NAME` in the console. `-hipnotic`, `-rogue` and `-quoth` play the mission packs, also below a mod: `-rogue -game NAME`.
 
 Qooked's own files (the chainsaw, the shaders) lie over `id1` in every game, and the files of a mod lie over them. The program finds them in `qooked.game` or `assets/qooked` beside itself, in `share/qooked/assets` next to its `bin`, or where `QOOKED_ASSETS` says.
 
 ## Your files
 
-Everything that the program writes goes to `~/.local/share/qooked/id1`, or the name of the mod instead of `id1`. The folder of the game data is never written to; settings and saved games that another Quake left there can be read.
+Everything that the program writes goes to `~/.local/share/qooked/id1`, or the name of the mod instead of `id1`. The folder of the game data is never written to; settings and saved games that another Quake left there can be read. What you put into your folder for `id1`, maps for example, is there in every mod too.
 
 | file | what |
 |---|---|
@@ -52,4 +52,4 @@ The report tells the average and the slowest hundredth of the pictures, how long
 
 ## Exit codes
 
-0 fine, 1 the game could not go on, 2 wrong options, 3 no game data. SIGINT and SIGTERM end the game and the server like `quit`: settings are saved.
+0 fine, 1 the game could not go on, 2 wrong options, 3 no game data. SIGINT and SIGTERM end the game and the server like `quit`: settings are saved. A server that was started with `nohup` goes on when its terminal is closed.

@@ -2,6 +2,12 @@
 
 What Qooked takes from others, with source and licence. The files in `assets/qooked` have a list of their own: [assets/qooked/CREDITS](assets/qooked/CREDITS).
 
+## Program
+
+Qooked is a port of the source code of Quake, copyright id Software, in the form of [QuakeSpasm](https://github.com/sezero/quakespasm),
+copyright John Fitzgibbons, Ozkan Sezer, Eric Wasylishen and others, GPL-2.0-or-later. The keys in `pkg/host/src/default_cfg.blood` are
+those of its file `default_cfg.h`.
+
 ## Photographed skies
 
 `tools/get-skies.sh` fetches them; they are not part of this repository. All are from [Poly Haven](https://polyhaven.com), licence
