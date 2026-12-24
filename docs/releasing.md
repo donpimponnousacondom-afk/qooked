@@ -84,5 +84,6 @@ They stay as they are until a person changes them, each in a commit of its own t
 | Blood | `toolchain` in `workspace.blood`, and the checksum in `tools/ci/blood.sh`. The skill in `.claude/skills/blood` has to be the one of the same version |
 | SDL3 | `tools/deps/sdl3.sh` |
 | shader compiler, Vulkan headers, validation layer | `tools/deps/vulkan.sh` |
+| the QuakeC compiler FTEQCC | `tools/deps/qcc.sh`. Compile `progs.dat` again in the same commit |
 | LibreQuake | `tools/get-data.sh`. Its maps are what the tests play, so expect new expected values |
 | GitHub's actions | Dependabot opens a pull request once a week |
