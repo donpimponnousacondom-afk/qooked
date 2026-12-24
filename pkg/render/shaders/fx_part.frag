@@ -37,7 +37,7 @@ void main() {
     float n = lump(q) * 0.65 + lump(q * 2.3 + 7.0) * 0.35;
     a = soft * smoothstep(0.55 - 0.5 * i_life, 1.0, n + soft * 0.55);
     lit *= 0.75 + 0.5 * n;
-    glow = a * n;
+    glow = soft * (0.35 + 0.9 * n);
   } else if (i_glow.a >= 1.0) {                    // a body with an edge
     a = smoothstep(1.0, 0.55, r) * mix(1.0, tail, step(0.01, i_uv.z));
     lit *= 0.7 + 0.6 * clamp(0.5 - 0.5 * i_uv.x, 0.0, 1.0);

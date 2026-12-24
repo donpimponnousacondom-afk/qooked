@@ -27,20 +27,20 @@ void main() {
   switch (p.kind) {
   case FX_FIRE: {                                  // fast ones are embers, slow ones the puffs of flame behind a rocket
     float fast = smoothstep(15.0, 60.0, length(p.dir));
-    size *= mix(2.0 + 4.0 * age + 1.5 * r1, 0.45 + 0.9 * r1 * r1, fast);
+    size *= mix(3.6 + 6.0 * age + 2.0 * r1, 0.45 + 0.9 * r1 * r1, fast);
     streak = 0.022 * fast; hide = mix(0.30 * p.life, 0.12, fast); core = 0.7 * fast;
-    glow = mix(3.2 * p.life * p.life * p.life, 9.0 * p.life, fast) * (0.5 + r2);
+    glow = mix(1.5 * p.life * p.life * p.life, 9.0 * p.life, fast) * (0.5 + r2);
     tint = mix(p.color, fx_heat(0.35 + 0.6 * p.life), 0.75);
     break;
   }
   case FX_BLOOD:                                   // drops, and a mist between them
-    if (r1 < 0.22) { size *= 2.4 + 2.5 * age + 1.5 * r2; hide = 0.34 * smoothstep(0.0, 0.5, p.life); streak = 0.01; }
-    else { size *= 0.35 + 0.75 * r2 * r2; hide = 0.95 * smoothstep(0.0, 0.15, p.life); streak = 0.03; core = 1.0; }
+    if (r1 < 0.22) { size *= 3.4 + 4.0 * age + 2.0 * r2; hide = 0.36 * smoothstep(0.0, 0.5, p.life); streak = 0.02; }
+    else { size *= 0.40 + 1.0 * r2 * r2; hide = 0.95 * smoothstep(0.0, 0.15, p.life); streak = 0.055; core = 1.0; }
     tint = mix(p.color, vec3(0.30, 0.008, 0.006), 0.7);
     break;
   case FX_SPARK:
     size *= 0.16 + 0.16 * r1;
-    streak = 0.035; hide = 0.1; glow = 30.0 * p.life * (0.4 + r2); core = 1.0;
+    streak = 0.06; hide = 0.1; glow = 30.0 * p.life * (0.4 + r2); core = 1.0;
     tint = mix(p.color, p.color.b > p.color.r ? p.color : fx_heat(0.55 + 0.45 * p.life), 0.8);
     break;
   case FX_SMOKE:
@@ -66,8 +66,8 @@ void main() {
     size *= 0.5; hide = 0.85 * smoothstep(0.0, 0.2, p.life); streak = 0.008;
     break;
   default:                                         // chips and dust that a shot knocks out of a wall
-    if (r1 < 0.35) { size *= 1.5 + 5.0 * age; hide = 0.30 * p.life; }
-    else { size *= 0.45 + 0.4 * r2; hide = 0.9 * smoothstep(0.0, 0.2, p.life); core = 1.0; streak = 0.015; }
+    if (r1 < 0.35) { size *= 3.0 + 7.0 * age; hide = 0.42 * p.life; }
+    else { size *= 0.45 + 0.5 * r2; hide = 0.9 * smoothstep(0.0, 0.2, p.life); core = 1.0; streak = 0.015; }
     tint = mix(p.color, vec3(0.30, 0.27, 0.23), 0.6);
   }
   glow += p.glow;

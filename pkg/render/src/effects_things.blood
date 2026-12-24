@@ -124,8 +124,8 @@ priv fn Effects.add_booms(mut e: Effects, sc: q.Scene) {
         if age < 0.10 {
             // The flash: blinding for two or three frames.
             let k: f32 = 1.0 - age / 0.10
-            e.items.push(FxItem { pos: b.org, size: 170.0, color: q.v3(1.0, 0.6, 0.3), glow: 7.0 * k * k, kind: FX_GLOW, seed: b.seed })
-            e.items.push(FxItem { pos: b.org, size: 70.0 + 60.0 * (1.0 - k), life: k, color: q.v3(1.0, 0.85, 0.6), glow: 22.0 * k, kind: FX_STAR, seed: b.seed })
+            e.items.push(FxItem { pos: b.org, size: 120.0, color: q.v3(1.0, 0.55, 0.25), glow: 3.5 * k * k, kind: FX_GLOW, seed: b.seed })
+            e.items.push(FxItem { pos: b.org, size: 60.0 + 50.0 * (1.0 - k), life: k, color: q.v3(1.0, 0.85, 0.6), glow: 22.0 * k, kind: FX_STAR, seed: b.seed })
         }
         if age < 0.34 {
             let k: f32 = 1.0 - age / 0.34
@@ -203,9 +203,9 @@ priv fn Effects.add_beam(mut e: Effects, b: Beam, fr: Frame, models: model.Model
         let dir: u32 = oct_pack(way)
         e.items.push(FxItem { pos: from, dir: to.sub(from), size: 26.0 * big, color: BOLT_HALO, glow: 0.45 * (0.8 + 0.4 * fx_rnd(seed, 900)), kind: FX_HALO, seed, a: dir, b: dir })
     }
-    e.items.push(FxItem { pos: start, size: 13.0 * big, color: q.v3(0.35, 0.55, 1.0), glow: 5.0 * (0.6 + 0.8 * fx_rnd(seed, 901)), kind: FX_GLOW, seed })
+    e.items.push(FxItem { pos: start, size: 13.0 * big, color: q.v3(0.35, 0.55, 1.0), glow: 3.0 * (0.6 + 0.8 * fx_rnd(seed, 901)), kind: FX_GLOW, seed })
     if hits {
-        e.items.push(FxItem { pos: end, size: 34.0 * big, color: q.v3(0.35, 0.55, 1.0), glow: 9.0 * (0.6 + 0.8 * fx_rnd(seed, 902)), kind: FX_GLOW, seed })
+        e.items.push(FxItem { pos: end, size: 34.0 * big, color: q.v3(0.35, 0.55, 1.0), glow: 5.0 * (0.6 + 0.8 * fx_rnd(seed, 902)), kind: FX_GLOW, seed })
         for i in 0..18u32 {
             // Sparks fly off the wall; each lives 0.2 s, in turn.
             let turn: f64 = sc.time * 5.0 + fx_rnd(b.id, 50 + i).to_f64()
@@ -277,7 +277,7 @@ priv fn Effects.add_rocket(mut e: Effects, d: q.DrawEnt, time: f64) {
     let seed: u32 = fx_mix(d.id, 5)
     let beat: f32 = 0.85 + 0.3 * fx_rnd(seed, (time * 60.0).to_u64().to_u32())
     e.items.push(FxItem { pos: tail, dir: a.forward.scale(0.0 - 34.0 * beat), size: 5.0, color: q.v3(1.0, 0.9, 0.8), glow: 24.0, kind: FX_JET, seed })
-    e.items.push(FxItem { pos: tail.ma(0.0 - 3.0, a.forward), size: 46.0, color: q.v3(1.0, 0.46, 0.15), glow: 1.8 * beat, kind: FX_GLOW, seed })
+    e.items.push(FxItem { pos: tail.ma(0.0 - 3.0, a.forward), size: 34.0, color: q.v3(1.0, 0.42, 0.12), glow: 1.0 * beat, kind: FX_GLOW, seed })
     e.items.push(FxItem { pos: tail.ma(0.0 - 26.0, a.forward), size: 13.0, glow: 0.6, kind: FX_HEAT, seed, a: 1 })
 }
 
@@ -336,7 +336,7 @@ priv fn Effects.add_flash(mut e: Effects, a: model.Alias, d: q.DrawEnt, time: f6
     let muzzle: q.Vec3 = in_world(d, f.at)
     let size: f32 = (if mine { 10.0 } else { 20.0 }) * big * (1.25 - 0.4 * k)
     e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size, life: 0.35 + 0.65 * k, color, glow: 18.0 * k, kind: FX_STAR, seed: f.seed })
-    e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size: size * 3.4, color: if blue { q.v3(0.25, 0.5, 1.0) } else { q.v3(1.0, 0.5, 0.18) }, glow: 2.2 * k, kind: FX_GLOW, seed: f.seed })
+    e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size: size * 2.4, color: if blue { q.v3(0.25, 0.5, 1.0) } else { q.v3(1.0, 0.5, 0.18) }, glow: 0.7 * k, kind: FX_GLOW, seed: f.seed })
     if !blue { e.items.push(FxItem { pos: muzzle, dir: ax.forward.scale(size * 2.0), size: size * 0.42, color, glow: 20.0 * k, kind: FX_JET, seed: f.seed }) }
 }
 
