@@ -1,0 +1,42 @@
+// Who has a place on a server: after a map that does not load, after a crash of a player, and in another game.
+namespace host
+
+/// A server with `players` others, and a map "bad" that is there but broken.
+priv fn with_bad_map(players: u64, args: Vec<str>) -> Lan needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lan: Lan = Lan.new("start", players, args)?
+    lan.games[0].cx.files.add_file("maps/bad.bsp", q.to_bytes("this is no map"))
+    lan
+}
+
+test "a map that does not load ends the game for everybody, and the next one begins at once" {
+    provide { std.sys.Host } {
+        let lan: Lan = with_bad_map(1, ["-listen", "2"])?
+        lan.games[0].cx.cmd.text = "map start\n"
+        lan.run(80)
+        assert lan.playing() == 2
+        lan.say(0, "changelevel bad")
+        lan.run(5)
+        assert lan.said[0].contains("cannot run map bad") && lan.games[0].guests.len() == 0
+        for c in lan.games[0].sv.clients { assert !c.active }
+        // More places than before
+        lan.say(0, "maxplayers 4; map start")
+        lan.say(1, "connect 10.0.0.0")
+        lan.run(80)
+        assert lan.playing() == 2 && lan.games[0].errors == 1 && lan.games[0].sv.clients.len() == 4
+    }
+}
+
+test "a player comes back to a full server after a crash" {
+    provide { std.sys.Host } {
+        let lan: Lan = Lan.new("start", 1, ["-dedicated", "1"])?
+        lan.run(60)
+        assert lan.playing() == 1
+        // His program ended without a word, and the next one has the same address and the same port.
+        let again: Game = Game.new(lan.games[1].cx.files.clone(), [])
+        again.cl.cls.demonum = -1
+        again.cx.cmd.text = "name back\nconnect 10.0.0.0\n"
+        lan.games[1] = move again
+        lan.run(72 * 7)
+        assert lan.playing() == 1 && lan.said[0].contains("back entered the game") && lan.games[0].net.found().len() == 0
+    }
+}

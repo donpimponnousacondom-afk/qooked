@@ -27,7 +27,10 @@ priv fn Game.leave(mut g: Game) {
 
 /// Host_ShutdownServer
 fn Game.shutdown_server(mut g: Game, crash: bool) {
-    if !g.sv.active { return }
+    // When a change of map fails, the server is not active any more, but its players are still there and have to go.
+    let anybody: bool = false
+    for c in g.sv.clients { if c.active { anybody = true } }
+    if !g.sv.active && !anybody { return }
     if g.cl.cls.state == .Connected && !g.cl.cls.playing { g.leave() }
     sv.shutdown(mut g.cx, mut g.sv, crash)
     g.sv.active = false

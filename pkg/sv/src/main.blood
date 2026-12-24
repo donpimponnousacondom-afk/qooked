@@ -334,7 +334,8 @@ fn release_client(mut sv: Server, c: u32) {
     sv.clients[c].message.clear()
     sv.clients[c].old_frags = 0 - 999999
     set_client_name(mut sv, c, "")
-    for i in 0..sv.maxclients {
+    // Not `maxclients`, which `maxplayers` can change after a map that did not load.
+    for i in 0..sv.clients.len() {
         if !sv.clients[i].active { continue }
         write_client_gone(mut sv.clients[i].message, c)
     }
@@ -386,14 +387,14 @@ pub fn shutdown(mut cx: q.Ctx, mut sv: Server, crash: bool) {
     // Pending messages first: they may hold the final score.
     let bye = q.Msg.new(4)
     bye.byte(q.SVC_DISCONNECT)
-    for c in 0..sv.maxclients {
+    for c in 0..sv.clients.len().to_u32() {
         if !sv.clients[c].active { continue }
         if runs && !sv.clients[c].message.is_empty() && !sv.clients[c].message.overflowed { send_message(mut cx, mut sv, c) }
         sv.clients[c].outbox.push(q.Packet { reliable: true, data: bye.data.clone() })
         // The goodbye is out: `drop_client` need not add another one.
         sv.clients[c].can_send = false
     }
-    for c in 0..sv.maxclients {
+    for c in 0..sv.clients.len().to_u32() {
         if !sv.clients[c].active { continue }
         sv.host_client = c
         if !runs {
@@ -406,7 +407,7 @@ pub fn shutdown(mut cx: q.Ctx, mut sv: Server, crash: bool) {
         sv.clients[c].outbox = move last
     }
     // memset (svs.clients), except for what the host still needs
-    for c in 0..sv.maxclients {
+    for c in 0..sv.clients.len().to_u32() {
         let left = Client { edict: c + 1, conn: sv.clients[c].conn, local: sv.clients[c].local, closing: sv.clients[c].closing }
         left.outbox = std.mem.take(mut sv.clients[c].outbox)
         left.address = sv.clients[c].address.clone()

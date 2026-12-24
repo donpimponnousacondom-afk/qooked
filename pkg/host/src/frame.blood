@@ -120,22 +120,27 @@ fn Game.flush_client(mut g: Game) {
 /// Host_ServerFrame, with the packets carried in and out.
 priv fn Game.server_frame(mut g: Game) fails { q.Stop } {
     g.ticks += 1
+    // Who is gone makes room first: a player who comes back after a crash needs the place that he had before.
+    let i: u64 = 0
+    while i < g.sv.clients.len() {
+        let conn: u32 = g.sv.clients[i].conn
+        if conn != 0 && g.sv.clients[i].active {
+            g.take_in(i)
+            if g.net.status(conn) == .Closed && g.sv.clients[i].inbox.len() == 0 {
+                sv.drop_client(mut g.cx, mut g.sv, i.to_u32(), false)?
+                g.flush_server()
+            }
+        }
+        i += 1
+    }
     // SV_CheckForNewClients
     while g.net.accept() is .Some(conn) {
         let address: str = g.net.address(conn)
         let local: bool = g.net.is_local(conn)
         let slot: Option<u32> = sv.connect_client(mut g.cx, mut g.sv, conn, address, local)?
-        if slot.is_none() { g.net.close(g.cx.realtime, conn) } else { g.guests.push(conn) }
-    }
-    let i: u64 = 0
-    while i < g.sv.clients.len() {
-        let conn: u32 = g.sv.clients[i].conn
-        if conn != 0 && g.sv.clients[i].active {
-            while g.net.recv(conn) is .Some(p) { g.sv.clients[i].inbox.push(q.Packet { reliable: p.reliable, data: p.data }) }
-            g.sv.clients[i].can_send = g.net.can_send(conn)
-            if g.net.status(conn) == .Closed && g.sv.clients[i].inbox.len() == 0 { sv.drop_client(mut g.cx, mut g.sv, i.to_u32(), false)? }
-        }
-        i += 1
+        let .Some(c) = slot else { g.net.close(g.cx.realtime, conn); continue }
+        g.guests.push(conn)
+        g.take_in(c.to_u64())
     }
     // In single player the world stands still behind a menu, the console or a question.
     g.sv.main.frozen = (g.ui.dest != .Game || ui.asking(g.ui)) && !g.dedicated
@@ -149,6 +154,13 @@ priv fn Game.server_frame(mut g: Game) fails { q.Stop } {
     g.trace.sending = false
     g.trace_sent()
     g.tell_net()
+}
+
+/// What the network has for the server from this client.
+priv fn Game.take_in(mut g: Game, i: u64) {
+    let conn: u32 = g.sv.clients[i].conn
+    while g.net.recv(conn) is .Some(p) { g.sv.clients[i].inbox.push(q.Packet { reliable: p.reliable, data: p.data }) }
+    g.sv.clients[i].can_send = g.net.can_send(conn)
 }
 
 /// What other machines may ask about our server: slist, test, test2.
