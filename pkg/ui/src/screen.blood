@@ -146,7 +146,8 @@ priv fn update_dest(mut u: Ui, c: cl.Client) {
     if u.dest == .Console && u.con.came_alone && c.cls.state == .Connected {
         u.con.came_alone = false
         u.dest = .Game
-    } else if u.dest == .Game && c.cls.state != .Connected {
+    } else if c.cls.state != .Connected && (u.dest == .Game || u.dest == .Console) {
+        // C leaves a console open that was opened by hand before `connect`. Here it always makes room for the game.
         u.con.came_alone = true
         u.dest = .Console
     } else if u.dest == .Menu || u.dest == .Message {
