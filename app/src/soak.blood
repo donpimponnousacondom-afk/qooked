@@ -175,7 +175,7 @@ priv fn endure(mut r: Rig, map: str, minutes: f64, skill: str, h: Habits) -> u64
         }
     }
     let ms: u64 = (std.sys.Clock.now() - begun) / 1000000
-    std.sys.Stdio.write_out("$map: ${(r.played / 60.0).to_i64()} min ${r.frames} frames in ${ms / 1000} s, ${r.faults.len()} faults, MB$marks, ${r.most.line()}\n")?
+    std.sys.Stdio.write_out("$map: ${(r.played / 60.0).to_i64()} min ${r.frames} frames in ${ms / 1000} s, ${r.faults.len()} faults, MB$marks, ${r.most.line()}, saw heard for ${r.sawed / 72} s\n")?
     sum
 }
 
