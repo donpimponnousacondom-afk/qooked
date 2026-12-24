@@ -353,6 +353,41 @@ test "a change of map takes players along, a restart too, and shutdown says good
     }
 }
 
+test "a map that fails to load does not keep the places of its players" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        let bad: Vec<u8> = cx.files.load("maps/start.bsp") ?? []
+        // The first lump holds the entities.
+        let at: u64 = std.bytes.load_u32_le(bad, 4).to_u64()
+        while bad[at] != '{' { at += 1 }
+        bad[at] = 'x'
+        cx.files.add_file("maps/bad.bsp", bad)
+        let sv = Server.new()
+        start_map(mut cx, mut sv, "start")?
+        let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", true)?]
+        play(mut cx, mut sv, mut who, 12)?
+        let got = try changelevel(mut cx, mut sv, "bad")
+        assert got is .Err(q.Stop.Error(_))
+        assert !sv.active && sv.clients[0].active
+        shutdown(mut cx, mut sv, false)
+        assert !sv.clients[0].active && sv.clients[0].closing
+        carry(mut sv, mut who[0])?
+        assert who[0].disconnected
+        sv.clients[0].conn = 0
+        start_map(mut cx, mut sv, "start")?
+        who = [join(mut cx, mut sv, "ranger", true)?]
+        play(mut cx, mut sv, mut who, 12)?
+        assert sv.clients[0].spawned
+        // C subtracts one before it cuts off the fraction, so half a player is the first one.
+        let _ = console_command(mut cx, mut sv, "kick # 2.5")?
+        let _ = console_command(mut cx, mut sv, "kick # -1")?
+        assert sv.clients[0].active
+        let _ = console_command(mut cx, mut sv, "kick # 0.5 bye")?
+        assert !sv.clients[0].active
+    }
+}
+
 test "the world waits while a menu covers a single player game" {
     provide { std.sys.Host } {
         let cx = q.Ctx.new()

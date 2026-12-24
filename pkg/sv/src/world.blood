@@ -81,7 +81,7 @@ pub fn link_edict(mut cx: q.Ctx, mut sv: Server, e: u32, touch: bool) fails { q.
     let origin = sv.vm.v(e, progs.E_ORIGIN)
     let absmin = origin.add(sv.vm.v(e, progs.E_MINS))
     let absmax = origin.add(sv.vm.v(e, progs.E_MAXS))
-    if sv.vm.f(e, progs.E_FLAGS).to_i32() & q.FL_ITEM != 0 {
+    if ent_flags(sv, e) & q.FL_ITEM != 0 {
         // Items are easier to pick up, also from shelves.
         absmin.x -= 15.0
         absmin.y -= 15.0
@@ -151,7 +151,8 @@ fn find_touched_leafs(mut ent: Ent, b: model.Bsp, start: i32, absmin: q.Vec3, ab
         } else { return }
     }
     let leaf = (-1 - num).to_u32()
-    if b.leafs[leaf].contents == q.CONTENTS_SOLID || ent.num_leafs == 32 { return }
+    // Leaf 0 is the solid one, whatever a broken map says. It has no bit in the visibility table.
+    if leaf == 0 || b.leafs[leaf].contents == q.CONTENTS_SOLID || ent.num_leafs == 32 { return }
     ent.leafnums[ent.num_leafs] = leaf - 1
     ent.num_leafs += 1
 }
@@ -338,7 +339,7 @@ fn clip_to_links(sv: Server, node: u32, c: MoveClip, mut tr: Trace) {
         if row[progs.E_OWNER] == c.pass || c.pass_owner == e { continue }
 
         let hit = Trace { allsolid: true, endpos: c.end }
-        if std.f32.from_bits(row[progs.E_FLAGS]).to_i32() & q.FL_MONSTER != 0 {
+        if int_of(std.f32.from_bits(row[progs.E_FLAGS])) & q.FL_MONSTER != 0 {
             clip_row(sv, row, c.start, c.mins2, c.maxs2, c.end, mut hit)
         } else {
             clip_row(sv, row, c.start, c.mins, c.maxs, c.end, mut hit)

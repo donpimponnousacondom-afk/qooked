@@ -146,7 +146,7 @@ fn physics_client(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
     execute(mut cx, mut sv, pre)?
     check_velocity(mut cx, mut sv, e)
 
-    let mt = sv.vm.f(e, progs.E_MOVETYPE).to_i32()
+    let mt = int_of(sv.vm.f(e, progs.E_MOVETYPE))
     if mt == q.MOVETYPE_TOSS || mt == q.MOVETYPE_BOUNCE || mt == q.MOVETYPE_GIB {
         physics_toss(mut cx, mut sv, e)?
     } else if mt == q.MOVETYPE_NONE || mt == q.MOVETYPE_WALK || mt == q.MOVETYPE_FLY || mt == q.MOVETYPE_NOCLIP {

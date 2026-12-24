@@ -95,7 +95,9 @@ pub fn angle_vectors(a: Vec3) -> Axes {
 
 /// anglemod: an angle in 0..360, in steps of 1/65536 turn.
 pub fn anglemod(a: f32) -> f32 {
-    let steps: i32 = (a.to_f64() * (65536.0 / 360.0)).to_i32() & 65535
+    let turned: f64 = a.to_f64() * (65536.0 / 360.0)
+    // What does not fit an int is the smallest one on x86, and its low bits are 0.
+    let steps: i32 = if turned > -2147483649.0 && turned < 2147483648.0 { turned.to_i32() & 65535 } else { 0 }
     ((360.0 / 65536.0) * steps.to_f64()).to_f32()
 }
 

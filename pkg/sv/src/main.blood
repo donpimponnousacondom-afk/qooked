@@ -371,15 +371,18 @@ pub fn frame_world(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
 }
 
 /// Host_ShutdownServer: says goodbye to everybody and empties the server. What waits in the outboxes still has to be carried; the
-/// connections are marked with `closing`.
+/// connections are marked with `closing`. Players of a map that failed to load go too: C forgets them, and has no place for the next.
 pub fn shutdown(mut cx: q.Ctx, mut sv: Server, crash: bool) {
-    if !sv.active { return }
+    let runs: bool = sv.active
+    let anybody: bool = false
+    for c in 0..sv.clients.len() { if sv.clients[c].active { anybody = true } }
+    if !runs && !anybody { return }
     // Pending messages first: they may hold the final score.
     let bye = q.Msg.new(4)
     bye.byte(q.SVC_DISCONNECT)
     for c in 0..sv.maxclients {
         if !sv.clients[c].active { continue }
-        if !sv.clients[c].message.is_empty() && !sv.clients[c].message.overflowed { send_message(mut cx, mut sv, c) }
+        if runs && !sv.clients[c].message.is_empty() && !sv.clients[c].message.overflowed { send_message(mut cx, mut sv, c) }
         sv.clients[c].outbox.push(q.Packet { reliable: true, data: bye.data.clone() })
         // The goodbye is out: `drop_client` need not add another one.
         sv.clients[c].can_send = false
@@ -387,6 +390,10 @@ pub fn shutdown(mut cx: q.Ctx, mut sv: Server, crash: bool) {
     for c in 0..sv.maxclients {
         if !sv.clients[c].active { continue }
         sv.host_client = c
+        if !runs {
+            release_client(mut sv, c)
+            continue
+        }
         let last: Vec<q.Packet> = std.mem.take(mut sv.clients[c].outbox)
         let gone = try drop_client(mut cx, mut sv, c, crash)
         if gone is .Err(_) { cx.dprint("ClientDisconnect failed\n") }
