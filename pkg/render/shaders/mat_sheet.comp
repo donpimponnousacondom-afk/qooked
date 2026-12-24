@@ -1,0 +1,67 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Shows materials on tilted walls under a lamp and a sky, to judge them. Not used by the game.
+#include "common.glsl"
+#include "material.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar) readonly buffer Mats { Material m[]; };
+layout(buffer_reference, scalar) readonly buffer Nums { uint n[]; };
+layout(push_constant, scalar) uniform Push {
+  Mats mats; Nums list; uint image, count, tile, columns; float light, zoom; uint mode;
+} push;
+
+vec3 sky(vec3 d, float rough) {
+  // A dim hall with one long window: enough to show what mirrors and what does not.
+  float r = max(rough * rough, 0.02);
+  vec3 c = mix(vec3(0.020, 0.018, 0.016), vec3(0.05, 0.055, 0.065), smoothstep(-0.6 - r, 0.6 + r, -d.y));
+  float w = smoothstep(0.10 + r, 0.10 - r * 0.7, abs(d.y + 0.45)) * smoothstep(0.7 + r, 0.7 - r, abs(d.x)) * step(0.0, d.z);
+  return c + vec3(0.9, 0.95, 1.1) * 0.5 * w / (1.0 + 3.0 * r);
+}
+
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  ivec2 cell = p / int(push.tile), q = p % int(push.tile);
+  uint k = uint(cell.y) * push.columns + uint(cell.x);
+  if (k >= push.count || any(greaterThanEqual(q, ivec2(push.tile - 2u)))) { imageStore(img2d[push.image], p, vec4(0.0, 0.0, 0.0, 1.0)); return; }
+  Material m = push.mats.m[push.list.n[k]];
+  // The wall is the plane z = 0, y down, leaning away. The eye looks along -z from in front, a little from below.
+  vec2 s = (vec2(q) + 0.5) / float(push.tile) * 2.0 - 1.0;
+  float span = push.zoom;   // map units seen
+  bool skin = (m.flags & MAT_SKIN) != 0u;
+  if (skin) span = max(m.size.x, m.size.y);
+  vec3 eye = vec3(0.0, 0.35, 1.0) * span * 1.2;
+  vec3 fwd = normalize(-eye), right = vec3(1.0, 0.0, 0.0), down = cross(right, fwd);
+  if (push.mode == 1u) { eye = vec3(-0.9, 0.0, 0.55) * span; fwd = normalize(-eye); right = normalize(cross(fwd, vec3(0.0, 1.0, 0.0))); down = cross(right, fwd); }
+  vec3 dir = normalize(fwd * 2.35 + right * s.x + down * s.y);
+  vec3 dx = normalize(fwd * 2.35 + right * (s.x + 2.0 / float(push.tile)) + down * s.y), dy = normalize(fwd * 2.35 + right * s.x + down * (s.y + 2.0 / float(push.tile)));
+  vec3 hit = eye - dir * eye.z / dir.z, hx = eye - dx * eye.z / dx.z, hy = eye - dy * eye.z / dy.z;
+  vec2 uv = hit.xy / m.size + 0.5, ddx = (hx - hit).xy / m.size, ddy = (hy - hit).xy / m.size;
+  float open;
+  float dist = length(hit - eye);
+  uv = material_parallax(m, uv, ddx, ddy, -dir, dist, open);
+  Surf f = material_sample(m, uv, ddx, ddy, vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0));
+  if (skin && any(notEqual(uv, clamp(uv, 0.0, 1.0)))) { imageStore(img2d[push.image], p, vec4(0.0, 0.0, 0.0, 1.0)); return; }
+  vec3 lamp = vec3(cos(push.light) * 0.75, sin(push.light) * 0.75, 0.55) * span;
+  vec3 l = lamp - hit; float d2 = dot(l, l); l = normalize(l);
+  vec3 v = -dir, h = normalize(l + v), n = f.n;
+  float nl = max(dot(n, l), 0.0), nv = max(dot(n, v), 0.05), nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0);
+  vec3 f0 = mix(vec3(f.f0), f.albedo, f.metal), base = f.albedo * (1.0 - f.metal);
+  float a = f.rough * f.rough, a2 = a * a, den = nh * nh * (a2 - 1.0) + 1.0;
+  float ggx = a2 / (3.14159 * den * den), vis = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2) + 1e-4);
+  vec3 fr = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+  float shade = material_shadow(m, uv, f.height, l, dist);
+  vec3 power = vec3(1.0, 0.86, 0.68) * 9.0 * span * span / d2 * 0.6;
+  vec3 c = (base / 3.14159 * (1.0 - fr) + fr * ggx * vis) * nl * power * shade;
+  vec3 rfl = reflect(-v, n), fa = f0 + (max(vec3(1.0 - f.rough), f0) - f0) * pow(1.0 - nv, 5.0);
+  float ao = f.cavity * open;
+  c += base * mix(sky(n, 1.0), vec3(0.045), 0.5) * 3.0 * ao + sky(rfl, f.rough) * fa * ao * 3.0;
+  c += f.glow;
+  if (f.opacity < 0.5) c = vec3(0.10, 0.02, 0.12);
+  if (push.mode == 2u) c = pow(f.albedo, vec3(1.0));
+  c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
+  if (push.mode == 2u) c = f.albedo;
+  if (push.mode == 3u) c = pow(f.n * 0.5 + 0.5, vec3(2.2));
+  if (push.mode == 4u) c = pow(vec3(f.rough, f.metal, f.cavity), vec3(2.2));
+  if (push.mode == 5u) c = pow(vec3(f.height), vec3(2.2));
+  imageStore(img2d[push.image], p, vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0));
+}

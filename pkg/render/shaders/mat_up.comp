@@ -1,0 +1,101 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Enlarges a texture of palette pixels and keeps its edges crisp: each new pixel is a weighted mean of the texels around it, and
+// the weights are stretched along the edge that runs through them (after the idea of FSR 1's EASU, but with Gaussians, which make
+// no rings). Holes and glowing texels are kept apart from the colours, so that nothing bleeds.
+#include "mat_work.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+ivec2 wrap(ivec2 p, Job j) {
+  ivec2 s = ivec2(j.w, j.h);
+  return (j.flags & JOB_CLAMP) != 0u ? clamp(p, ivec2(0), s - 1) : ((p % s) + s) % s;
+}
+uint index_at(ivec2 p, Job j) {
+  p = wrap(p, j);
+  uint at = j.src + uint(p.y) * j.w + uint(p.x);
+  return (push.pixels.w[at >> 2] >> ((at & 3u) * 8u)) & 255u;
+}
+vec3 colour_of(uint i) { return unpackUnorm4x8(push.palette.w[i]).rgb; }
+
+void main() {
+  Job j = push.jobs.j[push.job];
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = ivec2(j.w, j.h) * int(j.scale);
+  if (any(greaterThanEqual(p, size))) return;
+  bool holes = (j.flags & JOB_HOLES) != 0u;
+
+  if ((j.flags & JOB_RAW) != 0u || j.scale == 1u) {
+    uint i = index_at(p / int(j.scale), j);
+    vec3 c = colour_of(i);
+    float a = (holes && i == 255u) || ((j.flags & JOB_SKYFRONT) != 0u && i == 0u && uint(p.x) < j.w * j.scale / 2u) ? 0.0 : 1.0;
+    float g = i >= 224u && a > 0.0 ? 1.0 : 0.0;
+    if (a == 0.0 && holes) {
+      vec4 sum = vec4(0.0);
+      for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        uint n = index_at(p / int(j.scale) + ivec2(x, y), j);
+        if (n != 255u) sum += vec4(colour_of(n), 1.0) / float(1 + x * x + y * y);
+      }
+      c = sum.w > 0.0 ? sum.rgb / sum.w : vec3(j.mean);
+    }
+    float most = max(c.r, max(c.g, c.b)), least = min(c.r, min(c.g, c.b));
+    imageStore(w_img[j.albedo], p, vec4(c, a));
+    imageStore(w_img[j.work], p, vec4(mix(bright(c), j.mean, g), (most - least) / max(most, 0.05), g, a));
+    return;
+  }
+
+  vec2 at = (vec2(p) + 0.5) / float(j.scale) - 0.5;
+  ivec2 base = ivec2(floor(at));
+  vec2 f = at - vec2(base);
+  // The 6x6 texels around the new pixel.
+  vec4 col[36];   // w: 0 for a hole
+  float lum[36];
+  bool glows[36];
+  for (int y = 0; y < 6; y++) for (int x = 0; x < 6; x++) {
+    uint i = index_at(base + ivec2(x - 2, y - 2), j);
+    vec3 c = colour_of(i);
+    bool hole = holes && i == 255u;
+    col[y * 6 + x] = vec4(c, hole ? 0.0 : 1.0);
+    lum[y * 6 + x] = hole ? -0.35 : bright(c);
+    glows[y * 6 + x] = i >= 224u && !hole;
+  }
+  // Direction of the edge from the gradients nearby.
+  vec3 t = vec3(0.0);
+  for (int y = 1; y < 5; y++) for (int x = 1; x < 5; x++) {
+    int k = y * 6 + x;
+    vec2 g = vec2(lum[k + 1] - lum[k - 1], lum[k + 6] - lum[k - 6]) + 0.5 * vec2(lum[k + 7] - lum[k + 5] + lum[k - 5] - lum[k - 7], lum[k + 7] - lum[k - 5] + lum[k + 5] - lum[k - 7]);
+    vec2 d = vec2(x - 2, y - 2) - f;
+    t += vec3(g.x * g.x, g.y * g.y, g.x * g.y) * exp(-dot(d, d) * 0.55);
+  }
+  float mean = 0.5 * (t.x + t.y), diff = 0.5 * (t.x - t.y), root = sqrt(diff * diff + t.z * t.z);
+  float strong = clamp(root / max(mean, 1e-5), 0.0, 1.0) * smoothstep(0.004, 0.03, mean);
+  vec2 across = root > 1e-6 ? normalize(abs(diff) > 0.0 || abs(t.z) > 0.0 ? vec2(root + diff, t.z) + vec2(1e-6, 0.0) : vec2(1.0, 0.0)) : vec2(1.0, 0.0);
+  if (root + diff < 1e-6) across = vec2(0.0, 1.0);
+  vec2 along = vec2(-across.y, across.x);
+  strong = strong * strong * (3.0 - 2.0 * strong);
+  float ka = 0.5 / (0.40 * 0.40), kl = 0.5 / pow(mix(0.42, 1.05, strong), 2.0);
+
+  vec4 sum = vec4(0.0), glow_sum = vec4(0.0);
+  float all = 0.0, open = 0.0, glow = 0.0;
+  for (int y = 0; y < 6; y++) for (int x = 0; x < 6; x++) {
+    int k = y * 6 + x;
+    vec2 d = vec2(x - 2, y - 2) - f;
+    float a = dot(d, across), l = dot(d, along), w = exp(-a * a * ka - l * l * kl);
+    all += w;
+    open += w * col[k].w;
+    if (glows[k]) { glow += w; glow_sum += vec4(col[k].rgb, 1.0) * w; }
+    else if (col[k].w > 0.0) sum += vec4(col[k].rgb, 1.0) * w;
+  }
+  // The mask of glowing texels is steep: soft over about a third of a texel, and never outside of them by more.
+  float g = smoothstep(0.35, 0.65, glow / max(open, 1e-4));
+  vec3 lit = glow_sum.w > 0.0 ? glow_sum.rgb / glow_sum.w : vec3(0.0);
+  vec3 c = sum.w > 1e-5 ? sum.rgb / sum.w : (glow_sum.w > 0.0 ? lit : vec3(0.0));
+  if (sum.w <= 1e-5 && glow_sum.w <= 0.0) {
+    vec4 near = vec4(0.0);
+    for (int k = 0; k < 36; k++) near += vec4(col[k].rgb, 1.0) * col[k].w;
+    c = near.w > 0.0 ? near.rgb / near.w : vec3(j.mean);
+  }
+  c = mix(c, lit, g);
+  float o = smoothstep(0.35, 0.65, open / all);
+  float most = max(c.r, max(c.g, c.b)), least = min(c.r, min(c.g, c.b));
+  imageStore(w_img[j.albedo], p, vec4(c, o));
+  imageStore(w_img[j.work], p, vec4(mix(bright(c), j.mean, g), (most - least) / max(most, 0.05), g, o));
+}

@@ -1,0 +1,47 @@
+// Writes PNG files. The pixels are stored as they are: larger files, no code to compress them.
+namespace render
+
+/// A PNG file of w x h pixels, four bytes each, top row first. The fourth byte is left out.
+pub fn png(w: u32, h: u32, rgba: [u8]) -> Vec<u8> {
+    let row: u64 = w.to_u64() * 3 + 1
+    let raw: Vec<u8> = Vec.with_capacity(row * h.to_u64())
+    for y in 0..h.to_u64() {
+        raw.push(0)
+        for x in 0..w.to_u64() {
+            let at: u64 = (y * w.to_u64() + x) * 4
+            raw.push(rgba[at])
+            raw.push(rgba[at + 1])
+            raw.push(rgba[at + 2])
+        }
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len() + raw.len() / 1000 + 200)
+    out.push_bytes([0x89, 'P', 'N', 'G', 13, 10, 26, 10])
+    let head: std.bytes.Bytes = std.bytes.Bytes.new()
+    head.push_u32_be(w)
+    head.push_u32_be(h)
+    head.push_bytes([8, 2, 0, 0, 0])
+    chunk(mut out, "IHDR", head)
+    // Deflate without compression: blocks of at most 65535 bytes.
+    let z: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len() + raw.len() / 1000 + 100)
+    z.push_bytes([0x78, 0x01])
+    let at: u64 = 0
+    while at < raw.len() {
+        let n: u64 = std.num.min(raw.len() - at, 65535)
+        z.push_byte(if at + n == raw.len() { 1 } else { 0 })
+        z.push_u16_le(n.to_u16())
+        z.push_u16_le((65535 - n).to_u16())
+        z.push_bytes(raw.view_of()[at..at + n])
+        at += n
+    }
+    z.push_u32_be(std.compress.deflate.adler32(raw))
+    chunk(mut out, "IDAT", z)
+    chunk(mut out, "IEND", [])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn chunk(mut out: std.bytes.Bytes, name: str, data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    out.push_str(name)
+    out.push_bytes(data)
+    out.push_u32_be(std.hash.crc32_from(std.hash.crc32(std.bytes.of_str(name)), data))
+}

@@ -34,6 +34,8 @@ pub struct Renderer {
     /// The map that is loaded: `Scene.map_serial` and `Scene.world` of it.
     pub map_serial: u64 = 0
     pub has_map: bool = false
+    /// A picture to show images of the frame in, as long as no other pass makes `result`.
+    pub spare: u32 = 0
     /// Why the last frame could not be drawn, for the console.
     pub note: str = ""
 }
@@ -75,7 +77,16 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
         r.indirect.resize(mut cx, mut r.fr)?
         r.fog.resize(mut cx, mut r.fr)?
         r.compose.resize(mut cx, mut r.fr)?
+        if r.spare != 0 {
+            gpu.Vk.img_free(r.spare)
+            r.fr.d.img.result = 0
+            r.spare = 0
+        }
         r.post.resize(mut cx, mut r.fr)?
+        if r.fr.d.img.result == 0 {
+            r.spare = new_image(w, h, gpu.FMT_RGBA8, RW)?
+            r.fr.d.img.result = r.spare
+        }
         gpu.Vk.mark(1)
     }
     if sc.world is .Some(world) {
@@ -93,6 +104,8 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
         r.lights.update(mut cx, mut r.fr, sc)?
         r.fx.update(mut cx, mut r.fr, models, sc, mut r.mats)?
         r.mats.flush()
+        r.fr.d.materials = if r.mats.buf == 0 { 0 } else { gpu.Vk.buf_addr(r.mats.buf) }
+        r.fr.d.tex_now = if r.mats.now == 0 { 0 } else { gpu.Vk.buf_addr(r.mats.now) }
         r.geo.send(mut r.fr)
         gpu.Vk.mark(2)
         r.sky.update(mut cx, mut r.fr, sc)?
@@ -111,6 +124,9 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
         gpu.Vk.mark(9)
         r.post.run(mut cx, mut r.fr, sc)?
         gpu.Vk.mark(10)
+        let debug: u32 = cx.cv.f(.RDebug).to_u32()
+        if debug == 0 && (r.spare != 0 || r.fr.d.img.hdr == 0) { debug = 20 }
+        if debug != 0 { r.geo.debug_view(r.fr, debug) }
     } else {
         r.has_map = false
         r.fr.cut = true
@@ -131,7 +147,15 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
 pub const PASS_NAMES: [str; 12] = ["", "images", "scene", "sky", "surfaces", "direct light", "bounces and mirrors", "fog", "compose", "effects", "post", "2D"]
 
 /// The finished picture as it went to the screen: width, height, four bytes per pixel (red, green, blue, 255), top row first.
-pub fn Renderer.picture(mut r: Renderer) -> (u32, u32, Vec<u8>) needs { gpu.Vk } fails { RenderError } { r.post.picture(r.fr)? }
+pub fn Renderer.picture(mut r: Renderer) -> (u32, u32, Vec<u8>) needs { gpu.Vk } fails { RenderError } {
+    let (w, h, px) = r.post.picture(r.fr)?
+    if w != 0 { return (w, h, px) }
+    let size: [u32; 2] = r.fr.d.out_size
+    let out: Vec<u8> = []
+    out.resize_u8(size[0].to_u64() * size[1].to_u64() * 4, 0)
+    if gpu.Vk.img_get_u8(r.fr.d.img.result, 0, 0, mut out) != 0 { fail RenderError { why: gpu.error_text() } }
+    (size[0], size[1], out)
+}
 
 pub fn Renderer.close(mut r: Renderer) needs { gpu.Vk } {
     let _ = gpu.Vk.wait_idle()
