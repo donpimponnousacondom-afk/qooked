@@ -14,6 +14,8 @@ cp "$qs"/Quake/*.[ch] "$qs"/Quake/progdefs.q1 "$to/src/"
 (cd "$to/src" && patch -s -p1 < "$here/quakespasm.patch")
 cp "$here"/src/*.[ch] "$to/src/"
 cd "$to/src"
+# Particles have random numbers of their own, as in the port: the number of particles must not decide what monsters do.
+sed -i 's/\brand *()/Parity_ParticleRand ()/g' r_part.c
 files="strlcat strlcpy gl_refrag gl_rlight gl_rmain gl_fog gl_rmisc r_part r_world gl_screen gl_sky gl_warp gl_draw image
   gl_texmgr gl_mesh r_sprite r_alias r_brush gl_model net_bsd net_udp net_dgrm net_loop net_main chase cl_demo cl_input cl_main
   cl_parse cl_tent console keys menu sbar view wad cmd common miniz crc cvar cfgfile host host_cmd mathlib pr_cmds pr_edict

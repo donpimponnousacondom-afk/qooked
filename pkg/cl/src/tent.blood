@@ -115,8 +115,6 @@ fn whole_degrees(y: f64, x: f64) -> f32 {
 /// CL_UpdateTEnts: cuts every beam into pieces of 30 units.
 fn update_beams(mut cx: q.Ctx, mut c: Client) {
     c.p.temps.clear()
-    // Beams stand still while the game is paused.
-    cx.rng.seed = (c.st.time * 1000.0).to_i32().to_u32()
     for i in 0..c.p.beams.len() {
         let b: Beam = c.p.beams[i]
         if b.model.is_none() || b.endtime.to_f64() < c.st.time { continue }
