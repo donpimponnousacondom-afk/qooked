@@ -140,7 +140,7 @@ fn Rig.shoot(mut r: Rig, e: u32) needs { std.sys.Stdio } {
 
 /// Everything on the map once: monsters, buttons, triggers, things to pick up. Leaves the exits, the skill and what kills.
 fn Rig.tour(mut r: Rig) needs { std.sys.Stdio } {
-    r.say("god")
+    r.say("god 1")
     r.say("impulse 9")
     r.steps(10)
     let map: str = r.g.sv.name.clone()
@@ -172,20 +172,23 @@ fn Rig.press(mut r: Rig, target: str) needs { std.sys.Stdio } {
     for e in r.all("func_button") {
         if !r.playing() || r.g.sv.vm.s(e, progs.E_TARGET) != target { continue }
         let m: q.Vec3 = r.middle(e)
-        for _ in 0..90 { if r.playing() { r.put(q.v3(m.x, m.y, r.hi(e).z + 26.0)); r.steps(4) } }
+        // Ten frames: the player has to fall those last units.
+        for _ in 0..36 { if r.playing() { r.put(q.v3(m.x, m.y, r.hi(e).z + 26.0)); r.steps(10) } }
     }
 }
 
-/// Chthon: both pillars down, then the lightning, as often as it takes.
+/// Chthon. The first lightning opens the cage of the rune, the rune wakes the boss, the next ones kill.
+/// Who takes the rune through the bars finds the buttons covered for good, so the order matters.
 fn Rig.fight_boss(mut r: Rig) -> str needs { std.sys.Stdio } {
-    for round in 0..12 {
-        for name in ["pillar1", "pillar2", "shock"] {
-            let left: Vec<u32> = r.all("monster_boss")
-            if left.len() == 0 || r.g.sv.vm.f(left[0], progs.E_HEALTH) <= 0.0 { return "boss dead after $round rounds" }
-            r.press(name)
-        }
+    r.say("god 1")
+    for round in 0..8 {
+        for name in ["pillar1", "pillar2", "shock"] { r.press(name) }
         r.steps(400)
+        if round == 0 { for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }; r.steps(300) }
+        let left: Vec<u32> = r.all("monster_boss")
+        if left.len() == 0 || r.g.sv.vm.f(left[0], progs.E_HEALTH) <= 0.0 { return "boss dead after $round strikes" }
     }
+    r.fault("the boss of ${r.g.sv.name} survives everything")
     "BOSS ALIVE"
 }
 
@@ -232,6 +235,9 @@ fn Rig.count(r: Rig, mut v: Visit) {
 pub fn Rig.visit(mut r: Rig, map: str, to: str) -> Visit needs { std.sys.Stdio } {
     let v = Visit { map: map.clone(), exit: to.clone() }
     let from: f64 = r.played
+    if r.all("monster_boss").len() > 0 { v.note = r.fight_boss() }
+    // The rune first: some exits are so near that the tour falls into them.
+    for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }
     if map != "start" { r.tour() }
     // The way through the map may lead into the exit.
     if !r.playing() || r.g.sv.name != map || r.g.cl.st.intermission != 0 {
@@ -241,7 +247,6 @@ pub fn Rig.visit(mut r: Rig, map: str, to: str) -> Visit needs { std.sys.Stdio }
         v.seconds = r.played - from
         return v
     }
-    if r.all("monster_boss").len() > 0 { v.note = r.fight_boss() }
     r.count(mut v)
     let field: u32 = r.g.sv.vm.field("map") ?? 0
     let left: bool = false
@@ -282,9 +287,17 @@ fn Rig.pockets(r: Rig) -> str {
 fn Rig.walls(r: Rig, class: str) -> i32 {
     let out: i32 = 0
     for e in r.all(class) {
-        if r.g.sv.vm.f(e, progs.E_SOLID).to_i32() == q.SOLID_BSP { out = out | std.num.max(r.g.sv.vm.f(e, progs.E_SPAWNFLAGS).to_i32(), 1) }
+        if r.g.sv.vm.f(e, progs.E_SOLID).to_i32() == q.SOLID_BSP { out = out | std.num.max(r.g.sv.vm.f(e, progs.E_SPAWNFLAGS).to_i32() & 15, 1) }
     }
     out
+}
+
+/// One map alone, to look at it closely.
+pub fn one_map(mut r: Rig, map: str, to: str) -> Vec<Visit> needs { std.sys.Stdio } {
+    r.steps(1)
+    r.say("map $map")
+    if !r.arrive(map) { r.fault("$map does not start"); return [] }
+    [r.visit(map, to)]
 }
 
 /// The whole game on one skill: a table row for each map.
@@ -344,7 +357,7 @@ pub fn campaign(mut r: Rig, skill: i32) -> Vec<Visit> needs { std.sys.Stdio } {
 fn Rig.the_end(mut r: Rig) -> Visit needs { std.sys.Stdio } {
     let v = Visit { map: "lq_end", exit: "finale" }
     let from: f64 = r.played
-    r.say("god")
+    r.say("god 1")
     r.steps(600)
     for e in r.all("trigger_teleport") { v.how = r.touch(e) }
     for _ in 0..3000 {

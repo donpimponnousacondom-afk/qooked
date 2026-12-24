@@ -1,0 +1,46 @@
+// The boss of the first episode dies the way its map wants it.
+namespace host
+
+fn class_of(g: Game, e: u32) -> str { g.sv.vm.s(e, progs.E_CLASSNAME) }
+fn first_of(g: Game, class: str) -> u32 {
+    for e in 1..g.sv.vm.num_edicts { if !g.sv.vm.free[e] && class_of(g, e) == class { return e } }
+    0
+}
+/// Stands on the button in the floor that has this target.
+fn step_on(mut g: Game, target: str) needs { std.sys.Stdio } {
+    for e in 1..g.sv.vm.num_edicts {
+        if g.sv.vm.free[e] || class_of(g, e) != "func_button" || g.sv.vm.s(e, progs.E_TARGET) != target { continue }
+        let lo: q.Vec3 = g.sv.vm.v(e, progs.E_ABSMIN)
+        let hi: q.Vec3 = g.sv.vm.v(e, progs.E_ABSMAX)
+        let mid: q.Vec3 = lo.add(hi).scale(0.5)
+        for _ in 0..30 {
+            g.cx.cmd.add("setpos ${mid.x} ${mid.y} ${hi.z + 26.0}\nnoclip 0\n")
+            settle(mut g, 10)
+        }
+    }
+}
+fn strike(mut g: Game) needs { std.sys.Stdio } {
+    for t in ["pillar1", "pillar2", "shock"] { step_on(mut g, t) }
+    settle(mut g, 200)
+}
+test "the lightning kills the boss of the first episode" {
+    provide { std.sys.Host } {
+        let g: Game = play("lq_e1m7")?
+        settle(mut g, 30)
+        g.cx.cmd.add("god\nnotarget\n")
+        // The first one opens the cage of the rune. The rune wakes the boss and uncovers the buttons again.
+        strike(mut g)
+        let rune: u32 = first_of(g, "item_sigil")
+        let at: q.Vec3 = g.sv.vm.v(rune, progs.E_ORIGIN)
+        g.cx.cmd.add("setpos ${at.x} ${at.y} ${at.z}\nnoclip 0\n")
+        settle(mut g, 200)
+        assert g.sv.vm.gf(progs.G_SERVERFLAGS) == 1.0
+        let boss: u32 = first_of(g, "monster_boss")
+        let full: f32 = g.sv.vm.f(boss, progs.E_HEALTH)
+        assert full > 0.0
+        strike(mut g)
+        assert g.sv.vm.f(boss, progs.E_HEALTH) == full - 1.0
+        if full > 1.0 { strike(mut g); strike(mut g) }
+        assert g.sv.vm.f(boss, progs.E_HEALTH) <= 0.0
+    }
+}

@@ -15,7 +15,7 @@ PUSH(uint geo; int step_; uvec2 size; uint light; uint ray; uint old; uint old_m
 float look_back(vec2 uv, vec3 then, vec3 ng, float slack, out vec4 s, out vec4 m) {
   s = m = vec4(0);
   if (any(lessThanEqual(uv, vec2(0))) || any(greaterThanEqual(uv, vec2(1)))) return 0.0;
-  vec2 at = uv * vec2(F.size) + F.prev_jitter - 0.5;
+  vec2 at = uv * vec2(F.size) + F.jitter - 0.5;   // this frame's jitter, so that what rests is not blurred by looking it up
   ivec2 base = ivec2(floor(at));
   vec2 k = at - vec2(base);
   float sum = 0.0;
@@ -56,8 +56,10 @@ void main() {
   float turn = 6.2831853 * rnd();
   float reach = mix(0.9, 3.0, smoothstep(0.05, 0.5, p.rough));
   vec2 mid = (vec2(px) + 0.5) / float(pc.step_) - 0.5;
+  // Light at a flat angle comes back brighter: green stands for the colour here.
+  float f0 = specular_color(p).g, edge = max(min(50.0 * f0, 1.0), f0);
   vec3 sum = vec3(0);
-  float weight = 0.0, dist = 0.0, m1 = 0.0, m2 = 0.0, close_d = 1e9, close_t = 1e4, n1 = 0.0;
+  float weight = 1e-9, dist = 0.0, m1 = 0.0, m2 = 0.0, close_d = 1e9, close_t = 1e4, n1 = 0.0;
   vec3 close_c = vec3(0);
   for (int i = 0; i < 9; i++) {
     ivec2 t = i == 0 ? px / pc.step_ : ivec2(round(mid + disc8(i - 1, turn) * reach));
@@ -77,13 +79,13 @@ void main() {
     if (nol <= 0.0) continue;
     vec3 h = normalize(d + p.v);
     float w = d_ggx(max(dot(p.n, h), 0.0), a) * v_smith(nov, nol, a) * nol / max(ray.w, 1e-3);
-    w = min(w, 8.0);
+    w = min(w, 8.0) * mix(f0, edge, pow(1.0 - clamp(dot(p.v, h), 0.0, 1.0), 5.0));
     sum += w * c.rgb;
     dist += w * c.a;
     weight += w;
   }
-  vec3 now = weight > 1e-3 ? sum / weight : close_c;
-  float t = weight > 1e-3 ? dist / weight : close_t;
+  vec3 now = weight > 1e-3 * f0 ? sum / weight : close_c;
+  float t = weight > 1e-3 * f0 ? dist / weight : close_t;
   m1 /= max(n1, 1.0);
   m2 /= max(n1, 1.0);
   float spread = sqrt(max(m2 - m1 * m1, 0.0));
@@ -111,7 +113,7 @@ void main() {
     quick = mix(m.x, m1, 0.25);
     float noise = sqrt(max(m.y - m.w * m.w, 0.0) / (7.0 * max(n1, 1.0))) + 0.25 * spread / sqrt(max(n1, 1.0));
     float off = max(0.0, abs(quick - m.w) - 2.0 * noise) / max(max(quick, m.w), 1e-4);
-    n *= 1.0 - smoothstep(0.04, 0.12, off);
+    n *= 1.0 - smoothstep(0.05, 0.08, off);
     float k = 1.0 / (n + 1.0);
     square = mix(m.y, m2, k);
     slow = mix(m.w, m1, k);

@@ -46,8 +46,8 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, q.BadPack } {
-    let files: q.Files = game_files(word(args, "--basedir", "/var/tmp/qooked-dev/data/librequake/full"), word(args, "--assets", "assets/qooked"), args.contains("--sound"))?
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError, q.BadPack } {
+    let files: q.Files = game_files(word(args, "--basedir", std.sys.Env.var("QOOKED_DATA") ?? "data"), word(args, "--assets", "assets/qooked"), args.contains("--sound"))?
     let seed: u64 = q.atoi(word(args, "--seed", "1")).to_u64()
     let faults: u64 = 0
     if args.contains("--campaign") {
@@ -57,7 +57,9 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         r.g.audible = args.contains("--sound")
         let begun: u64 = std.sys.Clock.now()
         std.sys.Stdio.write_out("| map, skill $skill | exit | how | next | secrets | monsters | time | |\n|---|---|---|---|---|---|---|---|\n")?
-        for v in campaign(mut r, skill) { std.sys.Stdio.write_out("${v.line()}\n")? }
+        let alone: str = word(args, "--map", "")
+        let rows: Vec<Visit> = if alone.is_empty() { campaign(mut r, skill) } else { one_map(mut r, alone, word(args, "--to", "start")) }
+        for v in rows { std.sys.Stdio.write_out("${v.line()}\n")? }
         std.sys.Stdio.write_out("${(r.played / 60.0).to_i64()} minutes of game in ${(std.sys.Clock.now() - begun) / 1000000000} s, ${r.faults.len()} faults, ${r.most.line()}\n")?
         return if r.faults.len() > 0 { 1 } else { 0 }
     }

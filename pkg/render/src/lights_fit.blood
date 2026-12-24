@@ -34,11 +34,13 @@ pub struct Fit {
 @derive(Copy)
 pub struct Rest { pub pos: q.Vec3, pub light: q.Vec3 }
 
+/// Large maps have over a thousand lamps, and each must be seen by some places in its light, not only by one in the shadow of its own bowl.
 priv const SPOTS: u64 = 14_000
 priv const ROUNDS: u64 = 10
 /// How far a lamp's strength may move away from its entity.
 priv const LEAST: f32 = 0.06
 priv const MOST: f32 = 12.0
+priv const TRUST: f32 = 0.4
 
 @inline
 priv fn lum(c: q.Vec3) -> f32 { 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z }
@@ -48,7 +50,7 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
     let out: Fit = Fit {}
     let spots: Vec<Spot> = []
     let rows: Vec<Row> = []
-    take_spots(b, mut spots, mut rows)
+    take_spots(b, SPOTS, 0.5, mut spots, mut rows)
     for l in m.list { if !l.surface { take_near(b, l, mut spots, mut rows) } }
     out.spots = spots.len()
     if spots.len() < 16 { return out }
@@ -72,8 +74,9 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
     for s in spots { link_block(s, first_block, mut blocks, mut links) }
     out.links = links.len()
 
-    let start: Vec<q.Vec3> = Vec.with_capacity(first_block + blocks.len())
-    for l in all { start.push(l.color) }
+    // How bright a lamp is comes from its entity, its colour from the light map around it: some maps ask for blue lamps in `_color`, but
+    // their light maps, which is all that a player ever saw, are white.
+    let start: Vec<q.Vec3> = lit_colors(rows, links, all)
     start.push(m.dome)
     let level: Vec<q.Vec3> = block_levels(rows, links, first_block, blocks.len())
     for v in level { start.push(v) }
@@ -86,10 +89,7 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
         if round == ROUNDS { break }
         // Places that stay dark although all others say that lamps shine there: a ledge or a thing stands in between that rays miss.
         if round >= 3 {
-            for i in 0..rows.len() {
-                let want: f32 = lum(rows[i].want)
-                rows[i].trust = if lum(rows[i].sum) > 6.0 * want + 0.02 { 0.05 } else { 1.0 }
-            }
+            for r in mut rows { r.trust = if lum(r.sum) > 6.0 * lum(r.want) + 0.02 { 0.05 } else { 1.0 } }
         }
         for i in 0..x.len() {
             up[i] = q.Vec3 {}
@@ -98,8 +98,8 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
         weigh(rows, links, mut up, mut down)
         for i in 0..x.len() {
             if down[i] <= 0.0 { continue }
-            // A lamp that hardly anything was seen of keeps what its entity says.
-            let trust: f32 = 0.05
+            // What the entity says counts as much as a place right beside the lamp: one that was hardly seen keeps its strength.
+            let trust: f32 = if i < all.len() { TRUST } else { 0.05 }
             // Glowing surfaces are many small lamps that share one brightness, so each may end up far below what the entity says.
             let least: f32 = if i < nlamps && m.list[i].surface { 0.0002 } else { LEAST }
             x[i] = q.v3(step(x[i].x, start[i].x, up[i].x, down[i], trust, least), step(x[i].y, start[i].y, up[i].y, down[i], trust, least), step(x[i].z, start[i].z, up[i].z, down[i], trust, least))
@@ -120,7 +120,8 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
         // Only what does not flicker.
         if row_of(s, 0) == NO_ROW { continue }
         let row: Row = rows[row_of(s, 0)]
-        r.light = row.want.sub(row.sum)
+        // In the colour of the light map: where lamps give too much red, blue is not what is missing.
+        r.light = row.want.scale((lum(row.want) - lum(row.sum)) / std.f32.max(lum(row.want), 0.0005))
         out.rest.push(r)
     }
     for i in 0..nlamps { m.list[i].color = x[i] }
@@ -134,13 +135,24 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
     out
 }
 
+/// The strength of each lamp in the mean colour of the light at the places it reaches.
+priv fn lit_colors(rows: [Row], links: [Link], all: [Lamp]) -> Vec<q.Vec3> {
+    let out: Vec<q.Vec3> = Vec.filled(all.len(), q.Vec3 {})
+    for k in links { if k.row != NO_ROW && k.lamp.to_u64() < all.len() { out[k.lamp] = out[k.lamp].ma(k.part, rows[k.row].want) } }
+    for i in 0..all.len() {
+        let l: f32 = lum(out[i])
+        out[i] = if l > 0.0001 { out[i].scale(lum(all[i].color) / l) } else { all[i].color }
+    }
+    out
+}
+
 @inline
 priv fn step(x: f32, start: f32, up: f32, down: f32, trust: f32, least: f32) -> f32 {
-    std.f32.clamp(x * (up + trust) / (down + trust), start * least, start * MOST)
+    std.f32.clamp((x * up + start * trust) / (down + trust), start * least, start * MOST)
 }
 
 priv fn predict(mut rows: [Row], links: [Link], x: [q.Vec3]) {
-    for i in 0..rows.len() { rows[i].sum = q.Vec3 {} }
+    for r in mut rows { r.sum = q.Vec3 {} }
     for k in links { if k.row != NO_ROW { rows[k.row].sum = rows[k.row].sum.ma(k.part, x[k.lamp]) } }
 }
 
@@ -220,13 +232,13 @@ priv fn take_near(b: model.Bsp, l: Lamp, mut spots: Vec<Spot>, mut rows: Vec<Row
 priv const NEAR_SPOTS: u64 = 28
 
 /// Places in the middle of light map samples, spread over all walls of the map.
-priv fn take_spots(b: model.Bsp, mut spots: Vec<Spot>, mut rows: Vec<Row>) {
+fn take_spots(b: model.Bsp, many: u64, first: f32, mut spots: Vec<Spot>, mut rows: Vec<Row>) {
     let total: u64 = 0
     let world: model.SubModel = b.submodels[0]
     let last: u64 = (world.firstface + world.numfaces).to_u64()
     for i in world.firstface.to_u64()..last { if b.faces[i].lightofs >= 0 && b.faces[i].kind is .Solid | .Fence { total += b.faces[i].light_w.to_u64() * b.faces[i].light_h.to_u64() } }
-    let every: u64 = std.num.max(total / (SPOTS * 5 / 4), 1)
-    let next: u64 = every / 2
+    let every: u64 = std.num.max(total / (many * 5 / 4), 1)
+    let next: u64 = (every.to_f32() * first).to_u64()
     let seen: u64 = 0
     for i in world.firstface.to_u64()..last {
         let f: model.Face = b.faces[i]

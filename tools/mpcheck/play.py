@@ -184,7 +184,7 @@ def judge(name, g, folder, problems):
     for i, kind in enumerate(g.players):
         who = f"client{i}"
         mine, frames = check.read(f"{folder}/{who}.report")
-        got = check.compare(server, mine, g.lag * g.speed)
+        got = check.compare(server, mine, g.lag * g.speed, "bot" if g.hostile else "")
         if g.check and i not in g.extra.get("unchecked", []):
             for k, n in got.errors.items():
                 problems.append(f"{who} ({kind}): {n} x {k}, first: {got.first[k]}")

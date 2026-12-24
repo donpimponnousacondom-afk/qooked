@@ -103,7 +103,8 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
         let is: f32 = sky_lum(average)
         if is > 0.0001 {
             look.gain = std.f32.clamp(s.keys.dome / is, 0.2, 60.0)
-            look.show = std.f32.clamp(std.f32.pow(look.gain, 0.35), 0.8, 2.5)
+            // What one sees stays near the picture: a map may light its rocks like at noon under black clouds, and that is its mood.
+            look.show = std.f32.clamp(std.f32.pow(look.gain, 0.15), 0.85, 1.4)
             look.gain = look.gain / look.show
         }
     }

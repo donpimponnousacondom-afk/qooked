@@ -100,8 +100,8 @@ GAMES |= both("hang", players="qqc", slots=4, cvars="net_messagetimeout 3", seco
               extra={1: [(5, "hang 6")], 2: [(5, "hang 6")]},
               expect=expect(server=["bot1 removed", "bot2 removed"], c0=["bot1 left the server"]))
 # Two places, four want in; the fourth comes when one has left.
-GAMES |= both("crowd", players="qqqcq", slots=2, seconds=14, spread=0.3, bots=False,
-              extra={1: [(6, "disconnect")], 4: [(8, "connect @")], "absent": [2, 3, 4], "refused": [2, 3, 4]},
+GAMES |= both("crowd", players="qqqcq", slots=2, seconds=16, spread=1, bots=False,
+              extra={1: [(7, "disconnect")], 4: [(8, "connect @")], "absent": [2, 3, 4], "refused": [2, 3, 4]},
               expect=expect(c0=["bot4 joined the server"], c2=["Server is full"], c3=["Server is full"], c4=["Server is full"]))
 GAMES |= both("kick", players="qqqc", slots=4, seconds=14, spread=0.7, bots=False,
               extra={"server": [(8, "kick bot1"), (9, "kick # 3 go away"), (10, "kick BOT3 bye")], 0: [(5, "kick bot3")]},
@@ -116,7 +116,8 @@ GAMES |= {f"foes-mangle{i}": Game("q", "qqqq", slots=6, seconds=20, protocol=p, 
                                   extra={1: AGAIN, 2: AGAIN, 3: AGAIN, "refused": [1, 2, 3], "unchecked": [1, 2, 3]})
           for i, (p, m) in enumerate([(999, 0.3), (999, 5), (666, 1), (15, 1), (15, 10)])}
 GAMES |= {f"foes-{k}": Game("q", "qqc", slots=8, seconds=20, hostile=k, cvars=c) for k, c in
-          [("garbage", ""), ("player", "")]}
+          [("garbage", ""), ("player", "pausable 0")]}
+# With pauses: they stop the clock while some players still turn, so nobody turns here.
 GAMES["foes-crowd"] = Game("q", "qq", slots=8, seconds=22, late=10, hostile="crowd")
 GAMES["foes-coop"] = Game("q", "qqc", slots=8, map="start", seconds=20, hostile="player garbage", cvars="coop 1;deathmatch 0", bots=False)
 # The chainsaw of Qooked: who is killed by it, who hears it and where, and that it falls silent.
