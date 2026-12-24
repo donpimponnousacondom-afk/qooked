@@ -53,7 +53,8 @@ struct Seen { vec3 color; float t; bool hit; vec3 pos; float direct; };
 
 // How much of the light on the solid surface at a place of the picture comes straight from lamps: only that makes caustics.
 float share_of_direct(vec2 uv) {
-  if (F.img.direct_diff == 0) return 0.5;
+  // Without rays direct_diff only corrects the light map, often downwards: there is no share to tell.
+  if (F.img.direct_diff == 0 || !has_rays()) return 0.5;
   ivec2 at = clamp(ivec2(uv * vec2(F.size) + F.jitter), ivec2(0), ivec2(F.size) - 1);
   float d = luminance(FETCH(F.img.direct_diff, at).rgb);
   float i = F.img.indirect_diff != 0 ? luminance(FETCH(F.img.indirect_diff, at).rgb) : 0.0;
@@ -152,7 +153,13 @@ Seen look_mirror(vec3 p, vec3 n, vec3 dir, vec3 light) {
 
 // Is a lamp hidden? The way to the sun ends at the sky, whatever the map has behind it.
 bool hidden(vec3 org, vec3 dir, float d) {
-  if (!has_rays()) return false;
+  if (!has_rays()) {
+    // Only the picture can be asked. A lamp that it does not show may stand behind a wall, and a false glitter is worse than none.
+    vec3 at = project(org + dir * min(d, 1e4));
+    if (at.z < F.near || any(lessThan(at.xy, vec2(0))) || any(greaterThan(at.xy, vec2(1)))) return true;
+    uint flags;
+    return solid_z(at.xy, flags) < min(at.z, SKY_Z * 0.5) * 0.97;
+  }
   if (d < 5e4) return occluded(org, dir, 0.0, max(d, 0.1), MASK_SHADOW);
   Hit h = trace(org, dir, 0.0, 1e5, MASK_SHADOW | MASK_SKY);
   return h.hit && h.part != PART_SKY;

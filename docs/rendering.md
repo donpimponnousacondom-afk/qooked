@@ -134,6 +134,8 @@ mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, bla
 - **Lava** is shown at 3.3 times white, so that its crust still has a pattern. What it lights gets a little more, and yellower (`LAVA_HEAT`), or everything around
   it turns one flat red.
 - **Liquids** keep a trace of light of their own, because Quake never lit them; slime more, with scum that drifts on it.
+- **Without rays** (`r_rt 0`, `r_quality 0`) the picture has to stay within a fifth of the ray traced one. Joints of the relief darken the light map (`direct_flat.comp`), a
+  map's fog is lit a little everywhere (`BLIND`), liquids take the light of the ground below them and glitter only with lamps that one can see.
 - **The gun** never gets less light than Quake gives it (24 of 255), or it is a black shape in a dark room.
 
 ## Settings
