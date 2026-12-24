@@ -37,6 +37,12 @@ fn Lan.join(mut lan: Lan, files: q.Files) {
 
 fn Lan.damage(mut lan: Lan, mut data: Vec<u8>) {
     if data.len() < 9 { return }
+    if lan.rng.next() % 3 == 0 {
+        // Pure invention: a command that exists, with nonsense behind it.
+        data[8] = (lan.rng.next() % 60).to_u8()
+        for i in 9..data.len() { data[i] = (if lan.rng.next() % 4 == 0 { 255 } else { lan.rng.next() & 255 }).to_u8() }
+        return
+    }
     for _ in 0..1 + lan.rng.next() % 3 {
         let at: u64 = 8 + lan.rng.next().to_u64() % (data.len() - 8)
         data[at] = (lan.rng.next() & 255).to_u8()
