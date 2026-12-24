@@ -20,7 +20,7 @@ const MAX_CLIP_PLANES: u32 = 5
 @inline
 fn is(sv: Server, e: u32, field: u32, k: i32) -> bool { sv.vm.f(e, field) == k.to_f32() }
 @inline
-fn ent_flags(sv: Server, e: u32) -> i32 { sv.vm.f(e, progs.E_FLAGS).to_i32() }
+fn ent_flags(sv: Server, e: u32) -> i32 { int_of(sv.vm.f(e, progs.E_FLAGS)) }
 @inline
 fn set_flag(mut sv: Server, e: u32, flag: i32) {
     let f = ent_flags(sv, e) | flag
@@ -430,7 +430,8 @@ pub fn physics(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
         if is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_STEP) || is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_WALK) || sv.vm.f(e, progs.E_FRAME) != sv.ents[e].oldframe {
             let x: f32 = (next - sv.ents[e].oldthinktime) * 255.0
             let j: i32 = if x > 0.0 { (x.to_f64() + 0.5).to_i32() } else { (x.to_f64() - 0.5).to_i32() }
-            sv.ents[e].sendinterval = j >= 0 && j < 256 && j != 25 && j != 26
+            // `x == x`: a think time that is no number is never sent.
+            sv.ents[e].sendinterval = x == x && j >= 0 && j < 256 && j != 25 && j != 26
         }
     }
 
@@ -456,6 +457,6 @@ fn move_entity(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
     } else if mt == q.MOVETYPE_TOSS.to_f32() || mt == q.MOVETYPE_GIB.to_f32() || mt == q.MOVETYPE_BOUNCE.to_f32() || mt == q.MOVETYPE_FLY.to_f32() || mt == q.MOVETYPE_FLYMISSILE.to_f32() {
         physics_toss(mut cx, mut sv, e)?
     } else {
-        fail .Error("SV_Physics: bad movetype ${mt.to_i32()}")
+        fail .Error("SV_Physics: bad movetype ${int_of(mt)}")
     }
 }

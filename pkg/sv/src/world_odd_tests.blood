@@ -1,0 +1,189 @@
+// What no program and no map should do, against the C code: `odd` and `trees` in tools/parity/world/main.c.
+namespace sv
+
+/// Every "not a number" counts as the same one: its sign depends on the order in which a compiler adds.
+fn one_nan(x: u32) -> u32 { if x & 0x7fff_ffff > 0x7f80_0000 { 0x7fc0_0000 } else { x } }
+
+fn odd_number(mut cx: q.Ctx) -> f32 {
+    let n: [f32; 16] = [
+        0.0, -0.0, 1.0, -1.0, std.f32.from_bits(0x7fc0_0000), std.f32.from_bits(0x7f80_0000), std.f32.from_bits(0xff80_0000), 3e9
+        -3e9, 1e10, 1e38, -1e38, 1e-40f32, 0.5, 4096.0, 2147483648.0
+    ]
+    n[(cx.rng.next() % 16).to_u32()]
+}
+
+const ODD_FIELDS: [u32; 24] = [
+    progs.E_ANGLES, progs.E_ANGLES + 1, progs.E_ANGLES + 2, progs.E_AVELOCITY, progs.E_AVELOCITY + 1
+    progs.E_VELOCITY, progs.E_VELOCITY + 1, progs.E_VELOCITY + 2, progs.E_FLAGS, progs.E_FLAGS, progs.E_FLAGS, progs.E_FRAME
+    progs.E_NEXTTHINK, progs.E_NEXTTHINK, progs.E_LTIME, progs.E_IDEAL_YAW, progs.E_IDEAL_YAW, progs.E_YAW_SPEED
+    progs.E_WATERTYPE, progs.E_WATERLEVEL, progs.E_V_ANGLE, progs.E_V_ANGLE + 1, progs.E_VIEW_OFS + 2, progs.E_MODELINDEX
+]
+
+fn odd_player(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
+    let nothing = sv.vm.gu(progs.G_STARTFRAME)
+    unlink_edict(mut sv, e)
+    for k in 0..progs.ENTVARS_CELLS { sv.vm.set_u(e, k, 0) }
+    sv.vm.set_f(e, progs.E_MOVETYPE, q.MOVETYPE_WALK.to_f32())
+    sv.vm.set_f(e, progs.E_SOLID, q.SOLID_SLIDEBOX.to_f32())
+    sv.vm.set_f(e, progs.E_FLAGS, q.FL_CLIENT.to_f32())
+    sv.vm.set_v(e, progs.E_VIEW_OFS, q.v3(0.0, 0.0, 22.0))
+    sv.vm.set_f(e, progs.E_MODELINDEX, 900.0)
+    sv.vm.set_u(e, progs.E_TOUCH, nothing)
+    sv.vm.set_u(e, progs.E_THINK, nothing)
+    ref_size(mut sv, e, ref_mins(1), ref_maxs(1))
+    place(mut cx, mut sv, e)
+    sv.vm.set_v(e, progs.E_OLDORIGIN, sv.vm.v(e, progs.E_ORIGIN))
+    link_edict(mut cx, mut sv, e, false)?
+    while sv.clients.len() < e.to_u64() { sv.clients.push(Client {}) }
+    sv.clients[e - 1].active = true
+    sv.clients[e - 1].edict = e
+}
+
+/// Three players, water that flows, and fields with numbers that no program should write.
+fn ref_odd(map: str) -> u64 needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let cx = q.Ctx.new()
+    let count: u32 = 120
+    let sv = ref_world(mut cx, map, count)?
+    let h = Hash {}
+    let nothing = sv.vm.gu(progs.G_STARTFRAME)
+    let w = sv.world_bsp
+    for i in 0..sv.models.bsps[w].nodes.len() {
+        for j in 0u32..2 {
+            if sv.models.bsps[w].hull0[i].children[j] != q.CONTENTS_WATER { continue }
+            sv.models.bsps[w].hull0[i].children[j] = q.CONTENTS_CURRENT_0 - (i % 6).to_i32()
+        }
+    }
+    sv.maxclients = 3
+    sv.vm.set_u(1, progs.E_THINK, nothing)
+    odd_player(mut cx, mut sv, 2)?
+    odd_player(mut cx, mut sv, 3)?
+    let first = sv.vm.num_edicts - count
+    for e in 2..sv.vm.num_edicts {
+        sv.vm.set_u(e, progs.E_THINK, nothing)
+        let when: f32 = 1.0 + cx.rng.unit() * 4.0
+        sv.vm.set_f(e, progs.E_NEXTTHINK, when)
+    }
+    // Some vanish when they think, some when they touch.
+    let .Some(vanish) = sv.vm.function("SUB_Remove") else { fail q.Stop.Error("no SUB_Remove") }
+    for e in first..sv.vm.num_edicts {
+        if e % 5 == 1 { sv.vm.set_u(e, progs.E_THINK, vanish) }
+        if e % 7 == 4 { sv.vm.set_u(e, progs.E_TOUCH, vanish) }
+    }
+    for f in 0u32..600 {
+        // The one whose commands came last.
+        sv.host_client = f / 7 % 3
+        let p = 1 + f % 3
+        if f % 10 < 3 { odd_throw(mut cx, mut sv, p) }
+        for _ in 0..2 {
+            let n = cx.rng.next().to_u32() % (count + 3)
+            let e = if n < 3 { 1 + n } else { first + n - 3 }
+            let cell = ODD_FIELDS[(cx.rng.next() % 24).to_u32()]
+            let x = odd_number(mut cx)
+            // A walk in a direction that is no number never ends in C.
+            if cell == progs.E_IDEAL_YAW && no_number(x) { x = 3e9 }
+            sv.vm.set_f(e, cell, x)
+        }
+        physics(mut cx, mut sv)?
+        let e = first + f % 8
+        while e < sv.vm.num_edicts {
+            if !sv.vm.free[e] && ent_flags(sv, e) & q.FL_MONSTER != 0 {
+                sv.vm.set_u(e, progs.E_GOALENTITY, p)
+                sv.vm.set_u(e, progs.E_ENEMY, p)
+                sv.vm.set_f(e, progs.E_YAW_SPEED, 45.0)
+                sv.vm.set_gu(progs.G_SELF, e)
+                move_to_goal(mut cx, mut sv, 16.0)?
+            }
+            e += 8
+        }
+        h.ents(sv)
+    }
+    h.f(sv.time.to_f32())
+    h.h
+}
+
+fn odd_throw(mut cx: q.Ctx, mut sv: Server, p: u32) {
+    let o = open_spot(mut cx, sv)
+    let tries: i32 = 0
+    while true_point_contents(sv, o) > q.CONTENTS_CURRENT_0 {
+        tries += 1
+        if tries >= 100 { break }
+        o = open_spot(mut cx, sv)
+    }
+    sv.vm.set_v(p, progs.E_ORIGIN, o)
+    sv.vm.set_v(p, progs.E_OLDORIGIN, o)
+    let vel = some_way(mut cx, 1000.0)
+    sv.vm.set_v(p, progs.E_VELOCITY, vel)
+    sv.vm.set_f(p, progs.E_V_ANGLE + 1, cx.rng.unit() * 360.0)
+    let jumps = cx.rng.next() % 3 == 0
+    sv.vm.set_f(p, progs.E_FLAGS, (q.FL_CLIENT | (if jumps { q.FL_WATERJUMP } else { q.FL_ONGROUND })).to_f32())
+}
+
+fn odd_plane(mut cx: q.Ctx, scale: f32) -> model.Plane {
+    let kind = (cx.rng.next() % 6).to_u32()
+    let n = if kind < 3 { axis_plane(kind, 0.0).normal } else { some_way(mut cx, 2.0) }
+    let dist: f32 = (cx.rng.unit() - 0.5) * 64.0 * scale
+    model.Plane { normal: n, dist, kind, signbits: 0 }
+}
+
+test "traces through trees that no map has are as in C" {
+    let cx = q.Ctx.new()
+    cx.rng = q.Rand {}
+    let h = Hash {}
+    for n in 0..1000 {
+        // Half of them so large that floats are coarser than DIST_EPSILON: only then a hit needs more than one step back.
+        let scale: f32 = if n % 2 != 0 { 16384.0 } else { 1.0 }
+        let planes: Vec<model.Plane> = []
+        let nodes: Vec<model.ClipNode> = []
+        for i in 0i32..32 {
+            let plane = odd_plane(mut cx, scale)
+            planes.push(plane)
+            let kids: [i32; 2] = [0, 0]
+            for j in 0u32..2 {
+                let c = i + 1 + cx.rng.next() % 4
+                let leaf = cx.rng.next() % 4 == 0
+                let what = cx.rng.next() % 4
+                kids[j] = if c > 31 || leaf { if what == 3 { q.CONTENTS_SOLID } else { -1 - what } } else { c }
+            }
+            nodes.push(model.ClipNode { plane: i.to_u32(), children: kids })
+        }
+        for _ in 0..400 {
+            let a: [f32; 3] = [0.0; 3]
+            let b: [f32; 3] = [0.0; 3]
+            for j in 0u32..3 {
+                a[j] = (cx.rng.unit() - 0.5) * 128.0 * scale
+                b[j] = (cx.rng.unit() - 0.5) * 128.0 * scale
+            }
+            let to = q.v3(b[0], b[1], b[2])
+            let tr = Trace { allsolid: true, endpos: to }
+            let passed = hull_check(planes, nodes, 0, 31, 0, 0.0, 1.0, q.v3(a[0], a[1], a[2]), to, mut tr)
+            h.u(if passed { 1 } else { 0 })
+            h.trace(tr)
+        }
+    }
+    assert h.h == 0x18392ce6290fdffa
+}
+
+test "three players, currents and broken numbers in fields are as in C" {
+    provide { std.sys.Host } {
+        assert ref_odd("start")? == 0xda29b1f3be50ca88
+        assert ref_odd("lq_e1m1")? == 0x67da6ff9a3b5e273
+        assert ref_odd("lq_e1m2")? == 0xb68902073d7af23b
+        assert ref_odd("lq_e0m5")? == 0x305a9d7e82787d27
+    }
+}
+
+test "a leaf 0 that is not solid does not end the server" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        let sv = scene(mut cx, "start")?
+        for i in 0..sv.models.bsps[sv.world_bsp].nodes.len() {
+            for k in 0u32..2 {
+                if sv.models.bsps[sv.world_bsp].nodes[i].children[k] < -1 { sv.models.bsps[sv.world_bsp].nodes[i].children[k] = -1 }
+            }
+        }
+        sv.models.bsps[sv.world_bsp].leafs[0].contents = q.CONTENTS_EMPTY
+        sv.vm.set_f(1, progs.E_MODELINDEX, 1.0)
+        link_edict(mut cx, mut sv, 1, false)?
+        assert sv.ents[1].num_leafs == 0
+    }
+}

@@ -359,9 +359,9 @@ fn kick(mut cx: q.Ctx, mut sv: Server, from: Option<u32>, a: q.Args) fails { q.S
     let by_number: bool = a.len() > 2 && a.at(1) == "#"
     let target: u32 = sv.maxclients
     if by_number {
-        let n: i32 = q.atof(a.at(2)).to_i32()
-        if n < 1 || n > sv.maxclients.to_i32() { return }
-        target = (n - 1).to_u32()
+        let n: i32 = (q.atof(a.at(2)) - 1.0).to_i32()
+        if n < 0 || n >= sv.maxclients.to_i32() { return }
+        target = n.to_u32()
         if !sv.clients[target].active { return }
     } else {
         for i in 0..sv.maxclients {

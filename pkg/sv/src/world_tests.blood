@@ -1,5 +1,5 @@
-// Small scenes with results that one can work out by hand. The bits are compared with C in world_ref_tests.blood and
-// world_golden_tests.blood.
+// Small scenes with results that one can work out by hand. The bits are compared with C in world_ref_tests.blood,
+// world_odd_tests.blood and, with whole games, replay_tests.blood.
 namespace sv
 
 /// A map without its entities.
@@ -186,6 +186,12 @@ test "nonsense from programs does not end the server" {
         sv.vm.set_gu(progs.G_SELF, e)
         move_to_goal(mut cx, mut sv, 8.0)?
         let nan = std.f32.from_bits(0x7fc0_0000)
+        // A walk in a direction that is no number: C can hang here.
+        for yaw in [nan, 3e9f32, -1.0e38] {
+            sv.vm.set_f(e, progs.E_IDEAL_YAW, yaw)
+            for _ in 0..10 { move_to_goal(mut cx, mut sv, 8.0)? }
+        }
+        sv.vm.set_v(e, progs.E_ORIGIN, p)
         let _ = move_box(sv, q.v3(nan, nan, nan), ref_mins(1), ref_maxs(1), p, q.MOVE_NORMAL, 1)
         let _ = move_box(sv, p, ref_mins(1), ref_maxs(1), q.v3(1.0e38, nan, -1.0e38), q.MOVE_NORMAL, 1)
         sv.vm.set_f(e, progs.E_MOVETYPE, q.MOVETYPE_TOSS.to_f32())
