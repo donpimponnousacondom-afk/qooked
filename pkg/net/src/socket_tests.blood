@@ -106,10 +106,13 @@ test "a port that is taken" {
         let sb: Socket = Socket.new()
         b.set_port(a.port())
         b.listen(true, 4, "Second")
-        for i in 0..3 { pump(mut b, mut sb, 0.0) }
+        for i in 0..30 { pump(mut b, mut sb, i.to_f64() * 0.5) }
         assert sb.port(VIA_SERVER) == 0
         assert b.take_text() == "Unable to open accept socket: port ${a.port()} is in use\n"
+        // The other program ends, and nobody has to type anything.
         sa.close()
+        for i in 30..40 { pump(mut b, mut sb, i.to_f64() * 0.5) }
+        assert sb.port(VIA_SERVER) == a.port() && b.take_text() == "Port ${a.port()} is free now: others can join\n"
         for port in 36100u16..36200 {
             b.set_port(port)
             pump(mut b, mut sb, 0.0)
@@ -129,6 +132,25 @@ test "names are looked up, and nobody answers" {
         assert b.unresolved() is .None && b.status(c) == .Connecting
         for i in 0..90 { pump(mut b, mut sb, i.to_f64() * 0.1) }
         assert b.status(c) == .Closed && b.why(c) == "No Response"
+        sb.close()
+    }
+}
+
+test "the addresses of this machine are known before the first name is typed" {
+    provide { std.sys.Host } {
+        let b: Net = Net.new()
+        let sb: Socket = Socket.new()
+        let all: Vec<std.sys.Ipv4Addr> = std.sys.Net.local_addrs()?
+        let near: u32 = 0
+        for a in all { if near == 0 && a.bits() >> 24 != 127 { near = a.bits() } }
+        pump(mut b, mut sb, 0.0)
+        if near != 0 { assert b.own[0] == near }
+        // Another network since then: a search looks again.
+        b.own = [0x0102_0304]
+        b.sweep = false
+        b.search(1.0)
+        pump(mut b, mut sb, 1.0)
+        if near != 0 { assert b.own[0] == near }
         sb.close()
     }
 }
