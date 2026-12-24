@@ -72,14 +72,15 @@ test "without a graphics card nothing of the player is overwritten, and the cons
         let root: str = t.path()
         std.sys.Fs.make_dir_all("$root/mod")?
         std.sys.Fs.write("$root/mod/config.cfg", std.bytes.of_str("sensitivity 7\n"))?
-        std.sys.Fs.write("$root/history.txt", std.bytes.of_str("map start\n"))?
+        std.sys.Fs.write("$root/history.txt", std.bytes.of_str("map start\nkill\n"))?
         let f: q.Files = q.Files.new()
         f.save_dir = "$root/mod"
-        let d: Desk = Desk { g: host.Game.new(move f, []), o: qooked.Options {}, setup: qooked.gamedir.Setup { save: "$root/mod", share: root.clone() } }
-        d.recall()
-        provide { Script([], plat.HostInfo {}, plat.PadState {}) } { d.end() }
+        let r: qooked.Ready = qooked.Ready { o: qooked.Options { gpu: 99, sound: false }, setup: qooked.gamedir.Setup { save: "$root/mod", share: root.clone() }, files: move f }
+        let why: str = ""
+        provide { Script([], plat.HostInfo {}, plat.PadState {}) } { why = run(move r) }
+        assert why.contains("graphics card")
         assert std.sys.Fs.read("$root/mod/config.cfg")? == q.to_bytes("sensitivity 7\n")
-        assert std.sys.Fs.read("$root/history.txt")? == q.to_bytes("map start\n") && !(std.sys.Fs.exists("$root/mod/history.txt") ?? true)
+        assert std.sys.Fs.read("$root/history.txt")? == q.to_bytes("map start\nkill\n") && !(std.sys.Fs.exists("$root/mod/history.txt") ?? true)
     }
 }
 

@@ -41,14 +41,31 @@ test "a player comes back to a full server after a crash" {
     }
 }
 
+test "connect without a name finds the only server, and reconnect goes back to it" {
+    provide { std.sys.Host } {
+        let lan: Lan = Lan.new("start", 1, ["-dedicated", "4"])?
+        lan.games[1].cx.cmd.text = "name bot1\nconnect\n"
+        lan.run(72)
+        assert lan.playing() == 0
+        lan.run(100)
+        assert lan.playing() == 1 && lan.said[1].contains("Connection accepted")
+        lan.say(1, "disconnect")
+        lan.run(20)
+        assert lan.playing() == 0
+        lan.say(1, "reconnect")
+        lan.run(72)
+        assert lan.playing() == 1 && lan.games[1].errors == 0
+    }
+}
+
 test "a dedicated server keeps its settings when it changes the game" {
     provide { std.sys.Host } {
         let g: Game = Game.new(game_files("start")?, ["-dedicated", "4"])
         let _ = frames(mut g, 2, false)
-        assert said(mut g, "hostname Arena; fraglimit 30; port 27000", 2) != "?"
+        assert said(mut g, "hostname Arena; fraglimit 30; deathmatch 3; port 27000", 2) != "?"
         g.change_game(game_files("start")?)
         let _ = frames(mut g, 3, false)
-        assert g.cx.cv.text(.Hostname) == "Arena" && g.cx.cv.i(.Fraglimit) == 30 && g.net.port() == 27000 && g.sv.maxclients == 4
+        assert g.cx.cv.text(.Hostname) == "Arena" && g.cx.cv.i(.Fraglimit) == 30 && g.cx.cv.i(.Deathmatch) == 3 && g.net.port() == 27000 && g.sv.maxclients == 4
     }
 }
 
@@ -61,6 +78,18 @@ test "port takes the numbers that it takes in C" {
         assert said(mut g, "port 27001; port", 1) == "\"port\" is \"27001\"|"
         let h: Game = Game.new(q.Files.new(), ["-port", "70000"])
         assert h.net.port() == 26000
+    }
+}
+
+test "Tab knows a game that was saved a moment ago" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 60)
+        g.cx.cmd.add("save Boss; save Boss; save other.txt\n")
+        settle(mut g, 1)
+        g.key(q.K_TAB, true)
+        g.key(q.K_TAB, false)
+        assert g.ui.saved == ["Boss", "other.txt"]
     }
 }
 
