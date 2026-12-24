@@ -179,7 +179,10 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
             else { g.cx.print("\"listen\" is \"0\"\n") }
         }
         "port" => {
-            if a.len() == 2 { g.net.set_port(q.atoi(a.at(1)).to_u16()) } else { g.cx.print("\"port\" is \"${g.net.port()}\"\n") }
+            let n: i32 = q.atoi(a.at(1))
+            if a.len() != 2 { g.cx.print("\"port\" is \"${g.net.port()}\"\n") }
+            else if n < 1 || n > 65534 { g.cx.print("Bad value, must be between 1 and 65534\n") }
+            else { g.net.set_port(n.to_u16()) }
         }
         "net_stats" => {
             let text: str = g.net.stats_text()

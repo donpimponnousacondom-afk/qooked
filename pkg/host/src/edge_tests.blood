@@ -184,6 +184,7 @@ test "every command that Tab offers exists, and cmdlist and apropos say what it 
         assert said(mut g, "apropos startdemo", 1).contains("command startdemos: ")
         let _ = said(mut g, "alias a echo a; alias b echo b; unaliasall", 1)
         assert g.cx.cmd.aliases.is_empty()
+        assert said(mut g, "port 26005; port 70000; port", 1).contains("Bad value, must be between 1 and 65534\n\"port\" is \"26005\"")
     }
 }
 
