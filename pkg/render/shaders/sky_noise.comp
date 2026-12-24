@@ -1,0 +1,50 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// A tile of noise for clouds and fog, made once: xy two smooth fields that bend shapes, z billows (cells turned inside out over
+// several sizes), w fine grain. All lie around 0.5.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint dst; uint size;)
+vec2 hash2(ivec2 c, int period, uint salt) {
+  c = ((c % period) + period) % period;
+  uint a = pcg(uint(c.x) + pcg(uint(c.y) + pcg(salt)));
+  return vec2(a & 0xffffu, a >> 16) / 65535.0;
+}
+float gradient(vec2 p, int period, uint salt) {
+  ivec2 c = ivec2(floor(p));
+  vec2 f = p - vec2(c), w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float v[4];
+  for (int i = 0; i < 4; i++) {
+    ivec2 o = ivec2(i & 1, i >> 1);
+    float a = hash2(c + o, period, salt).x * 2.0 * PI;
+    v[i] = dot(vec2(cos(a), sin(a)), f - vec2(o));
+  }
+  return mix(mix(v[0], v[1], w.x), mix(v[2], v[3], w.x), w.y);
+}
+float cells(vec2 p, int period, uint salt) {
+  ivec2 c = ivec2(floor(p));
+  float best = 9.0;
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++) {
+      vec2 d = vec2(c + ivec2(x, y)) + hash2(c + ivec2(x, y), period, salt) - p;
+      best = min(best, dot(d, d));
+    }
+  return 1.0 - min(1.0, sqrt(best));
+}
+float fbm(vec2 uv, int period, int octaves, uint salt) {
+  float sum = 0.0, amp = 0.75;
+  for (int i = 0; i < octaves; i++) { sum += amp * gradient(uv * float(period), period, salt + uint(i)); period *= 2; amp *= 0.5; }
+  return 0.5 + sum;
+}
+void main() {
+  uvec2 px = gl_GlobalInvocationID.xy;
+  if (any(greaterThanEqual(px, uvec2(pc.size)))) return;
+  vec2 uv = (vec2(px) + 0.5) / float(pc.size);
+  vec2 bend = vec2(fbm(uv, 4, 5, 1u), fbm(uv, 4, 5, 20u));
+  vec2 q = uv + (bend - 0.5) * 0.06;
+  float b = 0.0, amp = 0.5;
+  int period = 6;
+  for (int i = 0; i < 5; i++) { b += amp * cells(q * float(period), period, 40u + uint(i)); period *= 2; amp *= 0.52; }
+  b = mix(b * 0.95, fbm(uv, 8, 5, 60u), 0.35);
+  imageStore(img2d[pc.dst], ivec2(px), vec4(bend, b, fbm(uv, 32, 4, 80u)));
+}
