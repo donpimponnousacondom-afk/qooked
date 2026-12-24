@@ -15,7 +15,7 @@ PUSH(uint geo; int step_; uvec2 size; uint light; uint ray; uint old; uint old_m
 float look_back(vec2 uv, vec3 then, vec3 ng, float slack, out vec4 s, out vec4 m) {
   s = m = vec4(0);
   if (any(lessThanEqual(uv, vec2(0))) || any(greaterThanEqual(uv, vec2(1)))) return 0.0;
-  vec2 at = uv * vec2(F.size) + F.prev_jitter - 0.5;
+  vec2 at = uv * vec2(F.size) + F.jitter - 0.5;   // this frame's jitter, so that what rests is not blurred by looking it up
   ivec2 base = ivec2(floor(at));
   vec2 k = at - vec2(base);
   float sum = 0.0;

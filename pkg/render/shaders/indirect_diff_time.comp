@@ -57,7 +57,9 @@ void main() {
     vec2 uv = px_uv(g.px) + motion.xy;
     if (all(greaterThan(uv, vec2(0))) && all(lessThan(uv, vec2(1)))) {
       vec3 then = F.prev_eye + prev_view_ray(uv) * (g.viewz + motion.z);
-      vec2 at = (uv * vec2(F.size) + F.prev_jitter) / float(pc.step_) - 0.5;
+      // Counted from the middle of the small pixel, not of the full one that stands for it, and without the jitter: else the past creeps a
+      // quarter of a pixel in every frame, and the light with it.
+      vec2 at = vec2(lo) + motion.xy * vec2(F.size) / float(pc.step_);
       ivec2 base = ivec2(floor(at));
       vec2 k = at - vec2(base);
       float sum = 0.0;
