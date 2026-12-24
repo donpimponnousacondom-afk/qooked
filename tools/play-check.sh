@@ -319,6 +319,9 @@ window_() { # what a window manager does to a swapchain, and ends at bad moments
     wait_end 90; [ $code = 0 ] || [ $code = 143 ] && ok "ended after $n s: exit code $code" || wrong "ended after $n s: exit code $code"
     quiet
   done
+  start at_once --validate +map "$map" +quit
+  finish 0 90
+  quiet
 }
 go() { # MORE LESS AXIS LOW HIGH: with the two keys, until the player stands between LOW and HIGH on that axis (1, 2 or 3)
   local at last='' way seconds
