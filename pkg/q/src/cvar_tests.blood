@@ -1,0 +1,18 @@
+namespace q
+
+test "every setting has its row at the place its number says" {
+    let defs: Vec<CvarDef> = cvar_defs()
+    let all = Cv.variants()
+    assert defs.len() == all.len()
+    let cv = Cvars.new()
+    assert cv.list.len() == defs.len()
+    for i in 0..defs.len() {
+        assert defs[i].id == all[i]
+        assert defs[i].id.tag().to_u64() == i
+        assert cv.list[i].name == defs[i].name
+        assert cv.find(defs[i].name) == .Some(i)
+    }
+    assert cv.f(.ZoomSpeed) == 8.0
+    assert cv.f(.SvGravity) == 800.0
+    assert cv.on(.RLerpmove)
+}
