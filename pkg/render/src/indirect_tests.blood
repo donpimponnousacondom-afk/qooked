@@ -193,7 +193,7 @@ fn sum_up(v: Vec<f32>) -> (f32, f32, f32) {
     }
     ((sum / v.len().to_f64()).to_f32(), lo, hi)
 }
-fn near(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) <= by * b }
+fn close_to(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) <= by * b }
 
 const GREY_LIGHT: f32 = 2.0
 
@@ -215,15 +215,15 @@ test "a closed box with glow 1 and base colour 0.5 fills with the right light" {
             let d: (f32, f32, f32) = sum_up(l.green(l.fr.d.img.indirect_diff))
             let s: (f32, f32, f32) = sum_up(l.green(l.fr.d.img.indirect_spec))
             dbg("box ${c.0}: diffuse ${d.0} ${d.1} ${d.2}, mirror ${s.0} ${s.1} ${s.2}")
-            assert near(d.0, c.1, 0.01) && near(d.1, c.1, 0.02) && near(d.2, c.1, 0.02)
-            assert near(s.0, c.1, 0.01) && near(s.1, c.1, 0.02) && near(s.2, c.1, 0.02)
+            assert close_to(d.0, c.1, 0.01) && close_to(d.1, c.1, 0.02) && close_to(d.2, c.1, 0.02)
+            assert close_to(s.0, c.1, 0.01) && close_to(s.1, c.1, 0.02) && close_to(s.2, c.1, 0.02)
             if c.0 == 256 {
                 // Whole paths of four bounces: 1 + 1/2 + 1/4 + 1/8.
                 l.cx.cv.set(.RReference, "1")
                 l.frames(64, v3(0.0, 0.0, 0.0))?
                 let t: (f32, f32, f32) = sum_up(l.green(l.fr.d.img.indirect_diff))
                 dbg("truth ${t.0} ${t.1} ${t.2}")
-                assert near(t.0, 1.875, 0.01)
+                assert close_to(t.0, 1.875, 0.01)
             }
             l.close()
         }
