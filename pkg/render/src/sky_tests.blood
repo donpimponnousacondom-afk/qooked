@@ -185,3 +185,18 @@ test "a sky of one colour stays that colour in every mip" {
         test_end()
     }
 }
+
+test "a sky texture of any size is read, however small" {
+    let pal: Vec<q.Vec3> = []
+    for i in 0u32..256 { pal.push(q.v3(i.to_f32() / 255.0, 0.1, 0.1)) }
+    for w in 1u64..9 {
+        for h in 1u64..9 {
+            let t: model.Texture = model.Texture { name: "sky", w: w.to_u32(), h: h.to_u32(), pixels: Vec.filled(w * h, 200u8), kind: .Sky, anim_total: 0, anim_min: 0, anim_max: 0, anim_next: 0, anim_alt: .None }
+            for front in [false, true] {
+                let l: SkyLayer = sky_layer(t, pal, front)
+                assert l.px.len() == w / 2 * h * 4
+                if w > 1 { assert std.f32.abs(l.average.x - 200.0 / 255.0) < 0.001 }
+            }
+        }
+    }
+}
