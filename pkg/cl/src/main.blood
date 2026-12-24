@@ -205,7 +205,7 @@ fn lerp_point(cx: q.Ctx, mut c: Client) -> f32 {
 @inline
 fn short_turn(d: f32) -> f32 { if d > 180.0 { d - 360.0 } else if d < 0.0 - 180.0 { d + 360.0 } else { d } }
 
-fn turn(from: q.Vec3, to: q.Vec3, f: f32) -> q.Vec3 {
+fn turn_angles(from: q.Vec3, to: q.Vec3, f: f32) -> q.Vec3 {
     q.v3(from.x + f * short_turn(to.x - from.x), from.y + f * short_turn(to.y - from.y), from.z + f * short_turn(to.z - from.z))
 }
 
@@ -214,7 +214,7 @@ fn relink_entities(mut cx: q.Ctx, mut c: Client) {
     let frac: f32 = lerp_point(cx, mut c)
     let old: q.Vec3 = c.st.mvelocity[1]
     c.st.velocity = old.ma(frac, c.st.mvelocity[0].sub(old))
-    if c.cls.playing { c.st.viewangles = turn(c.st.mviewangles[1], c.st.mviewangles[0], frac) }
+    if c.cls.playing { c.st.viewangles = turn_angles(c.st.mviewangles[1], c.st.mviewangles[0], frac) }
     let rotate: f32 = q.anglemod((100.0 * c.st.time).to_f32())
     let steps: bool = cx.cv.on(.RLerpmove)
     for i in 1..c.ents.len() {
@@ -251,7 +251,7 @@ fn move_entity(mut e: Ent, frac: f32, steps: bool) {
     // R_SetupEntityTransform smooths these.
     if steps && e.lerpflags & LERP_MOVESTEP != 0 { f = 1.0 }
     e.origin = e.msg_origins[1].ma(f, d)
-    e.angles = turn(e.msg_angles[1], e.msg_angles[0], f)
+    e.angles = turn_angles(e.msg_angles[1], e.msg_angles[0], f)
 }
 
 /// The lights and particles of an entity's EF_ flags.

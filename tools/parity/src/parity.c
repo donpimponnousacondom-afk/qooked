@@ -28,6 +28,13 @@ int __wrap_rand (void)
 	return (parity_seed >> 16) & 0x7fff;
 }
 
+int Parity_ParticleRand (void)
+{
+	static unsigned int seed = 77;
+	seed = seed * 1103515245u + 12345u;
+	return (seed >> 16) & 0x7fff;
+}
+
 static qboolean detailed (void)
 {
 	const char *s = detail_frames;

@@ -1,0 +1,224 @@
+// snd_mix.c: adds up all channels and the music. New: 32-bit float, gains that glide, sounds that fade
+// when they are cut off, and a limiter instead of clipping.
+namespace snd
+
+/// Sounds and music play at half volume, as in C, so that several fit before the limiter works.
+pub const HEADROOM: f32 = 0.5
+/// A gain takes 1/RAMP_PART of a second to its new value.
+pub const RAMP_PART: u32 = 100
+/// Stereo samples per round of the mixer. Everything fits the first level cache.
+priv const BLOCK: u64 = 256
+
+/// S_PaintChannels: fills `out` with interleaved stereo, -1..1. Any length. It never allocates.
+pub fn Mixer.mix(mut m: Mixer, mut out: [f32]) {
+    let frames: u64 = out.len() / 2
+    if frames * 2 < out.len() { out[frames * 2] = 0.0 }
+    let done: u64 = 0
+    while done < frames {
+        let n: u64 = std.num.min(BLOCK, frames - done)
+        m.block(mut out[done * 2..(done + n) * 2], n)
+        done += n
+    }
+}
+
+priv fn Mixer.block(mut m: Mixer, mut out: [f32], n: u64) {
+    std.slice.fill(mut out, 0.0)
+    for i in 0..m.total {
+        if m.chans[i].sfx < 0 { continue }
+        let s: u64 = m.chans[i].sfx.to_u64()
+        paint_channel(mut m.chans[i], m.sfx[s].data.view_of(), m.sfx[s].loopstart, m.painted, mut out, n)
+    }
+    m.sfx_tail.paint(mut out, n)
+    m.water.apply(mut out, n)
+    m.music.paint(mut out, n)
+    m.music_tail.paint(mut out, n)
+    m.limiter.apply(mut out, n)
+    m.painted += n.to_i64()
+}
+
+/// One channel for `n` samples. A channel nobody hears moves on as well: in C it stands still and
+/// then goes on with the wrong part.
+priv fn paint_channel(mut c: Channel, data: [f32], loopstart: i64, now: i64, mut out: [f32], n: u64) {
+    let done: u64 = 0
+    let len: u64 = data.len()
+    while done < n {
+        let left: i64 = c.end - (now + done.to_i64())
+        if left <= 0 || c.pos >= len {
+            if loopstart < 0 || loopstart.to_u64() >= len {
+                c.sfx = 0 - 1
+                return
+            }
+            c.pos = loopstart.to_u64()
+            c.end = now + done.to_i64() + (len - c.pos).to_i64()
+            continue
+        }
+        let run: u64 = std.num.min(std.num.min(n - done, left.to_u64()), len - c.pos)
+        if c.ramp > 0 {
+            run = std.num.min(run, c.ramp.to_u64())
+            let k: f32 = 1.0 / c.ramp.to_f32()
+            let dl: f32 = (c.goal_l - c.gain_l) * k
+            let dr: f32 = (c.goal_r - c.gain_r) * k
+            paint_ramp(mut out[done * 2..(done + run) * 2], data[c.pos..c.pos + run], c.gain_l, c.gain_r, dl, dr)
+            c.ramp -= run.to_u32()
+            if c.ramp == 0 {
+                c.gain_l = c.goal_l
+                c.gain_r = c.goal_r
+            } else {
+                c.gain_l += dl * run.to_f32()
+                c.gain_r += dr * run.to_f32()
+            }
+        } else if c.gain_l != 0.0 || c.gain_r != 0.0 {
+            paint_flat(mut out[done * 2..(done + run) * 2], data[c.pos..c.pos + run], c.gain_l, c.gain_r)
+        }
+        c.pos += run
+        done += run
+    }
+}
+
+priv fn paint_flat(mut out: [f32], src: [f32], l: f32, r: f32) {
+    if out.len() < src.len() * 2 { return }
+    for i in 0..src.len() {
+        out[i * 2] += src[i] * l
+        out[i * 2 + 1] += src[i] * r
+    }
+}
+
+priv fn paint_ramp(mut out: [f32], src: [f32], l: f32, r: f32, dl: f32, dr: f32) {
+    if out.len() < src.len() * 2 { return }
+    for i in 0..src.len() {
+        let t: f32 = i.to_i32().to_f32()
+        out[i * 2] += src[i] * (l + dl * t)
+        out[i * 2 + 1] += src[i] * (r + dr * t)
+    }
+}
+
+/// The last moments of sounds that were cut off, already mixed: a ring of stereo samples.
+pub struct Tail {
+    priv ring: Vec<f32>
+    /// Samples per side in the ring, a power of 2.
+    priv size: u64
+    /// Length of a fade.
+    pub fade: u64
+    priv at: u64 = 0
+    /// How many samples from `at` on may not be silent.
+    priv left: u64 = 0
+}
+
+pub fn Tail.new(rate: u32) -> Tail {
+    let fade: u64 = (rate / 150).to_u64()
+    let size: u64 = 64
+    while size < fade { size *= 2 }
+    Tail { ring: Vec.filled(size * 2, 0.0), size, fade }
+}
+
+/// Adds one stereo sample `i` steps from now, faded.
+@inline
+pub fn Tail.put(mut t: Tail, i: u64, l: f32, r: f32) {
+    let k: f32 = 1.0 - (i + 1).to_f32() / t.fade.to_f32()
+    let j: u64 = ((t.at + i) & (t.size - 1)) * 2
+    t.ring[j] += l * k
+    t.ring[j + 1] += r * k
+    if t.left <= i { t.left = i + 1 }
+}
+
+/// Lets the sound of channel `c` fade out from where it is.
+pub fn Tail.add_sound(mut t: Tail, data: [f32], loopstart: i64, c: Channel) {
+    if c.gain_l == 0.0 && c.gain_r == 0.0 { return }
+    let pos: u64 = c.pos
+    for i in 0..t.fade {
+        if pos >= data.len() {
+            if loopstart < 0 || loopstart.to_u64() >= data.len() { return }
+            pos = loopstart.to_u64()
+        }
+        t.put(i, data[pos] * c.gain_l, data[pos] * c.gain_r)
+        pos += 1
+    }
+}
+
+pub fn Tail.paint(mut t: Tail, mut out: [f32], n: u64) {
+    let run: u64 = std.num.min(n, t.left)
+    for i in 0..run {
+        let j: u64 = ((t.at + i) & (t.size - 1)) * 2
+        out[i * 2] += t.ring[j]
+        out[i * 2 + 1] += t.ring[j + 1]
+        t.ring[j] = 0.0
+        t.ring[j + 1] = 0.0
+    }
+    t.at = (t.at + run) & (t.size - 1)
+    t.left -= run
+}
+
+/// S_SetUnderwaterIntensity and S_ApplyUnderwaterFilter of QuakeSpasm: a one-pole low-pass that
+/// closes within a quarter of a second. It works on the sounds, not on the music.
+pub struct Water {
+    priv rate: f32 = 44100.0
+    pub intensity: f32 = 0.0
+    priv alpha: f32 = 1.0
+    priv l: f32 = 0.0
+    priv r: f32 = 0.0
+}
+
+pub fn Water.new(rate: u32) -> Water { Water { rate: rate.to_f32() } }
+
+pub fn Water.update(mut w: Water, under: bool, strength: f32, dt: f64) {
+    let goal: f32 = if under { std.f32.clamp(strength, 0.0, 2.0) } else { 0.0 }
+    let step: f32 = (dt * 4.0).to_f32()
+    if w.intensity < goal { w.intensity = std.f32.min(w.intensity + step, goal) }
+    else if w.intensity > goal { w.intensity = std.f32.max(w.intensity - step, goal) }
+    // 1/12 at full strength, for 44100 samples a second. The same tone at any other rate.
+    let open: f64 = std.f64.exp(0.0 - w.intensity.to_f64() * std.f64.ln(12.0))
+    w.alpha = if w.intensity <= 0.0 { 1.0 } else { (1.0 - std.f64.pow(1.0 - open, 44100.0 / w.rate.to_f64())).to_f32() }
+}
+
+/// Glides to a new strength within the block, so that nothing steps.
+pub fn Water.apply(mut w: Water, mut out: [f32], n: u64) {
+    if n == 0 { return }
+    if w.alpha >= 1.0 {
+        w.l = out[n * 2 - 2]
+        w.r = out[n * 2 - 1]
+        return
+    }
+    let a: f32 = w.alpha
+    let l: f32 = w.l
+    let r: f32 = w.r
+    for i in 0..n {
+        l += a * (out[i * 2] - l)
+        r += a * (out[i * 2 + 1] - r)
+        out[i * 2] = l
+        out[i * 2 + 1] = r
+    }
+    w.l = l
+    w.r = r
+}
+
+/// Holds the sum below 1: nothing changes up to KNEE, above it the gain gives way at once and comes
+/// back slowly.
+pub struct Limiter {
+    pub env: f32 = 0.0
+    priv back: f32 = 0.9999
+}
+priv const KNEE: f32 = 0.7
+
+pub fn Limiter.new(rate: u32) -> Limiter {
+    // Falls to 1/e in 0.12 seconds.
+    Limiter { back: std.f64.exp(-1.0 / (0.12 * rate.to_f64())).to_f32() }
+}
+
+pub fn Limiter.apply(mut lim: Limiter, mut out: [f32], n: u64) {
+    let env: f32 = lim.env
+    let back: f32 = lim.back
+    for i in 0..n {
+        let l: f32 = std.f32.abs(out[i * 2])
+        let r: f32 = std.f32.abs(out[i * 2 + 1])
+        let p: f32 = if l > r { l } else { r }
+        env *= back
+        if p > env { env = p }
+        if env > KNEE {
+            let x: f32 = (env - KNEE) / (1.0 - KNEE)
+            let g: f32 = (KNEE + (1.0 - KNEE) * (x / (1.0 + x))) / env
+            out[i * 2] *= g
+            out[i * 2 + 1] *= g
+        }
+    }
+    lim.env = if env < 1.0e-9 { 0.0 } else { env }
+}

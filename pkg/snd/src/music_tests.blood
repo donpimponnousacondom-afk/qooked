@@ -1,0 +1,28 @@
+namespace snd
+
+const MUSIC_DIR: str = "/var/tmp/qooked-dev/data/librequake/full/id1/music"
+
+/// Decodes tracks to raw f32 files for a comparison with another decoder:
+/// QOOKED_SND_OUT=<folder> blood test pkg/snd --release -k "decode all"
+test "decode all tracks" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("QOOKED_SND_OUT") is .Some(dir) {
+            for t in 2..12 {
+                let nn: str = if t < 10 { "0$t" } else { "$t" }
+                let f = OggVorbis.open(std.sys.Fs.read("$MUSIC_DIR/track$nn.ogg")?)?
+                let raw: Vec<u8> = Vec.with_capacity(180_000_000)
+                let spent: u64 = 0
+                while true {
+                    let from: u64 = std.perf.now_ns()
+                    let n: u64 = f.read()
+                    spent += std.perf.now_ns() - from
+                    if n == 0 { break }
+                    for i in 0..n * 2 { raw.push_u32_le(f.dec.pcm[i].to_bits()) }
+                }
+                let secs: f64 = f.done.to_f64() / f.dec.rate.to_f64()
+                std.sys.Stdio.eprintln("track$nn: ${f.done} samples, ${secs} s in ${spent.to_f64() / 1.0e9} s, ${secs * 1.0e9 / spent.to_f64()} x real time")
+                std.sys.Fs.write("$dir/track$nn.f32", raw)?
+            }
+        }
+    }
+}

@@ -1,0 +1,293 @@
+// bgmusic.c: music from music/trackNN.ogg and .wav. Every frame decodes a little ahead into a ring
+// at the output rate, so that the mixer only copies.
+namespace snd
+
+/// A WAV file that plays as music.
+priv struct WavStream { data: Vec<u8>, info: WavInfo, at: u64 = 0 }
+
+pub struct Music {
+    /// Output rate.
+    pub rate: u32
+    /// Stereo samples ready to play, a ring of `size` (a power of 2).
+    priv ring: Vec<f32>
+    priv size: u64
+    priv head: u64 = 0
+    priv fill: u64 = 0
+    /// One of these holds the open file. Lists of none or one, because a value inside an Option
+    /// cannot be changed in place.
+    priv ogg: Vec<OggVorbis> = []
+    priv wav: Vec<WavStream> = []
+    /// What the file gave and the filter has not used up, per side.
+    priv in_l: Vec<f32>
+    priv in_r: Vec<f32>
+    priv have: u64 = 0
+    /// Where in there the next output sample is.
+    priv pos: f64 = 0.0
+    priv src_rate: u32 = 0
+    /// The file is at its end. What is in the ring still plays.
+    priv over: bool = false
+    priv looping: bool = false
+    /// music_loop: off, and nothing loops.
+    pub loop_on: bool = true
+    pub paused: bool = false
+    pub playing: bool = false
+    /// The file that plays, or nothing.
+    pub name: str = ""
+    priv gain: f32 = 0.0
+    priv goal: f32 = 0.0
+    /// Output samples per side since the track began.
+    pub played: u64 = 0
+}
+
+/// Enough input for the largest Vorbis block and the reach of the filter.
+priv const ROOM: u64 = 16384
+
+pub fn Music.new(rate: u32) -> Music {
+    let size: u64 = 4096
+    while size < rate.to_u64() + 8192 { size *= 2 }
+    Music { rate, ring: Vec.filled(size * 2, 0.0), size, in_l: Vec.filled(ROOM, 0.0), in_r: Vec.filled(ROOM, 0.0) }
+}
+
+/// Ready samples, in seconds.
+pub fn Music.ahead(u: Music) -> f64 { u.fill.to_f64() / u.rate.to_f64() }
+
+/// BGM_Pause and BGM_Resume. The music fades for 20 milliseconds and stands still.
+pub fn Music.pause(mut u: Music, on: bool) { u.paused = on }
+
+/// Opens a file that is already in memory.
+priv fn Music.open(mut u: Music, name: str, move data: Vec<u8>) fails { BadOgg, BadWav } {
+    if data.len() >= 4 && data[0] == 'R' {
+        let info: WavInfo = wav_info(data)?
+        u.src_rate = info.rate
+        u.wav.push(WavStream { data, info })
+    } else {
+        let f: OggVorbis = OggVorbis.open(move data)?
+        u.src_rate = f.dec.rate
+        u.ogg.push(f)
+    }
+    u.name = name.clone()
+    u.playing = true
+    u.over = false
+    u.paused = false
+    u.gain = 0.0
+    u.played = 0
+    // The filter looks at samples before the first one: silence.
+    std.slice.fill(mut u.in_l, 0.0)
+    std.slice.fill(mut u.in_r, 0.0)
+    u.have = 32
+    u.pos = 32.0
+}
+
+/// BGM_Stop. What is playing fades out through `tail`.
+pub fn Music.stop(mut u: Music, mut tail: Tail) {
+    if u.playing && u.gain > 0.0 { tail.add_ring(u.ring, u.head, u.fill, u.gain) }
+    u.playing = false
+    u.ogg.clear()
+    u.wav.clear()
+    u.head = 0
+    u.fill = 0
+    u.gain = 0.0
+    u.name = ""
+}
+
+/// BGM_Update: the volume, and decoding. A frame decodes at most a tenth of a second, unless little is
+/// left: then as much as it takes to have a quarter of a second.
+pub fn Music.update(mut u: Music, mut cx: q.Ctx, mut ks: Kernels) {
+    let vol: f32 = cx.cv.f(.Bgmvolume)
+    if vol < 0.0 { cx.cv.set(.Bgmvolume, "0") } else if vol > 1.0 { cx.cv.set(.Bgmvolume, "1") }
+    if !u.playing { return }
+    vol = std.f32.clamp(vol, 0.0, 1.0)
+    u.goal = if u.paused { 0.0 } else { vol * HEADROOM }
+    // A new track starts at once.
+    if u.played == 0 { u.gain = u.goal }
+    if u.over {
+        if u.fill == 0 { u.end() }
+        return
+    }
+    if u.goal == 0.0 && u.fill > 0 { return }
+    let kern: u64 = ks.get(u.src_rate, u.rate)
+    let rate: u64 = u.rate.to_u64()
+    let from: u64 = u.fill
+    let empty: u64 = 0
+    while u.fill < rate && (u.fill < rate / 4 || u.fill < from + rate / 10) {
+        let n: u64 = u.read()
+        if n > 0 { empty = 0; u.convert(ks.list[kern]); continue }
+        if !u.looping || !u.loop_on {
+            u.over = true
+            u.flush(ks.list[kern])
+            return
+        }
+        empty += 1
+        if empty > 1 {
+            cx.print("Stream keeps returning EOF.\n")
+            u.over = true
+            return
+        }
+        u.rewind()
+    }
+}
+
+/// The track is over and nobody wants it again.
+priv fn Music.end(mut u: Music) {
+    u.playing = false
+    u.ogg.clear()
+    u.wav.clear()
+    u.name = ""
+}
+
+priv fn Music.rewind(mut u: Music) {
+    if !u.ogg.is_empty() { u.ogg[0].rewind() }
+    if !u.wav.is_empty() { u.wav[0].at = 0 }
+}
+
+/// The next piece of the file, behind what is in `in_l` and `in_r`. 0 at the end.
+priv fn Music.read(mut u: Music) -> u64 {
+    let n: u64 = 0
+    if !u.ogg.is_empty() {
+        n = u.ogg[0].read()
+        // Never more than half of the largest block, 4096.
+        n = std.num.min(n, ROOM - u.have)
+        split(u.ogg[0].dec.pcm.view_of()[0..n * 2], mut u.in_l[u.have..u.have + n], mut u.in_r[u.have..u.have + n])
+    } else if !u.wav.is_empty() {
+        let w: WavInfo = u.wav[0].info
+        let at: u64 = u.wav[0].at
+        n = std.num.min(std.num.min(w.samples - at, 2048), ROOM - u.have)
+        let ch: u64 = w.channels.to_u64()
+        for i in 0..n {
+            u.in_l[u.have + i] = wav_at(u.wav[0].data, w, (at + i) * ch)
+            u.in_r[u.have + i] = wav_at(u.wav[0].data, w, (at + i) * ch + ch - 1)
+        }
+        u.wav[0].at = at + n
+    }
+    u.have += n
+    n
+}
+
+priv fn split(src: [f32], mut l: [f32], mut r: [f32]) {
+    let n: u64 = std.num.min(std.num.min(l.len(), r.len()), src.len() / 2)
+    for i in 0..n {
+        l[i] = src[i * 2]
+        r[i] = src[i * 2 + 1]
+    }
+}
+
+/// Moves input to the ring, at the output rate.
+priv fn Music.convert(mut u: Music, k: Kernel) {
+    if u.src_rate == u.rate {
+        let from: u64 = u.pos.to_u64()
+        for i in from..u.have { u.put(u.in_l[i], u.in_r[i]) }
+        u.pos = 32.0
+        u.have = 32
+        return
+    }
+    let step: f64 = u.src_rate.to_f64() / u.rate.to_f64()
+    let reach: u64 = k.taps / 2
+    let base: u64 = reach - 1
+    while true {
+        let whole: u64 = u.pos.to_u64()
+        if whole + reach >= u.have { break }
+        // Only with an input far above the output rate does the filter reach further than 32 back.
+        if whole < base { u.pos += step; continue }
+        let frac: f32 = (u.pos - whole.to_f64()).to_f32()
+        let l: f32 = filter_at(k.rows, k.taps, u.in_l, whole - base, frac)
+        let r: f32 = filter_at(k.rows, k.taps, u.in_r, whole - base, frac)
+        u.put(l, r)
+        u.pos += step
+    }
+    // Keep what the filter still needs.
+    let at: u64 = std.num.min(u.pos.to_u64(), u.have)
+    if at > reach {
+        let drop: u64 = at - reach
+        let keep: u64 = u.have - drop
+        std.slice.copy_within(mut u.in_l, 0, drop, keep)
+        std.slice.copy_within(mut u.in_r, 0, drop, keep)
+        u.have = keep
+        u.pos -= drop.to_f64()
+    }
+}
+
+/// The last samples of a file that does not loop, which the filter still waits for more behind.
+priv fn Music.flush(mut u: Music, k: Kernel) {
+    if u.src_rate == u.rate { return }
+    let n: u64 = std.num.min(k.taps / 2, ROOM - u.have)
+    std.slice.fill(mut u.in_l[u.have..u.have + n], 0.0)
+    std.slice.fill(mut u.in_r[u.have..u.have + n], 0.0)
+    u.have += n
+    u.convert(k)
+}
+
+@inline
+priv fn Music.put(mut u: Music, l: f32, r: f32) {
+    if u.fill >= u.size { return }
+    let j: u64 = ((u.head + u.fill) & (u.size - 1)) * 2
+    u.ring[j] = l
+    u.ring[j + 1] = r
+    u.fill += 1
+}
+
+/// Adds the music to `out`. While its volume is 0 it stands still, as in C.
+pub fn Music.paint(mut u: Music, mut out: [f32], n: u64) {
+    if !u.playing || u.fill == 0 { return }
+    let step: f32 = HEADROOM * 50.0 / u.rate.to_f32()
+    let run: u64 = std.num.min(n, u.fill)
+    let g: f32 = u.gain
+    let i: u64 = 0
+    while i < run {
+        if g != u.goal {
+            g = if g < u.goal { if g + step > u.goal { u.goal } else { g + step } } else { if g - step < u.goal { u.goal } else { g - step } }
+        }
+        if g == 0.0 && u.goal == 0.0 { break }
+        let j: u64 = ((u.head + i) & (u.size - 1)) * 2
+        out[i * 2] += u.ring[j] * g
+        out[i * 2 + 1] += u.ring[j + 1] * g
+        i += 1
+    }
+    u.gain = g
+    u.head = (u.head + i) & (u.size - 1)
+    u.fill -= i
+    u.played += i
+}
+
+/// The start of what the ring holds, fading out.
+pub fn Tail.add_ring(mut t: Tail, ring: [f32], head: u64, fill: u64, gain: f32) {
+    let mask: u64 = ring.len() / 2 - 1
+    for i in 0..std.num.min(t.fade, fill) {
+        let j: u64 = ((head + i) & mask) * 2
+        t.put(i, ring[j] * gain, ring[j + 1] * gain)
+    }
+}
+
+/// BGM_PlayCDtrack: music/trackNN.ogg or .wav, whichever was added to the game files last. Track 0
+/// stops the music. C ignores `looping` for files; here both it and `music_loop` have to be on.
+pub fn Mixer.play_track(mut m: Mixer, mut cx: q.Ctx, track: i32, looping: bool) {
+    m.music.stop(mut m.music_tail)
+    if track <= 0 { return }
+    let digits: str = if track < 10 { "0$track" } else { "$track" }
+    let ogg: str = "music/track$digits.ogg"
+    let wav: str = "music/track$digits.wav"
+    let ogg_at: Option<q.FileAt> = cx.files.find(ogg)
+    let wav_at_: Option<q.FileAt> = cx.files.find(wav)
+    let use_wav: bool = false
+    if wav_at_ is .Some(w) {
+        use_wav = true
+        if ogg_at is .Some(o) { use_wav = w.pack > o.pack }
+    } else if ogg_at is .None {
+        cx.print("Couldn't find a cdrip for track $track\n")
+        return
+    }
+    if use_wav { m.play_file(mut cx, wav, looping) } else { m.play_file(mut cx, ogg, looping) }
+}
+
+/// BGM_Play for the full name of a file.
+pub fn Mixer.play_file(mut m: Mixer, mut cx: q.Ctx, name: str, looping: bool) {
+    m.music.stop(mut m.music_tail)
+    let .Some(data) = cx.files.load(name) else {
+        cx.print("Couldn't handle music file $name\n")
+        return
+    }
+    m.music.looping = looping
+    m.music.open(name, move data) catch {
+        BadOgg { why } => cx.print("Couldn't handle music file $name: $why\n")
+        BadWav { why } => cx.print("Couldn't handle music file $name: $why\n")
+    }
+}

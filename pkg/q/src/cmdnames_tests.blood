@@ -1,0 +1,9 @@
+namespace q
+
+test "the command table is sorted and every command has help" {
+    let all = cmd_names()
+    assert all.len() > 140
+    for c in all { assert !c.name.is_empty() && !c.help.is_empty() && !c.name.contains(" ") }
+    // The plus commands come first, after them the plain names.
+    for i in 1..all.len() { assert std.text.cmp(all[i - 1].name, all[i].name) == .Less }
+}

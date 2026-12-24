@@ -467,7 +467,7 @@ fn update_reliable(mut sv: Server) {
 }
 
 /// SV_SendClientMessages
-fn send_client_messages(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+pub fn send_client_messages(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     update_reliable(mut sv)
     for c in 0..sv.maxclients {
         if !sv.clients[c].active { continue }
