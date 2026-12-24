@@ -1,5 +1,6 @@
 // Tries the platform layer on its own: opens the window, makes a Vulkan surface, prints every event, plays
-// a tone. Escape quits, F11 switches fullscreen, M grabs the mouse, T types, V copies the clipboard.
+// a tone. Escape quits, F11 switches fullscreen, S makes the window 800 x 500, M grabs the mouse, T types,
+// V copies the clipboard.
 //
 //   blood build qooked.platdemo.main -o build/platdemo && build/platdemo --tone
 namespace qooked.platdemo
@@ -50,6 +51,7 @@ fn describe(i: plat.HostInfo) -> str {
 
 fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, std.sys.IoError } {
     let input = plat.Input.new()
+    let cv = q.Cvars.new()
     let pcm: Vec<f32> = []
     let at: u64 = 0
     let frame: u64 = 0
@@ -59,7 +61,7 @@ fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, st
     let next: u64 = start
     let running: bool = true
     while running {
-        input.pump(true, true, 0.2)
+        input.pump(true, cv)
         if input.dx != 0.0 || input.dy != 0.0 { std.sys.Stdio.write_out("mouse ${input.dx} ${input.dy}\n")? }
         for a in input.acts.clone() {
             match a {
@@ -69,6 +71,7 @@ fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, st
                     if down {
                         if key == q.K_ESCAPE { running = false }
                         if key == q.K_F11 { plat.Host.set_fullscreen(!plat.Host.info().fullscreen)? }
+                        if key == 's' && !typing { plat.Host.set_size(800, 500)? }
                         if key == 'm' && !typing { plat.Host.grab_mouse(!plat.Host.info().grabbed)? }
                         if key == 'v' && !typing { std.sys.Stdio.write_out("clipboard ${plat.Host.clipboard()}\n")? }
                         if key == 't' {

@@ -119,3 +119,20 @@ test "a dedicated server: starts by itself, obeys its console, takes players alo
         for w in lan.games[0].wants { assert !(w is .Write { .. }) }
     }
 }
+
+test "a server whose next map does not exist plays the same map again, and an admin's slip changes nothing" {
+    provide { std.sys.Host } {
+        let lan: Lan = Lan.new("start", 2, ["-dedicated", "4"])?
+        lan.run(200)
+        assert lan.playing() == 2 && lan.games[0].sv.time > 3.0
+        lan.say(0, "changelevel nosuchmap")
+        lan.run(10)
+        assert lan.playing() == 2 && lan.games[0].sv.time > 3.0
+        // As the program asks for it when the scores have been up for a while: only once, and it believes that it happens.
+        lan.games[0].sv.changelevel_issued = true
+        lan.say(0, "changelevel nosuchmap")
+        lan.run(80)
+        assert lan.said[0].contains("cannot find map maps/nosuchmap.bsp") && !lan.games[0].quit
+        assert !lan.games[0].sv.changelevel_issued && lan.games[0].sv.time < 3.0 && lan.playing() == 2
+    }
+}

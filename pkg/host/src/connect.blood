@@ -36,7 +36,10 @@ priv fn Game.begin_loading(mut g: Game) {
 
 /// Host_ShutdownServer
 fn Game.shutdown_server(mut g: Game, crash: bool) {
-    if !g.sv.active { return }
+    // When a change of map fails, the server is not active any more, but its players are still there and have to go.
+    let anybody: bool = false
+    for c in g.sv.clients { if c.active { anybody = true } }
+    if !g.sv.active && !anybody { return }
     if g.cl.cls.state == .Connected && !g.cl.cls.playing { g.leave() }
     sv.shutdown(mut g.cx, mut g.sv, crash)
     g.sv.active = false
@@ -143,7 +146,12 @@ fn Game.changelevel(mut g: Game, map: str) fails { q.Stop } {
     }
     if !g.cx.files.has("maps/$map.bsp") {
         // C ends the game, and a dedicated server with it. A slip of the finger should not throw everybody out.
-        if g.dedicated { g.cx.print("cannot find map maps/$map.bsp\n"); return }
+        if g.dedicated {
+            g.cx.print("cannot find map maps/$map.bsp\n")
+            // When the program wants to go there, everybody already looks at the scores and would do so for ever.
+            if g.sv.changelevel_issued { g.restart()? }
+            return
+        }
         fail .Error("cannot find map maps/$map.bsp")
     }
     g.ui.dest = .Game

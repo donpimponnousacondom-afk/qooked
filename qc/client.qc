@@ -213,9 +213,21 @@ var struct
 	{"maps/lq_e1m7.bsp", 2, LOC_EPILOGUE_1, LOC_EPILOGUE_1_FREEWARE},
 	{"maps/lq_e2m6.bsp", 2, LOC_EPILOGUE_2, __NULL__},
 	{"maps/lq_e3m6.bsp", 2, LOC_EPILOGUE_3, __NULL__},
-	{"maps/lq_e4m7.bsp", 2, LOC_EPILOGUE_4, __NULL__}
+	{"maps/lq_e4m7.bsp", 2, LOC_EPILOGUE_4, __NULL__},
+
+	// QOOKED: the same for the maps of the original
+	{"maps/e1m7.bsp", 2, LOC_ID_EPILOGUE_1, LOC_ID_EPILOGUE_1_FREEWARE},
+	{"maps/e2m6.bsp", 2, LOC_ID_EPILOGUE_2, __NULL__},
+	{"maps/e3m6.bsp", 2, LOC_ID_EPILOGUE_3, __NULL__},
+	{"maps/e4m7.bsp", 2, LOC_ID_EPILOGUE_4, __NULL__}
 };
 // --cypress
+
+// QOOKED: this program plays the data of the original too. TRUE on its maps that end with something to read.
+float() Is_Original_End =
+{
+	return mapname == "e1m7" || mapname == "e2m6" || mapname == "e3m6" || mapname == "e4m7" || mapname == "end";
+};
 
 void() ExitIntermission =
 {
@@ -273,7 +285,10 @@ void() ExitIntermission =
 		if ( (serverflags&15) == 15)
 		{
 			WriteByte (MSG_ALL, SVC_FINALE);
-			WriteString (MSG_ALL, LOC_EPILOGUE_RUNES);
+			if (Is_Original_End ())	// QOOKED
+				WriteString (MSG_ALL, LOC_ID_EPILOGUE_RUNES);
+			else
+				WriteString (MSG_ALL, LOC_EPILOGUE_RUNES);
 
 			return;
 		}
@@ -835,32 +850,35 @@ void() NextLevel =
 
 	if (mapname == "start")
 	{
+		local float	original;	// QOOKED: whose start this is, the names of the maps behind it differ
+		original = (find (world, map, "e1m1") != world);
+
 		if (!cvar("registered"))
 		{
-			mapname = "lq_e1m1";
+			mapname = original ? "e1m1" : "lq_e1m1";
 		}
 
 		else if (!(serverflags & 1))
 		{
-			mapname = "lq_e1m1";
+			mapname = original ? "e1m1" : "lq_e1m1";
 			serverflags = serverflags | 1;
 		}
 
 		else if (!(serverflags & 2))
 		{
-			mapname = "lq_e2m1";
+			mapname = original ? "e2m1" : "lq_e2m1";
 			serverflags = serverflags | 2;
 		}
 
 		else if (!(serverflags & 4))
 		{
-			mapname = "lq_e3m1";
+			mapname = original ? "e3m1" : "lq_e3m1";
 			serverflags = serverflags | 4;
 		}
 
 		else if (!(serverflags & 8))
 		{
-			mapname = "lq_e4m1";
+			mapname = original ? "e4m1" : "lq_e4m1";
 			serverflags = serverflags - 7;
 		}
 

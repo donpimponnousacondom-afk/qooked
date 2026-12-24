@@ -218,6 +218,10 @@ bool plat_set_fullscreen(bool on) {
 }
 
 bool plat_set_size(uint32_t w, uint32_t h) {
+    if (SDL_GetWindowFlags(g.win) & SDL_WINDOW_MAXIMIZED) { /* SDL ignores a size for such a window, without an error */
+        SDL_RestoreWindow(g.win);
+        SDL_SyncWindow(g.win);
+    }
     if (!SDL_SetWindowSize(g.win, (int)SDL_clamp(w, 320u, 16384u), (int)SDL_clamp(h, 200u, 16384u)))
         return fail("window size");
     SDL_SyncWindow(g.win);
@@ -356,13 +360,15 @@ static bool translate(const SDL_Event *e, HostEvent *out) {
         out->y = e->button.y * px;
         break;
     case SDL_EVENT_MOUSE_WHEEL: {
-        float turn = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+        /* Fine wheels and touchpads report many small parts of a step. SDL adds them up. */
+        int turn = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
+        if (!e->wheel.integer_x && !e->wheel.integer_y) return false;
         out->kind = Ev_Wheel;
         out->which = e->wheel.which;
         out->x = e->wheel.mouse_x * px;
         out->y = e->wheel.mouse_y * px;
-        out->dx = e->wheel.x * turn;
-        out->dy = e->wheel.y * turn;
+        out->dx = (float)(e->wheel.integer_x * turn);
+        out->dy = (float)(e->wheel.integer_y * turn);
         break;
     }
     case SDL_EVENT_GAMEPAD_ADDED:
@@ -452,6 +458,14 @@ uint64_t plat_poll(HostEvent *out, size_t cap) {
         }
     }
     return n;
+}
+
+/* Adds gamepads that SDL does not know from a gamecontrollerdb.txt. Returns how many are new, 0 without such a file.
+ * One that is plugged in already comes as an event. */
+uint32_t plat_pad_mappings(const uint8_t *file, size_t n) {
+    char path[4096];
+    int count = n < sizeof path ? SDL_AddGamepadMappingsFromFile(zstr(path, sizeof path, file, n)) : 0;
+    return count > 0 ? (uint32_t)count : 0;
 }
 
 bool plat_rumble(uint32_t pad, float low, float high, uint32_t ms) {

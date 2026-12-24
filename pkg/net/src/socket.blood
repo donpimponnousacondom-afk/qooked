@@ -5,8 +5,9 @@ namespace net
 /// The open UDP sockets. Close it before the program ends; copies share the same sockets.
 pub struct Socket {
     priv open: Vec<Port> = []
-    /// Listening failed on this port. Not tried again until another one is asked for.
+    /// Listening failed on this port. It is tried again every few seconds, because the program that has it may end.
     priv refused: u16 = 0
+    priv try_again: f64 = 0.0
     priv started: bool = false
     priv buffer: std.bytes.Bytes
 }
@@ -28,13 +29,15 @@ pub fn pump(mut n: Net, mut s: Socket, now: f64) needs { std.sys.Net, std.sys.Dn
         let (c, name): (u32, str) = ask
         n.resolved(now, c, look_up(name))
     }
-    s.open_wanted(mut n, n.wants(now))
+    // The first name can be typed before there is any socket, and "connect 7" means a neighbour.
+    if !s.started { s.started = true; n.look_around() }
+    s.open_wanted(mut n, now)
     s.flush(mut n)
     s.close_unwanted(n.wants(now))
     s.receive(mut n, now)
     n.tick(now)
     // Acknowledgements leave at once.
-    s.open_wanted(mut n, n.wants(now))
+    s.open_wanted(mut n, now)
     s.flush(mut n)
 }
 
@@ -61,25 +64,36 @@ priv fn look_up(name: str) -> Option<u32> needs { std.sys.Dns } {
     .None
 }
 
-priv fn Socket.open_wanted(mut s: Socket, mut n: Net, want: Vec<u32>) needs { std.sys.Net } {
-    if want.len() > 0 && !s.started {
-        s.started = true
-        let own: Vec<std.sys.Ipv4Addr> = std.sys.Net.local_addrs() catch { _ => [] }
-        for a in own { if a.bits() >> 24 != 127 && a.bits() != 0 { n.own.push(a.bits()) } }
-    }
+/// Which addresses this machine has.
+priv fn Net.look_around(mut n: Net) needs { std.sys.Net } {
+    let all: Vec<std.sys.Ipv4Addr> = std.sys.Net.local_addrs() catch { _ => return }
+    n.own.clear()
+    for a in all { if a.bits() >> 24 != 127 && a.bits() != 0 { n.own.push(a.bits()) } }
+}
+
+priv fn Socket.open_wanted(mut s: Socket, mut n: Net, now: f64) needs { std.sys.Net } {
+    let want: Vec<u32> = n.wants(now)
     for via in want {
         let have: u16 = s.port(via)
         if via != VIA_SERVER {
-            if have == 0 { let _ = s.open_port(via, 0) }
+            if have != 0 { continue }
+            // A laptop may have joined another network since the last time.
+            if via == VIA_CONTROL { n.look_around() }
+            let _ = s.open_port(via, 0)
             continue
         }
         if have == n.port() || (have != 0 && n.has_guests()) { continue }
         if have != 0 { s.close_unwanted(want.filter { v => v != VIA_SERVER }) }
-        if s.refused == n.port() { continue }
-        if s.open_port(via, n.port()) { s.refused = 0; n.bound = s.port(via) }
-        else {
+        let again: bool = s.refused == n.port()
+        if again && now < s.try_again { continue }
+        if s.open_port(via, n.port()) {
+            s.refused = 0
+            n.bound = s.port(via)
+            if again { n.text.push("Port ${n.port()} is free now: others can join\n") }
+        } else {
             s.refused = n.port()
-            n.text.push("Unable to open accept socket: port ${n.port()} is in use\n")
+            s.try_again = now + 5.0
+            if !again { n.text.push("Unable to open accept socket: port ${n.port()} is in use\n") }
         }
     }
 }

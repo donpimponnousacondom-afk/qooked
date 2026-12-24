@@ -48,7 +48,7 @@ pub struct HostEvent {
     /// Pixels from the top left for the mouse, -1..1 in `x` for a gamepad axis.
     pub x: f32 = 0.0
     pub y: f32 = 0.0
-    /// Raw mouse counts, or steps of the wheel. Down and right are positive for the mouse, up for the wheel.
+    /// Raw mouse counts, or whole steps of the wheel. Down and right are positive for the mouse, up for the wheel.
     pub dx: f32 = 0.0
     pub dy: f32 = 0.0
     /// Quake's key number (`q.K_...`), 0 if it has none. For a wheel K_MWHEELUP or K_MWHEELDOWN.
@@ -143,6 +143,7 @@ pub extern service Sdl {
     fn alert(title: [u8], text: [u8]) -> bool = "plat_alert"
     fn poll(mut out: [HostEvent]) -> u64 = "plat_poll"
     fn pad(mut out: PadState) -> bool = "plat_pad"
+    fn pad_mappings(file: [u8]) -> u32 = "plat_pad_mappings"
     fn rumble(pad: u32, low: f32, high: f32, ms: u32) -> bool = "plat_rumble"
     fn now_ns() -> u64 = "plat_now_ns"
     fn sleep_ns(ns: u64) = "plat_sleep_ns"
@@ -162,10 +163,12 @@ pub extern service TestKit {
     fn key(scancode: u32, down: bool) -> bool = "plat_test_key"
     fn motion(dx: f32, dy: f32, t: u64) -> bool = "plat_test_motion"
     fn button(button: u32, down: bool) -> bool = "plat_test_button"
-    fn wheel(dy: f32) -> bool = "plat_test_wheel"
+    fn wheel(dy: f32, ticks: i32) -> bool = "plat_test_wheel"
     fn focus(on: bool) -> bool = "plat_test_focus"
     fn text() -> bool = "plat_test_text"
-    fn pad_attach() -> u32 = "plat_test_pad_attach"
+    /// `known`: SDL knows what its buttons mean.
+    fn pad_attach(known: bool) -> u32 = "plat_test_pad_attach"
+    fn pad_guid() -> std.ffi.CStr = "plat_test_pad_guid"
     fn pad_button(b: u32, down: bool) -> bool = "plat_test_pad_button"
     fn pad_axis(a: u32, v: i32) -> bool = "plat_test_pad_axis"
     fn pad_rumbled() -> u32 = "plat_test_pad_rumbled"

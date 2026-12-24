@@ -24,11 +24,11 @@ You start every game with it. It shares key 1 with the axe: press 1 to take the 
 
 ## In multiplayer
 
-Everybody has one, and everybody sees and hears the saws of others where they are. Kills have their own messages.
+Everybody has one, and everybody sees and hears the saws of others where they are. The Ring of Shadows hides the saw as well, but not its noise. Kills have their own messages.
 
 ## For makers of maps and mods
 
 - `weapon_chainsaw` is the saw to pick up (`progs/g_saw.mdl`). The maps of LibreQuake have none, because everybody starts with one. With `saw_away 1` a map can decide where it is found.
 - `impulse 210` puts one before you, in single player.
-- The game program is `qc/chainsaw.qc`. It tells the client only two things, in ways that other Quake engines can show as well: entity effect 128 on a player means "holds the saw", and particles of colour 75 or 234 mean "bites flesh" or "bites something hard", with the direction out of the wall. All movement, smoke, light, sparks and blood are made on your own computer (`pkg/cl/src/saw.blood`, `pkg/render/src/effects_saw.blood`).
+- The game program is `qc/chainsaw.qc`. It tells the client only two things, in ways that other Quake engines can show as well: entity effect 128 on a player means "holds the saw, and can be seen", and particles of colour 75 or 234 mean "bites flesh" or "bites something hard", with the direction out of the wall. All movement, smoke, light, sparks and blood are made on your own computer (`pkg/cl/src/saw.blood`, `pkg/render/src/effects_saw.blood`).
 - Models and sounds are made by `tools/assets/make_saw.py` and `make_saw_sounds.py`. They are our own work: nothing is taken from DOOM.

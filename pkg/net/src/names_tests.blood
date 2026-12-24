@@ -1,0 +1,95 @@
+// Who is meant by a name, and what strangers leave behind.
+namespace net
+
+priv const OTHER: Addr = Addr { ip: 0x0a00_0002, port: 5001 }
+
+priv fn request() -> Vec<u8> {
+    let m: q.Msg = ctl(REQ_CONNECT)
+    m.string("QUAKE")
+    m.byte(PROTOCOL)
+    ctl_done(move m)
+}
+/// What a server with this name answers to a search.
+priv fn card(name: str) -> Vec<u8> {
+    let m: q.Msg = ctl(REP_SERVER_INFO)
+    m.string("1.2.3.4:26000")
+    m.string(name)
+    m.string("start")
+    m.byte(1)
+    m.byte(8)
+    m.byte(PROTOCOL)
+    ctl_done(move m)
+}
+priv fn names(n: Net) -> str {
+    let out: str = ""
+    for f in n.found() { out.push("${f.name}=${f.address} ") }
+    out
+}
+
+test "connections that end before the server has looked at them leave nothing behind" {
+    let a: Net = Net.new()
+    a.listen(true, 4, "Test")
+    a.set_info("start", 1)
+    let big: Vec<u8> = Vec.filled(64000, 7)
+    for _ in 0..200 {
+        a.incoming(0.0, VIA_SERVER, OTHER, request())
+        a.incoming(0.0, VIA_SERVER, OTHER, packet(FLAG_DATA, 0, big))
+        a.incoming(0.0, VIA_SERVER, OTHER, packet(FLAG_DATA, 1, [1]))
+        assert a.accept() is .None
+        let _ = a.outgoing()
+    }
+    assert a.conns.len() == 0
+    a.incoming(0.0, VIA_SERVER, OTHER, request())
+    assert a.accept() is .Some && a.conns.len() == 1
+}
+
+test "local is always the server in this program, and equal names get numbers" {
+    let b: Net = Net.new()
+    b.search(0.0)
+    for i in 1u32..=4 {
+        b.incoming(0.1, VIA_CONTROL, Addr { ip: 0x0a00_0000 + i, port: 26000 }, card(if i == 1 { "LOCAL" } else if i == 4 { "qooked" } else { "Qooked" }))
+    }
+    assert names(b) == "LOCAL0=10.0.0.1:26000 Qooked=10.0.0.2:26000 Qooked0=10.0.0.3:26000 qooked1=10.0.0.4:26000 "
+    let c: u32 = b.connect(1.0, "local") ?? 0
+    assert b.is_local(c) && b.status(c) == .Open
+    let d: u32 = b.connect(1.0, "QOOKED0") ?? 0
+    assert b.address(d) == "10.0.0.3:26000"
+    // Fifteen letters are the most that fit into the list.
+    b.incoming(0.2, VIA_CONTROL, Addr { ip: 0x0a00_0005, port: 26000 }, card("A long name of 15"))
+    b.incoming(0.2, VIA_CONTROL, Addr { ip: 0x0a00_0006, port: 26000 }, card("A long name of 15"))
+    assert names(b).contains("A long name of =10.0.0.5:26000 ") && names(b).contains("A long name of0=10.0.0.6:26000 ")
+}
+
+test "connect looks in the local network first when it does not know the name, or gets none" {
+    for (host, answers, goes_to) in [
+        ("", 1u32, "10.0.0.1:26000"), ("", 0, "No server found"), ("", 2, "More than one server found")
+        ("some server", 1, "10.0.0.1:26000"), ("nobody here", 1, "Could not resolve nobody here"), ("machine", 1, "?machine")
+    ] {
+        let b: Net = Net.new()
+        let c: u32 = b.connect(0.0, host) ?? 0
+        assert b.status(c) == .Connecting && b.searching(0.1) && b.unresolved() is .None
+        for i in 0..answers { b.incoming(0.2, VIA_CONTROL, Addr { ip: 0x0a00_0001 + i, port: 26000 }, card(if i == 0 { "Some Server" } else { "Another" })) }
+        let _ = b.outgoing()
+        b.tick(1.0)
+        assert b.status(c) == .Connecting
+        b.tick(1.6)
+        if goes_to.starts_with("?") {
+            // A machine whose name only the system knows.
+            let .Some(ask) = b.unresolved() else { assert false; return }
+            assert ask.0 == c && ask.1 == "machine"
+        } else if answers == 1 && goes_to.contains(":") {
+            let out: Vec<Datagram> = b.outgoing()
+            let last: Datagram = out[out.len() - 1].clone()
+            assert b.address(c) == goes_to && last.via == c && last.to.text() == goes_to && same_bytes(last.data, request())
+            b.tick(3.0)
+            assert b.status(c) == .Connecting && b.outgoing().len() == 0
+        } else {
+            assert b.status(c) == .Closed && b.why(c) == goes_to
+        }
+    }
+}
+priv fn same_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
