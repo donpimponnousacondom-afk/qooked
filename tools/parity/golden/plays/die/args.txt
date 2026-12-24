@@ -1,0 +1,1 @@
+-detail 0,1,4,100,600,725,1700 -map lq_e1m1 -skill 3 -frames 2600

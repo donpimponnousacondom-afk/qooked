@@ -1,13 +1,548 @@
-// The menus (menu.c), with pages for the options that Qooked adds.
+// The menus (menu.c): which page is open, its keys, the mouse, and the pages that lead to the others.
+// Lists of settings are in menu_options.blood, their rows in menu_rows.blood, network pages in menu_multi.blood.
 namespace ui
 
-pub struct Menu {}
+/// m_state_e, and the settings pages of Qooked.
+@repr(u32) @derive(Copy, Eq, Show, std.EnumTag)
+pub enum Page {
+    None, Main, Single, Load, Save, Multi, Join, Search, Servers, NewGame, Setup
+    Options, Video, Graphics, Sound, Game, Mouse, Keys, Help, Quit, Confirm
+}
 
-/// M_Keydown, M_Charinput, M_Draw, M_Menu_Main_f and friends.
-pub fn menu_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32) {}
-pub fn menu_char(mut cx: q.Ctx, mut u: Ui, ch: i32) {}
-pub fn menu_draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {}
-/// Opens a page by the name of its command: "menu_main", "menu_singleplayer", "menu_options", "menu_keys", "menu_video", "help",
-/// "menu_quit", ... True if there is such a page.
-pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool { false }
-pub fn menu_close(mut u: Ui) { u.dest = .Game }
+/// A place that the mouse can point at, in window pixels, as it was drawn last.
+@derive(Copy)
+struct Hot {
+    x: f32, y: f32, w: f32, h: f32
+    item: i32
+    /// Where the ten letters of a slider begin and how wide they are, 0 for anything else.
+    sx: f32 = 0.0
+    sw: f32 = 0.0
+}
+
+/// What the "are you sure" page runs.
+@repr(u32) @derive(Copy, Eq, Show)
+enum Sure { NewGame, Reset }
+
+pub struct Menu {
+    /// Page that is open, `.None` when the menu is closed.
+    pub page: Page = .None
+    /// Line of the cursor on every page.
+    cursors: [i32; 21] = [0; 21]
+    /// First line shown on pages that scroll.
+    top: i32 = 0
+    /// m_entersound: played when the page is drawn.
+    entersound: bool = false
+    /// What Quit and Confirm go back to, and whether the menu was open before.
+    prev: Page = .None
+    was_open: bool = false
+    /// Quit and Confirm: the cursor is on "yes".
+    yes: bool = false
+    sure: Sure = .NewGame
+    quit_text: u64 = 0
+    help_page: i32 = 0
+    /// bind_grab: the next key goes to the command under the cursor.
+    grab: bool = false
+    /// Rows of the settings page that is open.
+    rows: Vec<Row> = []
+    /// Window size and mode that "Apply" will set.
+    mode: [i32; 3] = [0; 3]
+    hot: Vec<Hot> = []
+    mouse: [f32; 2] = [-1.0, -1.0]
+    /// The mouse button went down on a slider and is still down.
+    drag: bool = false
+    // Pages of menu_multi.blood.
+    hostname: str = ""
+    name: str = ""
+    top_color: i32 = 0
+    bottom_color: i32 = 0
+    port: str = "26000"
+    address: str = ""
+    reason: str = ""
+    /// m_return_onerror: "connect" was sent from here.
+    joining: bool = false
+    search_start: f64 = 0.0
+    search_done: f64 = 0.0
+    maxplayers: i32 = 0
+    episodes: Vec<Episode> = []
+    episode: i32 = 0
+    level: i32 = 0
+    level_name: str = ""
+}
+
+/// M_DrawTextBox reads these; the names of the four quit messages of id's WinQuake are in `quit_text`.
+priv fn quit_lines(n: u64) -> [str; 4] {
+    match n {
+        0 => ["  Are you gonna quit    ", "  this game just like   ", "   everything else?     ", ""]
+        1 => [" Milord, methinks that  ", "   thou art a lowly     ", " quitter. Is this true? ", ""]
+        2 => [" Do I need to bust your ", "  face open for trying  ", "        to quit?        ", ""]
+        3 => [" Man, I oughta smack you", "   for trying to quit!  ", "     Press Y to get     ", "      smacked out.      "]
+        4 => [" Press Y to quit like a ", "   big loser in life.   ", "  Press N to stay proud ", "    and successful!     "]
+        5 => ["   If you press Y to    ", "  quit, I will summon   ", "  Satan all over your   ", "      hard drive!       "]
+        6 => ["  Um, Asmodeus dislikes ", " his children trying to ", " quit. Press Y to return", "   to your Tinkertoys.  "]
+        _ => ["  If you quit now, I'll ", "  throw a blanket-party ", "   for you next time!   ", ""]
+    }
+}
+
+priv fn at(u: Ui) -> i32 { u.menu.cursors[u.menu.page.tag()] }
+priv fn put_at(mut u: Ui, n: i32) { u.menu.cursors[u.menu.page.tag()] = n }
+
+/// A game runs, here or on another machine, and it is not a demo.
+priv fn playing(c: cl.Client) -> bool { c.cls.state == .Connected && !c.cls.playing }
+
+/// Shows a page (the common part of all M_Menu_..._f).
+priv fn show(mut u: Ui, page: Page) {
+    if u.dest != .Menu { u.menu.prev = .None }
+    u.dest = .Menu
+    u.menu.page = page
+    u.menu.entersound = true
+    u.menu.top = 0
+    u.menu.grab = false
+    u.menu.drag = false
+    u.menu.joining = false
+    u.menu.hot.clear()
+}
+
+/// Opens a page by the name of its command: "togglemenu", "menu_main", "menu_singleplayer", "menu_load", "menu_save",
+/// "menu_multiplayer", "menu_join", "menu_newgame", "menu_setup", "menu_options", "menu_video", "menu_graphics", "menu_sound",
+/// "menu_game", "menu_mouse", "menu_keys", "help", "menu_quit". True if there is such a page.
+pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool {
+    match name {
+        "togglemenu" => {
+            // M_ToggleMenu_f; the console is closed by whoever owns it before this runs.
+            if u.dest == .Menu && u.menu.page == .Main { menu_close(mut u) } else { show(mut u, .Main) }
+        }
+        "menu_main" => show(mut u, .Main)
+        "menu_singleplayer" => show(mut u, .Single)
+        "menu_load" => { u.wants_saves = true; show(mut u, .Load) }
+        "menu_save" => {
+            // M_Menu_Save_f: only a single player game that is not over can be saved.
+            if !playing(c) || c.st.intermission != 0 || c.st.maxclients != 1 { return true }
+            u.wants_saves = true
+            show(mut u, .Save)
+        }
+        "menu_multiplayer" => show(mut u, .Multi)
+        "menu_join" => { u.menu.reason = ""; show(mut u, .Join) }
+        "menu_newgame" => open_new_game(mut cx, mut u)
+        "menu_setup" => open_setup(mut cx, mut u)
+        "menu_options" => open_rows(mut cx, mut u, .Options)
+        "menu_video" => open_rows(mut cx, mut u, .Video)
+        "menu_graphics" => open_rows(mut cx, mut u, .Graphics)
+        "menu_sound" => open_rows(mut cx, mut u, .Sound)
+        "menu_game" => open_rows(mut cx, mut u, .Game)
+        "menu_mouse" => open_rows(mut cx, mut u, .Mouse)
+        "menu_keys" => show(mut u, .Keys)
+        "help" => { u.menu.help_page = 0; show(mut u, .Help) }
+        "menu_quit" => {
+            if u.dest == .Menu && u.menu.page == .Quit { return true }
+            over(mut u, .Quit)
+            u.menu.quit_text = (cx.rng.next() & 7).to_u64()
+        }
+        // The rerelease binds it; it shows nothing, as in QuakeSpasm.
+        "menu_credits" => {}
+        _ => return false
+    }
+    true
+}
+
+/// Shows Quit or Confirm in front of what is open now.
+priv fn over(mut u: Ui, page: Page) {
+    let was: bool = u.dest == .Menu && u.menu.page != .None
+    let back: Page = if was { u.menu.page } else { .None }
+    show(mut u, page)
+    u.menu.was_open = was
+    u.menu.prev = back
+    u.menu.yes = false
+}
+
+pub fn menu_close(mut u: Ui) {
+    if u.dest == .Menu { u.dest = .Game }
+    u.menu.page = .None
+    u.menu.grab = false
+    u.menu.drag = false
+    u.menu.hot.clear()
+}
+
+/// The next key must come here, whatever it is bound to: a key is being chosen for a command.
+pub fn menu_grabs(u: Ui) -> bool { u.dest == .Menu && u.menu.page == .Keys && u.menu.grab }
+
+/// M_TextEntry: typed letters mean something on this page.
+pub fn menu_wants_text(u: Ui) -> bool {
+    if u.dest != .Menu { return false }
+    match u.menu.page {
+        .Quit | .Confirm => true
+        .Setup => at(u) < 2
+        .Join => at(u) != 1
+        _ => false
+    }
+}
+
+/// Connecting failed: goes back to the page it came from and shows why (m_return_onerror). False if no page waits for it.
+pub fn menu_error(mut u: Ui, reason: str) -> bool {
+    if !u.menu.joining { return false }
+    u.menu.reason = reason.clone()
+    show(mut u, .Join)
+    true
+}
+
+// Keys ------------------------------------------------------------------------------------------------------------------------------
+
+priv fn is_enter(k: i32) -> bool { k == q.K_ENTER || k == q.K_KP_ENTER || k == q.K_ABUTTON }
+
+/// Up and down in a list that wraps around. True if the key was one of them.
+priv fn move_cursor(mut u: Ui, key: i32, count: i32, sideways: bool) -> bool {
+    let n: i32 = at(u)
+    if key == q.K_UPARROW || key == q.K_MWHEELUP || (sideways && key == q.K_LEFTARROW) {
+        n -= 1
+    } else if key == q.K_DOWNARROW || key == q.K_MWHEELDOWN || (sideways && key == q.K_RIGHTARROW) {
+        n += 1
+    } else if key == q.K_HOME {
+        n = 0
+    } else if key == q.K_END {
+        n = count - 1
+    } else { return false }
+    if n < 0 { n = count - 1 }
+    if n >= count { n = 0 }
+    put_at(mut u, n)
+    local_sound(mut u, "misc/menu1.wav")
+    true
+}
+
+/// M_Keydown. The mouse buttons come as K_MOUSE1 and K_MOUSE2 and mean the place that `menu_mouse` told last.
+pub fn menu_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32) {
+    if u.dest != .Menu { return }
+    let k: i32 = key
+    if menu_grabs(u) {
+        grab_key(mut cx, mut u, k)
+        return
+    }
+    if k == q.K_BBUTTON || k == q.K_MOUSE2 || k == q.K_MOUSE4 { k = q.K_ESCAPE }
+    if k == q.K_MOUSE1 {
+        let .Some(spot) = hot_at(u) else { return }
+        if u.menu.page == .Quit || u.menu.page == .Confirm { u.menu.yes = spot.item == 1 } else { put_at(mut u, spot.item) }
+        if spot.sw > 0.0 {
+            u.menu.drag = true
+            slide_to_mouse(mut cx, mut u, spot)
+            local_sound(mut u, "misc/menu3.wav")
+            return
+        }
+        k = q.K_ENTER
+    }
+    match u.menu.page {
+        .None => {}
+        .Main => main_key(mut cx, mut u, c, k)
+        .Single => single_key(mut cx, mut u, c, k)
+        .Load | .Save => save_key(mut cx, mut u, c, k)
+        .Multi => multi_key(mut cx, mut u, c, k)
+        .Join => join_key(mut cx, mut u, c, k)
+        .Search => { if k == q.K_ESCAPE { u.wants_servers = false; let _ = menu_open(mut cx, mut u, c, "menu_join") } }
+        .Servers => servers_key(mut cx, mut u, c, k)
+        .NewGame => new_game_key(mut cx, mut u, c, k)
+        .Setup => setup_key(mut cx, mut u, c, k)
+        .Options | .Video | .Graphics | .Sound | .Game | .Mouse => rows_key(mut cx, mut u, c, k)
+        .Keys => keys_key(mut cx, mut u, c, k)
+        .Help => help_key(mut cx, mut u, c, k)
+        .Quit | .Confirm => question_key(mut cx, mut u, c, k)
+    }
+}
+
+/// M_Charinput
+pub fn menu_char(mut cx: q.Ctx, mut u: Ui, ch: i32) {
+    if u.dest != .Menu { return }
+    match u.menu.page {
+        .Quit | .Confirm => {
+            if ch == 'y' || ch == 'Y' { menu_answer(mut cx, mut u, true) }
+            if ch == 'n' || ch == 'N' { menu_answer(mut cx, mut u, false) }
+        }
+        .Setup => setup_char(mut u, ch)
+        .Join => join_char(mut u, ch)
+        _ => {}
+    }
+}
+
+/// The mouse is at this place of the window, in pixels; `held` is the left button. Pointing at a line moves the cursor there, a slider
+/// follows while the button is down. Clicks and the wheel come to `menu_key` like any key.
+pub fn menu_mouse(mut cx: q.Ctx, mut u: Ui, x: f32, y: f32, held: bool) {
+    if !held { u.menu.drag = false }
+    if u.dest != .Menu || (u.menu.mouse[0] == x && u.menu.mouse[1] == y) { return }
+    u.menu.mouse = [x, y]
+    if u.menu.grab { return }
+    if u.menu.drag {
+        let n: i32 = at(u)
+        for h in u.menu.hot.clone() { if h.item == n && h.sw > 0.0 { slide_to_mouse(mut cx, mut u, h) } }
+        return
+    }
+    let .Some(spot) = hot_at(u) else { return }
+    if u.menu.page == .Quit || u.menu.page == .Confirm { u.menu.yes = spot.item == 1 } else { put_at(mut u, spot.item) }
+}
+
+priv fn hot_at(u: Ui) -> Option<Hot> {
+    let x: f32 = u.menu.mouse[0]
+    let y: f32 = u.menu.mouse[1]
+    for h in u.menu.hot { if x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h { return .Some(h) } }
+    .None
+}
+
+/// Remembers a line of the page, in units of the layout, for the mouse.
+priv fn hot(mut u: Ui, k: Canvas, x: f32, y: f32, w: f32, h: f32, item: i32) {
+    u.menu.hot.push(Hot { x: k.px(x), y: k.py(y), w: w * k.s, h: h * k.s, item })
+}
+
+priv fn main_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    if k == q.K_ESCAPE {
+        menu_close(mut u)
+        // With nothing to go back to, the demos start again.
+        if cx.cv.on(.ClStartdemos) && c.cls.demonum != -1 && c.cls.demos.len() > 0 && !c.cls.playing && c.cls.state != .Connected {
+            cx.cmd.add("demos\n")
+        }
+        return
+    }
+    if move_cursor(mut u, k, 5, false) || !is_enter(k) { return }
+    let name: str = match at(u) { 0 => "menu_singleplayer", 1 => "menu_multiplayer", 2 => "menu_options", 3 => "help", _ => "menu_quit" }
+    let _ = menu_open(mut cx, mut u, c, name)
+}
+
+priv fn single_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    if k == q.K_ESCAPE { show(mut u, .Main); return }
+    if move_cursor(mut u, k, 3, false) || !is_enter(k) { return }
+    match at(u) {
+        0 => {
+            if playing(c) {
+                over(mut u, .Confirm)
+                u.menu.sure = .NewGame
+            } else { start_new_game(mut cx, mut u, false) }
+        }
+        1 => { let _ = menu_open(mut cx, mut u, c, "menu_load") }
+        _ => { let _ = menu_open(mut cx, mut u, c, "menu_save") }
+    }
+}
+
+priv fn start_new_game(mut cx: q.Ctx, mut u: Ui, leave: bool) {
+    menu_close(mut u)
+    if leave { cx.cmd.add("disconnect\n") }
+    cx.cmd.add("maxplayers 1\ndeathmatch 0\ncoop 0\nmap start\n")
+}
+
+/// M_Load_Key, M_Save_Key
+priv fn save_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    if k == q.K_ESCAPE { show(mut u, .Single); return }
+    // One cursor for both pages (load_cursor).
+    let loading: bool = u.menu.page == .Load
+    if move_cursor(mut u, k, 20, true) {
+        let n: i32 = at(u)
+        u.menu.cursors[Page.Load.tag()] = n
+        u.menu.cursors[Page.Save.tag()] = n
+        return
+    }
+    if !is_enter(k) { return }
+    let slot: i32 = at(u)
+    if loading {
+        local_sound(mut u, "misc/menu2.wav")
+        if save_line(u, slot.to_u64()).is_none() { return }
+        u.loading = true
+        cx.cmd.add("load s$slot\n")
+    } else { cx.cmd.add("save s$slot\n") }
+    menu_close(mut u)
+}
+
+/// The comment of a saved game, without the underscores that the file has for spaces.
+priv fn save_line(u: Ui, slot: u64) -> Option<str> {
+    if slot >= u.saves.len() { return .None }
+    let .Some(s) = u.saves[slot].clone() else { return .None }
+    .Some(s.replace("_", " "))
+}
+
+/// M_Help_Key; a click turns the page too.
+priv fn help_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    let n: i32 = u.menu.help_page
+    if k == q.K_ESCAPE { show(mut u, .Main); return }
+    if k == q.K_UPARROW || k == q.K_RIGHTARROW || k == q.K_MWHEELDOWN || is_enter(k) { n += 1 }
+    if k == q.K_DOWNARROW || k == q.K_LEFTARROW || k == q.K_MWHEELUP { n -= 1 }
+    if n == u.menu.help_page { return }
+    u.menu.help_page = (n + 6) % 6
+    u.menu.entersound = true
+}
+
+/// M_Quit_Key, and the same for "are you sure". Left and right choose, the cursor starts on "no".
+priv fn question_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
+    if k == q.K_ESCAPE { menu_answer(mut cx, mut u, false); return }
+    if k == q.K_LEFTARROW || k == q.K_RIGHTARROW || k == q.K_UPARROW || k == q.K_DOWNARROW || k == q.K_TAB {
+        u.menu.yes = !u.menu.yes
+        local_sound(mut u, "misc/menu1.wav")
+        return
+    }
+    if is_enter(k) {
+        let yes: bool = u.menu.yes
+        menu_answer(mut cx, mut u, yes)
+    }
+}
+
+/// M_Quit_Char, SCR_ModalMessage
+priv fn menu_answer(mut cx: q.Ctx, mut u: Ui, yes: bool) {
+    let page: Page = u.menu.page
+    let back: Page = u.menu.prev
+    if !yes {
+        if u.menu.was_open {
+            u.menu.page = back
+            u.menu.entersound = true
+            u.menu.hot.clear()
+        } else { menu_close(mut u) }
+        return
+    }
+    if page == .Quit {
+        menu_close(mut u)
+        // Host_Quit_f asks again unless the console has the keys.
+        u.dest = .Console
+        cx.cmd.add("quit\n")
+        return
+    }
+    if u.menu.sure == .NewGame { start_new_game(mut cx, mut u, true); return }
+    cx.cmd.add("resetcfg\nexec default.cfg\n")
+    u.menu.page = back
+    u.menu.entersound = true
+}
+
+// Drawing ---------------------------------------------------------------------------------------------------------------------------
+
+/// M_Print: bronze letters. M_PrintWhite: white ones.
+priv fn m_print(mut out: Vec<q.Quad>, k: Canvas, x: f32, y: f32, s: str) { text(mut out, k.px(x), k.py(y), k.s, bronze(s), WHITE) }
+priv fn m_white(mut out: Vec<q.Quad>, k: Canvas, x: f32, y: f32, s: str) { text(mut out, k.px(x), k.py(y), k.s, s, WHITE) }
+priv fn m_char(mut out: Vec<q.Quad>, k: Canvas, x: f32, y: f32, ch: u32) { char_at(mut out, k.px(x), k.py(y), k.s, ch, WHITE) }
+/// How many letters a text has.
+priv fn letters(s: str) -> i32 {
+    let n: i32 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+priv fn m_mid(mut out: Vec<q.Quad>, k: Canvas, y: f32, s: str, white: bool) {
+    let x: f32 = 160.0 - letters(s).to_f32() * 4.0
+    if white { m_white(mut out, k, x, y, s) } else { m_print(mut out, k, x, y, s) }
+}
+/// M_DrawTransPic by name. Draws nothing if there is no such picture.
+priv fn m_pic(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, name: str, x: f32, y: f32) {
+    let .Some(p) = pic(mut cx, mut u, name) else { return }
+    draw_pic(u, mut out, p, k.px(x), k.py(y), k.s, WHITE)
+}
+/// A title in the middle.
+priv fn m_title(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, name: str, y: f32) {
+    let .Some(p) = pic(mut cx, mut u, name) else { return }
+    let (w, _) = pic_size(u, p)
+    draw_pic(u, mut out, p, k.px(std.f32.floor((320.0 - w) / 2.0)), k.py(y), k.s, WHITE)
+}
+/// The blinking arrow, 12 or 13, and the text cursor, 10 or 11.
+priv fn arrow(cx: q.Ctx) -> u32 { 12 + ((cx.realtime * 4.0).to_i64() & 1).to_u32() }
+priv fn caret(cx: q.Ctx) -> u32 { 10 + ((cx.realtime * 4.0).to_i64() & 1).to_u32() }
+
+/// M_DrawTextBox: `width` letters (it is always even) and `lines` lines inside a border.
+priv fn m_box(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, x: f32, y: f32, width: i32, lines: i32) {
+    box_column(mut cx, mut u, mut out, k, x, y, lines, "l")
+    let at_x: f32 = x + 8.0
+    let left: i32 = width
+    while left > 0 {
+        box_column(mut cx, mut u, mut out, k, at_x, y, lines, "m")
+        left -= 2
+        at_x += 16.0
+    }
+    box_column(mut cx, mut u, mut out, k, at_x, y, lines, "r")
+}
+priv fn box_column(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, x: f32, y: f32, lines: i32, side: str) {
+    m_pic(mut cx, mut u, mut out, k, "gfx/box_t$side.lmp", x, y)
+    for n in 0..lines {
+        let second: str = if n >= 1 && side == "m" { "2" } else { "" }
+        m_pic(mut cx, mut u, mut out, k, "gfx/box_m$side$second.lmp", x, y + 8.0 * (n + 1).to_f32())
+    }
+    m_pic(mut cx, mut u, mut out, k, "gfx/box_b$side.lmp", x, y + 8.0 * (lines + 1).to_f32())
+}
+
+/// The plaque and the title that most pages have.
+priv fn m_head(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, title: str) {
+    m_pic(mut cx, mut u, mut out, k, "gfx/qplaque.lmp", 16.0, 4.0)
+    m_title(mut cx, mut u, mut out, k, title, 4.0)
+}
+
+/// Main, single player, multiplayer: a picture with all lines, and the turning mark beside one of them.
+priv fn big_page(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, title: str, items: str, count: i32) {
+    m_head(mut cx, mut u, mut out, k, title)
+    m_pic(mut cx, mut u, mut out, k, items, 72.0, 32.0)
+    let frame: i64 = (cx.realtime * 10.0).to_i64() % 6 + 1
+    let n: i32 = at(u)
+    m_pic(mut cx, mut u, mut out, k, "gfx/menudot$frame.lmp", 54.0, 32.0 + 20.0 * n.to_f32())
+    for i in 0..count { hot(mut u, k, 54.0, 32.0 + 20.0 * i.to_f32(), 240.0, 20.0, i) }
+}
+
+/// M_Draw
+pub fn menu_draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
+    if u.dest != .Menu || u.menu.page == .None { return }
+    // Draw_FadeScreen
+    fill(mut out, 0.0, 0.0, u.w, u.h, black_alpha(0.5))
+    let page: Page = u.menu.page
+    if page == .Quit || page == .Confirm {
+        if u.menu.was_open {
+            u.menu.page = u.menu.prev
+            draw_page(mut cx, mut u, c, mut out)
+            u.menu.page = page
+        }
+        u.menu.hot.clear()
+        let k: Canvas = menu_canvas(cx, u)
+        question_draw(mut cx, mut u, mut out, k)
+    } else { draw_page(mut cx, mut u, c, mut out) }
+    if u.menu.entersound {
+        u.menu.entersound = false
+        local_sound(mut u, "misc/menu2.wav")
+    }
+}
+
+priv fn draw_page(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
+    let k: Canvas = menu_canvas(cx, u)
+    u.menu.hot.clear()
+    match u.menu.page {
+        .None | .Quit | .Confirm => {}
+        .Main => big_page(mut cx, mut u, mut out, k, "gfx/ttl_main.lmp", "gfx/mainmenu.lmp", 5)
+        .Single => big_page(mut cx, mut u, mut out, k, "gfx/ttl_sgl.lmp", "gfx/sp_menu.lmp", 3)
+        .Multi => big_page(mut cx, mut u, mut out, k, "gfx/p_multi.lmp", "gfx/mp_menu.lmp", 3)
+        .Load => saves_draw(mut cx, mut u, mut out, k, "gfx/p_load.lmp")
+        .Save => saves_draw(mut cx, mut u, mut out, k, "gfx/p_save.lmp")
+        .Join => join_draw(mut cx, mut u, mut out, k)
+        .Search => search_draw(mut cx, mut u, mut out, k)
+        .Servers => servers_draw(mut cx, mut u, mut out, k)
+        .NewGame => new_game_draw(mut cx, mut u, mut out, k)
+        .Setup => setup_draw(mut cx, mut u, mut out, k)
+        .Options | .Video | .Graphics | .Sound | .Game | .Mouse => rows_draw(mut cx, mut u, mut out, k)
+        .Keys => keys_draw(mut cx, mut u, mut out, k)
+        .Help => {
+            let n: i32 = u.menu.help_page
+            m_pic(mut cx, mut u, mut out, k, "gfx/help$n.lmp", 0.0, 0.0)
+            hot(mut u, k, 0.0, 0.0, 320.0, 200.0, 0)
+        }
+    }
+}
+
+/// M_Load_Draw, M_Save_Draw
+priv fn saves_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, title: str) {
+    m_title(mut cx, mut u, mut out, k, title, 4.0)
+    for i in 0..20u64 {
+        let y: f32 = 32.0 + 8.0 * i.to_f32()
+        let line: str = save_line(u, i) ?? "--- UNUSED SLOT ---"
+        m_print(mut out, k, 16.0, y, line)
+        hot(mut u, k, 8.0, y, 304.0, 8.0, i.to_i32())
+    }
+    m_char(mut out, k, 8.0, 32.0 + 8.0 * at(u).to_f32(), arrow(cx))
+}
+
+/// M_Quit_Draw, SCR_DrawNotifyString: a box with a question, "yes" and "no".
+priv fn question_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
+    let lines: [str; 4] = if u.menu.page == .Quit { quit_lines(u.menu.quit_text) } else {
+        match u.menu.sure {
+            .NewGame => ["", "Are you sure you want to", "   start a new game?    ", ""]
+            .Reset => ["This will reset all keys", "  and stored settings.  ", "       Continue?        ", ""]
+        }
+    }
+    m_box(mut cx, mut u, mut out, k, 56.0, 68.0, 24, 6)
+    for i in 0..4u64 { m_print(mut out, k, 64.0, 76.0 + 8.0 * i.to_f32(), lines[i]) }
+    let yes: bool = u.menu.yes
+    let x: f32 = if yes { 96.0 } else { 176.0 }
+    if yes { m_white(mut out, k, 104.0, 112.0, "Yes (Y)") } else { m_print(mut out, k, 104.0, 112.0, "Yes (Y)") }
+    if yes { m_print(mut out, k, 184.0, 112.0, "No (N)") } else { m_white(mut out, k, 184.0, 112.0, "No (N)") }
+    m_char(mut out, k, x, 112.0, arrow(cx))
+    hot(mut u, k, 92.0, 106.0, 72.0, 20.0, 1)
+    hot(mut u, k, 172.0, 106.0, 72.0, 20.0, 0)
+}

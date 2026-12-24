@@ -1,0 +1,262 @@
+// The input line of the console: editing, history and completion (Key_Console, Char_Console, Con_TabComplete).
+namespace ui
+
+struct Match { name: str, kind: str }
+
+/// Key_Console: editing keys. Letters come through `line_char`.
+priv fn line_key(mut cx: q.Ctx, mut u: Ui, key: i32) {
+    let ctrl: bool = u.con.down[q.K_CTRL.to_u64()]
+    let n: u64 = u.con.line.len()
+    match key {
+        q.K_ENTER | q.K_KP_ENTER => line_enter(mut cx, mut u)
+        q.K_TAB => complete(mut cx, mut u)
+        q.K_BACKSPACE => {
+            u.con.tab = ""
+            if u.con.pos > 0 {
+                u.con.pos -= 1
+                cut_byte(mut u.con.line, u.con.pos)
+            }
+        }
+        q.K_DEL => {
+            u.con.tab = ""
+            if u.con.pos < n { cut_byte(mut u.con.line, u.con.pos) }
+        }
+        q.K_HOME => if ctrl { u.con.back = most_back(u.con) } else { u.con.pos = 0 }
+        q.K_END => if ctrl { u.con.back = 0 } else { u.con.pos = n }
+        q.K_PGUP | q.K_MWHEELUP => u.con.back = std.num.min(u.con.back + scroll_step(u.con, ctrl), most_back(u.con))
+        q.K_PGDN | q.K_MWHEELDOWN => {
+            let step: u64 = scroll_step(u.con, ctrl)
+            u.con.back = if u.con.back > step { u.con.back - step } else { 0 }
+        }
+        q.K_LEFTARROW => if u.con.pos > 0 {
+            u.con.pos -= 1
+            u.con.blink = cx.realtime
+        }
+        q.K_RIGHTARROW => line_right(cx, mut u)
+        q.K_UPARROW => history_step(mut u, true)
+        q.K_DOWNARROW => history_step(mut u, false)
+        q.K_INS => if u.con.down[q.K_SHIFT.to_u64()] { u.con.paste = true } else { u.con.overwrite = !u.con.overwrite }
+        118 => if ctrl { u.con.paste = true }
+        99 => if ctrl {
+            // Ctrl+C gives the line up but leaves it readable.
+            cx.print("]${q.from_bytes(u.con.line)}\n")
+            line_set(mut u.con, "")
+            u.con.hist = u.con.history.len()
+        }
+        _ => {}
+    }
+}
+
+/// Two lines, or with Ctrl nearly a page.
+priv fn scroll_step(k: Console, page: bool) -> u64 {
+    let rows: u64 = (k.vis / 8.0).to_u64()
+    if page && rows > 6 { rows - 4 } else { 2 }
+}
+
+priv fn cut_byte(mut line: Vec<u8>, at: u64) { let _ = line.remove_copy(at) ?? 0 }
+
+priv fn line_set(mut k: Console, s: str) {
+    k.line = q.to_bytes(s)
+    k.pos = k.line.len()
+    k.tab = ""
+}
+
+/// Enter: the line runs, is echoed and goes into the history unless it repeats the last one.
+priv fn line_enter(mut cx: q.Ctx, mut u: Ui) {
+    let s: str = q.from_bytes(u.con.line)
+    cx.cmd.add("$s\n")
+    cx.print("]$s\n")
+    remember(mut u.con, s)
+    line_set(mut u.con, "")
+    u.con.back = 0
+}
+
+priv fn remember(mut k: Console, s: str) {
+    let n: u64 = k.history.len()
+    if !s.trim().is_empty() && (n == 0 || k.history[n - 1] != s) { k.history.push(s.clone()) }
+    if k.history.len() > MAX_HISTORY { let _ = k.history.remove(0) ?? "" }
+    k.hist = k.history.len()
+    k.draft = ""
+}
+
+/// At the end of the line, the right arrow brings back the last command letter by letter.
+priv fn line_right(cx: q.Ctx, mut u: Ui) {
+    if u.con.pos < u.con.line.len() {
+        u.con.pos += 1
+        u.con.blink = cx.realtime
+        return
+    }
+    if u.con.history.is_empty() { return }
+    let last: Vec<u8> = q.to_bytes(u.con.history[u.con.history.len() - 1])
+    if u.con.pos >= last.len() { return }
+    u.con.line.push(last[u.con.pos])
+    u.con.pos += 1
+}
+
+priv fn history_step(mut u: Ui, up: bool) {
+    let n: u64 = u.con.history.len()
+    if up {
+        if u.con.hist == 0 { return }
+        if u.con.hist == n { u.con.draft = q.from_bytes(u.con.line) }
+        u.con.hist -= 1
+    } else {
+        if u.con.hist >= n { return }
+        u.con.hist += 1
+    }
+    let s: str = if u.con.hist == n { u.con.draft.clone() } else { u.con.history[u.con.hist].clone() }
+    line_set(mut u.con, s)
+}
+
+/// Char_Console
+priv fn line_char(mut k: Console, ch: u8) {
+    if k.line.len() >= MAX_LINE { return }
+    k.tab = ""
+    if k.overwrite && k.pos < k.line.len() {
+        k.line[k.pos] = ch
+    } else {
+        let _ = k.line.insert_copy(k.pos, ch) ?? ()
+    }
+    k.pos += 1
+}
+
+/// Ctrl+V or Shift+Ins was pressed: the host then calls `paste` with the text of the clipboard.
+pub fn take_paste(mut u: Ui) -> bool { std.mem.replace(mut u.con.paste, false) }
+/// PasteToConsole: the first line of the text, at the cursor.
+pub fn paste(mut u: Ui, s: str) {
+    for b in q.to_bytes(s) {
+        if b == 10 || b == 13 || b == 8 { break }
+        if b < 32 { continue }
+        if u.dest == .Message { chat_char(mut u.con, b) } else { line_char(mut u.con, b) }
+    }
+}
+
+/// The history as a file (history.txt), and back again at the start.
+pub fn history_text(u: Ui) -> str {
+    let out: str = ""
+    for h in u.con.history {
+        out.push(h)
+        out.push("\n")
+    }
+    out
+}
+pub fn load_history(mut u: Ui, s: str) { for l in s.lines() { remember(mut u.con, l) } }
+
+/// Con_TabComplete: the first Tab completes as far as all matches agree and lists them, the next ones go through the list,
+/// with Shift backwards.
+priv fn complete(mut cx: q.Ctx, mut u: Ui) {
+    let line: str = q.from_bytes(u.con.line.view_of()[0..u.con.pos])
+    if line.is_empty() { return }
+    let first: bool = u.con.tab.is_empty()
+    if first { u.con.tab_from = word_start(u.con.line, u.con.pos) }
+    let from: u64 = u.con.tab_from
+    let word: str = q.from_bytes(u.con.line.view_of()[from..u.con.pos])
+    let command: str = command_before(u.con.line, from)
+    let partial: str = if first { word.clone() } else { u.con.tab.clone() }
+    if partial.is_empty() && command.is_empty() { return }
+    let list: Vec<Match> = find_matches(cx, u, command, partial)
+    if list.is_empty() { return }
+
+    let pick: str = common_start(list)
+    if first {
+        if list.len() > 1 {
+            let shown: str = "\n"
+            for m in list { shown.push(if m.kind.is_empty() { "   ${m.name}\n" } else { "   ${m.name} (${m.kind})\n" }) }
+            shown.push("\n")
+            cx.print(shown)
+        }
+    } else {
+        let n: u64 = list.len()
+        let back: bool = u.con.down[q.K_SHIFT.to_u64()]
+        let at: u64 = if back { n - 1 } else { 0 }
+        for i in 0..n {
+            if list[i].name == word { at = if back { (i + n - 1) % n } else { (i + 1) % n } }
+        }
+        pick = list[at].name.clone()
+    }
+
+    let rest: Vec<u8> = []
+    rest.push_bytes(u.con.line.view_of()[u.con.pos..])
+    let new: Vec<u8> = q.to_bytes(pick)
+    if from + new.len() + rest.len() > MAX_LINE { return }
+    u.con.line.truncate(from)
+    u.con.line.push_bytes(new)
+    u.con.pos = u.con.line.len()
+    // After the only match the next word can follow at once.
+    if list.len() == 1 && rest.is_empty() {
+        u.con.line.push(32)
+        u.con.pos += 1
+        u.con.tab = ""
+    } else {
+        u.con.tab = if partial.is_empty() { "" } else { partial }
+    }
+    u.con.line.push_bytes(rest)
+}
+
+priv fn is_break(c: u8) -> bool { c == ' ' || c == '"' || c == ';' }
+
+priv fn word_start(line: Vec<u8>, pos: u64) -> u64 {
+    let at: u64 = pos
+    while at > 0 && !is_break(line[at - 1]) { at -= 1 }
+    at
+}
+
+/// The command whose argument starts at `at`, empty if the command itself does.
+priv fn command_before(line: Vec<u8>, at: u64) -> str {
+    let from: u64 = at
+    while from > 0 && line[from - 1] != ';' { from -= 1 }
+    let words = q.tokenize(q.from_bytes(line.view_of()[from..at]))
+    std.text.ascii_lower_str(words.at(0))
+}
+
+priv fn common_start(list: Vec<Match>) -> str {
+    let best: str = list[0].name.clone()
+    for m in list {
+        let n: u64 = 0
+        while n < best.len() && n < m.name.len() && best.byte(n) == m.name.byte(n) { n += 1 }
+        best = best[0..n].clone()
+    }
+    best
+}
+
+priv fn add_match(mut out: Vec<Match>, partial: str, name: str, kind: str) {
+    if !std.text.ascii_lower_str(name).starts_with(partial) { return }
+    out.push(Match { name: name.clone(), kind: kind.clone() })
+}
+
+/// BuildTabList and FindCompletion, sorted by name.
+priv fn find_matches(cx: q.Ctx, u: Ui, command: str, typed: str) -> Vec<Match> {
+    let out: Vec<Match> = []
+    let partial: str = std.text.ascii_lower_str(typed)
+    match command {
+        "" => {
+            for v in cx.cv.list { add_match(mut out, partial, v.name, "cvar") }
+            for c in q.cmd_names() { add_match(mut out, partial, c.name, "command") }
+            for a in cx.cmd.aliases { add_match(mut out, partial, a.name, "alias") }
+        }
+        "map" | "changelevel" => {
+            // Ammo boxes are maps too, but nobody wants to play in one.
+            for f in cx.files.list("maps/", ".bsp") {
+                if !f.starts_with("maps/b_") { add_match(mut out, partial, f[5..f.len() - 4].clone(), "") }
+            }
+        }
+        "playdemo" | "timedemo" | "record" => for f in cx.files.list("", ".dem") { add_match(mut out, partial, f[0..f.len() - 4].clone(), "") }
+        "exec" => for f in cx.files.list("", ".cfg") { add_match(mut out, partial, f, "") }
+        "load" | "save" => {
+            for f in cx.files.list("", ".sav") { add_match(mut out, partial, f[0..f.len() - 4].clone(), "") }
+            for i in 0..u.saves.len() {
+                if u.saves[i].is_some() && !cx.files.has("s$i.sav") { add_match(mut out, partial, "s$i", "") }
+            }
+        }
+        "bind" | "unbind" => for i in 127..256 {
+            let name: str = q.keynum_to_string(i.to_i32())
+            if !name.starts_with("<") { add_match(mut out, partial, name, "") }
+        }
+        "toggle" | "cycle" | "cycleback" | "inc" | "reset" | "set" | "seta" => {
+            for v in cx.cv.list { add_match(mut out, partial, v.name, "") }
+        }
+        "alias" | "unalias" => for a in cx.cmd.aliases { add_match(mut out, partial, a.name, "") }
+        _ => {}
+    }
+    out.sort_by { a, b => std.text.cmp(a.name, b.name) }
+    out
+}

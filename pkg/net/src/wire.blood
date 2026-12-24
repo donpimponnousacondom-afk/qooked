@@ -1,0 +1,76 @@
+// The datagrams of Quake's network protocol (net_defs.h), written and read as bytes.
+//
+// Every datagram starts with a big-endian word: flags in the high half, the length of the whole
+// datagram in the low half. Data, acknowledgements and unreliable messages have a sequence number
+// as the second word. Control messages (finding servers, connecting) have none.
+namespace net
+
+pub const HEADER: u64 = 8
+pub const LENGTH_MASK: u32 = 0xffff
+pub const FLAG_DATA: u32 = 0x0001_0000
+pub const FLAG_ACK: u32 = 0x0002_0000
+pub const FLAG_EOM: u32 = 0x0008_0000
+pub const FLAG_UNRELIABLE: u32 = 0x0010_0000
+pub const FLAG_CTL: u32 = 0x8000_0000
+
+pub const PROTOCOL: i32 = 3
+
+pub const REQ_CONNECT: i32 = 0x01
+pub const REQ_SERVER_INFO: i32 = 0x02
+pub const REQ_PLAYER_INFO: i32 = 0x03
+pub const REQ_RULE_INFO: i32 = 0x04
+pub const REP_ACCEPT: i32 = 0x81
+pub const REP_REJECT: i32 = 0x82
+pub const REP_SERVER_INFO: i32 = 0x83
+pub const REP_PLAYER_INFO: i32 = 0x84
+pub const REP_RULE_INFO: i32 = 0x85
+
+/// NET_MAXMESSAGE: the longest message, put together from its fragments.
+pub const MAX_MESSAGE: u64 = 64000
+/// The longest datagram that is read: a QuakeSpasm peer does not cut messages into fragments.
+pub const MAX_PACKET: u64 = 64008
+/// How much of a reliable message goes into one datagram (DATAGRAM_MTU). Peers accept any size, and
+/// this one passes through every network whole. The C source sends up to 64000 bytes and leaves it
+/// to the routers, which often drop the pieces.
+pub const FRAGMENT: u64 = 1400
+
+/// A datagram with a sequence number.
+pub fn packet(flags: u32, seq: u32, body: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity(HEADER + body.len())
+    v.push_u32_be(flags | (HEADER + body.len()).to_u32())
+    v.push_u32_be(seq)
+    v.push_bytes(body)
+    v
+}
+
+/// A control message without its length, which `ctl_done` fills in.
+pub fn ctl(command: i32) -> q.Msg {
+    let m: q.Msg = q.Msg.new(MAX_MESSAGE)
+    m.long(0)
+    m.byte(command)
+    m
+}
+pub fn ctl_done(move m: q.Msg) -> Vec<u8> {
+    let v: Vec<u8> = move m.data
+    let n: u32 = v.len().to_u32()
+    v.put_u32_be(0, FLAG_CTL | (n & LENGTH_MASK))
+    v
+}
+
+/// The command and what follows it, if `data` is a well-formed control message.
+pub fn read_ctl(data: [u8]) -> Option<q.MsgReader> {
+    if data.len() < 5 { return .None }
+    let word: u32 = std.bytes.load_u32_be(data, 0)
+    if word & 0xffff_0000 != FLAG_CTL || (word & LENGTH_MASK).to_u64() != data.len() { return .None }
+    let body: Vec<u8> = []
+    body.push_bytes(data[4..])
+    .Some(q.MsgReader.new(move body, 0))
+}
+
+/// A string of a control message, held to `max` characters: C reads these into small arrays
+/// without a check.
+priv fn short(s: str, max: u64) -> str {
+    let b: Vec<u8> = q.to_bytes(s)
+    if b.len() <= max { return s.clone() }
+    q.from_bytes(b.view_of()[0..max])
+}
