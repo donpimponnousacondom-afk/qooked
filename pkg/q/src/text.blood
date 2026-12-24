@@ -134,7 +134,7 @@ pub fn fmt_short(v: f64) -> str {
     out
 }
 
-/// COM_Parse as a cursor: words, quoted strings, the single characters `{}()':` and `//` comments.
+/// COM_Parse as a cursor: words, quoted strings, the single characters `{}()':`, `//` and `/* */` comments.
 pub struct Parser { pub src: Vec<u8>, pub at: u64 = 0 }
 
 pub fn Parser.new(text: str) -> Parser { Parser { src: to_bytes(text), at: 0 } }
@@ -155,6 +155,12 @@ pub fn Parser.next(mut p: Parser) -> Option<str> {
             while p.at < n && p.src[p.at] != 0 && p.src[p.at] != '\n' { p.at += 1 }
             continue
         }
+        if p.src[p.at] == '/' && p.at + 1 < n && p.src[p.at + 1] == '*' {
+            p.at += 2
+            while p.at < n && p.src[p.at] != 0 && !(p.src[p.at] == '*' && p.at + 1 < n && p.src[p.at + 1] == '/') { p.at += 1 }
+            if p.at < n && p.src[p.at] != 0 { p.at += 2 }
+            continue
+        }
         break
     }
     let c: u8 = p.src[p.at]
@@ -171,7 +177,8 @@ pub fn Parser.next(mut p: Parser) -> Option<str> {
         return .Some(from_bytes([c]))
     }
     let from: u64 = p.at
-    while p.at < n && p.src[p.at] > ' ' && !is_single(p.src[p.at]) { p.at += 1 }
+    // A colon only stands alone at the start of a word, so `ip:port` stays whole.
+    while p.at < n && p.src[p.at] > ' ' && (p.at == from || p.src[p.at] == ':' || !is_single(p.src[p.at])) { p.at += 1 }
     .Some(from_bytes(p.src.view_of()[from..p.at]))
 }
 
