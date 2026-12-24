@@ -1,13 +1,30 @@
 // Saved games in the middle of everything: what is loaded is what was saved, and how it goes on depends on nothing that ran before.
 namespace qooked.soak
 
+/// Saved games have six decimals, so what is worked out again from them (absmax, the time) may differ in the last.
+priv fn same_numbers(a: str, b: str) -> bool {
+    let x: Vec<str> = a.replace("\"", " ").trim().split(" ")
+    let y: Vec<str> = b.replace("\"", " ").trim().split(" ")
+    if x.len() != y.len() { return false }
+    for i in 0..x.len() {
+        if x[i] == y[i] { continue }
+        if !x[i].contains(".") || !y[i].contains(".") { return false }
+        let m: f64 = q.atof(x[i])
+        let n: f64 = q.atof(y[i])
+        if !(std.f64.abs(m - n) <= 0.000003 * std.f64.max(1.0, std.f64.abs(m))) { return false }
+    }
+    true
+}
+
 /// The first line that differs, with both versions.
 priv fn first_difference(a: str, b: str) -> str {
     if a == b { return "" }
-    let x: Vec<str> = a.split("\n")
-    let y: Vec<str> = b.split("\n")
+    // Where a thing is linked is worked out again when loading (SV_LinkEdict), also for those that never were anywhere.
+    let x: Vec<str> = a.split("\n").filter { l => !l.starts_with("\"absm") }
+    let y: Vec<str> = b.split("\n").filter { l => !l.starts_with("\"absm") }
     for i in 0..std.num.min(x.len(), y.len()) {
-        if x[i] == y[i] { continue }
+        // The length of a frame belongs to the frame: loading takes one of 0.1 seconds, also in C.
+        if x[i] == y[i] || x[i].starts_with("\"frametime\"") || same_numbers(x[i], y[i]) { continue }
         // The entity it belongs to
         let k: u64 = i
         while k > 0 && x[k] != "{" { k -= 1 }
@@ -15,7 +32,7 @@ priv fn first_difference(a: str, b: str) -> str {
         for j in k..std.num.min(x.len(), k + 80) { if x[j].starts_with("\"classname\"") { class = x[j].clone(); break } }
         return "line $i in $class: ${x[i]} | ${y[i]}"
     }
-    "${x.len()} and ${y.len()} lines"
+    if x.len() == y.len() { "" } else { "${x.len()} and ${y.len()} lines" }
 }
 
 /// Loads `text` and plays on for some seconds, always with the same random numbers. Returns what happened as a number.

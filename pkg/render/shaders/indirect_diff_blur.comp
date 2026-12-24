@@ -22,7 +22,7 @@ void main() {
     int taps = lost && pc.round == 0u ? 24 : 8;
     // Light from small bright things comes in few rays and needs more of them.
     float spread = sqrt(max(M.y - M.z * M.z, 0.0)) / max(M.z, 1e-4);
-    float r = pc.radius * (0.12 + 0.88 * A.a) * mix(1.0, 0.2, min(1.0, n / 20.0)) * clamp(spread, 0.5, 2.5);
+    float r = pc.radius * (0.12 + 0.88 * A.a) * mix(1.0, 0.35, min(1.0, n / 20.0)) * clamp(spread, 0.5, 2.5);
     if (lost) r *= pc.round == 0u ? 2.2 : 1.4;
     r = max(r, 1.0);
     vec3 p = geo_pos(g), T, Bt;
@@ -31,22 +31,27 @@ void main() {
     float slack = plane_slack(g.viewz), sum = 1.0;
     rnd_seed(uvec2(lo), F.frame, 91u + pc.round);
     float turn = 6.2831853 * rnd();
+    // A point that is on another surface counts as this one: so nobody gives away more light than comes back, and small bright places keep theirs.
+    // Only pixels without a past need every neighbour more than that.
+    float even = 0.0;
     for (int i = 0; i < taps; i++) {
-      float d = sqrt((float(i) + 0.5) / float(taps)), an = float(i) * 2.39996323 + turn;
+      float d = sqrt((float(i) + 0.5) / float(taps)), an = float(i) * 2.39996323 + turn, full = exp(-1.5 * d * d);
+      even += full;
       vec3 q = p + (T * cos(an) + Bt * sin(an)) * (d * unit);
       vec3 s = project(q);
       if (s.z <= 0.0 || any(lessThan(s.xy, vec2(0))) || any(greaterThanEqual(s.xy, vec2(1)))) continue;
       ivec2 t = min(ivec2((s.xy * vec2(F.size) + F.jitter) / float(pc.step_)), ivec2(pc.size) - 1);
       Geo o = geo_at(pc.geo, t, pc.step_);
       if (o.sky || ((o.flags ^ g.flags) & GB_GUN) != 0u) continue;
-      float w = exp(-1.5 * d * d) * plane_weight(g.ng, geo_pos(o) - p, slack) * normal_weight(o.ng, g.ng, 0.75, 0.95);
+      float w = full * plane_weight(g.ng, geo_pos(o) - p, slack) * normal_weight(o.ng, g.ng, 0.75, 0.95);
       if (w <= 0.0) continue;
       A += w * FETCH(pc.a, t);
       B += w * FETCH(pc.b, t);
       sum += w;
     }
-    A = to_half(A / sum);
-    B = to_half(B / sum);
+    float self = lost ? 0.0 : max(even + 1.0 - sum, 0.0);
+    A = to_half((A + self * FETCH(pc.a, lo)) / (sum + self));
+    B = to_half((B + self * FETCH(pc.b, lo)) / (sum + self));
   }
   imageStore(img2d[pc.to_a], lo, A);
   imageStore(img2d[pc.to_b], lo, B);

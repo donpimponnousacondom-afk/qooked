@@ -15,7 +15,7 @@ enum RowKind {
 }
 /// Rows that are more than one setting.
 @derive(Copy, Eq, Show)
-enum Special { Size, Window, Apply, AlwaysRun, Invert, Quality, Classic, Scale, Console, Reset }
+enum Special { Size, Window, Apply, AlwaysRun, Invert, Quality, Sky, Classic, Scale, Console, Reset }
 
 struct Row {
     label: str
@@ -115,6 +115,7 @@ priv fn change(mut cx: q.Ctx, mut u: Ui, r: Row, dir: i32) {
             if i < 0 { i = n - 1 }
             if i >= n { i = 0 }
             cx.cv.set(r.cv, r.values[i.to_u64()])
+            if r.cv == .RScale { cx.cv.set(.RAutoquality, "0") }
         }
         .Do(what) => change_special(mut cx, mut u, what, dir)
         .Open(_) => {}

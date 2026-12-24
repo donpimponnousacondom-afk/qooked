@@ -1,9 +1,10 @@
 // The game without window, sound card and graphics card, for tests and for comparing with the C reference (docs/parity.md):
 //
 //   headless [-basedir DIR] [-game NAME] [--own DIR] [--map x] [--demo x] [--frames n] [--dt s] [--seed n] [--script file] [--trace file]
-//            [--detail a-b,c] [--detailout file] [--save-dir DIR] [--parity] [--quiet] [--sound] [+command ...]
+//            [--detail a-b,c] [--detailout file] [--save-dir DIR] [--parity] [--quiet] [--sound] [--pcm FILE] [+command ...]
 //
 // The game data: -basedir, then QOOKED_DATA, then the link `data`. --own puts a folder like assets/qooked over id1.
+// --pcm writes what the player hears: 32-bit floats, stereo, 48000 a second (ffmpeg -f f32le -ar 48000 -ac 2 -i FILE).
 // A script has lines "frame command". --parity starts as the C reference does: no config files, protocol 666, skill 1.
 namespace qooked.headless
 
@@ -55,7 +56,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let g: host.Game = host.Game.new(files, args)
     g.mods = qooked.folders.games(base)
     g.exact = true
-    g.audible = o.has("--sound")
+    g.audible = o.has("--sound") || o.has("--pcm")
     let dt: f64 = seconds(o.get("--dt", "1/72"))
     let frames: u64 = q.atoi(o.get("--frames", "200")).to_u64()
     let script: Vec<Line> = if o.has("--script") { read_script(q.from_bytes(std.sys.Fs.read(o.get("--script", ""))?)) } else { [] }
@@ -81,7 +82,8 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let frame: u64 = 0
     let played: bool = false
     let begun: u64 = std.sys.Clock.now()
-    let mix: Vec<f32> = Vec.filled(1600, 0.0)
+    let mix: Vec<f32> = Vec.filled((48000.0 * dt).round().to_u64() * 2, 0.0)
+    let heard: std.bytes.Bytes = std.bytes.Bytes.with_capacity(0)
     // With other machines. Then a frame also takes as long as it says.
     let wired: bool = o.has("--net")
     let wire: net.Socket = net.Socket.new()
@@ -97,7 +99,10 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         trace.push(std.mem.take(mut g.trace.text))
         detail.push(std.mem.take(mut g.trace.detail))
         clc.push(std.mem.take(mut g.trace.clc))
-        if g.audible { g.mixer.mix(mut mix) }
+        if g.audible {
+            g.mixer.mix(mut mix)
+            if o.has("--pcm") { for x in mix { heard.push_u32_le(x.to_bits()) } }
+        }
         if !quiet && g.log.len() > 0 { std.sys.Stdio.write_out(plain(g.log))? }
         let _ = qooked.gamedir.serve(mut g, mut setup, "")
         if g.cl.cls.playing { played = true }
@@ -113,6 +118,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     if o.has("--trace") { std.sys.write_text(o.get("--trace", ""), trace)? }
     if o.has("--detailout") { std.sys.write_text(o.get("--detailout", ""), detail)? }
     if o.has("--clc") { std.sys.write_text(o.get("--clc", ""), clc)? }
+    if o.has("--pcm") { std.sys.Fs.write(o.get("--pcm", ""), std.bytes.Bytes.into_vec(move heard))? }
     g.shutdown()
     if wired { net.pump(mut g.net, mut wire, g.cx.realtime); wire.close() }
     let _ = qooked.gamedir.serve(mut g, mut setup, "")

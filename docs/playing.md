@@ -39,6 +39,10 @@ Alt+Enter changes between window and whole screen. A window can be drawn larger 
 
 `vid_hdr 1` uses HDR when the desktop shows HDR, `vid_hdr 2` always.
 
+## Picture quality
+
+The first start begins with a level that fits the kind of graphics card. In the first seconds of play it measures how long the card needs for a picture and goes down or up until `r_targetfps` (60) is met with a tenth in reserve; then it says what it found on the console and stays there. It measures again only for another card, another version or a window of another size class. Choosing a quality in the menu or by `r_quality` ends that; "auto" in the menu begins it again. A `config.cfg` that sets `r_quality` counts as a choice.
+
 ## How fast is it?
 
     qooked --bench                      demo1, demo2 and demo3, with the settings you play with

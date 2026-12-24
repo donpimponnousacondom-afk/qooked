@@ -111,3 +111,23 @@ test "lamps fitted to the light maps of all maps" {
         }
     }
 }
+
+test "torches of one kind come out alike" {
+    provide { std.sys.Host } {
+        let b: model.Bsp = open_test_map("lq_e1m4")?
+        let m: MapLamps = parse_lamps(b)
+        let _ = fit_lamps(b, mut m)
+        // The three at the start of the map stand over bowls that throw shadows. With too few places looked at, one of them went out.
+        let lo: f32 = 1000.0
+        let hi: f32 = 0.0
+        let n: u64 = 0
+        for l in m.list {
+            let d: q.Vec3 = l.org.sub(q.v3(-2544.0, -3984.0, -114.0))
+            if d.dot(d) > 160000.0 { continue }
+            lo = std.f32.min(lo, lum(l.color))
+            hi = std.f32.max(hi, lum(l.color))
+            n += 1
+        }
+        assert n == 3 && hi < 1.6 * lo && lo > 1.5
+    }
+}
