@@ -1,16 +1,11 @@
 // Follows what the server says (cl_main.c). Messages are read in parse.blood, demos are in demo.blood, beams in tent.blood.
 namespace cl
 
-/// What parse.blood, update.blood, main.blood, demo.blood and tent.blood keep for themselves. The view reads
-/// `temps` and takes `sky` and `fog`.
+/// What parse.blood, update.blood, main.blood, demo.blood and tent.blood keep for themselves. The view reads `temps`.
 pub struct ParseState {
     /// Lightning of this frame, 30 units each (cl_temp_entities). Drawn like entities.
     pub temps: Vec<Ent> = []
     pub beams: Vec<Beam> = []
-    /// svc_skybox: a new sky.
-    pub sky: Option<str> = .None
-    /// svc_fog: density, red, green, blue 0..1 and the seconds to get there.
-    pub fog: Option<[f32; 5]> = .None
     /// A centre text came whose time has not begun to run.
     pub center_new: bool = false
     /// The server runs in this program and sends a message every frame: no smoothing between messages.
@@ -72,8 +67,6 @@ pub fn clear_state(mut c: Client) {
     for i in 0..q.MAX_BEAMS { c.p.beams.push(Beam {}) }
     c.p.center_new = false
     c.p.temps.clear()
-    c.p.sky = .None
-    c.p.fog = .None
     clear_particles(mut c)
 }
 

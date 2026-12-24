@@ -45,7 +45,7 @@ fn demo_message(mut cx: q.Ctx, mut c: Client) -> Option<Vec<u8>> fails { q.Stop 
     if size > q.MAX_MSGLEN.to_u64() { fail .Error("Demo message > MAX_MSGLEN") }
     if left < 16 + size { fail .EndGame("The demo is cut off\n") }
     c.st.mviewangles[1] = c.st.mviewangles[0]
-    c.st.mviewangles[0] = q.v3(float_at(c.p.demo, at + 4), float_at(c.p.demo, at + 8), float_at(c.p.demo, at + 12))
+    c.st.mviewangles[0] = q.v3(q.sane(float_at(c.p.demo, at + 4)), q.sane(float_at(c.p.demo, at + 8)), q.sane(float_at(c.p.demo, at + 12)))
     let data: Vec<u8> = Vec.with_capacity(size)
     data.push_bytes(c.p.demo.view_of()[at + 16..at + 16 + size])
     c.p.demo_at = at + 16 + size
