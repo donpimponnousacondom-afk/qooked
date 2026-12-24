@@ -16,7 +16,8 @@ if grep -q DT_RELR <<< "$versions"; then glibc=$(newest "${glibc:-0}" 2.36); fi
 dynamic=$(readelf -dW "$file")
 needed=$(sed -nE 's/.*\(NEEDED\).*\[(.*)\].*/\1/p' <<< "$dynamic" | xargs)
 runpath=$(sed -nE 's/.*\((RUNPATH|RPATH)\).*\[(.*)\].*/\2/p' <<< "$dynamic")
-avx=$(objdump -d --no-show-raw-insn "$file" | grep -cE '%[yz]mm' || true)
+# All of them have names that begin with v, also those that touch only the lower half of a register.
+avx=$(objdump -d --no-show-raw-insn "$file" | grep -cE '^ *[0-9a-f]+:[[:space:]]+v[a-z]' || true)
 echo "$(basename "$file"): $(stat -c %s "$file") bytes, glibc ${glibc:-none}, needs ${needed:-nothing}, AVX instructions $avx"
 
 [ "$(newest "$max" "${glibc:-0}")" = "$max" ] || fail "it needs glibc $glibc, the limit is $max"

@@ -17,7 +17,8 @@ void main() {
     out_albedo = vec4(0);
     out_normal = vec4(oct_encode(normalize(-dir)).xyxy);
     out_surface = vec4(1, 0, 0, 0);
-    out_motion = vec4(prev_project(F.prev_eye + dir).xy - px_uv(ivec2(gl_FragCoord.xy)), 0, 0);
+    vec3 old = prev_project_dir(dir);
+    out_motion = vec4(old.z > 0.01 ? old.xy - px_uv(ivec2(gl_FragCoord.xy)) : vec2(0), 0, 0);
     out_viewz = SKY_Z;
     out_glow = vec3(0);
     return;

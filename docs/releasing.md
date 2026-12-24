@@ -42,7 +42,7 @@ A tag is the number with a `v` in front: `v0.1.0`.
 2. Do what no machine does: play a map on a real computer, with sound. Save, load, change the quality, take a picture. After large changes let the [random player](development.md#tests) run for a night.
 3. Make one commit with
    - the number in `pkg/ui/src/screen.blood` (`VERSION`), which the console and `--version` show. It has to be that of the tag, with all three parts: `0.1.0`,
-   - the date in the changelog instead of "unreleased",
+   - the date in the changelog instead of "unreleased". The heading has to look exactly like this: `## [0.1.0] - 2026-12-24`,
    - what is no longer true in the readme and the [roadmap](roadmap.md).
 4. Rehearse: on GitHub open Actions, Release, "Run workflow", or type `gh workflow run release.yml`. It does everything except the signature and the draft. The archives stay with the run for seven days.
 5. Tag it:
@@ -67,13 +67,13 @@ A tag is the number with a `v` in front: `v0.1.0`.
 | Try | unpacks both on a bare Ubuntu, 24.04 and 22.04. Fetches the data as a player would, adds the menu entry, plays three demos, runs a server. On 24.04 it also plays in a window, drawn by the CPU, and keeps a picture of it |
 | Draft | only for a tag: signs the archives and puts them with `SHA256SUMS` and the text into a draft |
 
-Nothing that was compiled earlier is used anywhere. Every download has its checksum in the script that fetches it, and the actions of others are named by commit, not by tag.
+Nothing that was compiled earlier gets into an archive; only the tests take SDL3 from a cache. Every download has its checksum in the script that fetches it, `apt` checks its packages itself, and the actions of others are named by commit, not by tag.
 
 All of this is for Linux on x86-64. Windows is on the [roadmap](roadmap.md). Its alphas come from a workflow of their own, `.github/workflows/windows.yml`: a push to the branch `project/windows` builds and tries one, and publishes it as a pre-release if the message of the commit holds `[publish]`. The number of the next one is `VERSION` in that file.
 
 ## When something goes wrong
 
-- **A step fails.** Nobody has seen the tag yet, so you may take it back: `git push --delete origin v0.1.0`, then `git tag -d v0.1.0`. Repair `main` and tag again.
+- **A step fails.** If only a download or a machine of GitHub's failed, repeat that step: "Re-run failed jobs" on the page of the run, or `gh run rerun RUN --failed` with the number of the run. The steps that waited for it follow. If the fault is ours, take the tag back, for nothing is published yet: `git push --delete origin v0.1.0`, then `git tag -d v0.1.0`. Repair `main` and tag again.
 - **A fault shows after the release.** A published archive never changes, not even for a small thing. Release the next number, and add a sentence to the text of the old one.
 - **It is a security hole.** Follow [SECURITY.md](../SECURITY.md): prepare the new version in private, publish it, then the advisory.
 
@@ -87,5 +87,5 @@ They stay as they are until a person changes them, each in a commit of its own t
 | SDL3 | `tools/deps/sdl3.sh` |
 | shader compiler, Vulkan headers, validation layer | `tools/deps/vulkan.sh` |
 | the QuakeC compiler FTEQCC | `tools/deps/qcc.sh`. Compile `progs.dat` again in the same commit |
-| LibreQuake | `tools/get-data.sh`. Its maps are what the tests play, so expect new expected values |
+| LibreQuake | `tools/get-data.sh`: version, checksums and the list of its files. Its maps are what the tests play, so expect new expected values |
 | GitHub's actions | Dependabot opens a pull request once a week |

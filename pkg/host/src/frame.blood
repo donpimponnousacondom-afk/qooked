@@ -1,7 +1,7 @@
 // One turn of everything, in the order of _Host_Frame (host.c), and the errors that end a game.
 namespace host
 
-/// The server runs at this rate at most when the picture is faster (host_netinterval), because its physics depend on it.
+/// The server runs at about this rate when the picture is faster (host_netinterval), because its physics depend on it.
 const NET_INTERVAL: f64 = 1.0 / 72.0
 
 /// Host_Frame: `dt` is the time since the last call in seconds. False if it is too early for a frame (host_maxfps); then nothing
@@ -78,7 +78,9 @@ priv fn Game.step(mut g: Game) fails { q.Stop } {
         // Renderer and server apart from each other, as vkQuake does it.
         g.accum += std.num.clamp(g.cx.frametime, 0.0, 0.2)
         cl.build_move(mut g.cx, mut g.cl)
-        if g.accum >= NET_INTERVAL {
+        // To the nearest picture. C waits for the full time, so a screen with 75 Hz gets 37 turns of the server in a second, and one with 144 Hz
+        // sometimes two pictures for a turn and sometimes three.
+        if g.accum + std.num.clamp(g.cx.frametime, 0.0, 0.2) / 2.0 >= NET_INTERVAL {
             let real: f64 = g.cx.frametime
             g.cx.frametime = std.num.min(g.accum, 0.1)
             g.accum = 0.0
@@ -264,7 +266,7 @@ priv fn Game.show(mut g: Game) {
         g.ui.loading = false
         g.cx.print("load failed.\n")
     }
-    if cl.next_piece(mut g.cl, g.cx.realtime) is .Some(p) { g.wants.push(Want.Append { path: p.name.clone(), data: p.data.clone(), first: p.first }) }
+    if cl.next_piece(mut g.cl, g.cx.realtime) is .Some(p) { g.write_piece(p) }
     let text: str = g.cx.take_out()
     if text.len() > 0 { g.log.push(text) }
     if g.dedicated { return }
@@ -292,7 +294,7 @@ priv fn Game.show(mut g: Game) {
     for c in more { cmds.push(c.clone()) }
     g.sounds = move cmds
     g.listen()
-    for f in ui.take_files(mut g.ui) { g.wants.push(Want.Write { path: f.name.clone(), data: f.data.clone() }) }
+    for f in ui.take_files(mut g.ui) { g.write_bytes(f.name, f.data.clone()) }
     if g.ui.wants_saves { g.ui.wants_saves = false; g.wants.push(Want.Saves) }
     if g.ui.wants_shot { g.ui.wants_shot = false; g.wants.push(Want.Shot { path: "" }) }
     if g.ui.wants_servers {

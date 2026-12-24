@@ -1,0 +1,97 @@
+// Whole pictures of places that ordinary maps do not have: water that hides its ground, and what is behind clear water.
+namespace render
+
+/// Draws a scene without things and returns the average of the brightest number of each pixel in the middle of the picture.
+fn surface_draw(mut s: GeoStage, world: u32, org: q.Vec3, angles: q.Vec3, parts: [q.Particle]) -> f32 needs { gpu.Vk, Pod } fails { RenderError } {
+    let sc: q.Scene = q.Scene { world: .Some(world), map_serial: s.serial, time: 1.0, dt: 0.02, cut: true }
+    sc.view = q.View { org, angles, w: GEO_W.to_f32(), h: GEO_H.to_f32(), fov_x: 90.0, fov_y: 61.93 }
+    for p in parts { sc.parts.push(p) }
+    let st: u32 = s.r.frame(mut s.cx, s.models, sc, [], [], GEO_W, GEO_H)?
+    if st != gpu.FRAME_OK { fail RenderError { why: "state $st" } }
+    let (w, h, px) = s.r.picture()?
+    let sum: f32 = 0.0
+    for y in h.to_u64() / 4..h.to_u64() * 3 / 4 {
+        for x in w.to_u64() / 4..w.to_u64() * 3 / 4 {
+            let i: u64 = (y * w.to_u64() + x) * 4
+            sum += std.num.max(px[i], std.num.max(px[i + 1], px[i + 2])).to_f32()
+        }
+    }
+    sum / (w * h / 4).to_f32()
+}
+
+fn surface_open(quality: str) -> GeoStage needs { gpu.Vk, Pod, std.sys.Fs } fails { RenderError, std.sys.IoError } {
+    let s: GeoStage = geo_open(["lq_e1m1"], [])?
+    let _ = s.cx.cv.set_name("r_quality", quality)
+    let _ = s.cx.cv.set_name("r_autoexposure", "0")
+    s
+}
+
+fn surface_end(mut s: GeoStage) needs { gpu.Vk } {
+    let st: gpu.Stats = gpu.Stats {}
+    gpu.Vk.stats(mut st)
+    assert st.validation == 0 && st.errors == 0
+    s.r.close()
+}
+
+/// A place in the air above a large face of water, and the face's height.
+fn water_place(b: model.Bsp) -> Option<q.Vec3> {
+    let best: Option<q.Vec3> = .None
+    let most: f32 = 0.0
+    for f in b.faces {
+        if f.kind != .Water || b.planes[f.plane].normal.z < 0.9 { continue }
+        let mid: q.Vec3 = q.Vec3 {}
+        for k in 0..f.numverts { mid = mid.add(b.face_verts[f.firstvert + k]) }
+        mid = mid.scale(1.0 / f.numverts.to_f32())
+        let least: f32 = 1.0e9
+        for k in 0..f.numverts { least = std.f32.min(least, b.face_verts[f.firstvert + k].sub(mid).length()) }
+        let over: model.Leaf = b.leafs[b.leaf_at(mid.add(q.v3(0.0, 0.0, 40.0)))]
+        let below: model.Leaf = b.leafs[b.leaf_at(mid.sub(q.v3(0.0, 0.0, 20.0)))]
+        if over.contents == q.CONTENTS_EMPTY && below.contents == q.CONTENTS_WATER && least > most {
+            most = least
+            best = .Some(mid)
+        }
+    }
+    best
+}
+
+test "surfaces: without rays, water that hides its ground is lit, and clear water shows what burns behind it" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = surface_open("0")?
+        let world: u32 = s.models.load_world(mut s.cx, "maps/lq_e1m1.bsp") ?? 0
+        s.serial = 1
+        let .Some(at) = water_place(s.models.bsps[s.models.bsp_of(world) ?? 0]) else { assert false; return }
+        let eye: q.Vec3 = at.add(q.v3(0.0, 0.0, 40.0))
+        let down: q.Vec3 = q.v3(80.0, 0.0, 0.0)
+        let _ = surface_draw(mut s, world, eye, down, [])?
+        s.r.geo.clear = true
+        let clear: f32 = surface_draw(mut s, world, eye, down, [])?
+        let parts: Vec<q.Particle> = []
+        for i in 0..40u32 { parts.push(q.Particle { org: at.add(q.v3((i % 8).to_f32() * 4.0 - 14.0, (i / 8).to_f32() * 4.0 - 8.0, -14.0)), kind: .Fire, life: 1.0, seed: i }) }
+        let fire: f32 = surface_draw(mut s, world, eye, down, parts)?
+        s.r.geo.clear = false
+        let solid: f32 = surface_draw(mut s, world, eye, down, [])?
+        std.sys.Stdio.eprintln("clear $clear, with fire below $fire, opaque $solid")
+        assert solid > 15.0
+        assert fire > clear + 1.0
+        surface_end(mut s)
+    }
+}
+
+test "surfaces: r_pom switches the depth of textures" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = surface_open("0")?
+        let world: u32 = s.models.load_world(mut s.cx, "maps/lq_e1m1.bsp") ?? 0
+        s.serial = 1
+        let flat: Vec<u8> = []
+        let other: u64 = 0
+        for on in ["0", "1"] {
+            let _ = s.cx.cv.set_name("r_pom", on)
+            let _ = surface_draw(mut s, world, q.v3(177.0, -471.0, 217.0), q.v3(26.0, 269.0, 0.0), [])?
+            let (_, _, px) = s.r.picture()?
+            for i in 0..flat.len() { if px[i] != flat[i] { other += 1 } }
+            flat = px
+        }
+        assert other > 1000
+        surface_end(mut s)
+    }
+}

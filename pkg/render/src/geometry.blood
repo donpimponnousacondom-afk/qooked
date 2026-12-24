@@ -47,6 +47,9 @@ pub struct Geometry {
     pub clear: bool = false
     /// Visibility: the leaf the clusters were marked for, its bits, and the clusters of this frame by distance.
     pub seen_from: u32 = 0xffff_fffe
+    /// Where the eye was then, and whether that leaf touches a liquid.
+    pub seen_at: q.Vec3 = q.Vec3 {}
+    pub seen_wet: bool = false
     pub pvs: Vec<u8> = []
     pub near: Vec<Cluster> = []
     pub pipe: u32 = 0
@@ -92,10 +95,13 @@ pub fn Geometry.begin(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene
     if fr.cut_size || sc.cut || !g.started { fr.cut = true }
     g.was = g.cam
     g.cam = camera_of(sc.view)
-    // A picture smaller than the window (viewsize): the angles are those of the part. The rest is hidden behind the frame.
+    // A picture smaller than the window (viewsize, a status bar that hides what is behind it): the angles are those of the part, and the
+    // camera looks at its middle, where the crosshair is. The rest is hidden behind the frame.
     if sc.view.w >= 1.0 && sc.view.h >= 1.0 {
         g.cam.tan_x *= std.num.max(1.0, w.to_f32() / sc.view.w)
         g.cam.tan_y *= std.num.max(1.0, h.to_f32() / sc.view.h)
+        g.cam.shift_x = std.f32.clamp((2.0 * sc.view.x + sc.view.w) / w.to_f32() - 1.0, -1.0, 1.0)
+        g.cam.shift_y = std.f32.clamp((2.0 * sc.view.y + sc.view.h) / h.to_f32() - 1.0, -1.0, 1.0)
     }
     if fr.cut { g.was = g.cam }
     g.started = true
@@ -122,12 +128,14 @@ pub fn Geometry.begin(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene
     fr.d.up = c.up
     fr.d.tan_x = c.tan_x
     fr.d.tan_y = c.tan_y
+    fr.d.shift = [c.shift_x, c.shift_y]
     fr.d.prev_eye = p.eye
     fr.d.prev_fwd = p.fwd
     fr.d.prev_right = p.right
     fr.d.prev_up = p.up
     fr.d.prev_tan_x = p.tan_x
     fr.d.prev_tan_y = p.tan_y
+    fr.d.prev_shift = [p.shift_x, p.shift_y]
     fr.d.time = (sc.time - std.f64.floor(sc.time / 3600.0) * 3600.0).to_f32()
     fr.d.dt = sc.dt
     fr.d.contents = sc.contents
@@ -212,7 +220,8 @@ pub fn Geometry.need_bsp(mut g: Geometry, mut cx: q.Ctx, models: model.Models, a
     while g.bsps.len() < models.bsps.len() { g.bsps.push(BspMesh {}) }
     if g.bsps[at].subs.len() > 0 { return }
     let tex: u32 = mats.add_bsp(mut cx, models.bsps[at])
-    let is_world: bool = models.bsps[at].submodels.len() > 1 || at == 0
+    // Any other file is a thing that stands somewhere, however many submodels it has.
+    let is_world: bool = if models.world is .Some(w) { models.bsp_of(w) == .Some(at) } else { false }
     let mesh: BspMesh = g.add_bsp(models.bsps[at], tex, is_world)?
     g.bsps[at] = move mesh
 }
@@ -290,17 +299,19 @@ priv const ITEM_GLOW: f32 = 0.12
 pub fn Geometry.add_brush(mut g: Geometry, models: model.Models, e: q.DrawEnt, bsp: u32, sub: u32, sc: q.Scene) needs { gpu.Vk } {
     let s: SubMesh = g.bsps[bsp].subs[sub]
     let at: u32 = g.insts.len().to_u32()
-    let i: Inst = Inst { xform: place(e.org, e.angles, 1.0, true), part: s.first, frame: if e.frame != 0 { 1 } else { 0 }, alpha: e.alpha, glow: e.glow, id: e.id }
+    let i: Inst = Inst { xform: place(e.org, e.angles, e.scale, true), part: s.first, frame: if e.frame != 0 { 1 } else { 0 }, alpha: e.alpha, glow: e.glow, id: e.id }
     g.remember(mut i, e, NONE)
     if sub == 0 && e.id != NONE && models.world is .Some(w) {
-        let light: q.Vec3 = models.bsps[models.bsp_of(w) ?? 0].light_at(e.org.add(s.mins.add(s.maxs).scale(0.5)), sc.styles)
-        i.light = light_of(light)
+        i.light = light_of_place(models.bsps[models.bsp_of(w) ?? 0], e.org.add(s.mins.add(s.maxs).scale(0.5 * e.scale)), sc.styles)
         if g.tracing { i.glow = std.num.max(i.glow, ITEM_GLOW) }
+    } else if models.bsps[bsp].light.len() == 0 {
+        // The liquids of a map that no light tool has seen; its walls have one bright sample (Geometry.add_bsp).
+        i.light = AS_PAINTED
     }
     g.insts.push(i)
     let glass: bool = e.alpha < 0.999
     let (mins, maxs) = moved_box(i.xform, s.mins, s.maxs)
-    if g.bsps[bsp].clusters.len() > 0 && sub == 0 {
+    if g.bsps[bsp].clusters.len() > 0 && sub == 0 && e.id == NONE {
         g.draw_world(bsp, at)
     } else if g.cam.sees(mins, maxs) {
         let opaque: u32 = if glass { 0 } else if g.clear { s.liquid[0] } else { s.liquid[0] + s.liquid[1] }
@@ -321,6 +332,12 @@ pub fn Geometry.add_brush(mut g: Geometry, models: model.Models, e: q.DrawEnt, b
 
 /// Quake's light numbers (128 is normal, display values) as irradiance / pi.
 pub fn light_of(c: q.Vec3) -> q.Vec3 { q.v3(linear(c.x / 128.0), linear(c.y / 128.0), linear(c.z / 128.0)) }
+
+/// Light in which a surface looks as its texture is painted.
+priv const AS_PAINTED: q.Vec3 = q.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+
+/// The light a thing gets at a place of the map. Without any light data it is as bright as can be there, as in Quake (Bsp.light_at).
+pub fn light_of_place(b: model.Bsp, p: q.Vec3, styles: [f32]) -> q.Vec3 { light_of(b.light_at(p, styles)) }
 
 /// Looks up where a thing was in the last frame and notes where it is now.
 pub fn Geometry.remember(mut g: Geometry, mut i: Inst, e: q.DrawEnt, slot: u32) {
@@ -353,6 +370,7 @@ pub fn Geometry.send(mut g: Geometry, mut fr: Frame) needs { gpu.Vk, Pod } {
     if fr.cut { flags = flags | FRAME_CUT }
     if fr.d.contents <= q.CONTENTS_WATER && fr.d.contents >= q.CONTENTS_LAVA { flags = flags | FRAME_UNDERWATER }
     if fr.rays { flags = flags | FRAME_RAYS }
+    if fr.q.relief { flags = flags | FRAME_RELIEF }
     fr.d.flags = flags
     let at: u64 = gpu.Vk.frame_index().to_u64() * FRAME_STEP
     let _ = put_frame(g.frame_buf, at, fr.d)

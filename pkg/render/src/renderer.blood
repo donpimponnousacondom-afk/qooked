@@ -91,10 +91,15 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
             r.fr.d.img.result = r.spare
         }
         gpu.Vk.mark(1)
+    } else if !r.post.fits(r.fr) {
+        // The window went from SDR to HDR or back: `result` has to follow, with or without a map.
+        r.post.resize(mut cx, mut r.fr)?
     }
     if sc.world is .Some(world) {
         if !r.has_map || r.map_serial != sc.map_serial {
             r.mats.clear_bsps()
+            // The pictures of the old map are gone before those of the new one come.
+            let _ = gpu.Vk.wait_idle()
             r.geo.load_map(mut cx, mut r.fr, models, world, mut r.mats)?
             r.lights.load_map(mut cx, mut r.fr, models, world)?
             r.lights.send_light_map(r.geo.lightmaps.buf)
@@ -117,6 +122,7 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
         r.fr.d.materials = if r.mats.buf == 0 { 0 } else { gpu.Vk.buf_addr(r.mats.buf) }
         r.fr.d.tex_now = if r.mats.now == 0 { 0 } else { gpu.Vk.buf_addr(r.mats.now) }
         r.fog.look(cx, mut r.fr)
+        r.fr.d.spare[0] = r.compose.liquids_packed(cx)
         r.geo.send(mut r.fr)
         gpu.Vk.mark(2)
         r.sky.update(mut cx, mut r.fr, sc)?

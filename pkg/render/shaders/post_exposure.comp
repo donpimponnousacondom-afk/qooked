@@ -22,7 +22,9 @@ void main() {
   }
   if (sane(vec4(pc.st.level, pc.st.focus, 1, 1)).z == 0.0) pc.st.level = pc.st.focus = 0.0;
   float level = weight > 0.0 ? sum / weight : pc.st.level;
-  float z = F.img.gb_viewz != 0 ? FETCH(F.img.gb_viewz, F.size / 2u).r : 512.0;
+  // What the player aims at is sharp.
+  uvec2 aim = min(uvec2(max((0.5 + 0.5 * F.shift) * vec2(F.size), vec2(0))), F.size - 1u);
+  float z = F.img.gb_viewz != 0 ? FETCH(F.img.gb_viewz, aim).r : 512.0;
   z = clamp(z, 24.0, 4096.0);
   if (pc.cut != 0u || pc.st.focus == 0.0) {
     pc.st.level = level;

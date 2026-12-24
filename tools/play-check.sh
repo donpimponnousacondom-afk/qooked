@@ -1,7 +1,7 @@
 #!/bin/bash
 # Plays Qooked the way a person does, with real keys on a private X display, and says what went wrong.
 #
-#   tools/shaders.sh; blood build --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|restart|window|fresh]...
+#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|restart|window|fresh]...
 #
 # Side by side, by default the first three:
 #   play   the menu, a new game, walking, shooting, the chainsaw, saving, loading, the console, another map, window sizes,
@@ -22,6 +22,9 @@ out=$(mkdir -p "$1" && cd "$1" && pwd)
 shift
 parts=("$@")
 [ $# -gt 0 ] || parts=(play net bare)
+for part in "${parts[@]}"; do
+  case $part in play | net | bare | menus | restart | window | fresh) ;; *) echo "play-check: there is no part $part" >&2; exit 64 ;; esac
+done
 bin=$root/build/qooked
 export QOOKED_DATA=${QOOKED_DATA:-$(readlink -f "$root/data/../full" 2>/dev/null)}
 [ -d "$QOOKED_DATA/id1" ] || { echo "play-check: set QOOKED_DATA to the folder that holds id1" >&2; exit 2; }

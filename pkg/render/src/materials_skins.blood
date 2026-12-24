@@ -1,4 +1,4 @@
-// Materials of alias models and sprites: made when something first shows them, then kept.
+// Materials of alias models and sprites: made when something first shows them, then kept until they are too many (Materials.clear_bsps).
 namespace render
 
 /// The material of a model's skin at this time. `team`: shirt and trouser colours of a player, 0..15 each.
@@ -24,7 +24,6 @@ pub fn Materials.skin(mut m: Materials, mut cx: q.Ctx, a: model.Alias, skin: u32
     if a.skins[s].pics[pic].len() < size || size == 0 { return 0 }
     let px: Vec<u8> = Vec.with_capacity(size + 4)
     px.push_bytes(a.skins[s].pics[pic].view_of()[0..size])
-    flood_fill(mut px, w.to_u64(), h.to_u64())
     if team is .Some(t) { dress_up(mut px, t) }
     let kind: u32 = kind_of_skin(a.name)
     let at: u32 = m.next_picture(mut cx, a.name)
@@ -33,7 +32,10 @@ pub fn Materials.skin(mut m: Materials, mut cx: q.Ctx, a: model.Alias, skin: u32
     if a.flags & model.MF_HOLEY != 0 { flags |= MAT_FENCE }
     let took: u64 = m.make(at, px, w, h, scale_for_skin(w, h, m.largest(cx)), kind, flags, kind == STUFF_ENERGY)
     m.used_skins += took
-    if !m.maker.run() { cx.warn("no memory for the skin of ${a.name}: ${gpu.error_text()}\n") }
+    if took == 0 || !m.run() {
+        m.skins_failed = true
+        cx.warn("no memory for the skin of ${a.name}: ${gpu.error_text()}\n")
+    }
     m.looks[slot].list.push(MatSkin { skin: s.to_u32(), pic: pic.to_u32(), team: dress, material: at })
     at
 }
@@ -48,7 +50,10 @@ pub fn Materials.sprite(mut m: Materials, mut cx: q.Ctx, name: str, p: model.Spr
     let kind: u32 = if bubble { STUFF_GLASS } else { STUFF_ENERGY }
     let took: u64 = m.make(at, p.pixels, p.w, p.h, scale_for_skin(p.w, p.h, m.largest(cx)), kind, MAT_SKIN | MAT_FENCE, !bubble)
     m.used_skins += took
-    if !m.maker.run() { cx.warn("no memory for the sprite $name: ${gpu.error_text()}\n") }
+    if took == 0 || !m.run() {
+        m.skins_failed = true
+        cx.warn("no memory for the sprite $name: ${gpu.error_text()}\n")
+    }
     m.sprites.insert(name.clone(), at)
     at
 }
@@ -80,36 +85,5 @@ fn dress_up(mut px: Vec<u8>, team: [u32; 2]) {
         } else if c >= 96 && c < 112 {
             px[i] = (if trousers < 128 { trousers + c - 96 } else { trousers + 111 - c }).to_u8()
         }
-    }
-}
-
-/// Mod_FloodFillSkin: the colour around the pieces of a skin, which starts at its first pixel, takes that of its neighbours, so that
-/// no seam shows it.
-fn flood_fill(mut px: Vec<u8>, w: u64, h: u64) {
-    let fill: u8 = px[0]
-    // 0 is black in Quake's palette. The C code looks for it.
-    if fill == 0 || fill == 255 { return }
-    let queue: Vec<u32> = [0]
-    px[0] = 255
-    let head: u64 = 0
-    while head < queue.len() {
-        let at: u64 = queue[head].to_u64()
-        head += 1
-        let x: u64 = at % w
-        let y: u64 = at / w
-        let near: u8 = 0
-        for side in 0u64..4 {
-            let to: u64 = at
-            if side == 0 && x > 0 { to = at - 1 }
-            if side == 1 && x + 1 < w { to = at + 1 }
-            if side == 2 && y > 0 { to = at - w }
-            if side == 3 && y + 1 < h { to = at + w }
-            if to == at { continue }
-            if px[to] == fill {
-                px[to] = 255
-                queue.push(to.to_u32())
-            } else if px[to] != 255 { near = px[to] }
-        }
-        px[at] = near
     }
 }

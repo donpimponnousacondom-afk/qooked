@@ -80,6 +80,9 @@ pub struct Static {
     pub signon: i32 = 0
     /// The host's number for the connection.
     pub conn: u32 = 0
+    /// The server runs in this program, so its console texts count like those of the player, as in C: a mod that he installed sends
+    /// them. The host sets it after `begin`. Every other server, and every demo, is a stranger.
+    pub own_server: bool = false
     /// Reliable message that is being written.
     pub message: q.Msg = q.Msg.new(64000)
     pub inbox: Vec<q.Packet> = []

@@ -27,9 +27,10 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Sky
   float flat_light;    // how much of the cube is its average: calms bounces
   uint pano_soft;      // the panorama without its sun, for the cube: that one is a lamp
   float contrast;      // how much stronger light and dark of the clouds get
+  vec2 turned_shift;   // SKY_TURN * front_shift.xy: wraps at other times than front_shift itself
 };
 #ifndef SKY_DATA
-#define SKY_DATA SkyRef(F.spare[3])
+#define SKY_DATA SkyRef(F.spare[1])
 #define SKY_PIXEL (2.0 * F.tan_x / float(F.size.x))
 #define SKY_SHARP 1.0          // draw stars and the sun's disc
 #endif
@@ -59,7 +60,7 @@ vec3 sky_back(SkyRef s, vec2 p, float spread) {
 const mat2 SKY_TURN = mat2(0.36, 0.23, -0.23, 0.36);
 float sky_cover(SkyRef s, vec2 p, float spread, vec2 bend, float billow) {
   float a = sky_tex(s.front, p + s.front_shift.xy + bend, spread, 512.0).a;
-  float b = sky_tex(s.front, SKY_TURN * (p + s.front_shift.xy) + bend * 0.5, spread * 0.43, 512.0).a;
+  float b = sky_tex(s.front, SKY_TURN * p + s.turned_shift + bend * 0.5, spread * 0.43, 512.0).a;
   return a * 0.62 + b * 0.48 + (billow - 0.5) * 0.5;
 }
 // How much cloud the front layer has at a place: a cover, before soft edges. rgb: its colour in the picture.
@@ -154,7 +155,7 @@ vec3 sky_draw(SkyRef s, vec3 d, float pixel, float sharp) {
 
 vec3 sky_color(vec3 dir) {
 #ifdef RAYS_GLSL
-  if (F.spare[3] == 0ul) return sky_light(dir, 0.0);
+  if (F.spare[1] == 0ul) return sky_light(dir, 0.0);
 #endif
   return sky_draw(SKY_DATA, normalize(dir), SKY_PIXEL, SKY_SHARP);
 }

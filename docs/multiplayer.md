@@ -5,7 +5,7 @@ program writes a report: the server what is true, each player what he was told a
 place, angles, model, frame, skin, colours, health, armour, items, weapon, ammunition, scores, names. It also reads the console texts.
 
 ```sh
-git clone --depth 1 https://github.com/sezero/quakespasm build/quakespasm      # once; only read
+# QuakeSpasm's source lies in build/quakespasm and is only read. docs/development.md says which version, and how to get it.
 DATA=<folder with LibreQuake's id1> tools/mpcheck.sh                           # everything, about five minutes
 DATA=... KEEP=build/mpcheck/out tools/mpcheck.sh mix saw talk-q                # groups or single games, reports are kept
 tools/mpcheck.sh --list
@@ -20,6 +20,7 @@ tools/mpcheck/smooth.py build/mpcheck/out                                      #
 | `leave`, `hang`, `crowd`, `kick`, `ban`, `ask` | leaving and coming back, dying without a goodbye, full servers, what other machines ask |
 | `line` | delay, jitter, loss, duplicates, wrong order, three seconds of nothing (`relay.py`) |
 | `foes` | damaged messages, garbage, commands a client may not use, floods of data and of commands, seats taken and never used (`hostile.py`) |
+| `stranger` | a server that wants to harm its players: it types into their consoles, never ends the signon, sends nonsense (`stranger.py`) |
 | `saw` | the chainsaw: who dies, who hears it and where, and that it falls silent |
 
 The two programs are `app/src/mp.blood` and `tools/mpcheck/mpref.c`; the first describes the format of the reports. The games are in

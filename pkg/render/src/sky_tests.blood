@@ -108,7 +108,7 @@ fn check_skies(names: [str]) needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys
             assert near(a, whole, 0.03)
         }
         if pictures {
-            let a: u64 = fr.d.spare[3]
+            let a: u64 = fr.d.spare[1]
             let lo: u32 = (a & 0xffff_ffff).to_u32()
             let hi: u32 = (a >> 32).to_u32()
             gpu.Vk.barrier()
@@ -155,6 +155,47 @@ test "skies are lights without holes, and mips keep their average: lq_e2m3" {
     provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e2m3"])? }
 }
 
+test "clouds drift on without a jump when their shift starts again at 0" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let cx: q.Ctx = test_cx("sky_")?
+        let sh: Shaders = Shaders {}
+        test_start(mut sh)
+        let s: Sky = Sky.new(mut cx, mut sh)?
+        let show: u32 = sh.compute(cx, "sky_test.comp")?
+        let dst: u32 = new_image(512, 256, gpu.FMT_RGBA16F, RW)?
+        // One round cloud in front of an even sky.
+        let tex: model.Texture = model.Texture { name: "sky", w: 256, h: 128, pixels: [], kind: .Sky, anim_total: 0, anim_min: 0, anim_max: 0, anim_next: 0, anim_alt: .None }
+        for y in 0..128i32 { for x in 0..256i32 { tex.pixels.push(if x >= 128 { 1 } else if (x - 64) * (x - 64) + (y - 64) * (y - 64) < 1600 { 2 } else { 0 }) } }
+        let pal: Vec<q.Vec3> = [q.Vec3 {}, q.v3(0.1, 0.1, 0.4), q.v3(0.6, 0.6, 0.6)]
+        let b: SkyLayer = sky_layer(tex, pal, false)
+        let f: SkyLayer = sky_layer(tex, pal, true)
+        let look: SkyLook = look_of(mut b, f, SkyKeys {}, q.Vec3 {})
+        s.enlarge(b, s.back)?
+        s.enlarge(f, s.front)?
+        s.put_look(look)
+        let a: u64 = gpu.Vk.buf_addr(s.buf)
+        let seen: Vec<Vec<f32>> = []
+        // The front layer has moved by a whole tile after 16 seconds.
+        for time in [15.99f64, 16.01f64] {
+            s.put_shift(time)
+            gpu.Vk.barrier()
+            gpu.Vk.dispatch(show, 64, 32, 1, [0, 0, gpu.lo(a), gpu.hi(a), dst, 0, 0, 0, 512, 256, 0, 0, 0, 0])
+            let px: Vec<f32> = Vec.filled(512 * 256 * 4, 0.0)
+            assert gpu.Vk.img_get_f32(dst, 0, 0, mut px.items.slice_mut(0, 512 * 256 * 4)) == 0
+            seen.push(px)
+        }
+        let off: f64 = 0.0
+        let all: f64 = 0.0
+        for i in 0..512u64 * 128 * 4 {
+            off += std.f64.abs((seen[0][i] - seen[1][i]).to_f64())
+            all += seen[0][i].to_f64()
+        }
+        std.sys.Stdio.eprintln("the sky changed by ${off / all} of its light")
+        assert off < all * 0.01
+        test_end()
+    }
+}
+
 test "a sky of one colour stays that colour in every mip" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let cx: q.Ctx = test_cx("sky_")?
@@ -183,5 +224,20 @@ test "a sky of one colour stays that colour in every mip" {
             }
         }
         test_end()
+    }
+}
+
+test "a sky texture of any size is read, however small" {
+    let pal: Vec<q.Vec3> = []
+    for i in 0u32..256 { pal.push(q.v3(i.to_f32() / 255.0, 0.1, 0.1)) }
+    for w in 1u64..9 {
+        for h in 1u64..9 {
+            let t: model.Texture = model.Texture { name: "sky", w: w.to_u32(), h: h.to_u32(), pixels: Vec.filled(w * h, 200u8), kind: .Sky, anim_total: 0, anim_min: 0, anim_max: 0, anim_next: 0, anim_alt: .None }
+            for front in [false, true] {
+                let l: SkyLayer = sky_layer(t, pal, front)
+                assert l.px.len() == w / 2 * h * 4
+                if w > 1 { assert std.f32.abs(l.average.x - 200.0 / 255.0) < 0.001 }
+            }
+        }
     }
 }

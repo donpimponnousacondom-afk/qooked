@@ -8,8 +8,11 @@ difference.
 ```sh
 tools/heavy tools/parity/build.sh                      # 5 seconds; result: build/parity/qsref
 tools/parity/run.sh build/parity/out -map start -frames 200 -script tools/parity/scripts/walk.txt -detail 5,100-102
-tools/parity/compare.py tools/parity/golden/plays/walk/trace.txt.gz mine.txt
-tools/parity/compare.py --detail build/parity/out/detail.txt mine_detail.txt --eps 0.001
+tools/heavy blood build qooked.headless.main --release -o build/headless
+build/headless --parity --quiet --map start --frames 200 --script tools/parity/scripts/walk.txt \
+  --trace build/mine.txt --detail 5,100-102 --detailout build/mine_detail.txt      # the same game in Blood
+tools/parity/compare.py --skip gun build/parity/out/trace.txt build/mine.txt       # "the same: 417 lines"
+tools/parity/compare.py --detail build/parity/out/detail.txt build/mine_detail.txt # "the same: 11147 values"
 ```
 
 `build.sh` needs the QuakeSpasm source (`QS=<folder>`, by default `build/quakespasm`) and the OpenGL headers. It
@@ -34,7 +37,7 @@ Both sides must follow these, or the first line already differs.
 5. **`viewangles p y r`** is a command only for this: it sets `cl.viewangles` and calls `V_StopPitchDrift`. All others are Quake's own.
    `setpos` turns noclip on, so the scripts say `noclip 0` after it.
 6. **Sound** draws no random numbers. (`S_StartSound` calls `rand()` when the same sound starts twice in a frame, but that depends
-   on the mixer. Give the mixer a generator of its own.)
+   on the mixer, so both sides run without one.)
 7. **The key destination** is the game, the console is closed, the window is 800 x 600.
 8. In C, `steptrace` in `SV_WalkMove` can be used without a value. Here it starts as zero.
 9. **A new map** takes the beams, lights, particles and the kick of the last hit of the old one away at once (`Host_ClearMemory`). In QuakeSpasm they stay for the
@@ -88,7 +91,7 @@ the track number). Volume is 0 to 1 as f32. A missing sound file changes nothing
 - `visible` (count:hash): the list `cl_visedicts` after `CL_ReadFromServer`: moved entities, then beams, in this order. Each goes in as
   model name, frame, skin, alpha byte (i32), origin (3 f32), angles (3 f32). Entities made by `makestatic` are not in it.
 - `particles` (count:hash): after `CL_RunParticles`. Hash each particle alone, starting anew: origin, colour, velocity, ramp (types 3 to 5 only), die as
-  f32, type as i32 (`ptype_t`). The result is the wrapping **sum** of these hashes, so the order does not matter.
+  f32, type as i32 (`ptype_t`; 2 counts as 1, both fall alike). The result is the wrapping **sum** of these hashes, so the order does not matter.
 - `dlights` (count:hash): the slots with `die >= cl.time` and a radius that is not 0, before `CL_DecayLights`: key (i32), origin,
   radius, die, decay, minlight, colour (3 f32).
 - `styles` (hash): `d_lightstylevalue[0..64]` as i32. `blend` (hash): `v_blend`, 4 f32.
@@ -133,6 +136,9 @@ vieworg, viewangles, blend, gun0, static0.., stat0.., items, intermission, ongro
 Floats and vectors are hex bits, text is quoted with `\n`, `\"`, `\\` and `\xNN`, other types are `int N`. Values that are all zero bits,
 empty texts and floats whose name ends in `_x`, `_y` or `_z` (parts of vectors) are left out. `compare.py --detail` prints floats as decimal
 numbers, accepts small differences with `--eps`, and does not care about the order of particles.
+
+Blood writes less than C: its view has no `blend`, `static`, `items`, `intermission`, `onground`, `inwater`, `style` and `dlight`.
+`compare.py --detail` passes over them then. The hashes of the trace cover them, all but `static`.
 
 ## Calls
 

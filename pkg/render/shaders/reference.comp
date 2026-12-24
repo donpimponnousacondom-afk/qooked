@@ -115,7 +115,7 @@ vec3 path(vec3 org, vec3 dir, float rough, uint mask, out float t) {
 vec3 shine_of(Pixel p, vec3 l) {   // what one lamp's light becomes in the mirror of the surface: D V F cos, times pi
   float nol = dot(p.n, l), nov = max(dot(p.n, p.v), 1e-3);
   if (nol <= 0.0) return vec3(0);
-  vec3 h = normalize(l + p.v);
+  vec3 h = half_way(l, p.v);
   float a = p.rough * p.rough;
   return f_schlick(specular_color(p), dot(p.v, h)) * (PI * nol * d_ggx(max(dot(p.n, h), 0.0), a) * v_smith(nov, nol, a));
 }
@@ -171,7 +171,11 @@ void main() {
     now[i] = any(isnan(now[i])) || any(isinf(now[i])) ? was : was + now[i];
     imageStore(img2d[pc.sums[i]], px, now[i]);
   }
-  if (pc.mode == 1u && F.img.direct_diff != 0) imageStore(img2d[F.img.direct_diff], px, vec4(now[0].rgb / n, 1));
+  if (pc.mode == 1u && F.img.direct_diff != 0) {
+    // As in direct_blur.comp: only the part that comes from all sides gets darker in corners.
+    float rest = p.sky ? 0.0 : clamp(luminance(light_rest(p.pos, p.ng)) / max(luminance(now[0].rgb / n), 1e-9), 0.0, 1.0);
+    imageStore(img2d[F.img.direct_diff], px, vec4(now[0].rgb / n, rest));
+  }
   if (pc.mode == 1u && F.img.direct_spec != 0) imageStore(img2d[F.img.direct_spec], px, vec4(now[1].rgb / n, 1));
   imageStore(img2d[F.img.indirect_diff], px, now[2] / n);
   imageStore(img2d[F.img.indirect_spec], px, now[3] / n);

@@ -87,7 +87,7 @@ test "Tab knows a game that was saved a moment ago" {
         settle(mut g, 60)
         g.cx.cmd.add("save Boss; save Boss; save other.txt; save lost\n")
         let text: str = frames(mut g, 1, false)
-        assert text.contains("Saving game to lost.sav...") && !text.contains("done.")
+        assert text.contains("Saving game to lost.sav...") && text.contains("Saving game to other.txt.sav...") && !text.contains("done.")
         assert frames(mut g, 1, false).split("done.").len() == 5
         // The disk was full for these two, and nobody saved that one.
         g.cx.cmd.add("save full; condump\n")
@@ -102,6 +102,13 @@ test "Tab knows a game that was saved a moment ago" {
         g.key(q.K_TAB, true)
         g.key(q.K_TAB, false)
         assert g.ui.saved == ["Boss", "other.txt", "lost"]
+        // `load` finds them by the same names.
+        for (name, path) in [("Boss", "Boss.sav"), ("other.txt", "other.txt.sav"), ("s0.bak", "s0.bak"), ("s0", "s0.sav")] {
+            g.wants.clear()
+            g.asked = false
+            let _ = try g.execute("load $name")
+            assert g.wants.len() == 1 && g.wants[0] is .Load { path: asked } && asked == path
+        }
     }
 }
 

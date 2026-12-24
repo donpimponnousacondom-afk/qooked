@@ -14,6 +14,6 @@ void main() {
   vec2 w[4] = vec2[4](g * g * g / 6.0, (4.0 - 3.0 * f * f * (2.0 - f)) / 6.0, (4.0 - 3.0 * g * g * (2.0 - g)) / 6.0, f * f * f / 6.0);
   vec4 sum = vec4(0);
   for (int y = 0; y < 4; y++)
-    for (int x = 0; x < 4; x++) sum += w[x].x * w[y].y * FETCH(pc.src, (at + ivec2(x, y) - 1 + n) % n);
+    for (int x = 0; x < 4; x++) sum += w[x].x * w[y].y * FETCH(pc.src, (at + ivec2(x, y) - 1 + 2 * n) % n);
   imageStore(img2d[pc.dst], ivec2(px), sum);
 }

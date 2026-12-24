@@ -6,7 +6,7 @@ You start every game with it. It shares key 1 with the axe: press 1 to take the 
 
 - Taking it out pulls the rope twice; then the engine idles. Monsters do not hear it idle.
 - Hold fire and it revs. Everything that sees you, and everything right behind a door, hears that.
-- It reaches 68 units, about a step more than the axe. The bar is wide: it also catches what stands a little to the side or lies low.
+- It reaches 68 units, a hand's breadth more than the axe. The bar is wide: it also catches what stands a little to the side or lies low.
 - It bites ten times a second, for about 100 points of damage in a second (Quad Damage counts). That kills a grunt in a third of a second, an ogre in two.
 - The chain drags you towards what it cuts, at half your running speed. You can always walk away.
 - Monsters flinch more often than from other weapons, except on Nightmare.

@@ -136,10 +136,12 @@ mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, bla
 - **Lava** is shown at 3.3 times white, so that its crust still has a pattern. What it lights gets a little more, and yellower (`LAVA_HEAT`), or everything around
   it turns one flat red.
 - **Liquids** keep a trace of light of their own, because Quake never lit them; slime more, with scum that drifts on it. From inside, water hides half
-  of what is 600 units away, no more: Quake's water was only a tint, and murk that returns more than a tenth of the light in it outshines its dark walls.
+  of what is 600 units away, no more: Quake's water was only a tint. Its murk gives back up to a fifth of the light in it and a little of its own, and the eye opens one and a half times as wide,
+  because the original lifts the darkest places with a brown veil over the whole view: without that, half of its lakes are black.
 - **Without rays** (`r_rt 0`, `r_quality 0`) the picture has to stay within a fifth of the ray traced one. Joints of the relief darken the light map (`direct_flat.comp`), a
   map's fog is lit a little everywhere (`BLIND`), liquids take the light of the ground below them and glitter only with lamps that one can see. Halls with large lava pools miss the fifth: there
-  the light map gives the walls more than our bounced light, and the picture is up to a half brighter.
+  the light map gives the walls more than our bounced light, and the picture is up to a half brighter. Water and slime that one cannot see through get at least a quarter of the light of a normal wall:
+  no light map covers them. A map without any light data is evenly lit in every mode, as bright as Quake shows it.
 - **The gun** never gets less light than Quake gives it (24 of 255), or it is a black shape in a dark room.
 - **Ammo and health boxes** (`ITEM_GLOW`) keep a third of the light map that Quake gives them wherever they lie. With rays alone a box in a corner without a lamp
   was a black hole with bright edges.
@@ -171,8 +173,8 @@ surface). `r_reference 1` traces full paths and gathers them while the camera re
 pictures. `r_speeds 1` prints the milliseconds of each pass.
 
 Bounced light: `r_gi 0` turns it off, `r_gi_scale` multiplies it. `r_bounce_scale` says how bright textures count when light bounces off them: 0 as painted (two to
-five hundredths for most stone, so bounces hardly show), 1 as bright as real stone (a mean of 0.18) in the texture's own hue. `r_reference 2` shows what the bounces and
-mirrors aim at (one ray each, without a denoiser); `build/lab try` measures how far off they are.
+five hundredths for most stone, so bounces hardly show), 1, the default, as bright as real stone (a mean of 0.18) in the texture's own hue. `r_reference 2` shows what the bounces and
+mirrors aim at (one ray each, without a denoiser); `build/lab aim FILE` gathers that and `build/lab try FILE` measures how far off they are.
 
 ## Working on it
 

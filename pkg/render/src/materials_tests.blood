@@ -230,3 +230,87 @@ test "every skin and sprite becomes a material" {
         gpu.Vk.quit()
     }
 }
+
+test "a wall may have any name" {
+    assert kind_of_wall("+0lava") == STUFF_LAVA && kind_of_wall("+") == STUFF_STONE && kind_of_wall("") == STUFF_STONE
+    for c in 0u32..256 {
+        let b: u8 = c.to_u8()
+        for name in [q.from_bytes(['+', b]), q.from_bytes(['+', b, 'x']), q.from_bytes(['{', b]), q.from_bytes(['*', b]), q.from_bytes([b, b])] { let _ = kind_of_wall(name) }
+        assert b == 0 || kind_of_wall(q.from_bytes(['+', b, 'l', 'a', 'v', 'a'])) == STUFF_LAVA
+    }
+}
+
+test "when there is hardly room for the work, materials are made in small groups, and what does not fit is grey" {
+    provide { std.sys.Host, gpu.Vk, Pod } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sh: Shaders = Shaders {}
+        let m: Materials = mat_open(mut cx, mut sh)?
+        m.quality = 1
+        let b: model.Bsp = mat_map("start")?
+        let count: u64 = 0
+        for t in b.textures { if t.pixels.len() > 0 { count += 1 } }
+        assert gpu.Vk.wait_idle() == 0
+        // Takes all handles of images but those of the materials and 60 to work with.
+        let dots: Vec<u32> = []
+        loop {
+            let i: u32 = gpu.Vk.img_new(gpu.ImageDesc { w: 1, h: 1, mips: 1, format: gpu.FMT_RGBA8, usage: gpu.USE_SAMPLED })
+            if i == 0 { break }
+            dots.push(i)
+        }
+        for _ in 0..count * 3 + 60 { gpu.Vk.img_free(dots.pop()?) }
+        gpu.Vk.buf_fill(m.now, 0, 4, 0)
+        assert gpu.Vk.wait_idle() == 0
+        let first: u64 = m.add_bsp(mut cx, b).to_u64()
+        assert m.maker.failed.is_empty() && cx.out.len() == 0
+        let grey: u32 = m.list[0].albedo
+        for i in 0..b.textures.len() {
+            if b.textures[i].pixels.len() == 0 { continue }
+            let r: Material = m.list[first + i]
+            assert r.albedo != grey
+            let sum: u64 = 0
+            for v in read_back(r.normal, b.textures[i].w.to_u64(), b.textures[i].h.to_u64()) { sum += v.to_u64() }
+            // An image that nobody has drawn is black.
+            assert sum > 0
+        }
+        // Now without any room to work.
+        m.clear_bsps()
+        gpu.Vk.buf_fill(m.now, 0, 4, 0)
+        assert gpu.Vk.wait_idle() == 0
+        for _ in 0..60 { dots.push(gpu.Vk.img_new(gpu.ImageDesc { w: 1, h: 1, mips: 1, format: gpu.FMT_RGBA8, usage: gpu.USE_SAMPLED })) }
+        first = m.add_bsp(mut cx, b).to_u64()
+        assert cx.out.len() > 0
+        let greys: u64 = 0
+        for i in 0..b.textures.len() { if b.textures[i].pixels.len() > 0 && m.list[first + i].albedo == grey { greys += 1 } }
+        // The first ones that fail make room for nobody, for they are freed at the end.
+        assert greys == count
+        m.flush()
+        let s: gpu.Stats = gpu.Stats {}
+        gpu.Vk.stats(mut s)
+        assert s.validation == 0
+        gpu.Vk.quit()
+    }
+}
+
+test "skins do not pile up from map to map" {
+    provide { std.sys.Host, gpu.Vk, Pod } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sh: Shaders = Shaders {}
+        let m: Materials = mat_open(mut cx, mut sh)?
+        m.quality = 1
+        let p: model.Alias = mat_model("player")?
+        let at: u32 = m.skin(mut cx, p, 0, 0.0, .None)
+        m.clear_bsps()
+        assert m.used_skins > 0 && m.skin(mut cx, p, 0, 0.0, .None) == at
+        m.budget_skins = m.used_skins * 3
+        for map in 0u32..8 {
+            for k in 0u32..4 { let _ = m.skin(mut cx, p, 0, 0.0, .Some([map, k])) }
+            m.clear_bsps()
+            assert m.used_skins <= m.budget_skins
+        }
+        let again: u32 = m.skin(mut cx, p, 0, 0.0, .None)
+        assert m.list[again.to_u64()].albedo != m.list[0].albedo
+        m.flush()
+        assert silent()
+        gpu.Vk.quit()
+    }
+}

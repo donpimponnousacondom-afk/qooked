@@ -202,10 +202,75 @@ test "texts, hints for other engines, sky and fog" {
     m.byte(q.SVC_FOG); m.byte(51); m.byte(255); m.byte(0); m.byte(255); m.short(150)
     m.byte(q.SVC_FINALE); m.string("The end")
     assert arrive(mut g, m, 0.0) == ""
-    assert g.cx.cmd.text == "bf\ncolor 1 2\n"
+    assert g.cx.cmd.foreign == "bf\ncolor 1 2\n" && g.cx.cmd.text.is_empty()
     assert g.c.st.center == "The end"
     assert g.c.st.intermission == 2
     assert g.c.v.map.sky == "night_" && about(g.c.v.map.fog[0], 0.2) && about(g.c.v.map.fade, 1.5)
+}
+
+test "the text of the server in this program is that of the player, the text of any other server is not" {
+    for own in [true, false] {
+        let g: Rig = bare(666, 0)
+        g.c.cls.own_server = own
+        for text in ["bind x quit\n", "reconnect\n", "//hint\nbf"] {
+            let m: q.Msg = msg(g, 1.0)
+            m.byte(q.SVC_STUFFTEXT); m.string(text)
+            assert arrive(mut g, m, 0.0) == ""
+        }
+        let want: str = "bind x quit\nreconnect_now\nbf"
+        assert g.cx.cmd.text == (if own { want } else { "" }) && g.cx.cmd.foreign == (if own { "" } else { want })
+        // With the connection it is gone, and the next server is a stranger again.
+        disconnect(mut g.cx, mut g.c)
+        assert g.cx.cmd.foreign.is_empty() && !g.c.cls.own_server
+    }
+}
+
+test "a server that never ends its signon does not fill the memory, and record says why it cannot" {
+    let g: Rig = bare(666, 0)
+    g.c.cls.signon = 1
+    let filler: str = "x"
+    while filler.len() < 60000 { filler.push(filler.clone()) }
+    let m: q.Msg = q.Msg.new(80000)
+    m.byte(q.SVC_ACHIEVEMENT); m.string(filler)
+    assert m.len() > 60000
+    let most: u64 = 0
+    for _ in 0..1000 {
+        assert arrive(mut g, m, 0.0) == ""
+        let kept: u64 = 0
+        for h in g.c.p.head { kept += h.len() }
+        most = std.num.max(most, kept)
+    }
+    assert most > 10_000_000 && most <= MAX_HEAD
+    g.c.cls.signon = SIGNONS
+    let _ = g.cx.take_out()
+    command(mut g, "record run")?
+    assert !g.c.cls.recording && g.cx.take_out().contains("Can't record this connection")
+    // The next map begins with a new signon.
+    clear_signons(mut g.c)
+    m = q.Msg.new(10)
+    m.byte(q.SVC_NOP); m.byte(q.SVC_NOP)
+    assert arrive(mut g, m, 0.0) == ""
+    g.c.cls.signon = SIGNONS
+    command(mut g, "record run")?
+    assert g.c.cls.recording && g.c.p.head.len() == 1
+}
+
+test "a server that names ever new models is left, and one that wants the help shown again and again shows it once" {
+    let g: Rig = bare(666, 0)
+    for i in g.c.models.list.len()..MOST_MODELS + 1 { g.c.models.list.push(model.Model { name: "new$i", loaded: true }) }
+    let m: q.Msg = q.Msg.new(8000)
+    m.byte(q.SVC_SERVERINFO)
+    m.long(q.PROTOCOL_FITZQUAKE)
+    m.byte(1)
+    m.byte(0)
+    m.string("Endless")
+    m.string("maps/start.bsp"); m.string("")
+    m.string("a.wav"); m.string("")
+    assert arrive(mut g, m, 0.0).contains("too many models")
+    g = bare(666, 0)
+    m = msg(g, 1.0)
+    for _ in 0..500 { m.byte(q.SVC_SELLSCREEN) }
+    assert arrive(mut g, m, 0.0) == "" && g.cx.cmd.text == "help\n"
 }
 
 test "lightning has a piece every 30 units and starts at the player" {
@@ -315,10 +380,26 @@ test "the demo loop goes round and stops for a game" {
     begin(mut g.cx, mut g.c, 3)
     assert g.c.cls.demonum == -1
     command(mut g, "record run start 5")?
-    assert g.cx.cmd.text.starts_with("map \"start\"\nrecord_now \"run\" 5\n")
-    command(mut g, "record_now run 5")?
-    assert g.c.cls.recording
+    assert g.cx.cmd.text.starts_with("map \"start\"\nrecord_now\n")
+    command(mut g, "record_now")?
+    assert g.c.cls.recording && g.c.p.rec_name == "run.dem"
     assert g.c.p.rec == [53, 10]
     disconnect(mut g.cx, mut g.c)
     assert take_recording(mut g.c).is_some()
+}
+
+test "nobody but record itself begins a recording with record_now, and record stays in its folder" {
+    let g: Rig = Rig { cx: q.Ctx.new(), c: Client.new() }
+    begin(mut g.cx, mut g.c, 3)
+    g.c.cls.signon = SIGNONS
+    for line in ["record_now ../../x 0", "record_now /x 0", "record_now x 0", "record_now"] {
+        command(mut g, line)?
+        assert !g.c.cls.recording
+    }
+    for name in ["../x", "/x", "a/../../x", "c:x", "a\\x", "\"\""] {
+        for rest in ["", " start", " start 3"] {
+            command(mut g, "record $name$rest")?
+            assert !g.c.cls.recording && g.cx.cmd.text.is_empty() && g.cx.take_out().contains("not allowed")
+        }
+    }
 }

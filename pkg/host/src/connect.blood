@@ -24,6 +24,12 @@ priv fn Game.leave(mut g: Game) {
     g.cl.cls.signon = 0
     g.cl.cls.inbox.clear()
     g.cl.cls.can_send = true
+    // The server thought of ever new names. Whatever has a number in this table goes with it, as in after_spawn.
+    if g.cl.models.list.len() > cl.MOST_MODELS {
+        cl.clear_state(mut g.cl)
+        g.cl.models.reset()
+        g.scene.world = .None
+    }
     // Nothing is on its way any more. Whoever leaves to go somewhere else puts the picture up again.
     g.ui.loading = false
 }
@@ -66,6 +72,7 @@ fn Game.established(mut g: Game, conn: u32) {
     g.cl.cls.demonum = -1
     cl.begin(mut g.cx, mut g.cl, conn)
     g.cl.cls.conn = conn
+    g.cl.cls.own_server = g.net.is_local(conn)
     g.cl.cls.state = .Connected
 }
 
@@ -168,8 +175,10 @@ fn Game.restart(mut g: Game) fails { q.Stop } {
     if !g.sv.active { fail .Error("cannot restart map $map") }
 }
 
-/// COM_AddExtension
-fn with_extension(name: str, ext: str) -> str {
+/// COM_AddExtension: what the game writes always ends like this, so that a saved game never takes the place of the settings.
+fn with_ending(name: str, ext: str) -> str { if name.ends_with(ext) { name.clone() } else { "$name$ext" } }
+/// COM_DefaultExtension: a name that has an ending keeps it.
+priv fn with_extension(name: str, ext: str) -> str {
     let b: Vec<u8> = std.bytes.of_str(name)
     let i: u64 = b.len()
     while i > 0 && b[i - 1] != '/' {
@@ -184,8 +193,8 @@ fn Game.save(mut g: Game, a: q.Args) {
     if !g.sv.active { g.cx.print("Not playing a local game.\n"); return }
     if g.cl.st.intermission != 0 { g.cx.print("Can't save in intermission.\n"); return }
     if a.len() != 2 { g.cx.print("save <savename> : save a game\n"); return }
-    if !good_path(a.at(1)) { g.cx.print("Relative pathnames are not allowed.\n"); return }
-    let path: str = with_extension(a.at(1), ".sav")
+    if !q.good_path(a.at(1)) { g.cx.print("Relative pathnames are not allowed.\n"); return }
+    let path: str = with_ending(a.at(1), ".sav")
     let .Some(text) = sv.save_game(mut g.cx, mut g.sv) else { return }
     g.cx.print("Saving game to $path...\n")
     g.saving.push(path.clone())
@@ -198,24 +207,24 @@ pub fn Game.written(mut g: Game, path: str, ok: bool) {
         if g.saving[i] != path { continue }
         let _ = g.saving.try_remove(i)
         if !ok { return }
-        let name: str = if path.ends_with(".sav") { path[..path.len() - 4].clone() } else { path.clone() }
+        let name: str = path[..path.len() - 4].clone()
         if !g.saved.contains(name) { g.saved.push(name) }
         g.cx.print("done.\n")
         return
     }
 }
-fn good_path(p: str) -> bool { !p.contains("..") && !p.starts_with("/") && !p.contains("\\") && !p.contains(":") && p.len() > 0 }
 
 /// Host_Loadgame_f, first half: asks for the file.
 fn Game.ask_load(mut g: Game, a: q.Args) {
     if a.len() != 2 { g.cx.print("load <savename> : load a game\n"); return }
-    if !good_path(a.at(1)) { g.cx.print("Relative pathnames are not allowed.\n"); return }
+    if !q.good_path(a.at(1)) { g.cx.print("Relative pathnames are not allowed.\n"); return }
     if g.cx.cv.on(.Nomonsters) {
         g.cx.warn("\"nomonsters\" disabled automatically.\n")
         g.cx.cv.set(.Nomonsters, "0")
     }
     g.cl.cls.demonum = -1
-    let path: str = with_extension(a.at(1), ".sav")
+    // What `save` wrote ends with .sav. Any other name is a file that came from elsewhere.
+    let path: str = if g.saved.contains(a.at(1)) { "${a.at(1)}.sav" } else { with_extension(a.at(1), ".sav") }
     g.cx.print("Loading game from $path...\n")
     g.asked = true
     g.wants.push(Want.Load { path })

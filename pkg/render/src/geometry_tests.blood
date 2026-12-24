@@ -113,3 +113,92 @@ test "scene: maps leave nothing behind" {
         s.r.close()
     }
 }
+
+test "scene: a map without light data is bright, with rays and without" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["start"], [])?
+        let d: Vec<u8> = std.sys.Fs.read("data/maps/start.bsp")?
+        d.put_u32_le(8 + 8 * 8, 0)
+        s.cx.files.add_file("maps/unlit.bsp", move d)
+        for level in ["0", "1"] {
+            let _ = s.cx.cv.set_name("r_quality", level)
+            let px: Vec<u8> = geo_draw(mut s, "unlit", q.v3(-1152.0, -672.0, 54.0), q.v3(0.0, 0.0, 0.0), [], "0")?
+            let sum: u64 = 0
+            for x in px { sum += x.to_u64() }
+            std.sys.Stdio.eprintln("r_quality $level: ${sum / px.len()} on average, ${over_limit(px, 40)} of ${px.len()} pixels are no black")
+            assert over_limit(px, 40) > px.len() * 9 / 10
+        }
+        let st: gpu.Stats = gpu.Stats {}
+        gpu.Vk.stats(mut st)
+        assert st.validation == 0 && st.errors == 0
+        s.r.close()
+    }
+}
+
+test "scene: a small brush model has the size of its entity, and is no map even with several submodels" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1"], [])?
+        let d: Vec<u8> = std.sys.Fs.read("data/maps/b_batt0.bsp")?
+        // Its only submodel twice, at the end of the file.
+        let at: u64 = std.bytes.load_u32_le(d, 4 + 14 * 8).to_u64()
+        let sub: Vec<u8> = d.slice(at, at + 64)
+        d.put_u32_le(4 + 14 * 8, d.len().to_u32())
+        d.put_u32_le(8 + 14 * 8, 128)
+        d.push_bytes(sub)
+        d.push_bytes(sub)
+        s.cx.files.add_file("maps/twice.bsp", move d)
+        let world: u32 = s.models.load_world(mut s.cx, "maps/lq_e1m1.bsp") ?? 0
+        let thing: u32 = s.models.load(mut s.cx, "maps/twice.bsp")
+        let org: q.Vec3 = q.v3(177.0, -471.0, 217.0)
+        let a: q.Axes = q.angle_vectors(q.v3(26.0, 269.0, 0.0))
+        let sc: q.Scene = q.Scene { world: .Some(world), map_serial: 1, time: 1.0, dt: 0.02, cut: true }
+        sc.view = q.View { org, angles: q.v3(26.0, 269.0, 0.0), w: GEO_W.to_f32(), h: GEO_H.to_f32(), fov_x: 90.0, fov_y: 61.93 }
+        sc.ents.push(q.DrawEnt { id: 7, model: thing, org: org.ma(120.0, a.forward), scale: 2.0 })
+        assert s.r.frame(mut s.cx, s.models, sc, [], [], GEO_W, GEO_H)? == gpu.FRAME_OK
+        assert s.r.geo.insts.len() == 2 && s.r.geo.insts[1].xform[0] == 2.0 && s.r.geo.insts[1].xform[8] == 2.0
+        let drawn: u64 = 0
+        for c in s.r.geo.solid { if c.inst == 1 { drawn += 1 } }
+        assert drawn > 0
+        assert s.r.geo.bsps[s.models.bsp_of(world) ?? 0].clusters.len() > 0 && s.r.geo.bsps[s.models.bsp_of(thing) ?? 0].clusters.len() == 0
+        s.r.close()
+    }
+}
+
+test "what is seen near the surface of a liquid does not depend on where the eye came from" {
+    provide { std.sys.Host } {
+        let log: Vec<str> = []
+        let b: model.Bsp = model.parse_bsp("maps/lq_e4m3.bsp", std.sys.Fs.read("data/maps/lq_e4m3.bsp")?, [], mut log)?
+        let g: Geometry = Geometry {}
+        let mesh: BspMesh = BspMesh {}
+        let index: Vec<u32> = []
+        let _ = add_world(b, b.submodels[0], 0, mut index, mut mesh.clusters, mut mesh.cluster_of)
+        g.bsps.push(move mesh)
+        let tried: u64 = 0
+        let changed: u64 = 0
+        for l in 1..b.leafs.len() {
+            let f: model.Leaf = b.leafs[l]
+            let wet: bool = false
+            for k in f.firstmark..f.firstmark + f.nummarks { if b.faces[b.marks[k]].kind is .Water | .Slime | .Lava { wet = true } }
+            let low: q.Vec3 = f.mins.add(f.maxs).scale(0.5)
+            let high: q.Vec3 = low
+            low.z = f.mins.z + 0.5
+            high.z = f.maxs.z - 0.5
+            if !wet || high.z - low.z < 40.0 || b.leaf_at(low) != l.to_u32() || b.leaf_at(high) != l.to_u32() { continue }
+            tried += 1
+            g.seen_from = 0xffff_fffe
+            g.cam.eye = high
+            g.mark_seen(b, 0, false)
+            let want: Vec<bool> = []
+            for c in g.bsps[0].clusters { want.push(c.open) }
+            g.seen_from = 0xffff_fffe
+            g.cam.eye = low
+            g.mark_seen(b, 0, false)
+            for i in 0..want.len() { if want[i] != g.bsps[0].clusters[i].open { changed += 1; break } }
+            g.cam.eye = high
+            g.mark_seen(b, 0, false)
+            for i in 0..want.len() { assert want[i] == g.bsps[0].clusters[i].open }
+        }
+        std.sys.Stdio.eprintln("$tried leafs at a liquid, in $changed of them it matters where the eye is")
+        assert changed > 0
+    }
+}

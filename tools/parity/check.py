@@ -10,22 +10,24 @@ import argparse
 import concurrent.futures
 import gzip
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GOLD = os.path.join(HERE, "golden")
-# C keeps the height of the eye for climbing stairs from the time before the map, so here the view rises 12 units in the first frames.
-KNOWN = {"lqdm11": "view"}
+# C keeps the height of the eye for climbing stairs from the time before the map, so there the view rises 12 units in the first frames, and here
+# it is up at once. In these frames of a map the eye may be higher than in C, by at most so much; everything else has to be the same.
+KNOWN = {"lqdm11": (range(3, 14), 12.0)}
 VIEW = "frame time signon x y z pitch yaw roll visible particles dlights styles blend stats gun seed".split()
 
 
 def play(program, base, args, trace, extra=()):
     done = subprocess.run([program, "-basedir", base, "--parity", "--quiet", "--trace", trace, *args, *extra],
                           capture_output=True, text=True, timeout=240)
-    if not os.path.exists(trace):
-        return None, (done.stdout + done.stderr)[-400:]
+    if done.returncode != 0 or not os.path.exists(trace):
+        return None, f"exit code {done.returncode} {(done.stdout + done.stderr)[-400:]}"
     with open(trace) as f:
         return f.read().splitlines(), ""
 
@@ -64,6 +66,23 @@ def compare(name, mine, gold):
     return f"{name:10} " + "  ".join(words), same
 
 
+def height(hexes):
+    return struct.unpack(">f", bytes.fromhex(hexes))[0]
+
+
+def forgive(name, mine, gold):
+    """The lines of C's view, with the height of our eye in those that KNOWN allows to differ."""
+    frames, most = KNOWN.get(name, ((), 0.0))
+    z = VIEW.index("z") + 1
+    out = []
+    for m, g in zip(mine, gold):
+        a, b = m.split(" "), g.split(" ")
+        if int(b[1]) in frames and 0.0 < height(a[z]) - height(b[z]) <= most:
+            b[z] = a[z]
+        out.append(" ".join(b))
+    return out + gold[len(mine):]
+
+
 def one_play(o, name):
     with open(os.path.join(GOLD, "plays", name, "args.txt")) as f:
         words = f.read().split()
@@ -89,7 +108,9 @@ def one_map(o, line):
         return name, f"did not run: {why}"
     with gzip.open(os.path.join(GOLD, "maps", name + ".trace.txt.gz"), "rt") as f:
         gold = f.read().splitlines()
-    return name, ", ".join(t for t, k in (("server", "MS"), ("view", "C"), ("sounds", "N")) if split(mine, k) != split(gold, k))
+    wrong = [t for t, k in (("server", "MS"), ("sounds", "N")) if split(mine, k) != split(gold, k)]
+    view = split(mine, "C")
+    return name, ", ".join(wrong + ["view"] * (view != forgive(name, view, split(gold, "C"))))
 
 
 def main():
@@ -99,6 +120,10 @@ def main():
     p.add_argument("--jobs", type=int, default=6)
     p.add_argument("--only", default="")
     o = p.parse_args()
+    with open(os.path.join(GOLD, "maps", "table.txt")) as f:
+        names = os.listdir(os.path.join(GOLD, "plays")) + [l for l in f if not l.startswith("#")]
+    if not any(o.only in n for n in names):
+        p.error(f"no play and no map has {o.only!r} in its name")
     o.program = os.path.abspath(o.program)
     root = os.path.dirname(os.path.dirname(HERE))
     o.basedir = o.basedir or os.path.join(os.path.dirname(os.path.realpath(os.path.join(root, "data"))), "full")
@@ -112,8 +137,8 @@ def main():
             good &= same
         with open(os.path.join(GOLD, "maps", "table.txt")) as f:
             maps = [l for l in f if not l.startswith("#") and o.only in l]
-        wrong = [(n, w) for n, w in pool.map(lambda l: one_map(o, l), maps) if w and KNOWN.get(n) != w]
-    print(f"maps       {len(maps) - len(wrong)}/{len(maps)} the same (known and wanted: {', '.join(KNOWN)})" + "".join(f"\n  {n}: {w}" for n, w in wrong))
+        wrong = [(n, w) for n, w in pool.map(lambda l: one_map(o, l), maps) if w]
+    print(f"maps       {len(maps) - len(wrong)}/{len(maps)} the same (the eye starts higher on purpose: {', '.join(KNOWN)})" + "".join(f"\n  {n}: {w}" for n, w in wrong))
     sys.exit(0 if good and not wrong else 1)
 
 

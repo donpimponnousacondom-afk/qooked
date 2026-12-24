@@ -22,6 +22,30 @@ test "command text has an end" {
     assert b.overflow
 }
 
+test "the text of a stranger stays apart, comes in the same pieces and has an end" {
+    let b = CmdBuf {}
+    b.add("echo mine\n")
+    b.add_foreign("bf; echo \"a;b\"\nquit")
+    assert b.next_foreign() == .Some("bf") && b.next_foreign() == .Some(" echo \"a;b\"") && b.next_foreign() == .Some("quit") && b.next_foreign().is_none()
+    assert b.text == "echo mine\n" && b.foreign.is_empty()
+    for _ in 0..10000 { b.add_foreign("echo 0123456789012345678901234567890123456789\n") }
+    assert b.foreign.len() < 262144 && !b.overflow
+    b.forget_foreign()
+    assert b.next_foreign().is_none() && b.next_line() == .Some("echo mine")
+}
+
+test "an alias has one text, however its name is written" {
+    let b = CmdBuf {}
+    b.set_alias("Zoom", "one")
+    b.set_alias("zoom", "two")
+    assert b.aliases.len() == 1 && b.alias("ZOOM") == .Some("two")
+}
+
+test "a file name leaves its folder neither by .. nor by a root or a drive" {
+    for good in ["s0.sav", "demos/run.dem", "a b.cfg", ".dem"] { assert good_path(good) }
+    for bad in ["", "..", "../x", "a/../../x", "/tmp/x", "\\x", "a\\b", "c:x", "c:/x"] { assert !good_path(bad) }
+}
+
 test "a mission pack is known however its folder is written, and under another game" {
     let f = Files.new()
     assert !f.hipnotic && !f.rogue

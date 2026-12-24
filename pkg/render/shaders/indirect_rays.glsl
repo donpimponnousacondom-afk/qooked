@@ -40,8 +40,8 @@ vec3 lightmap_change(uint face, vec3 local, out vec3 before) {
     if (style == 255) break;
     vec3 v = mix(mix(unpackUnorm4x8(F.lightmaps.at[at + a.y * f.light_w + a.x]).rgb, unpackUnorm4x8(F.lightmaps.at[at + a.y * f.light_w + b.x]).rgb, k.x),
                  mix(unpackUnorm4x8(F.lightmaps.at[at + b.y * f.light_w + a.x]).rgb, unpackUnorm4x8(F.lightmaps.at[at + b.y * f.light_w + b.x]).rgb, k.x), k.y);
-    now += v * F.styles[min(style, 63)];
-    old += v * F.prev_styles[min(style, 63)];
+    now += v * (style < 64 ? F.styles[style] : 1.0);
+    old += v * (style < 64 ? F.prev_styles[style] : 1.0);
     at += f.light_w * f.light_h;
   }
   before = to_linear(old * (255.0 / 128.0));

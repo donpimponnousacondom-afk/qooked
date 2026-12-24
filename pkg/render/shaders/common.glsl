@@ -206,7 +206,9 @@ layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Fra
   Lights lights;           // map lights first, then moving ones
   Uvec2s light_cells;      // light grid: first item and number of items per cell
   Uints light_items;       // numbers of lights
-  uint64_t spare[4];
+  vec2 shift;              // where the middle of the view lies, -1..1: not 0 when a status bar takes a part of the window
+  vec2 prev_shift;
+  uint64_t spare[2];       // [0] how opaque water and slime are, two times 16 bits; [1] the sky
 
   mat4 view_proj;          // world to clip space, with this frame's jitter. Reversed depth: 1 near, 0 far away
   mat4 prev_view_proj;     // the last frame's, without jitter
@@ -246,6 +248,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Fra
 #define FRAME_CUT 1           // the past is worthless: new map, teleport
 #define FRAME_UNDERWATER 2    // the eye is in water, slime or lava
 #define FRAME_RAYS 4          // hardware rays are there
+#define FRAME_RELIEF 8        // r_pom: the relief of textures moves with the eye
 #define CONTENTS_EMPTY -1
 #define CONTENTS_SOLID -2
 #define CONTENTS_WATER -3
@@ -269,6 +272,12 @@ vec4 sane(vec4 v) {
   return any(equal(e, uvec4(0x7f800000u))) ? vec4(0) : clamp(v, vec4(-65000.0), vec4(65000.0));
 }
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+// The direction in the middle of two. Opposite ones have none, and normalize() of nothing is no number.
+vec3 half_way(vec3 a, vec3 b) {
+  vec3 h = a + b;
+  float l = dot(h, h);
+  return l > 1e-8 ? h / sqrt(l) : a;
+}
 // Quake's colours are the 2.2 power of light, not sRGB.
 // How strongly a surface mirrors when seen from the front, 0 to 0.25, in 8 bits that are finest where it hardly does.
 float pack_f0(float f) { return sqrt(clamp(f * 4.0, 0.0, 1.0)); }

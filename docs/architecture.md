@@ -75,7 +75,7 @@ sequenceDiagram
 
 `app/src/play.blood` is the outer loop, `Game.frame` in `pkg/host/src/frame.blood` the inner one. It keeps the order of `_Host_Frame` in the C source, because monsters, demos and random numbers depend on it.
 
-**Two rhythms.** Quake's physics change a little with the frame rate, even a jump gets higher. So the server runs at most 72 times a second. With `host_maxfps` above 72 the picture runs freely in between, and the client blends between the last two states of the world. Up to 72 there is one server frame for each picture, exactly as in the original. vkQuake does the same.
+**Two rhythms.** Quake's physics change a little with the frame rate, even a jump gets higher. So with `host_maxfps` above 72 the server does not follow every picture: it runs about 72 times a second, always at the picture that is nearest to that time (at 144 Hz every second one), and the client blends between the last two states of the world. Up to 72 there is one server frame for each picture, exactly as in the original. The idea is from vkQuake.
 
 In single player the world stands still while the menu or the console is open.
 
@@ -110,7 +110,7 @@ Blood writes down what a function may do to the outside as part of its type: `ne
 
 ## Where C is used, and why
 
-Two packages contain C, about 3,500 lines together:
+Two packages contain C, about 4,000 lines together:
 
 - `pkg/plat/src/shim.c` talks to SDL3: window, keyboard, mouse, gamepad, sound card. `windows.c` beside it is for Windows alone: a file for the log, a message after a crash, a larger stack.
 - `pkg/gpu/c/` talks to Vulkan: memory, images, pipelines, ray structures, frames.
@@ -123,8 +123,8 @@ The rules for that C: it holds no game logic, it returns an error instead of end
 
 | What happens | How it is written | Result |
 |---|---|---|
-| the running game cannot go on (`Host_Error` in C) | `fail .Error("...")`, type `q.Stop` | back to the console, the program goes on |
-| a demo ends, the server says goodbye | `q.Stop.EndGame` | back to the menu |
+| the running game cannot go on (`Host_Error` in C) | `fail .Error("...")`, type `q.Stop` | back to the console, the program goes on; a server without a window ends |
+| a demo ends, the server says goodbye | `q.Stop.EndGame` | the next demo of the loop, or else the console |
 | quit | `q.Stop.Quit` | settings are saved, the program ends |
 | a broken file or packet | `.None`, or a failure of its own such as `q.BadPack` | a message; the file or packet is left out |
 | the window or the graphics card says no | `plat.HostError`, `render.RenderError` | a message in words, exit code 1 |
@@ -139,7 +139,7 @@ Files and packets are never trusted: whoever reads one checks the length first. 
 
 The game has one stream, `cx.rng`: `seed = seed * 1103515245 + 12345`, result `(seed >> 16) & 0x7fff`. It is called exactly where the C code calls `rand()`, in the same order. One call more or less and every monster acts differently from then on, which is what makes the comparison with C so sharp: a single wrong call shows within a few frames.
 
-Particles have a stream of their own, so that the number of sparks does not decide what a monster does. The renderer and the mixer have theirs as well.
+Particles have a stream of their own, so that the number of sparks does not decide what a monster does. The renderer has its own as well. The mixer draws from the stream of the game, as in C, but only when the same sound starts twice in one frame.
 
 ## Time
 

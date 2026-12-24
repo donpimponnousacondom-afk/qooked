@@ -27,6 +27,11 @@ pub struct Files {
 
 pub fn Files.new() -> Files { Files {} }
 
+/// Whether a file of this name stays inside the folder that it is written to or read from.
+pub fn good_path(name: str) -> bool {
+    !name.is_empty() && !name.contains("..") && !name.starts_with("/") && !name.contains("\\") && !name.contains(":")
+}
+
 /// What is added from now on belongs to the game `name`. A mission pack counts, however its folder is written (capital letters on the
 /// CD), and also when another game lies over it.
 pub fn Files.enter(mut f: Files, name: str) {

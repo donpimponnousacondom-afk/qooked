@@ -160,6 +160,7 @@ pub struct Images {
 pub const FRAME_CUT: u32 = 1
 pub const FRAME_UNDERWATER: u32 = 2
 pub const FRAME_RAYS: u32 = 4
+pub const FRAME_RELIEF: u32 = 8
 
 /// What every shader can read, new in every frame.
 @repr(C) @derive(Copy)
@@ -176,7 +177,10 @@ pub struct FrameData {
     pub lights: u64 = 0
     pub light_cells: u64 = 0
     pub light_items: u64 = 0
-    pub spare: [u64; 4] = [0; 4]
+    pub shift: [f32; 2] = [0.0; 2]
+    pub prev_shift: [f32; 2] = [0.0; 2]
+    /// 0: how opaque water and slime are, two times 16 bits (Compose.liquids). 1: the sky.
+    pub spare: [u64; 2] = [0; 2]
 
     pub view_proj: [f32; 16] = [0.0; 16]
     pub prev_view_proj: [f32; 16] = [0.0; 16]

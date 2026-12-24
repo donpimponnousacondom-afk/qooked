@@ -36,7 +36,7 @@ void main() {
       float l = luminance(s.light);
       A += vec4(s.light * pc.scale, 1.0 - exp(-s.t / 48.0));   // r_gi 0 darkens the bounces, not what is mirrored
       B += vec4(dir * (l * pc.scale), s.sky ? 1.0 : 0.0);
-      vec3 h = normalize(dir + s0.v);
+      vec3 h = half_way(dir, s0.v);
       float nol = max(dot(g.ng, dir), 1e-3);
       C += s.plain * min(f_schlick(f0, dot(dir, h)) * (PI * d_ggx(max(dot(g.ng, h), 0.0), a) * v_smith(nov, nol, a)) / share, vec3(16.0));
       change += vec2(l, luminance(s.before));

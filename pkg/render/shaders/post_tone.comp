@@ -42,6 +42,8 @@ void main() {
   }
 
   c *= pc.exposure * pc.st.exposure;
+  // Quake lays a brown veil over the view under water, which lifts its darkest places. Here the eye opens wider instead.
+  if (F.contents == CONTENTS_WATER) c *= 1.5;
   if (pc.bloom != 0) c = max(c + (textureLod(S2D(pc.bloom, LINEAR_CLAMP), uv, 0.0).rgb - glare(c)) * pc.glow, vec3(0));
   // A lens lets less light through towards the borders: the fourth power of the cosine.
   float cos2 = 1.0 / (1.0 + r2 * 0.9 * pc.vignette);

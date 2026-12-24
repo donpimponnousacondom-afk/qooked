@@ -69,6 +69,30 @@ test "settings of id1 count in a mod until it has its own" {
     }
 }
 
+test "nothing is written outside of the folder of the game, whoever asks" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        put("$root/data/id1/quake.rc", "echo hello\n")?
+        put("$root/me/id1/s0.sav", "x")?
+        let s: Setup = Setup { base: "$root/data", save: "$root/me/id1", share: "$root/me" }
+        let g: host.Game = host.Game.new(load(s)?, [])
+        for bad in ["../x.cfg", "a/../../x.sav", "$root/x.dem", "..\\x.cfg", ""] {
+            let _ = g.cx.take_out()
+            assert !write(mut g, bad, [1])
+            g.wants.push(host.Want.Write { path: bad.clone(), data: [1] })
+            g.wants.push(host.Want.Append { path: bad.clone(), data: [1], first: true })
+            let _ = serve(mut g, mut s)
+            assert g.cx.take_out().contains("would lie outside")
+        }
+        let names: Vec<str> = []
+        for dir in [root.clone(), "$root/me", "$root/me/id1"] { for e in std.sys.Fs.list(dir)? { names.push(e.name.clone()) } }
+        names.sort()
+        assert names == ["data", "id1", "me", "s0.sav"]
+    }
+}
+
 /// The files of three games and a player who has set something in id1.
 priv fn player(root: str) -> Setup needs { std.sys.Fs } fails { std.sys.IoError } {
     put("$root/data/id1/quake.rc", "exec config.cfg\n")?
