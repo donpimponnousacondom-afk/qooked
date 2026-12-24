@@ -117,7 +117,7 @@ pub fn Indirect.run(mut d: Indirect, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, P
     let now: u64 = d.now
     let old: u64 = 1 - now
     let past: u32 = if d.past && !fr.cut { 1 } else { 0 }
-    let changed: u32 = 0
+    let changed: u32 = if fr.d.num_lights > fr.d.map_lights { 1 } else { 0 }
     for i in 0..64u64 { if fr.d.styles[i] != fr.d.prev_styles[i] { changed = 1 } }
 
     over(fr, d.geom, w, h, [d.geo[now], step, w, h])
