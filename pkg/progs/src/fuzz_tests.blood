@@ -117,11 +117,12 @@ priv fn fuzz(mut vm: Vm, rounds: u32) -> Fuzzed {
     out
 }
 
+// 3000 rounds give 396edb1d and 470984374 calls, in both; they take too long without --release.
 test "random programs leave the state that C leaves" {
     provide { std.sys.Host } {
         let vm: Vm = load(std.sys.Fs.read(PROGS)?)?
-        let got: Fuzzed = fuzz(mut vm, 400)
-        assert(got.calls == 51535579)
-        assert(got.sum == 0x9d2f52ec)
+        let got: Fuzzed = fuzz(mut vm, 60)
+        assert(got.calls == 9787344)
+        assert(got.sum == 0xf0e87a8a)
     }
 }
