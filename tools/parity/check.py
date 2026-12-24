@@ -99,6 +99,10 @@ def main():
     p.add_argument("--jobs", type=int, default=6)
     p.add_argument("--only", default="")
     o = p.parse_args()
+    with open(os.path.join(GOLD, "maps", "table.txt")) as f:
+        names = os.listdir(os.path.join(GOLD, "plays")) + [l for l in f if not l.startswith("#")]
+    if not any(o.only in n for n in names):
+        p.error(f"no play and no map has {o.only!r} in its name")
     o.program = os.path.abspath(o.program)
     root = os.path.dirname(os.path.dirname(HERE))
     o.basedir = o.basedir or os.path.join(os.path.dirname(os.path.realpath(os.path.join(root, "data"))), "full")
@@ -107,13 +111,11 @@ def main():
     good = True
     with concurrent.futures.ThreadPoolExecutor(o.jobs) as pool:
         plays = [n for n in sorted(os.listdir(os.path.join(GOLD, "plays"))) if o.only in n]
-        with open(os.path.join(GOLD, "maps", "table.txt")) as f:
-            maps = [l for l in f if not l.startswith("#") and o.only in l]
-        if not plays and not maps:
-            sys.exit(f"check.py: no play and no map has {o.only!r} in its name")
         for text, same in pool.map(lambda n: one_play(o, n), plays):
             print(text)
             good &= same
+        with open(os.path.join(GOLD, "maps", "table.txt")) as f:
+            maps = [l for l in f if not l.startswith("#") and o.only in l]
         wrong = [(n, w) for n, w in pool.map(lambda l: one_map(o, l), maps) if w and KNOWN.get(n) != w]
     print(f"maps       {len(maps) - len(wrong)}/{len(maps)} the same (known and wanted: {', '.join(KNOWN)})" + "".join(f"\n  {n}: {w}" for n, w in wrong))
     sys.exit(0 if good and not wrong else 1)

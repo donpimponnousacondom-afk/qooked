@@ -73,7 +73,7 @@ All of this is for Linux on x86-64. Windows is on the [roadmap](roadmap.md). Its
 
 ## When something goes wrong
 
-- **A step fails.** Nobody has seen the tag yet, so you may take it back: `git push --delete origin v0.1.0`, then `git tag -d v0.1.0`. Repair `main` and tag again.
+- **A step fails.** If only a download or a machine of GitHub's failed, repeat that step: "Re-run failed jobs" on the page of the run, or `gh run rerun RUN --failed` with the number of the run. The steps that waited for it follow. If the fault is ours, take the tag back, for nothing is published yet: `git push --delete origin v0.1.0`, then `git tag -d v0.1.0`. Repair `main` and tag again.
 - **A fault shows after the release.** A published archive never changes, not even for a small thing. Release the next number, and add a sentence to the text of the old one.
 - **It is a security hole.** Follow [SECURITY.md](../SECURITY.md): prepare the new version in private, publish it, then the advisory.
 
