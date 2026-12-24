@@ -12,6 +12,8 @@ struct FxStudio {
     data: u32 = 0
     lights: u32 = 0
     spots: Vec<FxSpot> = []
+    /// The room without effects, as last drawn.
+    room: Vec<f32> = []
 }
 @derive(Copy)
 struct FxSpot { p: q.Vec3, n: q.Vec3, grey: f32, still: f32 }
@@ -106,6 +108,7 @@ fn fx_room(mut s: FxStudio, lights: [Light]) needs { gpu.Vk } {
         color.push(0.0)
     }
     let _ = gpu.Vk.img_put_f32(d.img.hdr, 0, 0, color)
+    s.room = color
 }
 
 /// One frame of the demo, `hdr` as numbers.
@@ -165,6 +168,34 @@ test "particles of every demo give light, and are numbers" {
                 most = std.f32.max(most, a[i])
             }
             assert most > 0.05
+        }
+        fx_silent()
+    }
+}
+
+test "smoke of an explosion lets one see who stands behind it" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: FxStudio = fx_studio()?
+        // How much of the room comes through: the same moment over the room and over black. (hdr.a does not tell, the bent air sets it to 1.)
+        // The sprite of the game is gone after 0.6 s.
+        for t in [0.05f32, 0.7, 0.9, 1.3] {
+            let frame: u32 = s.fr.d.frame
+            let over_room: Vec<f32> = fx_moment(mut s, "explosion", t, true)?
+            s.fr.d.frame = frame
+            let over_black: Vec<f32> = fx_moment(mut s, "explosion", t, false)?
+            let through: f32 = 0.0
+            let room: f32 = 0.0
+            for y in FXH / 2 - 20..FXH / 2 + 20 {
+                for x in FXW / 2 - 20..FXW / 2 + 20 {
+                    let i: u64 = ((y * FXW + x) * 4 + 1).to_u64()
+                    through += over_room[i] - over_black[i]
+                    room += s.room[i]
+                }
+            }
+            let share: f32 = through / room
+            dbg(share)
+            assert room > 1.0
+            if t < 0.1 { assert share < 0.5 } else if t < 1.0 { assert share > 0.6 } else { assert share > 0.9 }
         }
         fx_silent()
     }
