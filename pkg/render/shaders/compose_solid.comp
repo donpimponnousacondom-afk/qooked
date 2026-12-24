@@ -1,0 +1,62 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The nearest solid surface of every pixel with all its light, or the sky. Air and liquids come after it, in water_front.comp.
+// Lava and other opaque liquids are solid here, their movement and glow comes from water.glsl.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint dst;)
+#include "view.glsl"
+#include "brdf.glsl"
+#include "material.glsl"
+#include "lights.glsl"
+#include "rays.glsl"
+#include "sky.glsl"
+#include "water.glsl"
+
+// Light on a surface when the passes that compute it are missing: the light map, found by a short ray, else a flat guess.
+vec3 plain_light(Pixel p, vec3 ray) {
+  // Without rays gbuffer.frag has put the light map into the glow already.
+  if ((F.flags & FRAME_RAYS) == 0) return moving_lights(p.pos, p.n);
+  vec3 e = vec3(0.12) * (0.7 + 0.3 * p.n.z);
+  if ((p.flags & GB_GUN) == 0) {
+    float l = length(ray), t = p.viewz * l;
+    Hit h = trace(F.eye, ray / l, max(0.0, t * 0.995 - 1.0), t * 1.005 + 1.0, MASK_WORLD | MASK_MODELS | MASK_LAMPS);
+    if (h.hit) {
+      HitInfo s = hit_info(h, F.eye, ray / l);
+      e = s.face == NONE ? F.insts.at[h.inst].light : lightmap(s.face, s.local);
+    }
+  }
+  return e + moving_lights(p.pos, p.n);
+}
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(F.size)))) return;
+  vec3 ray = view_ray(px_uv(px));
+  Pixel p = read_pixel(px);
+  if (p.sky) { imageStore(img2d[pc.dst], px, vec4(sky_color(normalize(ray)), 0.0)); return; }
+
+  vec4 indirect = vec4(0, 0, 0, 1);
+  vec3 direct = vec3(0), shine = vec3(0);
+  bool lit = F.img.direct_diff != 0 || F.img.indirect_diff != 0;
+  if (F.img.direct_diff != 0) direct = FETCH(F.img.direct_diff, px).rgb;
+  if (F.img.direct_spec != 0) shine = FETCH(F.img.direct_spec, px).rgb;
+  if (F.img.indirect_diff != 0) indirect = FETCH(F.img.indirect_diff, px);
+  if (!lit) indirect.rgb = plain_light(p, ray);
+
+  float nov = max(dot(p.n, p.v), 0.02);
+  vec2 k = env_brdf(p.rough, nov);
+  vec3 mirror = F.img.indirect_spec != 0 ? FETCH(F.img.indirect_spec, px).rgb : (direct + indirect.rgb) * 0.5;
+  // Narrow places are dark in mirror images too, the rougher the more (Lagarde and de Rousiers 2014).
+  float open = clamp(indirect.a, 0.0, 1.0);
+  float occ = clamp(pow(nov + open, exp2(-16.0 * p.rough - 1.0)) - 1.0 + open, 0.0, 1.0) * mix(1.0, p.cavity, 0.5);
+
+  vec3 c = diffuse_color(p) * (direct + indirect.rgb * p.cavity) + shine + mirror * (specular_color(p) * k.x + k.y) * occ;
+  float moves = 0.0;
+  if (F.img.gb_glow != 0) {
+    vec3 glow = FETCH(F.img.gb_glow, px).rgb;
+    if ((p.flags & (GB_LIQUID | GB_GLOWS)) == (GB_LIQUID | GB_GLOWS)) { glow = lava_glow(glow, p.pos, p.ng, F.time, p.viewz * 2.0 * F.tan_y / float(F.size.y)); moves = 0.3; }
+    c += glow;
+  }
+  imageStore(img2d[pc.dst], px, vec4(min(c, vec3(2000.0)), moves));
+}

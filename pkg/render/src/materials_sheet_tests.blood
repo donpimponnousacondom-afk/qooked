@@ -1,0 +1,102 @@
+// Draws sheets of materials under a moving lamp, to look at: what they are made for cannot be checked with numbers alone.
+//
+//   QK_TEX="brick1 metal2" QK_MAPS="start lq_e1m1" QK_SKINS="ogre v_shot" QK_MODE=0 QK_OUT=out/sheet blood test pkg/render -k "material sheet"
+//
+// Writes out/sheet.0.pam and so on, one picture for each number in QK_MODE: 0 lit from in front, 1 lit and seen from the side, 2 base colour, 3 normal, 4 roughness metal cavity, 5 height.
+// QK_LIGHT: angle of the lamp in degrees. QK_TILE: pixels. QK_ZOOM: units across. QK_SCALE: 1, 2 or 4. Without QK_OUT nothing happens.
+namespace render
+
+/// Starts the GPU with the game's shaders and palette, for tests.
+fn mat_open(mut cx: q.Ctx, mut sh: Shaders) -> Materials needs { gpu.Vk, Pod, std.sys.Fs } fails { RenderError, std.sys.IoError } {
+    let info: gpu.Info = gpu.Info {}
+    if gpu.Vk.init(gpu.Config { validate: 1 }, mut info) != 0 { fail RenderError { why: "no GPU: ${gpu.error_text()}" } }
+    if info.validation == 0 { fail RenderError { why: "the validation layer is missing" } }
+    for f in std.sys.Fs.list("assets/qooked/shaders")? {
+        if f.name.starts_with("mat_") && f.name.ends_with(".spv") { cx.files.add_file("shaders/${f.name}", std.sys.Fs.read("assets/qooked/shaders/${f.name}")?) }
+    }
+    cx.files.add_file("gfx/palette.lmp", std.sys.Fs.read("data/gfx/palette.lmp")?)
+    Materials.new(mut cx, mut sh)?
+}
+
+fn mat_map(name: str) -> model.Bsp needs { std.sys.Fs } fails { model.BadModel, std.sys.IoError } {
+    let log: Vec<str> = []
+    model.parse_bsp("maps/$name.bsp", std.sys.Fs.read("data/maps/$name.bsp")?, [], mut log)?
+}
+
+fn mat_model(name: str) -> model.Alias needs { std.sys.Fs } fails { model.BadModel, std.sys.IoError } {
+    model.parse_alias("progs/$name.mdl", std.sys.Fs.read("data/progs/$name.mdl")?)?
+}
+
+priv fn env_or(name: str, other: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? other.clone() }
+priv fn env_num(name: str, other: f64) -> f32 needs { std.sys.Env } {
+    let t: str = env_or(name, "")
+    (std.num.parse_f64(t) ?? other).to_f32()
+}
+
+test "material sheet" {
+    provide { std.sys.Host, gpu.Vk, Pod } {
+        let out: str = env_or("QK_OUT", "")
+        if out.len() > 0 {
+            let cx: q.Ctx = q.Ctx.new()
+            let sh: Shaders = Shaders {}
+            let m: Materials = mat_open(mut cx, mut sh)?
+            m.quality = env_num("QK_SCALE", 4.0).to_u32()
+            let want: Vec<str> = env_or("QK_TEX", "").split(" ")
+            let show: Vec<u32> = []
+            for name in env_or("QK_MAPS", "").split(" ") {
+                if name.len() == 0 { continue }
+                let b: model.Bsp = mat_map(name)?
+                // Only what is wanted, or all.
+                let some: Vec<model.Texture> = []
+                for w in want { for t in b.textures { if t.pixels.len() > 0 && (w == "" || w == t.name) { some.push(t.clone()) } } }
+                b.textures = some
+                let t0: u64 = std.sys.Clock.now()
+                let first: u32 = m.add_bsp(mut cx, b)
+                let _ = gpu.Vk.wait_idle()
+                std.sys.Stdio.eprintln("$name: ${b.textures.len()} textures, ${m.used >> 20} MB, ${(std.sys.Clock.now() - t0) / 1000000} ms")
+                for i in 0..b.textures.len().to_u32() { show.push(first + i) }
+            }
+            for name in env_or("QK_SKINS", "").split(" ") {
+                if name.len() == 0 { continue }
+                let a: model.Alias = mat_model(name)?
+                show.push(m.skin(mut cx, a, 0, 0.0, .None))
+            }
+            m.flush()
+            let tile: u32 = env_num("QK_TILE", 192.0).to_u32()
+            let columns: u32 = env_num("QK_COLUMNS", 8.0).to_u32()
+            let w: u32 = tile * columns
+            let h: u32 = tile * ((show.len().to_u32() + columns - 1) / columns)
+            let img: u32 = new_image(w, h, gpu.FMT_RGBA8, RW)?
+            let nums: u32 = gpu.Vk.buf_new(show.len() * 4 + 4, gpu.GPU)
+            let _ = gpu.Vk.buf_put_u32(nums, 0, show)
+            let pipe: u32 = sh.compute(cx, "mat_sheet.comp")?
+            let p: [u32; 11] = [0; 11]
+            let ma: u64 = gpu.Vk.buf_addr(m.buf)
+            let na: u64 = gpu.Vk.buf_addr(nums)
+            p[0] = (ma & 0xffff_ffff).to_u32()
+            p[1] = (ma >> 32).to_u32()
+            p[2] = (na & 0xffff_ffff).to_u32()
+            p[3] = (na >> 32).to_u32()
+            p[4] = img
+            p[5] = show.len().to_u32()
+            p[6] = tile
+            p[7] = columns
+            p[8] = (env_num("QK_LIGHT", 225.0) * 0.0174533).to_bits()
+            p[9] = env_num("QK_ZOOM", 96.0).to_bits()
+            for mode in env_or("QK_MODE", "0").split(" ") {
+                p[10] = std.num.parse_u64(mode)?.to_u32()
+                gpu.Vk.barrier()
+                gpu.Vk.dispatch(pipe, (w + 7) / 8, (h + 7) / 8, 1, p)
+                let px: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+                px.resize_u8(w.to_u64() * h.to_u64() * 4, 0)
+                assert gpu.Vk.img_get_u8(img, 0, 0, mut px) == 0
+                let head: str = "P7\nWIDTH $w\nHEIGHT $h\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
+                let file: Vec<u8> = std.bytes.of_str(head)
+                file.push_bytes(px)
+                std.sys.Fs.write("$out.$mode.pam", file)?
+            }
+            std.sys.Stdio.eprintln("${show.len()} materials, validation: ${gpu.Vk.validation().to_str() ?? ""}")
+            gpu.Vk.quit()
+        }
+    }
+}

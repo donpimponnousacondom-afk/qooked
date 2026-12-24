@@ -76,6 +76,9 @@ of maps move by `tex_now`. Liquids that are opaque (lava, or water when the map 
 the `fr_` images. Models are blended between two poses in `pose.comp` with positions of this frame and the last, so that they have true motion. Models with
 alpha are drawn with a noise pattern that antialiasing smooths out.
 
+Without rays (`FRAME_RAYS` is off) `gbuffer.frag` adds the light map to `gb_glow`, already multiplied with the colour: the passes for light then leave the
+light of the map alone. After the front surfaces are drawn `gb_depth` holds the nearest of both; `gb_viewz` stays with the solid one.
+
 **Rays.** One structure per map part and door (built once, compact), one per monster (moved every frame). Things that hold a light (torches, flames) have
 the mask LAMPS and throw no shadows. The sky is its own part: rays that reach it see the sky, and the sun's shadow rays end there.
 
@@ -110,14 +113,15 @@ while the camera rests. Settings can turn each part off. With HDR output, paper 
 | 4 | full | 2 | full size, 2 rays | 0.7 | large | 4x |
 
 `r_debug` shows one image instead of the picture (1 base colour, 2 normal, 3 roughness and metal, 4 motion, 5 depth, 6 direct light, 7 indirect light, 8 mirrors, 9 fog,
-10 glow, 11 light map, 12 number of lamps). `r_reference 1` traces full paths and gathers them while the camera rests: the truth to compare with, and good for
+10 glow, 11 light map, 12 number of lamps, 20 colour times light map, 21 normal of the face, 22 what a ray through the pixel hits, 23 its error in depth, 24 the front
+surface). `r_reference 1` traces full paths and gathers them while the camera rests: the truth to compare with, and good for
 pictures. `r_speeds 1` prints the milliseconds of each pass.
 
 ## Working on it
 
 ```sh
 tools/shaders.sh                                   # after every change in pkg/render/shaders
-tools/heavy blood build qooked.shot -o build/shot  # draws pictures without a window or a graphics card
+tools/heavy blood build shot.main -o build/shot    # draws pictures without a window or a graphics card
 build/shot --map lq_e1m1 --at "177 -471 217" --angles "26 269 0" --size 640x360 --frames 32 --out out/fight.png
 ```
 

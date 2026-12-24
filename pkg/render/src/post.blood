@@ -2,12 +2,48 @@
 // Owner: the post job (with post_*.blood, post_*.comp, png.blood).
 namespace render
 
-pub struct Post {}
+pub struct Post {
+    /// What the window shows, `gpu.Info.swap_hdr`: 0 sRGB, 1 scRGB, 2 HDR10.
+    pub hdr: u32 = 0
+    priv tone: u32 = 0
+}
 
-pub fn Post.new(mut cx: q.Ctx, mut sh: Shaders) -> Post needs { gpu.Vk, Pod } fails { RenderError } { Post {} }
+pub fn Post.new(mut cx: q.Ctx, mut sh: Shaders) -> Post needs { gpu.Vk, Pod } fails { RenderError } {
+    let p: Post = Post {}
+    p.tone = sh.compute(cx, "post_tone.comp")?
+    p
+}
+
 /// Makes history and result for `fr.d.out_size`.
-pub fn Post.resize(mut p: Post, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Post.resize(mut p: Post, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
+    let w: u32 = fr.d.out_size[0]
+    let h: u32 = fr.d.out_size[1]
+    if fr.d.img.result != 0 { gpu.Vk.img_free(fr.d.img.result) }
+    fr.d.img.result = new_image(w, h, gpu.FMT_RGBA8, RW | gpu.USE_TARGET)?
+}
+
 /// From `hdr` to `result`.
-pub fn Post.run(mut p: Post, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Post.run(mut p: Post, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
+    let w: u32 = fr.d.out_size[0]
+    let h: u32 = fr.d.out_size[1]
+    if fr.d.img.hdr == 0 {
+        gpu.Vk.img_clear(fr.d.img.result, [0.0, 0.0, 0.0, 1.0])
+        return
+    }
+    over(fr, p.tone, w, h, [fr.d.img.hdr, fr.d.img.result, w, h, bits(cx.cv.f(.RExposure))])
+}
+
 /// The finished picture: width, height, RGBA.
-pub fn Post.picture(mut p: Post, fr: Frame) -> (u32, u32, Vec<u8>) needs { gpu.Vk } fails { RenderError } { (0, 0, []) }
+pub fn Post.picture(mut p: Post, fr: Frame) -> (u32, u32, Vec<u8>) needs { gpu.Vk } fails { RenderError } {
+    let w: u32 = fr.d.out_size[0]
+    let h: u32 = fr.d.out_size[1]
+    let n: u64 = w.to_u64() * h.to_u64() * 4
+    let out: Vec<u8> = Vec.filled(n, 0)
+    if gpu.Vk.img_get_u8(fr.d.img.result, 0, 0, mut out) != 0 { fail RenderError { why: gpu.error_text() } }
+    let i: u64 = 3
+    while i < n {
+        out[i] = 255
+        i += 4
+    }
+    (w, h, out)
+}

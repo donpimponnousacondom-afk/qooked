@@ -1,0 +1,28 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Which full pixel stands for a small one: the nearest or the farthest of its four, in a checkerboard, so that thin things and what is
+// behind them both get rays of their own.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint geo; int step_; uvec2 size;)
+#include "view.glsl"
+#include "indirect.glsl"
+void main() {
+  ivec2 lo = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(lo, ivec2(pc.size)))) return;
+  uint corner = 0u;
+  float best = FETCH(F.img.gb_viewz, pc.step_ == 1 ? lo : lo * 2).r;
+  if (pc.step_ == 2) {
+    bool far = ((lo.x + lo.y) & 1) == 1;
+    for (uint c = 1u; c < 4u; c++) {
+      ivec2 at = min(lo * 2 + ivec2(c & 1u, c >> 1), ivec2(F.size) - 1);
+      float z = FETCH(F.img.gb_viewz, at).r;
+      bool sky = z >= SKY_Z * 0.5, had = best < SKY_Z * 0.5;
+      if (!had ? !sky : !sky && (far ? z > best * 1.02 : z < best * 0.98)) { best = z; corner = c; }
+    }
+  }
+  ivec2 px = min(pc.step_ == 1 ? lo : lo * 2 + ivec2(corner & 1u, corner >> 1), ivec2(F.size) - 1);
+  vec4 n = FETCH(F.img.gb_normal, px);
+  uint flags = uint(FETCH(F.img.gb_surface, px).a * 255.0 + 0.5);
+  imageStore(uimg2d[pc.geo], lo, uvec4(geo_pack(best, oct_decode(n.zw), flags, corner), 0, 0));
+}
