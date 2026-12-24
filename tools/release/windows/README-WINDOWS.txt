@@ -70,6 +70,7 @@ Licences
 
   assets/qooked/CREDITS says where the files there come from. The folder licenses holds the terms of SDL 3 (zlib licence, with
   parts by others), which is SDL3.dll, and of Blood's standard library (MIT, with parts by others), which is in qooked.exe.
+  The photographed skies (menu: Graphics, Sky) are from Poly Haven, licence CC0; licenses/Qooked-credits.md names the people.
 
   The game data in id1 is LibreQuake v0.09-beta: BSD-3-Clause, its game code progs.dat and pop.lmp are GPL-2.0-or-later. Its
   licences and credits are in id1/docs, its source is at https://github.com/lavenderdotpet/LibreQuake under the tag v0.09-beta.

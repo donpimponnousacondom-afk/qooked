@@ -11,9 +11,6 @@ on:
       publish: { type: boolean, default: false, description: "Publish it as a pre-release" }
 permissions:
   contents: read
-concurrency:
-  group: windows-${{ github.ref }}
-  cancel-in-progress: true
 env:
   VERSION: 0.1.0-alpha.1
 
@@ -31,10 +28,14 @@ jobs:
           tools/ci/blood.sh /tmp/blood & a=$!
           tools/get-data.sh "$PWD/out" & b=$!
           tools/shaders.sh & c=$!
+          # The game runs without the photographed skies, so a server that does not answer stops nothing.
+          tools/get-skies.sh || echo "::warning::not all skies are there"
           wait $a; wait $b; wait $c
           mkdir -p out/blood
           cp /tmp/blood/LICENSE /tmp/blood/THIRD-PARTY-NOTICES.md /tmp/blood/UNICODE-LICENSE.txt out/blood/
           cp -R assets/qooked/shaders out/shaders
+          mkdir -p out/env
+          cp assets/qooked/gfx/env/*.hdr out/env/ || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: files, path: out, compression-level: 1, if-no-files-found: error, retention-days: 7 }
 
@@ -102,6 +103,8 @@ jobs:
       - name: Pack
         run: |
           cp -R files/shaders assets/qooked/shaders
+          mkdir -p assets/qooked/gfx/env
+          cp files/env/*.hdr assets/qooked/gfx/env/ || true
           # Microsoft's DLLs may not lie in a zip under the GPL, so the text says where to get them.
           if grep -qi 'runtime=true' dist/runtime.txt; then
             sed -i 's|^@RUNTIME@$|\n  If Windows says that VCRUNTIME140.dll is missing, install https://aka.ms/vs/17/release/vc_redist.x64.exe\n|' tools/release/windows/README-WINDOWS.txt
