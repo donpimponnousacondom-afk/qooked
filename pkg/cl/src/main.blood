@@ -5,6 +5,8 @@ namespace cl
 pub struct ParseState {
     /// Lightning of this frame, 30 units each (cl_temp_entities). Drawn like entities.
     pub temps: Vec<Ent> = []
+    /// Which of them are the player's own bolt: the first, and the first after it.
+    pub own_bolt: [u64; 2] = [0; 2]
     pub beams: Vec<Beam> = []
     /// A centre text came whose time has not begun to run.
     pub center_new: bool = false

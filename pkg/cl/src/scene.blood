@@ -172,6 +172,7 @@ priv fn paint(c: Client, colormap: i32, mut d: q.DrawEnt) {
 priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
     out.ents.clear()
     out.body = .None
+    out.body_saw = .None
     let time: f64 = c.st.time
     let show: bool = cx.cv.on(.RDrawentities)
     let chase: bool = cx.cv.on(.ChaseActive)
@@ -203,7 +204,12 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
         if turned { d.angles.y = spin }
         paint(c, e.colormap, mut d)
         if !show { continue }
-        if own && !chase { out.body = .Some(d) } else { out.ents.push(d) }
+        if !own || chase { out.ents.push(d); continue }
+        // In an intermission the camera stands alone.
+        if c.st.intermission != 0 { continue }
+        // On stairs it rises with the eye, or it would hop up and down in a mirror.
+        d.org.z += c.v.oldz - e.origin.z
+        out.body = .Some(d)
     }
     if !show { return }
     for i in 0..c.statics.len() {
@@ -287,6 +293,7 @@ pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene)
         out.parts.clear()
         out.gun = .None
         out.body = .None
+        out.body_saw = .None
         out.saws.clear()
         out.blend = [0.0; 4]
         out.tint = [0.0; 4]

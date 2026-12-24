@@ -126,7 +126,7 @@ priv fn scene_lights(cx: q.Ctx, mut c: Client, mut out: Vec<q.DynLight>) {
             let _ = c.v.flashes.swap_remove(i) catch { std.NotFound { .. } => return }
             continue
         }
-        if cx.cv.on(.RDynamic) { out.push(q.DynLight { id: f.id, org: f.org, radius: f.radius * (1.0 - age / f.life), color: f.color }) }
+        if cx.cv.on(.RDynamic) { out.push(q.DynLight { id: f.id, org: f.org, radius: f.radius * (1.0 - age / f.life), color: f.color, own: q.in_body(view_ent(c).origin, f.org) }) }
         i += 1
     }
     if !cx.cv.on(.RDynamic) { return }
@@ -134,13 +134,15 @@ priv fn scene_lights(cx: q.Ctx, mut c: Client, mut out: Vec<q.DynLight>) {
         let l: Light = c.lights[k]
         if l.die.to_f64() < time || l.radius <= 0.0 { continue }
         let id: u32 = if l.key > 0 { l.key.to_u32() } else { 500000 + k.to_u32() }
-        out.push(q.DynLight { id, org: l.origin, radius: l.radius, color: light_color(c, l) })
+        out.push(q.DynLight { id, org: l.origin, radius: l.radius, color: light_color(c, l), own: l.key == c.st.viewentity || q.in_body(view_ent(c).origin, l.origin) })
     }
     // Bolts light the room, one light for every fourth piece of 30 units.
     let bolts: u32 = 0
-    for t in c.p.temps {
+    for k in 0..c.p.temps.len() {
+        let t: Ent = c.p.temps[k]
         if !look_at(c, t.model).bolt { continue }
-        if bolts % 4 == 0 && bolts < 64 { out.push(q.DynLight { id: 300000 + bolts, org: t.origin, radius: 170.0, color: LIGHTNING }) }
+        let own: bool = k >= c.p.own_bolt[0] && k < c.p.own_bolt[1]
+        if bolts % 4 == 0 && bolts < 64 { out.push(q.DynLight { id: 300000 + bolts, org: t.origin, radius: 170.0, color: LIGHTNING, own }) }
         bolts += 1
     }
 }

@@ -115,6 +115,7 @@ fn whole_degrees(y: f64, x: f64) -> f32 {
 /// CL_UpdateTEnts: cuts every beam into pieces of 30 units.
 fn update_beams(mut cx: q.Ctx, mut c: Client) {
     c.p.temps.clear()
+    c.p.own_bolt = [0; 2]
     // C seeds rand() with the time here, so that beams stand still in a pause and behind the menu. That would also give the server the
     // same numbers again and again, so only a time that stands gets numbers of its own.
     let stands: bool = c.st.paused || c.st.time == c.st.oldtime
@@ -123,7 +124,8 @@ fn update_beams(mut cx: q.Ctx, mut c: Client) {
         let b: Beam = c.p.beams[i]
         if b.model.is_none() || b.endtime.to_f64() < c.st.time { continue }
         // The player's own bolt starts where the player is now.
-        if b.entity == c.st.viewentity && b.entity >= 0 && b.entity.to_u64() < c.ents.len() {
+        let own: bool = b.entity == c.st.viewentity && b.entity >= 0 && b.entity.to_u64() < c.ents.len()
+        if own {
             b.start = c.ents[b.entity.to_u64()].origin
             c.p.beams[i].start = b.start
         }
@@ -137,10 +139,12 @@ fn update_beams(mut cx: q.Ctx, mut c: Client) {
         }
         let org: q.Vec3 = b.start
         let d: f32 = dist.normalize()
+        if own { c.p.own_bolt = [c.p.temps.len(); 2] }
         while d > 0.0 {
             if c.p.temps.len() >= q.MAX_TEMP_ENTITIES.to_u64() { return }
             let roll: i32 = if stands { still.next() } else { cx.rng.next() }
             c.p.temps.push(Ent { origin: org, angles: q.v3(pitch, yaw, (roll % 360).to_f32()), model: b.model })
+            if own { c.p.own_bolt[1] = c.p.temps.len() }
             org = org.ma(30.0, dist)
             d -= 30.0
         }
