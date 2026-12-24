@@ -332,7 +332,7 @@ pub fn sbar_draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
     if c.st.intermission != 0 {
         if u.dest != .Game { return }
         if c.st.intermission == 1 { draw_intermission(mut cx, mut u, c, mut out) }
-        if c.st.intermission == 2 { m_title(mut cx, mut u, mut out, menu_canvas(cx, u), "gfx/finale.lmp", 16.0) }
+        if c.st.intermission == 2 && quiet_pic(mut cx, mut u, "gfx/finale.lmp").is_some() { m_title(mut cx, mut u, mut out, menu_canvas(cx, u), "gfx/finale.lmp", 16.0) }
         return
     }
     let whole: Canvas = sbar_canvas(cx, u, c)
