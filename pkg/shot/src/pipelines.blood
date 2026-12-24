@@ -1,0 +1,77 @@
+// Compiles every shader of the renderer for a graphics card that is not there, and tells what the driver made of it.
+//   blood build pipelines.main -o build/pipelines
+//   RADV_FORCE_FAMILY=navi22 build/pipelines       (docs/rendering.md)
+namespace shot
+
+/// Names that the driver gives its numbers, and how wide they are printed.
+priv const COLUMNS: [(str, u64); 11] = [
+    ("Instructions", 7), ("Code size", 7), ("VGPRs", 6), ("SGPRs", 6), ("Spilled VGPRs", 7), ("Spilled SGPRs", 7), ("Scratch size", 8)
+    ("Latency", 8), ("Inverse Throughput", 9), ("VMEM Clause", 6), ("SMEM Clause", 6)
+]
+
+/// One stage of a pipeline: the numbers that Mesa's driver for AMD gives.
+struct Made { name: str, stage: str, nums: Map<str, f64> }
+
+priv fn Made.num(m: Made, name: str) -> f64 { m.nums.lookup(name) ?? 0.0 }
+
+priv fn read_made(name: str, text: str) -> Vec<Made> {
+    let out: Vec<Made> = []
+    for line in text.split("\n") {
+        if line.len() == 0 { continue }
+        let m: Made = Made { name: name.clone(), stage: "", nums: Map.new() }
+        for part in line.split(";") {
+            let kv: Vec<str> = part.split("=")
+            if kv.len() == 2 { let _ = m.nums.insert(kv[0].clone(), q.atof(kv[1])) } else { m.stage = part.clone() }
+        }
+        out.push(m)
+    }
+    out
+}
+
+priv fn cell(x: f64, wide: u64) -> str {
+    let s: str = "${x.to_i64()}"
+    while s.len() < wide { s = " $s" }
+    s
+}
+
+priv fn pipelines_run() needs { std.sys.Fs, std.sys.Stdio, gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    let cx: q.Ctx = q.Ctx.new()
+    let o: ShotOptions = ShotOptions {}
+    shot_files(mut cx, o)?
+    let r: render.Renderer = render.Renderer.new(mut cx, render.Config { dry: 1 })?
+    std.sys.Stdio.write_out("${gpu.text_of(r.info.name)}, ${gpu.text_of(r.info.driver)}, rays ${r.info.ray_query}\n") ?? ()
+    std.sys.Stdio.write_out("  instr   code  vgpr  sgpr spillv spills scratch latency inv.thru  vmem  smem  shader\n") ?? ()
+    let bad: u64 = 0
+    let text: Vec<u8> = Vec.filled(16384, 0)
+    for p in r.sh.all {
+        let n: u32 = gpu.Vk.pipe_stats(p.1, mut text)
+        for m in read_made(p.0, std.text.from_utf8_slice(text[0..n.to_u64()]) ?? "") {
+            let over: bool = m.num("Scratch size") > 0.0 || m.num("Spilled VGPRs") > 0.0 || m.num("VGPRs") > 128.0
+            if over { bad += 1 }
+            let line: str = ""
+            for c in COLUMNS { line = "$line${cell(m.num(c.0), c.1)}" }
+            std.sys.Stdio.write_out("$line  ${m.name} ${m.stage}${if over { "  <- too large" } else { "" }}\n") ?? ()
+        }
+    }
+    end_renderer(mut r)?
+    if bad > 0 { fail ShotError { why: "$bad shaders need more registers than a card has at hand" } }
+}
+
+/// The program. Fails if a shader does not compile, spills registers to memory or needs more than 128 of them.
+pub fn pipelines.main() -> u8 {
+    provide { std.sys.Host, gpu.Vk, render.Pod } {
+        try {
+            pipelines_run()?
+            0
+        } catch {
+            ShotError { why } => {
+                std.sys.Stdio.eprintln("pipelines: $why")
+                1
+            }
+            render.RenderError { why } => {
+                std.sys.Stdio.eprintln("pipelines: $why")
+                1
+            }
+        }
+    }
+}

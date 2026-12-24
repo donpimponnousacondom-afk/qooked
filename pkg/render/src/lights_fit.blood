@@ -6,7 +6,7 @@ namespace render
 
 /// A place on a wall that the light map knows, with its light for one style.
 @derive(Copy)
-priv struct Row { sum: q.Vec3 = q.Vec3 {}, want: q.Vec3 = q.Vec3 {} }
+priv struct Row { sum: q.Vec3 = q.Vec3 {}, want: q.Vec3 = q.Vec3 {}, trust: f32 = 1.0 }
 
 @derive(Copy)
 priv struct Spot { pos: q.Vec3, n: q.Vec3, leaf: u32, first: u32, styles: [u8; 4] }
@@ -49,8 +49,11 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
     let spots: Vec<Spot> = []
     let rows: Vec<Row> = []
     take_spots(b, mut spots, mut rows)
+    for l in m.list { if !l.surface { take_near(b, l, mut spots, mut rows) } }
     out.spots = spots.len()
     if spots.len() < 16 { return out }
+    spots.sort_by { x, y => if x.leaf < y.leaf { .Less } else if x.leaf > y.leaf { .Greater } else { .Equal } }
+    let groups: Vec<Group> = groups_of(spots)
     let nlamps: u64 = m.list.len()
     let all: Vec<Lamp> = Vec.with_capacity(nlamps + m.suns.len())
     for l in m.list { all.push(l) }
@@ -59,7 +62,7 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
     let pvs: Vec<u8> = []
     for i in 0..all.len() {
         if !all[i].sun { b.fat_pvs(all[i].org, mut pvs) }
-        link_lamp(b.nodes, b.planes, b.leafs, spots, all[i], i.to_u32(), pvs, mut links)
+        link_lamp(b.nodes, b.planes, b.leafs, spots, groups, all[i], i.to_u32(), pvs, mut links)
     }
     // Two more unknowns that are no lamps: the sky as a whole, and in each block of the map light that comes from everywhere.
     let first_block: u64 = all.len() + 1
@@ -81,6 +84,13 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
         predict(mut rows, links, x)
         if round == 0 { out.before = error_of(rows) }
         if round == ROUNDS { break }
+        // Places that stay dark although all others say that lamps shine there: a ledge or a thing stands in between that rays miss.
+        if round >= 3 {
+            for i in 0..rows.len() {
+                let want: f32 = lum(rows[i].want)
+                rows[i].trust = if lum(rows[i].sum) > 6.0 * want + 0.02 { 0.05 } else { 1.0 }
+            }
+        }
         for i in 0..x.len() {
             up[i] = q.Vec3 {}
             down[i] = 0.0
@@ -136,11 +146,14 @@ priv fn predict(mut rows: [Row], links: [Link], x: [q.Vec3]) {
 
 priv fn weigh(rows: [Row], links: [Link], mut up: [q.Vec3], mut down: [f32]) {
     for k in links {
-        down[k.lamp] = down[k.lamp] + k.part
-        if k.row == NO_ROW { continue }
+        if k.row == NO_ROW {
+            down[k.lamp] = down[k.lamp] + k.part
+            continue
+        }
         let r: Row = rows[k.row]
+        down[k.lamp] = down[k.lamp] + k.part * r.trust
         let q3: q.Vec3 = q.v3(r.want.x / std.f32.max(r.sum.x, 0.00001), r.want.y / std.f32.max(r.sum.y, 0.00001), r.want.z / std.f32.max(r.sum.z, 0.00001))
-        up[k.lamp] = up[k.lamp].ma(k.part, q3)
+        up[k.lamp] = up[k.lamp].ma(k.part * r.trust, q3)
     }
 }
 
@@ -157,6 +170,54 @@ priv fn error_of(rows: [Row]) -> f32 {
     }
     if n > 0.0 { sum / n } else { 0.0 }
 }
+
+/// More places around a lamp that few were found for: small lamps would be judged by one or two of them.
+priv fn take_near(b: model.Bsp, l: Lamp, mut spots: Vec<Spot>, mut rows: Vec<Row>) {
+    let reach: f32 = l.range * 0.6
+    let have: u64 = 0
+    for s in spots {
+        let to: q.Vec3 = l.org.sub(s.pos)
+        if to.dot(to) < reach * reach && to.dot(s.n) > 0.0 { have += 1 }
+        if have >= NEAR_SPOTS { return }
+    }
+    let r: q.Vec3 = q.v3(reach, reach, reach)
+    let lo: q.Vec3 = l.org.sub(r)
+    let hi: q.Vec3 = l.org.add(r)
+    let world: model.SubModel = b.submodels[0]
+    let close: Vec<u32> = []
+    let total: u64 = 0
+    for i in world.firstface.to_u64()..(world.firstface + world.numfaces).to_u64() {
+        let f: model.Face = b.faces[i]
+        if f.lightofs < 0 || f.numstyles() == 0 || !(f.kind is .Solid | .Fence) { continue }
+        let pl: model.Plane = b.planes[f.plane]
+        let d: f32 = if f.back { pl.dist - l.org.dot(pl.normal) } else { l.org.dot(pl.normal) - pl.dist }
+        if d <= 0.0 || d > reach { continue }
+        let a: q.Vec3 = b.face_verts[f.firstvert]
+        let z: q.Vec3 = a
+        for k in 1..f.numverts {
+            a = a.min(b.face_verts[f.firstvert + k])
+            z = z.max(b.face_verts[f.firstvert + k])
+        }
+        if a.x > hi.x || a.y > hi.y || a.z > hi.z || z.x < lo.x || z.y < lo.y || z.z < lo.z { continue }
+        close.push(i.to_u32())
+        total += f.light_w.to_u64() * f.light_h.to_u64()
+    }
+    // A stride that is odd does not follow the columns of a face.
+    let every: u64 = total / (NEAR_SPOTS * 2) | 1
+    let next: u64 = every / 2
+    let seen: u64 = 0
+    for i in close {
+        let f: model.Face = b.faces[i]
+        let count: u64 = f.light_w.to_u64() * f.light_h.to_u64()
+        while next < seen + count {
+            let k: u64 = next - seen
+            next += every
+            take_spot(b, f, k % f.light_w.to_u64(), k / f.light_w.to_u64(), mut spots, mut rows)
+        }
+        seen += count
+    }
+}
+priv const NEAR_SPOTS: u64 = 28
 
 /// Places in the middle of light map samples, spread over all walls of the map.
 priv fn take_spots(b: model.Bsp, mut spots: Vec<Spot>, mut rows: Vec<Row>) {
@@ -228,15 +289,44 @@ priv fn row_of(s: Spot, style: u32) -> u32 {
     NO_ROW
 }
 
-priv fn link_lamp(nodes: [model.Node], planes: [model.Plane], leafs: [model.Leaf], spots: [Spot], l: Lamp, number: u32, pvs: [u8], mut links: Vec<Link>) {
+/// The places in one leaf, so that a lamp passes over all of them at once when it cannot see the leaf.
+@derive(Copy)
+priv struct Group { leaf: u32, first: u32, end: u32, lo: q.Vec3, hi: q.Vec3 }
+
+priv fn groups_of(spots: [Spot]) -> Vec<Group> {
+    let out: Vec<Group> = []
+    for i in 0..spots.len() {
+        let p: q.Vec3 = spots[i].pos
+        if i == 0 || spots[i].leaf != spots[i - 1].leaf {
+            out.push(Group { leaf: spots[i].leaf, first: i.to_u32(), end: i.to_u32(), lo: p, hi: p })
+        }
+        let last: u64 = out.len() - 1
+        out[last].end = i.to_u32() + 1
+        out[last].lo = out[last].lo.min(p)
+        out[last].hi = out[last].hi.max(p)
+    }
+    out
+}
+
+priv fn link_lamp(nodes: [model.Node], planes: [model.Plane], leafs: [model.Leaf], spots: [Spot], groups: [Group], l: Lamp, number: u32, pvs: [u8], mut links: Vec<Link>) {
     let bright: f32 = std.f32.max(l.color.x, std.f32.max(l.color.y, l.color.z))
+    for g in groups {
+        if !l.sun {
+            let off: q.Vec3 = l.org.max(g.lo).min(g.hi).sub(l.org)
+            if off.dot(off) >= l.range * l.range || !model.sees(pvs, g.leaf) { continue }
+        }
+        link_group(nodes, planes, leafs, spots[g.first.to_u64()..g.end.to_u64()], l, bright, number, mut links)
+    }
+}
+
+priv fn link_group(nodes: [model.Node], planes: [model.Plane], leafs: [model.Leaf], spots: [Spot], l: Lamp, bright: f32, number: u32, mut links: Vec<Link>) {
     for s in spots {
         let to: q.Vec3 = if l.sun { l.org } else { l.org.sub(s.pos) }
         let along: f32 = to.dot(s.n)
         if along <= 0.0 { continue }
         if !l.sun {
             let d2: f32 = to.dot(to)
-            if d2 >= l.range * l.range || !model.sees(pvs, s.leaf) { continue }
+            if d2 >= l.range * l.range { continue }
             along /= std.f32.max(std.f32.sqrt(d2), 0.001)
         }
         let part: f32 = l.reach(s.pos) * l.shape(along)

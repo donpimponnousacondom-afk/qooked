@@ -77,4 +77,7 @@ tools/heavy blood build qooked.main --release -o build/qooked
 - Tests read game files from `data/`: a link to, or a folder with, the unpacked files of LibreQuake (`data/progs.dat`,
   `data/maps/start.bsp`). A missing file must fail the test, not skip it. A test that reads files says
   `provide { std.sys.Host } { ... }` and its package has `test_caps: [.Fs]`.
+- `app/src/soak.blood` plays the whole game without a window: the campaign as a table, a random player for hours, nonsense from the
+  console, broken files, demos. Its first lines say how. After a change of server, client or host run
+  `tools/heavy build/soak --campaign` and `tools/heavy build/soak --minutes 2 --pace jumpy --sound`; each takes two minutes.
 - Test what can go wrong: real files, real maps, broken input. Numbers that come from C are the best tests.

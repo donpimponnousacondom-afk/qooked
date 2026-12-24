@@ -1,0 +1,75 @@
+// Saved games in the middle of everything: what is loaded is what was saved, and how it goes on depends on nothing that ran before.
+namespace qooked.soak
+
+/// The first line that differs, with both versions.
+priv fn first_difference(a: str, b: str) -> str {
+    if a == b { return "" }
+    let x: Vec<str> = a.split("\n")
+    let y: Vec<str> = b.split("\n")
+    for i in 0..std.num.min(x.len(), y.len()) {
+        if x[i] == y[i] { continue }
+        // The entity it belongs to
+        let k: u64 = i
+        while k > 0 && x[k] != "{" { k -= 1 }
+        let class: str = ""
+        for j in k..std.num.min(x.len(), k + 80) { if x[j].starts_with("\"classname\"") { class = x[j].clone(); break } }
+        return "line $i in $class: ${x[i]} | ${y[i]}"
+    }
+    "${x.len()} and ${y.len()} lines"
+}
+
+/// Loads `text` and plays on for some seconds, always with the same random numbers. Returns what happened as a number.
+priv fn Rig.go_on(mut r: Rig, text: str, seconds: u64) -> u64 needs { std.sys.Stdio } {
+    r.saved.insert("again.sav", q.to_bytes(text))
+    r.say("-attack; -jump; -forward; -back; -left; -right; -moveleft; -moveright; -moveup; -movedown; -speed")
+    r.say("load again")
+    r.g.cx.rng.seed = 4711
+    r.step(1.0 / 72.0)
+    let got: str = sv.save_game(mut r.g.cx, mut r.g.sv) ?? "nothing"
+    let odd: str = first_difference(text, got)
+    if odd != "" { r.fault("loaded something else than was saved: $odd") }
+    for _ in 0..200 { if r.playing() { break }; r.steps(1) }
+    let own: u32 = r.rng.seed
+    r.rng.seed = 815
+    r.g.cx.rng.seed = 4711
+    let p = Player {}
+    let h = Habits { plain: true }
+    let sum: u64 = 0xcbf29ce484222325
+    for _ in 0..seconds * 72 {
+        p.play(mut r, h)
+        r.step(1.0 / 72.0)
+        for e in 0..r.g.sv.vm.num_edicts {
+            if r.g.sv.vm.free[e] { continue }
+            let o: q.Vec3 = r.g.sv.vm.v(e, progs.E_ORIGIN)
+            for v in [std.f32.to_bits(o.x), std.f32.to_bits(o.y), std.f32.to_bits(o.z)] { sum = std.u64.wrapping_mul(sum ^ v.to_u64(), 0x100000001b3) }
+        }
+    }
+    r.rng.seed = own
+    sum
+}
+
+/// Several saves on one map.
+pub fn resume(mut r: Rig, map: str, rounds: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    r.step(1.0 / 72.0)
+    if map.starts_with("lqdm") { r.say("deathmatch 1") }
+    r.say("map $map")
+    r.steps(100)
+    r.say("impulse 9")
+    let tried: u64 = 0
+    let p = Player {}
+    let h = Habits { menus: false, saves: false }
+    for _ in 0..rounds {
+        for _ in 0..200 + r.pick(1200) { p.play(mut r, h); r.step(1.0 / 72.0) }
+        if !r.playing() { r.say("map $map"); r.steps(60); continue }
+        let text: str = sv.save_game(mut r.g.cx, mut r.g.sv) ?? ""
+        if text == "" { continue }
+        tried += 1
+        let one: u64 = r.go_on(text, 6)
+        // Something else in between, on the same map and on another one.
+        if r.once_in(2) { r.say("map start"); r.steps(300) } else { r.steps(r.pick(300)) }
+        let two: u64 = r.go_on(text, 6)
+        if one != two { r.fault("the same saved game went on differently: $one and $two") }
+        if r.faults.len() > 2 { r.saved.insert("culprit.sav", q.to_bytes(text)); break }
+    }
+    std.sys.Stdio.write_out("$map: $tried saves, ${r.faults.len()} faults\n")?
+}

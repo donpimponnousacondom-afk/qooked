@@ -15,7 +15,7 @@ fn geo_open(maps: [str], things: [str]) -> GeoStage needs { gpu.Vk, Pod, std.sys
     for m in maps { cx.files.add_file("maps/$m.bsp", std.sys.Fs.read("data/maps/$m.bsp")?) }
     for t in things { cx.files.add_file("progs/$t.mdl", std.sys.Fs.read("data/progs/$t.mdl")?) }
     let _ = cx.cv.set_name("r_quality", "1")
-    let _ = cx.cv.set_name("r_scale", "1")
+    let _ = cx.cv.set_name("r_renderscale", "1")
     let _ = cx.cv.set_name("r_taa", "0")
     let r: Renderer = Renderer.new(mut cx, Config { width: GEO_W, height: GEO_H, validate: 1 })?
     if r.info.validation == 0 { fail RenderError { why: "the validation layer is missing" } }
