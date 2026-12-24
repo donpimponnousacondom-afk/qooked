@@ -61,7 +61,7 @@ priv fn lump_of(names: [str]) -> Vec<u8> {
 test "texture animation" {
     let log: Vec<str> = []
     let b: Bsp = Bsp { name: "t", version: 29 }
-    load_textures(mut b, lump_of(["+0a", "wall", "+1a", "+Aa", "+ba", "+2a", "{hole", "*lava1", "SKY4", "+0x", "+2x", "!slime0"]), mut log)?
+    load_textures(mut b, q.Files.new(), lump_of(["+0a", "wall", "+1a", "+Aa", "+ba", "+2a", "{hole", "*lava1", "SKY4", "+0x", "+2x", "!slime0"]), mut log)?
     assert(b.textures.len() == 14 && b.textures[0].pixels.len() == 340)
     assert(b.animate(0, 0, 0.0) == 0 && b.animate(0, 0, 0.21) == 2 && b.animate(0, 0, 0.45) == 5 && b.animate(0, 0, 0.61) == 0)
     assert(b.animate(5, 0, 0.0) == 0 && b.animate(0, 1, 0.0) == 3 && b.animate(0, 1, 0.21) == 4 && b.animate(3, 1, 0.0) == 0)
