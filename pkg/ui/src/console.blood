@@ -1,0 +1,15 @@
+// The console: text with scroll back, notify lines, the input line with history and completion (console.c).
+namespace ui
+
+/// A file the console wants written into the game folder.
+pub struct WantFile { pub name: str, pub data: Vec<u8> }
+
+pub struct Console {
+    /// draw.blood: what `pic` has looked up so far, and sounds for the host.
+    pub pic_at: Map<str, Option<u32>> = Map.new()
+    pub sounds: Vec<q.SndCmd> = []
+    /// +showscores is held (sb_showscores), for sbar.blood.
+    pub showscores: bool = false
+    /// keybindings[], one command for each key number, empty for none.
+    pub binds: Vec<str> = Vec.filled(q.MAX_KEYS, "")
+}

@@ -1,0 +1,13 @@
+// Keys: bindings, who gets a key, chat (keys.c). Key numbers and their names are in q (q.K_TAB, q.keynum_to_string).
+namespace ui
+
+/// The command on a key, empty if there is none.
+pub fn binding(u: Ui, key: i32) -> str {
+    if key < 0 || key >= 256 { return "" }
+    u.con.binds[key.to_u64()].clone()
+}
+/// Key_SetBinding. An empty command unbinds.
+pub fn set_binding(mut u: Ui, key: i32, text: str) {
+    if key < 0 || key >= 256 { return }
+    u.con.binds[key.to_u64()] = text.clone()
+}
