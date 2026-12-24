@@ -1,0 +1,288 @@
+// Runs the real thing: any Vulkan 1.3 device, lavapipe on machines without a graphics card. The validation layer must be active
+// and stay silent. Fetch it once with tools/deps/vulkan.sh. Shaders: tools/shaders.sh pkg/gpu/test pkg/gpu/test.
+namespace gpu
+
+extern service Kit {
+    fn fill(mut c: Config, mut i: Info, mut s: Stats, mut d: ImageDesc, mut r: RasterDesc, mut p: PassDesc, mut q: Geom, mut t: Instance) = "qvk_test_fill"
+}
+
+/// Starts with validation, and complains if the layer is missing.
+fn start(hooks: u64) -> Info needs { Vk } {
+    let info = Info {}
+    Vk.layer_path("pkg/gpu/.deps/vulkan/layer")
+    let bad = Vk.init(Config { hooks: hooks, width: 320, height: 200, validate: 1 }, mut info)
+    if bad != 0 { dbg(error_text()) }
+    assert bad == 0
+    assert info.validation == 1
+    info
+}
+
+/// Ends, and fails if the layer said anything or a call failed, up to and including the shutdown.
+fn finish(errors: u32) needs { Vk } {
+    Vk.quit()
+    let s = Stats {}
+    Vk.stats(mut s)
+    if s.errors != errors { dbg(error_text()) }
+    assert (Vk.validation().to_str() ?? "?") == ""
+    assert s.validation == 0
+    assert s.errors == errors
+}
+
+fn shader(name: str) -> Vec<u32> needs { std.sys.Fs } fails { std.sys.IoError } { spirv(std.sys.Fs.read("pkg/gpu/test/$name.spv")?) }
+
+fn bits(x: f32) -> u32 { x.to_bits() }
+
+test "Blood and C agree on every field" {
+    provide { Kit } {
+        let c = Config {}
+        let i = Info {}
+        let s = Stats {}
+        let d = ImageDesc {}
+        let r = RasterDesc {}
+        let p = PassDesc {}
+        let q = Geom {}
+        let t = Instance {}
+        Kit.fill(mut c, mut i, mut s, mut d, mut r, mut p, mut q, mut t)
+        assert c.hooks == 1 && c.width == 2 && c.height == 3 && c.vsync == 4 && c.hdr == 5 && c.validate == 6 && c.device == -7 && c.frames == 8
+        assert i.name[0] == 1 && i.driver[0] == 2 && i.vendor == 3 && i.device_type == 4 && i.driver_version == 5 && i.api_version == 6
+        assert i.ray_query == 7 && i.position_fetch == 8 && i.swap_w == 9 && i.swap_h == 10 && i.swap_hdr == 11 && i.hdr_offered == 12
+        assert i.max_nits == 13.0 && i.memory_mb == 14 && i.validation == 15 && i.bc == 16 && i.subgroup == 17 && i.timestamps == 18 && i.devices == 19
+        assert s.memory == 1 && s.buffers == 2 && s.images == 3 && s.pipes == 4 && s.blases == 5 && s.tlases == 6 && s.allocations == 7
+        assert s.garbage == 8 && s.validation == 9 && s.errors == 10
+        assert d.w == 1 && d.h == 2 && d.d == 3 && d.mips == 4 && d.layers == 5 && d.format == 6 && d.usage == 7 && d.cube == 8 && d.array == 9
+        assert r.color_formats[0] == 1 && r.color_formats[5] == 2 && r.colors == 3 && r.depth_format == 4 && r.topology == 5 && r.cull == 6
+        assert r.front_cw == 7 && r.depth_test == 8 && r.depth_write == 9 && r.depth_compare == 10 && r.blend[0] == 11 && r.blend[5] == 12
+        assert r.depth_bias == 13.0 && r.depth_bias_slope == 14.0 && r.wire == 15
+        assert p.colors[0] == 1 && p.colors[5] == 2 && p.ncolors == 3 && p.depth == 4 && p.clear == 5 && p.clear_depth == 6.0
+        assert p.clear_color[0] == 7.0 && p.clear_color[23] == 8.0 && p.x == 9 && p.y == 10 && p.w == 11 && p.h == 12
+        assert q.vertex_addr == 1 && q.index_addr == 2 && q.stride == 3 && q.vertices == 4 && q.triangles == 5 && q.is_opaque == 6
+        assert t.transform[0] == 1.0 && t.transform[11] == 2.0 && t.custom_and_mask == 3 && t.sbt_and_flags == 4 && t.blas_addr == 5
+    }
+}
+
+test "buffers keep what is put into them" {
+    provide { Vk } {
+        let info = start(0)
+        assert info.memory_mb > 0 && text_of(info.name).len() > 0
+        for kind in [GPU, UPLOAD, READBACK] {
+            let b = Vk.buf_new(4096, kind)
+            assert b != 0 && Vk.buf_addr(b) % 256 == 0 && Vk.buf_addr(b) != 0
+            let data: [u32; 256] = [0; 256]
+            for i in 0..256 { data[i] = i.to_u32() * 7 }
+            assert Vk.buf_put_u32(b, 512, data) == 0
+            // Twice to the same place: the second one wins.
+            assert Vk.buf_put_u32(b, 516, [1, 2, 3]) == 0
+            assert Vk.buf_put_f32(b, 520, [0.5]) == 0
+            assert Vk.buf_put_u8(b, 528, [9, 8, 7, 6]) == 0
+            let out: [u32; 6] = [0; 6]
+            assert Vk.buf_get_u32(b, 512, mut out) == 0
+            assert out[0] == 0 && out[1] == 1 && out[2] == bits(0.5) && out[3] == 3 && out[4] == 0x06070809 && out[5] == 35
+            Vk.buf_free(b)
+        }
+        // Fill and copy, chained: each sees the one before.
+        let a = Vk.buf_new(1024, GPU)
+        let b = Vk.buf_new(1024, GPU)
+        Vk.buf_fill(a, 0, 1024, 5)
+        Vk.buf_put_u32(a, 8, [6])
+        Vk.buf_copy(a, 0, b, 4, 512)
+        Vk.buf_copy(b, 4, a, 600, 12)
+        let out: [u32; 4] = [0; 4]
+        Vk.buf_get_u32(a, 600, mut out)
+        assert out[0] == 5 && out[1] == 5 && out[2] == 6 && out[3] == 5
+        // 40 MB in one piece, more than the staging buffer.
+        let big = Vk.buf_new(41943040, GPU)
+        let much: Vec<u32> = Vec.with_capacity(10485760)
+        for _i in 0..10485760 { much.push(0) }
+        much[0] = 1
+        much[10485759] = 2
+        assert Vk.buf_put_u32(big, 0, much) == 0
+        assert Vk.buf_get_u32(big, 41943036, mut out[0..1]) == 0
+        assert out[0] == 2
+        // Mistakes are told, not made.
+        assert Vk.buf_put_u32(a, 1020, [1, 2]) == 1
+        assert error_text().contains("outside")
+        assert Vk.buf_get_u32(77, 0, mut out) == 1
+        assert Vk.buf_addr(0) == 0
+        assert Vk.buf_new(1 << 50, GPU) == 0
+        finish(4)
+    }
+}
+
+test "images keep what is put into them" {
+    provide { Vk } {
+        start(0)
+        let px: [u8; 64] = [0; 64]
+        for i in 0..64 { px[i] = (i * 3).to_u8() }
+        let a = Vk.img_new(ImageDesc { w: 4, h: 4, mips: 0, layers: 2, format: FMT_RGBA8, usage: USE_SAMPLED | USE_STORAGE })
+        assert a != 0
+        assert Vk.img_put_u8(a, 0, 1, px) == 0
+        let got: [u8; 64] = [0; 64]
+        assert Vk.img_get_u8(a, 0, 1, mut got) == 0
+        for i in 0..64 { assert got[i] == px[i] }
+        // Mips: one colour stays itself, all the way down.
+        let flat: [u8; 64] = [100; 64]
+        Vk.img_put_u8(a, 0, 0, flat)
+        Vk.img_mips(a)
+        let one: [u8; 4] = [0; 4]
+        assert Vk.img_get_u8(a, 2, 0, mut one) == 0
+        assert one[0] == 100 && one[3] == 100
+        // A view stands for its mip.
+        let v = Vk.img_view(a, 1)
+        let four: [u8; 16] = [0; 16]
+        assert v != 0 && v != a && Vk.img_get_u8(v, 0, 0, mut four) == 0 && four[5] == 100
+        // Half floats convert and round trip.
+        let h = Vk.img_new(ImageDesc { w: 2, h: 2, format: FMT_RGBA16F, usage: USE_STORAGE })
+        let hv: [f32; 16] = [0.0, 1.0, -2.5, 65504.0, 0.5, 0.25, 0.000061035156, 5.9604645e-8f32, 100.0, 1e9, -1e9, 3.0, 1.0, 2.0, 3.0, 4.0]
+        assert Vk.img_put_f32(h, 0, 0, hv) == 0
+        let hg: [f32; 16] = [0.0; 16]
+        assert Vk.img_get_f32(h, 0, 0, mut hg) == 0
+        for i in 0..9 { assert hg[i] == hv[i] }
+        assert hg[9] > 1e30 && hg[10] < -1e30
+        // Clear, copy, scale.
+        let r = Vk.img_new(ImageDesc { w: 2, h: 2, format: FMT_RGBA16F, usage: USE_SAMPLED })
+        Vk.img_copy(h, r)
+        assert Vk.img_get_f32(r, 0, 0, mut hg) == 0 && hg[15] == 4.0
+        Vk.img_clear(r, [0.25, 0.5, 0.75, 1.0])
+        let small = Vk.img_new(ImageDesc { w: 1, h: 1, format: FMT_BGRA8, usage: USE_SAMPLED })
+        Vk.img_blit(r, small)
+        assert Vk.img_get_u8(small, 0, 0, mut one) == 0
+        assert one[0] == 191 && one[1] == 128 && one[2] == 64 && one[3] == 255
+        let u = Vk.img_new(ImageDesc { w: 1, h: 1, format: FMT_RG32U, usage: USE_STORAGE })
+        Vk.img_clear(u, [7.0, 9.0])
+        let uu: [u32; 2] = [0; 2]
+        assert Vk.img_get_u32(u, 0, 0, mut uu) == 0 && uu[0] == 7 && uu[1] == 9
+        let z = Vk.img_new(ImageDesc { w: 1, h: 1, format: FMT_D32F, usage: USE_TARGET | USE_SAMPLED })
+        Vk.img_clear(z, [0.5])
+        let zz: [f32; 1] = [0.0]
+        assert Vk.img_get_f32(z, 0, 0, mut zz) == 0 && zz[0] == 0.5
+        // Every format can be made, and used the way a renderer would.
+        for f in 1..27u32 {
+            let bc = f >= FMT_BC1
+            let use = if bc { USE_SAMPLED } else if f == FMT_D32F || f == FMT_R16U { USE_SAMPLED | USE_TARGET } else { USE_SAMPLED | USE_STORAGE | USE_TARGET }
+            let i = Vk.img_new(ImageDesc { w: 16, h: 16, mips: 0, format: f, usage: use })
+            if i == 0 { dbg(error_text()) }
+            assert i != 0
+            Vk.img_free(i)
+        }
+        // Mistakes.
+        assert Vk.img_put_u8(a, 0, 0, [1, 2, 3]) == 1
+        assert Vk.img_put_u8(a, 9, 0, px) == 1
+        assert Vk.img_new(ImageDesc { w: 0 }) == 0
+        assert Vk.img_new(ImageDesc { w: 1000000, h: 4 }) == 0
+        assert Vk.img_new(ImageDesc { format: FMT_D32F, usage: USE_STORAGE }) == 0
+        finish(5)
+    }
+}
+
+test "compute shaders reach buffers by address and images by number" {
+    provide { Vk, std.sys.Host } {
+        start(0)
+        let src = Vk.buf_new(400, GPU)
+        let mid = Vk.buf_new(400, GPU)
+        let dst = Vk.buf_new(400, GPU)
+        let data: [u32; 100] = [0; 100]
+        for i in 0..100 { data[i] = i.to_u32() + 1 }
+        Vk.buf_put_u32(src, 0, data)
+        let add = Vk.compute_new(shader("add.comp")?)
+        assert add != 0
+        let s = Vk.buf_addr(src)
+        let m = Vk.buf_addr(mid)
+        let d = Vk.buf_addr(dst)
+        Vk.dispatch(add, 7, 1, 1, [lo(s), hi(s), lo(m), hi(m), 100, 3])
+        Vk.barrier()
+        let args = Vk.buf_new(12, GPU)
+        Vk.buf_put_u32(args, 0, [7, 1, 1])
+        Vk.dispatch_indirect(add, args, 0, [lo(m), hi(m), lo(d), hi(d), 100, 10])
+        let out: [u32; 100] = [0; 100]
+        assert Vk.buf_get_u32(dst, 0, mut out) == 0
+        for i in 0..100 { assert out[i] == ((i + 1) * 3 + i).to_u32() * 10 + i.to_u32() }
+
+        // 40 images, a different one for each pixel.
+        let handles: Vec<u32> = []
+        for i in 0..40u32 {
+            let t = Vk.img_new(ImageDesc { w: 2, h: 2, format: FMT_R32F, usage: USE_SAMPLED })
+            let v = i.to_f32()
+            Vk.img_put_f32(t, 0, 0, [v, v, v, v])
+            handles.push(t)
+        }
+        let arr = Vk.img_new(ImageDesc { w: 1, h: 1, layers: 3, format: FMT_R32F })
+        Vk.img_put_f32(arr, 0, 1, [11.0])
+        let vol = Vk.img_new(ImageDesc { w: 2, h: 2, d: 2, format: FMT_R32F })
+        Vk.img_put_f32(vol, 0, 0, [12.0f32; 8])
+        let cube = Vk.img_new(ImageDesc { w: 1, h: 1, format: FMT_R32F, cube: 1 })
+        for f in 0..6u32 { Vk.img_put_f32(cube, 0, f, [20.0 + f.to_f32()]) }
+        let target = Vk.img_new(ImageDesc { w: 16, h: 8, format: FMT_RGBA32F, usage: USE_STORAGE })
+        let list = Vk.buf_new(160, GPU)
+        Vk.buf_put_u32(list, 0, handles)
+        let probes = Vk.buf_new(16, GPU)
+        let bind = Vk.compute_new(shader("bindless.comp")?)
+        let l = Vk.buf_addr(list)
+        let p = Vk.buf_addr(probes)
+        Vk.dispatch(bind, 2, 1, 1, [lo(l), hi(l), lo(p), hi(p), 40, target, arr, vol, cube])
+        let px: [f32; 512] = [0.0; 512]
+        assert Vk.img_get_f32(target, 0, 0, mut px) == 0
+        for y in 0..8 {
+            for x in 0..16 {
+                assert px[(y * 16 + x) * 4] == 780.0
+                assert px[(y * 16 + x) * 4 + 3] == ((x + y * 8) % 40).to_f32()
+            }
+        }
+        let pr: [f32; 4] = [0.0; 4]
+        Vk.buf_get_f32(probes, 0, mut pr)
+        assert pr[0] == 11.0 && pr[1] == 12.0 && pr[2] == 25.0 && pr[3] == 20.0
+        // Mistakes.
+        assert Vk.compute_new([1, 2, 3, 4, 5, 6]) == 0
+        Vk.dispatch(99, 1, 1, 1, [])
+        Vk.dispatch(add, 1, 1, 1, [0u32; 33])
+        finish(3)
+    }
+}
+
+test "a triangle is drawn with depth, blending and indices" {
+    provide { Vk, std.sys.Host } {
+        start(0)
+        let vs = shader("tri.vert")?
+        let fs = shader("tri.frag")?
+        let color = Vk.img_new(ImageDesc { w: 32, h: 32, format: FMT_RGBA16F, usage: USE_TARGET | USE_SAMPLED })
+        let depth = Vk.img_new(ImageDesc { w: 32, h: 32, format: FMT_D32F, usage: USE_TARGET })
+        let desc = RasterDesc { color_formats: [FMT_RGBA16F, 0, 0, 0, 0, 0], colors: 1, depth_format: FMT_D32F, depth_test: 1, depth_write: 1, depth_compare: CMP_LESS, cull: CULL_BACK }
+        let solid = Vk.raster_new(desc, vs, fs)
+        desc.blend[0] = BLEND_ADD
+        desc.depth_write = 0
+        let glow = Vk.raster_new(desc, vs, fs)
+        assert solid != 0 && glow != 0
+        // Lower left half of the screen, counterclockwise as seen, at depth 0.5; then the whole screen at 0.25.
+        let verts = Vk.buf_new(1024, GPU)
+        Vk.buf_put_f32(verts, 0, [-1.0, -1.0, 0.5, -1.0, 1.0, 0.5, 1.0, 1.0, 0.5, -1.0, -1.0, 0.25, -1.0, 1.0, 0.25, 1.0, 1.0, 0.25, 1.0, -1.0, 0.25])
+        let index = Vk.buf_new(64, GPU)
+        Vk.buf_put_u32(index, 0, [0, 1, 2, 0, 2, 3])
+        let args = Vk.buf_new(64, GPU)
+        Vk.buf_put_u32(args, 0, [6, 1, 0, 3, 0])
+        let v = Vk.buf_addr(verts)
+        let pass = PassDesc { colors: [color, 0, 0, 0, 0, 0], ncolors: 1, depth: depth, clear: 1 | CLEAR_DEPTH }
+        pass.clear_color[2] = 0.125
+        assert Vk.pass_begin(pass) == 0
+        Vk.draw(solid, [lo(v), hi(v), bits(1.0), 0, 0, bits(1.0)], 3, 1, 0, 0)
+        Vk.draw_indexed(glow, [lo(v), hi(v), 0, bits(0.5), 0, 0], index, 0, 6, 1, 0, 3, 0)
+        Vk.draw_indexed_indirect(glow, [lo(v), hi(v), 0, bits(0.25), 0, 0], index, args, 0, 1, 20)
+        // Behind the first triangle and in a corner only.
+        Vk.scissor(0, 0, 4, 4)
+        Vk.draw_indexed(glow, [lo(v), hi(v), 0, 0, bits(1.0), 0], index, 0, 6, 1, 0, 3, 0)
+        Vk.pass_end()
+        let px: [f32; 4096] = [0.0; 4096]
+        assert Vk.img_get_f32(color, 0, 0, mut px) == 0
+        let low = (31 * 32 + 1) * 4
+        assert px[low] == 1.0 && px[low + 1] == 0.75 && px[low + 2] == 0.0
+        let high = (8 * 32 + 30) * 4
+        assert px[high] == 0.0 && px[high + 1] == 0.75 && px[high + 2] == 0.125
+        assert px[30 * 4 + 2] == 0.125 && px[3 * 4 + 2] == 1.125
+        let zs: [f32; 1024] = [0.0; 1024]
+        assert Vk.img_get_f32(depth, 0, 0, mut zs) == 0
+        assert zs[31 * 32 + 1] == 0.5 && zs[30] == 1.0
+        // Mistakes.
+        Vk.draw(solid, [], 3, 1, 0, 0)
+        Vk.pass_end()
+        assert Vk.pass_begin(PassDesc {}) == 1
+        finish(3)
+    }
+}

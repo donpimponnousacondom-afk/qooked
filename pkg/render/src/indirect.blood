@@ -1,0 +1,9 @@
+// Light that took a detour: bounces, sky, lava, and what surfaces mirror. Owner: the indirect job (with indirect_*.comp, reference.comp).
+namespace render
+
+pub struct Indirect {}
+
+pub fn Indirect.new(mut cx: q.Ctx, mut sh: Shaders) -> Indirect needs { gpu.Vk, Pod } fails { RenderError } { Indirect {} }
+pub fn Indirect.resize(mut d: Indirect, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// Fills indirect_diff and indirect_spec.
+pub fn Indirect.run(mut d: Indirect, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}

@@ -389,3 +389,134 @@ test "Escape opens the menu, and the page for keys takes a bound key" {
     press(mut cx, mut u, c, 'w')
     assert u.dest == .Menu
 }
+
+test "the greeting of a server and warnings are bronze as in C" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    print(mut cx, mut u, "\x02\nFITZQUAKE 0.85 SERVER (123 CRC)\nplain\n")
+    assert row(u, 1) == bronze("FITZQUAKE 0.85 SERVER (123 CRC)")
+    assert row(u, 0) == "plain"
+    cx.warn("no such file\n")
+    let said: str = cx.take_out()
+    print(mut cx, mut u, said)
+    assert row(u, 0) == "${bronze("Warning: ")}no such file"
+    print(mut cx, mut u, "Warning")
+    assert row(u, 0) == "Warning"
+    assert take_sounds(mut u).is_empty()
+}
+
+test "what a script prints in the frame of a centre text stays in view" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    let out: Vec<q.Quad> = []
+    cx.cv.set(.Crosshair, "0")
+    cx.cv.set(.Viewsize, "120")
+    frames(mut cx, mut u, c, mut out, 100)
+    clear_notify(mut u.con)
+    print(mut cx, mut u, "You got the gold key\nYou hear a door\n")
+    c.st.center = "one\ntwo\nthree\nfour\nfive"
+    c.st.center_start = 5.0
+    c.st.center_off = 7.0
+    u.dest = .Message
+    frames(mut cx, mut u, c, mut out, 1)
+    let seen: Vec<str> = read_text(out)
+    assert seen[0] == "You got the gold key" && seen[1] == "You hear a door" && seen[2].starts_with("say:") && seen.len() == 3
+    // A line that is written again and again keeps one place.
+    clear_notify(mut u.con)
+    print(mut cx, mut u, "x\n")
+    for i in 0..9 { print(mut cx, mut u, "$i%\r") }
+    frames(mut cx, mut u, c, mut out, 1)
+    assert read_text(out)[0] == "x" && read_text(out)[1] == "8%" && read_text(out).len() == 3
+    // con_logcenterprint 0 logs nothing; in deathmatch only 2 logs.
+    for t in [("0", 0i32, false), ("1", 1, false), ("2", 1, true), ("1", 0, true)] {
+        let _ = cx.cv.set_name("con_logcenterprint", t.0)
+        c.st.gametype = t.1
+        let _ = run(mut cx, mut u, c, "clear")
+        // Another map may say the same again.
+        c.cls.signon = 0
+        frames(mut cx, mut u, c, mut out, 1)
+        c.cls.signon = 4
+        c.st.center_start += 1.0
+        frames(mut cx, mut u, c, mut out, 1)
+        assert q.from_bytes(con_dump(u.con)).contains("three") == t.2
+    }
+}
+
+test "pasted text never replaces, capitals do not cost letters, commands know no capitals" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    u.dest = .Console
+    type_text(mut cx, mut u, c, "map end")
+    for _ in 0..3 { press(mut cx, mut u, c, q.K_LEFTARROW) }
+    press(mut cx, mut u, c, q.K_INS)
+    paste(mut u, "the")
+    assert input(u) == "map theend"
+    type_text(mut cx, mut u, c, "x")
+    assert input(u) == "map thexnd"
+    press(mut cx, mut u, c, q.K_ENTER)
+    cx.files.add_file("maps/E1M1.bsp", [0u8])
+    cx.files.add_file("maps/e1m2.bsp", [0u8])
+    type_text(mut cx, mut u, c, "map e1")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert std.text.ascii_lower_str(input(u)) == "map e1m"
+    press(mut cx, mut u, c, q.K_ENTER)
+    assert run(mut cx, mut u, c, "BIND x Impulse 3") && binding(u, 'x') == "Impulse 3"
+    assert run(mut cx, mut u, c, "ToggleConsole") && u.dest == .Game
+    // The client zooms: fov, mouse and weapon together.
+    assert !run(mut cx, mut u, c, "+zoom")
+    let _ = cx.cv.set_name("cfg_unbindall", "0")
+    let out: Vec<q.Quad> = []
+    frames(mut cx, mut u, c, mut out, 1)
+    assert bindings_config(u) == "bind \"x\" \"Impulse 3\"\n"
+    assert run(mut cx, mut u, c, "screenshot bmp") && !u.wants_shot
+    assert run(mut cx, mut u, c, "screenshot") && u.wants_shot
+}
+
+// Numbers from QuakeSpasm's own functions, cut out of console.c and gl_screen.c and compiled with gcc on x86-64, fed with the same
+// random numbers. The hash is FNV-1a over 32 bits.
+@overflow(wrap)
+priv fn hash(h: u32, v: u32) -> u32 { (h ^ v) * 16777619 }
+
+test "2000 random messages lie in the buffer as Con_Print puts them there" {
+    for t in [(38u64, 2880047238u32, 5559u64), (78, 2718631285, 4021)] {
+        let k = Console {}
+        con_resize(mut k, t.0)
+        let r = q.Rand { seed: t.0.to_u32() }
+        for _ in 0..2000 {
+            let b: Vec<u8> = []
+            let kind: i32 = r.next() % 8
+            if kind == 0 { b.push(1) }
+            if kind == 1 { b.push(2) }
+            let len: i32 = 1 + r.next() % 150
+            for i in 0i32..len {
+                let n: i32 = r.next() % 64
+                let ch: u8 = if n < 9 { ' ' } else if n == 9 { '\n' } else if n == 10 && i > 0 { '\r' } else { ('a' + n % 26).to_u8() }
+                b.push(if kind < 2 && ch < 32 { '-' } else { ch })
+            }
+            b.push(if r.next() % 10 != 0 { '\n' } else { '\r' })
+            put(mut k, b, 10.0)
+        }
+        assert k.current == t.2 && k.x == 0
+        let h: u32 = 2166136261
+        for i in k.current - 1999..k.current + 1 {
+            for j in 0..k.width { h = hash(h, k.cells[(i % k.total) * k.width + j].to_u32()) }
+        }
+        assert h == t.1
+    }
+}
+
+test "AdaptFovx and CalcFovy give the same bits as in C" {
+    let h: u32 = 2166136261
+    for f in [10.0f32, 60.0, 73.5, 90.0, 110.0, 130.0, 170.0] {
+        for s in [(320.0f32, 200.0f32), (640.0, 480.0), (1280.0, 720.0), (1920.0, 1080.0), (2560.0, 1080.0), (720.0, 1280.0)] {
+            let x: f32 = adapt_fovx(f, s.0, s.1)
+            let y: f32 = calc_fovy(x, s.0, s.1 * 0.8)
+            h = hash(h, x.to_bits())
+            h = hash(h, y.to_bits())
+        }
+    }
+    assert adapt_fovx(90.0, 1280.0, 720.0).to_bits() == 0x42d48539
+    assert h == 1919458104
+}

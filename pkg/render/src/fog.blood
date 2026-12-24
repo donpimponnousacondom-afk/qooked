@@ -1,0 +1,9 @@
+// Air that one can see: fog, dust and murky water with light in it. Owner: the air job (with fog.glsl, fog_*.comp).
+namespace render
+
+pub struct Fog {}
+
+pub fn Fog.new(mut cx: q.Ctx, mut sh: Shaders) -> Fog needs { gpu.Vk, Pod } fails { RenderError } { Fog {} }
+pub fn Fog.resize(mut f: Fog, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// Fills the 3D image `fog`.
+pub fn Fog.run(mut f: Fog, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
