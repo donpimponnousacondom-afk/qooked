@@ -113,7 +113,7 @@ pub fn LightGrid.add_rest(mut g: LightGrid, rest: [Rest]) {
         }
     }
 }
-/// The same light in every cell.
+/// The same light everywhere, for a map without light data.
 pub fn LightGrid.fill_rest(mut g: LightGrid, light: q.Vec3) {
     for i in 0..g.cells.len() / 2 { g.cells[i * 2 + 1] = g.cells[i * 2 + 1] & 255 | pack_rest(light) }
 }

@@ -302,9 +302,11 @@ pub fn Geometry.add_brush(mut g: Geometry, models: model.Models, e: q.DrawEnt, b
     let i: Inst = Inst { xform: place(e.org, e.angles, e.scale, true), part: s.first, frame: if e.frame != 0 { 1 } else { 0 }, alpha: e.alpha, glow: e.glow, id: e.id }
     g.remember(mut i, e, NONE)
     if sub == 0 && e.id != NONE && models.world is .Some(w) {
-        let light: q.Vec3 = models.bsps[models.bsp_of(w) ?? 0].light_at(e.org.add(s.mins.add(s.maxs).scale(0.5 * e.scale)), sc.styles)
-        i.light = light_of(light)
+        i.light = light_of_place(models.bsps[models.bsp_of(w) ?? 0], e.org.add(s.mins.add(s.maxs).scale(0.5 * e.scale)), sc.styles)
         if g.tracing { i.glow = std.num.max(i.glow, ITEM_GLOW) }
+    } else if models.bsps[bsp].light.len() == 0 {
+        // The liquids of a map that no light tool has seen; its walls have one bright sample (Geometry.add_bsp).
+        i.light = AS_PAINTED
     }
     g.insts.push(i)
     let glass: bool = e.alpha < 0.999
@@ -330,6 +332,12 @@ pub fn Geometry.add_brush(mut g: Geometry, models: model.Models, e: q.DrawEnt, b
 
 /// Quake's light numbers (128 is normal, display values) as irradiance / pi.
 pub fn light_of(c: q.Vec3) -> q.Vec3 { q.v3(linear(c.x / 128.0), linear(c.y / 128.0), linear(c.z / 128.0)) }
+
+/// Light in which a surface looks as its texture is painted.
+priv const AS_PAINTED: q.Vec3 = q.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+
+/// The light a thing gets at a place of the map. Without any light data it is as bright as can be there, as in Quake (Bsp.light_at).
+pub fn light_of_place(b: model.Bsp, p: q.Vec3, styles: [f32]) -> q.Vec3 { light_of(b.light_at(p, styles)) }
 
 /// Looks up where a thing was in the last frame and notes where it is now.
 pub fn Geometry.remember(mut g: Geometry, mut i: Inst, e: q.DrawEnt, slot: u32) {
@@ -362,6 +370,7 @@ pub fn Geometry.send(mut g: Geometry, mut fr: Frame) needs { gpu.Vk, Pod } {
     if fr.cut { flags = flags | FRAME_CUT }
     if fr.d.contents <= q.CONTENTS_WATER && fr.d.contents >= q.CONTENTS_LAVA { flags = flags | FRAME_UNDERWATER }
     if fr.rays { flags = flags | FRAME_RAYS }
+    if fr.q.relief { flags = flags | FRAME_RELIEF }
     fr.d.flags = flags
     let at: u64 = gpu.Vk.frame_index().to_u64() * FRAME_STEP
     let _ = put_frame(g.frame_buf, at, fr.d)

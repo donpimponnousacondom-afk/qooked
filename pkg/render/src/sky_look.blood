@@ -89,7 +89,7 @@ fn Sky.put_look(s: Sky, o: SkyLook) needs { gpu.Vk } {
     let head: [u32; 4] = [s.back, s.front, s.noise, s.pano]
     let _ = gpu.Vk.buf_put_u32(s.buf, 0, head)
     let w: Vec<u32> = []
-    for _ in 0u64..32 { w.push(0) }
+    for _ in 0u64..29 { w.push(0) }
     put3(mut w, 0, o.sun_dir)
     w[3] = o.sun.to_bits()
     put3(mut w, 4, o.sun_color)
@@ -120,6 +120,9 @@ fn Sky.put_shift(s: Sky, time: f64) needs { gpu.Vk } {
         turn(b * 1.9 - time * 0.004), turn(b * 1.9), turn(f * 2.3 - time * 0.006), turn(f * 2.3)
     ]
     let _ = gpu.Vk.buf_put_f32(s.buf, 16, v)
+    // The front layer lies over itself a second time, turned and enlarged by SKY_TURN of sky.glsl. A whole tile there is none here.
+    let turned: [f32; 2] = [turn(f * (0.36 - 0.23)), turn(f * (0.23 + 0.36))]
+    let _ = gpu.Vk.buf_put_f32(s.buf, 180, turned)
 }
 /// The part behind the point: textures repeat after 1.
 priv fn turn(x: f64) -> f32 { (x - std.f64.floor(x)).to_f32() }

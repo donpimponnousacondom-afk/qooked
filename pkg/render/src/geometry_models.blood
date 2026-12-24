@@ -99,7 +99,7 @@ pub fn Geometry.add_model(mut g: Geometry, mut cx: q.Ctx, models: model.Models, 
     if m.lamp { i.flags = i.flags | INST_NOSHADOW }
     if m.holey { i.flags = i.flags | INST_FENCE }
     if models.world is .Some(w) {
-        if models.bsp_of(w) is .Some(b) { i.light = light_of(models.bsps[b].light_at(e.org, sc.styles)) }
+        if models.bsp_of(w) is .Some(b) { i.light = light_of_place(models.bsps[b], e.org, sc.styles) }
     }
     let slot: u32 = NONE
     if !gun && g.tracing { slot = g.find_slot(e, alias, m)? }

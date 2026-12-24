@@ -77,7 +77,7 @@ void main() {
     if (far < close_d) { close_d = far; close_c = c.rgb; close_t = c.a; }
     m1 += l; m2 += l * l; n1 += 1.0;
     if (nol <= 0.0) continue;
-    vec3 h = normalize(d + p.v);
+    vec3 h = half_way(d, p.v);
     float w = d_ggx(max(dot(p.n, h), 0.0), a) * v_smith(nov, nol, a) * nol / max(ray.w, 1e-3);
     w = min(w, 8.0) * mix(f0, edge, pow(1.0 - clamp(dot(p.v, h), 0.0, 1.0), 5.0));
     sum += w * c.rgb;
