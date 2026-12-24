@@ -68,10 +68,16 @@ pub fn call_builtin(mut cx: q.Ctx, mut sv: Server, n: u32) fails { q.Stop } {
         46 => cx.cmd.add(sv.vm.gs(progs.OFS_PARM0))
         47 => pf_nextent(mut sv)
         48 => pf_particle(mut sv)
-        49 => change_yaw(mut sv)
+        49 => {
+            let _ = ent_arg(mut cx, mut sv, progs.G_SELF)?
+            change_yaw(mut sv)
+        }
         51 => pf_vectoangles(mut sv)
         52 | 53 | 54 | 55 | 56 | 57 | 58 | 59 => pf_write(mut cx, mut sv, n)?
-        67 => move_to_goal(mut cx, mut sv, sv.vm.gf(progs.OFS_PARM0))?
+        67 => {
+            let _ = ent_arg(mut cx, mut sv, progs.G_SELF)?
+            move_to_goal(mut cx, mut sv, sv.vm.gf(progs.OFS_PARM0))?
+        }
         68 | 77 => sv.vm.set_gi(progs.OFS_RETURN, sv.vm.gi(progs.OFS_PARM0))
         69 => pf_makestatic(mut cx, mut sv)?
         70 => pf_changelevel(mut cx, mut sv)

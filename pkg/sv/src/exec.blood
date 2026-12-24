@@ -1,6 +1,9 @@
 // Runs programs and spawns what the map text says (PR_ExecuteProgram, PR_RunError, PR_LoadProgs, ED_LoadFromFile, ED_Alloc, ED_Free).
 namespace sv
 
+/// How many builtins may run inside each other without a function between them: as many as functions (MAX_STACK_DEPTH).
+const MOST_DEEP: u32 = 64
+
 /// PR_ExecuteProgram: runs a function to its end, with every builtin it calls. Function 0 is an error, as in C.
 /// Whatever fails in here, the machine is usable afterwards: all running programs are dropped first.
 pub fn execute(mut cx: q.Ctx, mut sv: Server, func: u32) fails { q.Stop } {
@@ -15,9 +18,13 @@ pub fn execute(mut cx: q.Ctx, mut sv: Server, func: u32) fails { q.Stop } {
     sv.vm.trace = false
     let first: i32 = sv.vm.funcs[func].first
     if first < 0 {
-        // Map text or a think field that names a builtin. C runs whatever lies before the statements.
-        call_or_unwind(mut cx, mut sv, (0i64 - first.to_i64()).to_u32())?
-        return
+        // Map text or a think field that names a builtin. C runs whatever lies before the statements. The machine does not count
+        // these, and two things that touch each other with `walkmove` would never come to an end.
+        if sv.main.deep >= MOST_DEEP { run_error(mut cx, mut sv, "stack overflow")? }
+        sv.main.deep += 1
+        let ran = try call_or_unwind(mut cx, mut sv, (0i64 - first.to_i64()).to_u32())
+        sv.main.deep -= 1
+        return ran?
     }
     let depth: u32 = sv.vm.enter(func)
     while true {
