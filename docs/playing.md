@@ -54,7 +54,7 @@ Qooked takes the first of these places that holds a game:
 2. the folder of the program, and `../share/qooked` beside it
 3. `~/.local/share/qooked`
 4. `/usr/share/qooked`, `/usr/share/games/quake`
-5. the Quake of Steam, also when Steam comes from Flatpak or Snap
+5. the Quake of Steam, the old version or that of 2021, also when Steam comes from Flatpak or Snap
 
 The chainsaw comes along with every one of them. Its files lie in `assets/qooked` beside the program and go over those of `id1`; files of a mod go over both.
 
@@ -150,7 +150,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | Setting | Default | |
 |---|---|---|
 | `r_quality` | 2 | 0 to 4, see above |
-| `r_scale` | 0 | part of the pixels that is computed, 0.33 to 1; 0 leaves it to `r_quality` |
+| `r_renderscale` | 0 | part of the pixels that is computed, 0.33 to 1; 0 leaves it to `r_quality` |
 | `r_rt` | 1 | ray tracing; 0 uses the light stored in the map |
 | `r_shadows` | 1 | shadows of everything that light falls on |
 | `r_contact` | 1 | fine shadows where things touch |
@@ -162,7 +162,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_ibl` | 1 | light and shine from the sky |
 | `r_fog`, `r_fog_density` | 1 | air that catches the light, and how thick it is |
 | `r_pom` | 1 | gaps between stones look deep |
-| `r_taa` | 1 | clean edges from several frames; needed for `r_scale` below 1 |
+| `r_taa` | 1 | clean edges from several frames; needed for `r_renderscale` below 1 |
 | `r_sharpen` | 0.4 | makes up for the softness of that |
 | `r_motionblur` | 0.5 | smears what moves fast, 0 is off |
 | `r_bloom` | 0.35 | glow around bright things, 0 is off |
@@ -197,7 +197,9 @@ These have a name, and some have a row in the menu, but they change nothing yet:
 
 ### Window and HDR
 
-Resolution and mode change with Options, Video, Apply, or with `vid_restart` in the console. A window that you make larger or smaller by hand keeps its size for the next start. The whole screen always has the resolution of the screen; if that is too much for your card, lower `r_scale`.
+Resolution and mode change with Options, Video, Apply, or with `vid_restart` in the console. A window that you make larger or smaller by hand keeps its size for the next start. The whole screen always has the resolution of the screen; if that is too much for your card, lower `r_renderscale`.
+
+While you work in another window, Qooked draws 30 frames a second and is silent. A server that others play on keeps its full speed.
 
 | Setting | Default | |
 |---|---|---|
@@ -238,6 +240,7 @@ For HDR on Linux you need a Wayland desktop with HDR turned on in its settings, 
 | `cl_bob` | 0.02 | how much the view sways while you walk |
 | `cl_rollangle` | 2.0 | how far you lean when you step sideways |
 | `v_gunkick` | 2 | how the view jumps when you shoot: 0 off, 1 classic, 2 smooth |
+| `v_sawshake` | 1 | how much it shakes while the chainsaw bites: from 0, if it makes you sick, to 1 |
 | `gl_polyblend` | 1 | tints the view for damage, items and water |
 | `chase_active` | 0 | 1 shows you from behind |
 
@@ -288,7 +291,7 @@ They count on the computer that runs the server, that is yours in single player.
 | `pausable` | 1 | players may pause the game |
 | `cl_startdemos` | 1 | recorded games run behind the first menu |
 
-`set saw_away 1` before a new game takes the chainsaw away from the start.
+`set saw_away 1` before a new game takes the chainsaw away from the start. [The chainsaw](chainsaw.md) has a page of its own.
 
 ## Multiplayer
 
@@ -307,7 +310,7 @@ map lqdm1
 
 The game uses UDP port 26000; `port 27000` in the console or `-port 27000` at the start changes it. If others can't reach you from the internet, open that port in your router. Only IPv4 works.
 
-QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's (666) or that of the remaster (999) can join, and you can join them. In our [tests](multiplayer.md) whole games ran between Qooked and QuakeSpasm's code, both ways and with all three protocols, up to 16 players, also over lines that lose packets. Nobody has tried it over the internet yet. `sv_protocol 666` helps with older programs, the default is 999. Qooked does not speak to QuakeWorld servers.
+QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's (666) or that of the remaster (999) can join, and you can join them. To join you, they need the files of the chainsaw: copy `assets/qooked` beside `id1` there and start the other program with `-game qooked`. In our [tests](multiplayer.md) whole games ran between Qooked and QuakeSpasm's code, both ways and with all three protocols, up to 16 players, also over lines that lose packets. Nobody has tried it over the internet yet. `sv_protocol 666` helps with older programs, the default is 999. Qooked does not speak to QuakeWorld servers.
 
 ### A server without a window
 
@@ -370,6 +373,7 @@ Mods for QuakeSpasm that need its extensions should work: more entities, big map
 | `-game NAME` | play a mod; may be there more than once, the last one wins |
 | `-width N`, `-height N` | size of the window |
 | `-window`, `-fullscreen` | start in a window, or on the whole screen with all its pixels |
+| `-gpu N` | use graphics card number N, 1 is the first; otherwise Qooked takes the fastest |
 | `-nosound` | no sound |
 | `-condebug` | write the text of the console into `qconsole.log` |
 | `-listen N` | play, and let up to N players join |
@@ -381,6 +385,8 @@ Mods for QuakeSpasm that need its extensions should work: more entities, big map
 | `--validate` | for developers: the validation layer checks how Qooked uses Vulkan |
 | `--help`, `--version` | |
 
+Two variables help packages and scripts: `QOOKED_DATA` names the folder of the game data, `QOOKED_ASSETS` that of Qooked's own files when they do not lie beside the program.
+
 The program ends with 0 when all was well, 1 when the game could not go on (no window, no Vulkan), 2 for a wrong option and 3 without game data.
 
 **How fast is it?** `./qooked --bench` plays LibreQuake's three demos without a limit, then prints frames per second, the slowest hundredth, and the time of every part of the picture. `./qooked --bench demo1 -fullscreen +r_quality 3` measures one of them your way. Your settings stay as they are.
@@ -389,6 +395,6 @@ The program ends with 0 when all was well, 1 when the game could not go on (no w
 
 - **"Qooked found no game data":** the message lists the folders where it looked. See [game data](#game-data).
 - **It says something about Vulkan:** install the Vulkan driver of your card (package `mesa-vulkan-drivers`, `vulkan-radeon`, `vulkan-intel` or `nvidia-utils`, depending on the distribution). The program `vulkaninfo` tells whether it works and which version it has; you need 1.3.
-- **There are two graphics cards.** Qooked takes the one that is not built into the processor, and names it in the console at the start.
-- **It is too slow:** `r_quality 1`, then 0. A smaller `r_scale` helps most at high resolutions. `./qooked --bench` shows what takes the time.
+- **There are two graphics cards.** Qooked takes the one that is not built into the processor, and names it in the console at the start. `./qooked -gpu 2` takes the second one.
+- **It is too slow:** `r_quality 1`, then 0. A smaller `r_renderscale` helps most at high resolutions. `./qooked --bench` shows what takes the time.
 - **It ends with `blood trap:`** or does something odd: that is our fault. Start with `-condebug`, make it happen again and [send us the text](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose).

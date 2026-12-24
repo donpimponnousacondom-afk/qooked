@@ -51,10 +51,10 @@ These are the keys that LibreQuake sets. The original has keys of its own: Ctrl 
 - **The old textures as real materials.** Qooked works out relief, roughness and metal from Quake's 256 colours when a map loads, so you need no pack of new textures.
 - **It also runs without ray tracing.** Then the light comes from the maps as in 1996, with the same materials, sky, fog and effects.
 - **HDR.** On a screen and desktop that can show it, lava and explosions are brighter than white.
-- **A chainsaw.** You have it from the start, next to the axe.
+- **A chainsaw.** You have it from the start, next to the axe. [This page](docs/chainsaw.md) tells what it can do.
 - **Rooms you can hear.** Halls echo, tunnels boom, and under water everything sounds dull.
 - **Network games** for up to 16 players, together or against each other, also with QuakeSpasm at the other end, and a server that needs no window.
-- **Almost all of it is Blood:** about 50,000 lines. C appears in two places, where the program talks to SDL and to Vulkan. [What the port says about the language](docs/blood.md) is a result of its own.
+- **Almost all of it is Blood:** more than 50,000 lines. C appears in two places, where the program talks to SDL and to Vulkan. [What the port says about the language](docs/blood.md) is a result of its own.
 
 ## What your computer needs
 
@@ -93,6 +93,7 @@ build/qooked
 | | |
 |---|---|
 | [Playing](docs/playing.md) | game data, controls, every setting, network games, mods |
+| [The chainsaw](docs/chainsaw.md) | what it does, its settings, how to use it in a mod |
 | [Architecture](docs/architecture.md) | how the parts fit together, and a frame from the key to the picture |
 | [Development](docs/development.md) | set up, build, test, debug, add things |
 | [Rendering](docs/rendering.md) | how the picture is made |

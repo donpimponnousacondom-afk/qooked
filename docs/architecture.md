@@ -110,7 +110,7 @@ Blood writes down what a function may do to the outside as part of its type: `ne
 
 ## Where C is used, and why
 
-Two packages contain C, about 3,300 lines together:
+Two packages contain C, about 3,400 lines together:
 
 - `pkg/plat/src/shim.c` talks to SDL3: window, keyboard, mouse, gamepad, sound card.
 - `pkg/gpu/c/` talks to Vulkan: memory, images, pipelines, ray structures, frames.

@@ -50,7 +50,7 @@ what was expected, and often how to write it.
 **The operating system is a parameter.** A function that wants files or the clock says `needs { std.sys.Fs }`, and only `main` or a test can
 provide it. So the whole game, server, client, sound and menus, runs in tests without a window, and it is visible in each signature what a function can touch.
 
-**C libraries are easy to use.** SDL3 and Vulkan sit behind 3,300 lines of C with a Blood signature for each function. The compiler builds the C files
+**C libraries are easy to use.** SDL3 and Vulkan sit behind 3,400 lines of C with a Blood signature for each function. The compiler builds the C files
 itself, and a call costs about 2 nanoseconds.
 
 **The result is small and self-contained.** An empty program has 163 KB, the game without its window 1.8 MB, and neither needs more than the C library. The
