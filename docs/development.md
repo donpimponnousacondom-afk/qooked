@@ -77,15 +77,15 @@ tools/ci/tests.sh server       # one group, compiled anew
 
 What makes a good test here: real files, real maps, broken input, and numbers that came out of the C program.
 
-Larger checks play whole games. CI runs all of them except the last on every push; run one yourself when your change touches what it looks at. `DATA` stands for `~/.cache/qooked/librequake/full`, which `tools/get-data.sh --dev` has filled.
+Larger checks play whole games. CI runs all of them except the last on every push; run one yourself when your change touches what it looks at.
 
 | | |
 |---|---|
 | `tools/parity/check.py build/headless` | nine games and every map [against the C program](#comparing-with-the-c-program): ten seconds |
-| `DATA=... tools/mpcheck.sh` | network games between Qooked and QuakeSpasm, also over bad lines and against attackers: five minutes ([multiplayer.md](multiplayer.md)) |
+| `DATA=~/.cache/qooked/librequake/full tools/mpcheck.sh` | network games between Qooked and QuakeSpasm, also over bad lines and against attackers: five minutes ([multiplayer.md](multiplayer.md)) |
 | `tools/play-check.sh OUT` | starts the real program on a private display and plays it with real keys: menu, shooting, saving, the console, window sizes, a network game. Look at the pictures in the folder `OUT`. Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe |
-| `build/soak --basedir DATA --campaign` | goes from the first hall to the end of the last episode and writes a table: two minutes |
-| `build/soak --basedir DATA --minutes 60` | a player who presses keys at random, here for an hour on each map: does it crash, hang or eat memory? `--map lq_e1m1` takes only one |
+| `build/soak --campaign` | goes from the first hall to the end of the last episode and writes a table: two minutes |
+| `build/soak --minutes 60` | a player who presses keys at random, for an hour of game time on each map: does it crash, hang or eat memory? That takes half a minute a map. `--map lq_e1m1` plays only one |
 
 `soak` is a program of its own: `blood build qooked.soak.main --release -o build/soak`. The top of `app/src/soak.blood` lists what else it can do.
 
@@ -98,6 +98,7 @@ blood build qooked.headless.main --release -o build/headless
 build/headless --map lq_e1m1 --frames 720                    # ten seconds of game time
 build/headless --demo demo1 --frames 100000 --quiet
 build/headless --map start --script my.txt --trace trace.txt
+build/headless --demo demo1 --frames 720 --pcm sound.f32      # what the player hears
 ```
 
 A script has lines `frame command`, for example `72 impulse 7` and `80 +attack`. The first lines of `app/src/headless.blood` list all options.

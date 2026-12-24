@@ -16,7 +16,7 @@ The first version: all of Quake, for Linux.
 - Sound with echo in halls and tunnels, dull under water. Music from `.ogg` and `.wav`.
 - Network games for up to 16 players with the protocols 15, 666 and 999, and a dedicated server.
 - Gamepads.
-- Five levels of quality, and a menu for every important setting.
+- Five levels of quality. The game finds the one that your graphics card can keep up with. A menu for every important setting.
 
 ### Known limits
 

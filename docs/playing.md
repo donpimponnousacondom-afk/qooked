@@ -135,7 +135,9 @@ LibreQuake's `default.cfg` sets a few of them itself before that (your name to "
 
 ### Picture
 
-`r_quality` is the one to start with. Change it in the menu, under Options, Graphics, Quality: there it also turns the switches of the table below on or off, so that you get what this table says. Typed in the console it leaves them as they are.
+The first time you play, Qooked looks for the quality that your graphics card can keep up with. For some seconds it measures how long the card needs for a frame, goes a step down or up, and stays where 60 frames a second are safe. The console says what it found. It never goes beyond ultra by itself. It measures again when you change the card, make the window much larger or install a new version.
+
+You can also choose yourself: Options, Graphics, Quality. That turns the switches of the table below on or off, too, so that you get what this table says. "auto" measures again. Typed in the console, `r_quality 3` leaves the switches as they are.
 
 | `r_quality` | Pixels computed | Light |
 |---|---|---|
@@ -149,8 +151,10 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 
 | Setting | Default | |
 |---|---|---|
-| `r_quality` | 2 | 0 to 4, see above |
+| `r_quality` | 2 | 0 to 4, see above. At the first start Qooked takes what fits your card |
 | `r_renderscale` | 0 | part of the pixels that is computed, 0.33 to 1; 0 leaves it to `r_quality` |
+| `r_autoquality` | 1 | finds the two above by itself. Choosing one of them turns it off |
+| `r_targetfps` | 60 | the frames per second it wants to reach |
 | `r_rt` | 1 | ray tracing; 0 uses the light stored in the map |
 | `r_shadows` | 1 | shadows of everything that light falls on |
 | `r_contact` | 1 | fine shadows where things touch |
@@ -396,5 +400,5 @@ The program ends with 0 when all was well, 1 when the game could not go on (no w
 - **"Qooked found no game data":** the message lists the folders where it looked. See [game data](#game-data).
 - **It says something about Vulkan:** install the Vulkan driver of your card (package `mesa-vulkan-drivers`, `vulkan-radeon`, `vulkan-intel` or `nvidia-utils`, depending on the distribution). The program `vulkaninfo` tells whether it works and which version it has; you need 1.3.
 - **There are two graphics cards.** Qooked takes the one that is not built into the processor, and names it in the console at the start. `./qooked -gpu 2` takes the second one.
-- **It is too slow:** `r_quality 1`, then 0. A smaller `r_renderscale` helps most at high resolutions. `./qooked --bench` shows what takes the time.
+- **It is too slow:** choose a lower quality under Options, Graphics. A smaller "Render scale" there helps most at high resolutions. `./qooked --bench` shows what takes the time.
 - **It ends with `blood trap:`** or does something odd: that is our fault. Start with `-condebug`, make it happen again and [send us the text](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose).

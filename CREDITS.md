@@ -11,7 +11,7 @@ Qooked itself is free software under the GNU General Public License, version 2 o
 | [Quake](https://github.com/id-Software/Quake), the source code of 1996 and 1997 | id Software: copyright (C) 1996-1997 Id Software, Inc. | GPL-2.0-or-later |
 | [QuakeSpasm](https://github.com/sezero/quakespasm), the C program that Qooked is ported from and compared with (version of 22 December 2026, commit `45ceb518`) | copyright (C) 1996-2001 Id Software, Inc., 2002-2009 John Fitzgibbons and others, 2007-2008 Kristian Duske, 2010-2026 QuakeSpasm developers, O. Sezer and others | GPL-2.0-or-later |
 | [vkQuake](https://github.com/Novum/vkQuake): how to run the picture faster than the server | Axel Gneiting and others | GPL-2.0-or-later |
-| [LibreQuake](https://github.com/lavenderdotpet/LibreQuake): the free game data that we play and test with (v0.09-beta), its QuakeC in the folder `qc`, the frames of the chainsaw's icons | contributors to LibreQuake, with parts of [Freedoom](https://github.com/freedoom/freedoom) | art, sound and maps BSD-3-Clause; QuakeC, `progs.dat` and `pop.lmp` GPL-2.0-or-later |
+| [LibreQuake](https://github.com/lavenderdotpet/LibreQuake): the free game data that we play and test with (v0.09-beta), its QuakeC in the folder `qc`, the frames of the chainsaw's icons, the letters of the menu's title | contributors to LibreQuake, with parts of [Freedoom](https://github.com/freedoom/freedoom) | art, sound and maps BSD-3-Clause; QuakeC, `progs.dat` and `pop.lmp` GPL-2.0-or-later |
 
 The chainsaw, its model, sounds, icons and QuakeC, was made from nothing for Qooked. It uses no picture, recording or model of anybody else, nothing from DOOM either. [assets/qooked/CREDITS](assets/qooked/CREDITS) has the details for every file there.
 
