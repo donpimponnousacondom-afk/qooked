@@ -74,6 +74,37 @@ test "the r_scale of other engines, which LibreQuake sets, does not touch how ma
     }
 }
 
+test "menu, console and status bar fit the window whatever the game data asks for, until the player chooses" {
+    provide { std.sys.Host } {
+        let start: fn(str, str) -> Game = { config, mine =>
+            let f: q.Files = q.Files.new()
+            f.add_file("quake.rc", q.to_bytes("exec default.cfg\nexec config.cfg\nexec autoexec.cfg\nstuffcmds\n"))
+            f.add_file("default.cfg", q.to_bytes("exec others.cfg\nscr_sbaralpha 1\n"))
+            f.add_file("others.cfg", q.to_bytes("scr_crosshairscale 3\nscr_menuscale 3\nwait\nscr_conscale 3\nscr_sbarscale 3\n"))
+            if config.len() > 0 { f.add_file("config.cfg", q.to_bytes(config)) }
+            f.add_file("autoexec.cfg", q.to_bytes(mine))
+            let g: Game = Game.new(move f, [])
+            settle(mut g, 4)
+            g
+        }
+        let sizes: fn(Game) -> str = { g => "${g.cx.cv.text(.ScrMenuscale)} ${g.cx.cv.text(.ScrConscale)} ${g.cx.cv.text(.ScrSbarscale)} ${g.cx.cv.text(.ScrCrosshairscale)}" }
+        let g: Game = start("", "")
+        assert sizes(g) == "0 0 0 0" && g.cx.cv.f(.ScrSbaralpha) == 1.0
+        // What the menu sets is written and comes back, also at 3.
+        for id in [q.Cv.ScrMenuscale, .ScrConscale, .ScrSbarscale] { g.cx.cv.set(id, "3") }
+        assert sizes(start(g.config(), "")) == "3 3 3 0"
+        // The file that 0.1.0 left behind has LibreQuake's 3 everywhere.
+        g.cx.cv.set(.ScrCrosshairscale, "3")
+        assert sizes(start(g.config(), "")) == "0 0 0 0" && sizes(start(g.config(), "scr_conscale 3\n")) == "0 3 0 0"
+        g.cx.cv.set(.ScrMenuscale, "5")
+        assert sizes(start(g.config(), "")) == "5 3 3 3"
+        // Reset to defaults asks the game data again.
+        g.cx.cmd.add("resetcfg\nexec default.cfg\n")
+        settle(mut g, 4)
+        assert sizes(g) == "0 0 0 0"
+    }
+}
+
 test "setting the quality by command is a choice, and config.cfg brings back what was found" {
     provide { std.sys.Host } {
         let g = play("start")?

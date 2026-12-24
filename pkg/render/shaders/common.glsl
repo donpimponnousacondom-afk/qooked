@@ -139,6 +139,7 @@ struct Light {
 #define LIGHT_POINT 0
 #define LIGHT_SUN 1
 #define LIGHT_MOVING 2     // muzzle flash, rocket, explosion
+#define LIGHT_OWN 3        // a moving one that starts in the player's own body: rays to it pass through that
 
 // `readonly` lets drivers read a value once instead of again and again: a fifth less time in the passes with rays.
 #define REF(T, name) layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer name { T at[]; }

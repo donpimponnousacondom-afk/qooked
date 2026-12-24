@@ -289,6 +289,7 @@ priv fn speeds() needs { gpu.Vk, std.sys.Stdio } {
 
 pub fn main() -> u8 {
     provide { std.sys.Host, gpu.Vk, render.Pod } {
+        for a in std.os.args() { if a == "--help" { std.sys.Stdio.write_out("$HELP\n") ?? (); return 0 } }
         let why: str = try {
             run(options(std.os.args())?)?
             ""

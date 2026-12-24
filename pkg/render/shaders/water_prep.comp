@@ -23,7 +23,7 @@ vec3 lamps(vec3 p, vec3 n) {
     Light l = F.lights.at[k];
     vec3 e = light_arrives(l, p, L, d) * max(dot(n, L), 0.0);
     if (max3(e) < 0.002) continue;
-    if (rays++ < 12 && occluded(p + n * 0.2, L, 0.0, max(d - l.radius - 1.0, 0.1), MASK_SHADOW)) continue;
+    if (rays++ < 12 && occluded(p + n * 0.2, L, 0.0, max(d - l.radius - 1.0, 0.1), shadow_mask(l, 0u))) continue;
     sum += e;
   }
   if (F.sun != NONE) {
@@ -31,7 +31,7 @@ vec3 lamps(vec3 p, vec3 n) {
     float c = dot(n, l.org);
     // The sun's rays end at the sky.
     if (c > 0.0 && (F.flags & FRAME_RAYS) != 0) {
-      if (light_gets(p + n * 0.2, l.org, 1e4, true)) sum += l.color * c;
+      if (light_gets(p + n * 0.2, l.org, 1e4, true, shadow_mask(l, 0u))) sum += l.color * c;
     }
   }
   return sum;

@@ -144,7 +144,7 @@ Cheats do not work in deathmatch.
 
 Everything here can be typed in the console, for example `fov 100`. Without a value the console tells you the current one. Most settings are also in the menu under Options. Qooked keeps them in `~/.local/share/qooked/id1/config.cfg`. Put your own lines into a file `autoexec.cfg` beside it: it runs after `config.cfg` at every start.
 
-LibreQuake sets some of them itself before that. With its data you begin with 3 for `scr_menuscale`, `scr_conscale`, `scr_sbarscale` and `scr_crosshairscale`, 1 for `scr_sbaralpha` and `r_viewmodel_quake`, 0.2 for `r_waterwarp`, and with the name "LQ Player". If the menu looks small on a large screen, choose Options, Video, Menu size, "automatic".
+LibreQuake sets some of them itself before that. With its data you begin with 1 for `scr_sbaralpha` and `r_viewmodel_quake`, 0.2 for `r_waterwarp`, and with the name "LQ Player". What it says about the size of menu, console, status bar and crosshair does not count: they fit the window until you choose a size under Options, Video, Menu size.
 
 ### Picture
 
@@ -176,6 +176,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_gi_scale` | 1 | how strong it is |
 | `r_bounce_scale` | 1 | how much light the walls give back: 1 as real stone does, 0 as they are painted. Quake's textures are darker than stone |
 | `r_reflections` | 1 | mirrors in water, metal and wet stone |
+| `r_body` | 1 | with ray tracing: your own body throws a shadow and shows in mirrors; 0 leaves you without one, as in 1996 |
 | `r_ibl` | 1 | light and shine from the sky |
 | `r_skyhdr` | 0 | the name of a photographed sky for every map, see below; 0 keeps the sky of the map |
 | `r_fog`, `r_fog_density` | 1 | air that catches the light, and how thick it is |

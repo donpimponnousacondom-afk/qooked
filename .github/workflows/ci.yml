@@ -4,7 +4,7 @@
 name: CI
 on:
   push:
-    branches: [main, quake-port]
+    branches: [main]
   pull_request:
   workflow_call: # a release runs the same tests first
 permissions:

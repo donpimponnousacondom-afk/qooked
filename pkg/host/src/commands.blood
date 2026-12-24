@@ -72,8 +72,9 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "wait" => g.cx.cmd.wait = true
         "exec" => g.exec(a)
         "echo" => g.echo(a)
-        // Private: follows the text of config.cfg.
+        // Private: they follow the text of config.cfg and default.cfg.
         "settings_read" => g.settled = true
+        "sizes_fit" => g.fit_sizes()
         "stuffcmds" => g.cx.cmd.insert(command_line(g.args))
         "alias" => g.alias(a)
         "unalias" => g.unalias(a)

@@ -2,6 +2,16 @@
 
 What changed, for people who play Qooked and for those who build on it. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the numbers follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+
+- You have a body: it throws a shadow and shows in mirrors, wet floors and water, with the chainsaw in its hands when you hold it. `r_body 0` turns it off.
+
+### Changed
+
+- Menu, console, status bar and crosshair fit the window from the first start on. LibreQuake used to fix them at a size that is small on a large screen. If you have chosen a size, it stays.
+
 ## [0.1.0] - 2026-12-24
 
 The first version: all of Quake, for Linux.
@@ -23,6 +33,7 @@ The first version: all of Quake, for Linux.
 
 - Only two real graphics cards have drawn it so far, both from NVIDIA, made for servers and without a screen. Nobody has tried it on an HDR screen or with the original game data. Please [tell us](https://github.com/donpimponnousacondom-afk/qooked/issues) how it went.
 - Linux first. For Windows 11 there is only an alpha, for trying it.
+- You have no body of your own yet: you cast no shadow, and mirrors do not show you.
 - No replacement textures, no music as `.mp3`, `.flac` or `.opus`, no QuakeWorld.
 
 [0.1.0]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.1.0

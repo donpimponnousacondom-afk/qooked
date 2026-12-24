@@ -386,6 +386,7 @@ fn print_speeds() needs { gpu.Vk, std.sys.Stdio } {
 /// The program.
 pub fn main() -> u8 {
     provide { std.sys.Host, gpu.Vk, render.Pod } {
+        for a in std.os.args() { if a == "--help" { std.sys.Stdio.write_out("$SHOT_HELP\n") ?? (); return 0 } }
         try {
             let o: ShotOptions = shot_options(std.os.args())?
             if o.play { shot_play(o)? } else { shot_run(o)? }

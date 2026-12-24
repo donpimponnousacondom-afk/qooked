@@ -6,7 +6,7 @@ Qooked is Quake (1996) ported to the [Blood](https://blood-lang.org) language, w
 
 This comes first because agents have frozen the computer this project is built on. The last time, on 24 December 2026, one command of Blood's package manager turned into 838 `git` processes with 21 GB of memory. You may use idle cores and free memory. You may not leave a mess, or leave work running that nobody is watching.
 
-- Run every build, test suite and render through `tools/heavy`, for example `tools/heavy blood build --release`. It lets three run at once, counted across all agents, and holds new ones back while less than 4 GB of memory is available.
+- Run every build, test suite and render through `tools/heavy`, for example `tools/heavy blood build qooked.main --release -o build/qooked`. It lets three run at once, counted across all agents, and holds new ones back while less than 4 GB of memory is available.
 - Run any other command whose size you can't predict through `tools/capped`, for example `tools/capped timeout 120 blood pkg lock`. That goes for package managers, clones, and scripts that others wrote. The system then holds the command to 6 GB of memory and 600 processes, and all such commands together to 10 GB. When the command ends, everything it started ends too. `tools/heavy` does the same.
 - Put a time limit on any command that could hang. `timeout` alone stops only the command itself and leaves running what it started, so combine it with `tools/capped`.
 - Never clone from a partial clone (one made with `git clone --filter`), and never point `BLOOD_PKG_OFFICIAL_REPO` at one. That is what set off the 838 processes.
