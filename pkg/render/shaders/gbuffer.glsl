@@ -31,7 +31,7 @@ void main() {
   out_albedo = vec4(to_display(d.s.albedo), d.s.cavity);
   out_normal = vec4(oct_encode(d.s.n), oct_encode(d.ng));
   out_surface = vec4(d.s.rough, d.s.metal, pack_f0(d.s.f0), float(d.flags) / 255.0);
-  out_motion = vec4(motion(viewz), d.s.height);
+  out_motion = vec4(motion(viewz), 0);
   out_viewz = viewz;
   out_glow = d.s.glow + d.s.albedo * (d.inst.glow + d.light);
 }
