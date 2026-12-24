@@ -102,6 +102,7 @@ pub enum Cv {
     VIyawLevel
     VIrollLevel
     VIpitchLevel
+    VSawshake
     VCentermove
     VCenterspeed
     ScrOfsx
@@ -323,6 +324,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.VIyawLevel, "v_iyaw_level", "0.3", false, false)
         cvar_def(.VIrollLevel, "v_iroll_level", "0.1", false, false)
         cvar_def(.VIpitchLevel, "v_ipitch_level", "0.3", false, false)
+        cvar_def(.VSawshake, "v_sawshake", "1", true, false)
         cvar_def(.VCentermove, "v_centermove", "0.15", false, false)
         cvar_def(.VCenterspeed, "v_centerspeed", "500", false, false)
         cvar_def(.ScrOfsx, "scr_ofsx", "0", false, false)
