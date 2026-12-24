@@ -38,7 +38,7 @@ pub struct Sbar {
     palette: Vec<u32> = []
 }
 
-/// Item bit and number of the chainsaw (qc/chainsaw.qc). The hammer of Hipnotic has the same bit.
+/// Item bit and number of the chainsaw (qc/chainsaw.qc). The hammer of Hipnotic and the shells of Rogue have the same bit.
 const IT_CHAINSAW: i32 = 128
 const SBAR_WEAPONS: [str; 7] = ["shotgun", "sshotgun", "nailgun", "snailgun", "rlaunch", "srlaunch", "lightng"]
 const HIP_WEAPONS: [str; 5] = ["laser", "mjolnir", "gren_prox", "prox_gren", "prox"]
@@ -144,6 +144,7 @@ priv fn small_num(mut out: Vec<q.Quad>, k: Canvas, x: f32, y: f32, num: i32) {
     }
 }
 
+priv fn has_saw(u: Ui, c: cl.Client) -> bool { !u.sbar.hipnotic && !u.sbar.rogue && has(c, IT_CHAINSAW) }
 priv fn has(c: cl.Client, bits: i32) -> bool { c.st.items & bits != 0 }
 priv fn stat(c: cl.Client, n: i32) -> i32 { c.st.stats[n.to_u64()] }
 
@@ -171,7 +172,7 @@ priv fn draw_inventory(mut cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>,
         let bit: i32 = q.IT_SHOTGUN << i.to_i32()
         if has(c, bit) { sb_pic(u, mut out, k, 24.0 * i.to_f32(), -16.0, one(u.sbar.weapons, flash(c, i, bit) * 7 + i), 1.0) }
     }
-    if u.sbar.hipnotic { draw_hip_weapons(u, c, mut out, k) } else if has(c, IT_CHAINSAW) {
+    if u.sbar.hipnotic { draw_hip_weapons(u, c, mut out, k) } else if has_saw(u, c) {
         // The bar has no room for a weapon before the shotgun, where the axe would be: the saw gets a place of its own on the left,
         // or above the shotgun where the bar begins at the edge of the window.
         let left: bool = k.x >= 24.0 * k.s
@@ -239,7 +240,8 @@ priv fn sort_frags(c: cl.Client) -> Vec<u64> {
     out
 }
 
-priv fn three(n: i32) -> str { q.pad_left("$n", 3) }
+/// "%3i" and the first three letters of it, as C draws them: there is no room for a fourth.
+priv fn three(n: i32) -> str { q.pad_left("$n", 3)[0..3].clone() }
 
 /// Sbar_DrawFrags: the four best players above the bar.
 priv fn draw_frags(u: Ui, c: cl.Client, mut out: Vec<q.Quad>, k: Canvas) {
@@ -329,6 +331,8 @@ priv fn ammo_pic(u: Ui, c: cl.Client) -> Option<u32> {
 /// Sbar_Draw, and the scores at the end of a map (Sbar_IntermissionOverlay, Sbar_FinaleOverlay).
 pub fn sbar_draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
     if c.cls.signon < 4 { return }
+    // The connection that a menu page waited for stands (m_return_onerror).
+    if !c.cls.playing { u.menu.joining = .None }
     if c.st.intermission != 0 {
         if u.dest != .Game { return }
         if c.st.intermission == 1 { draw_intermission(mut cx, mut u, c, mut out) }

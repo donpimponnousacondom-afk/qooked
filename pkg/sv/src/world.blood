@@ -288,7 +288,6 @@ fn clip_brush(sv: Server, row: [u32], origin: q.Vec3, start: q.Vec3, mins: q.Vec
 }
 
 /// moveclip_t
-@derive(Copy)
 struct MoveClip {
     /// Around the whole move.
     boxmins: q.Vec3

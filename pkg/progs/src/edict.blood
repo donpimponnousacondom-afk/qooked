@@ -14,6 +14,28 @@ pub fn Vm.alloc_edicts(mut vm: Vm, max: u32, used: u32) {
 /// PR_GetString. A bad offset gives "".
 pub fn Vm.text(vm: Vm, ofs: i32) -> str { if ofs <= 0 { "" } else { q.cstr(vm.strings, ofs.to_u64()) } }
 
+/// Whether the text at `ofs` is `s`, without making a copy: for searches through all entities.
+pub fn Vm.text_is(vm: Vm, ofs: i32, s: str) -> bool {
+    let want: [u8] = s
+    let from: u64 = if ofs <= 0 { 0 } else { ofs.to_u64() }
+    let all: [u8] = vm.strings
+    let i: u64 = 0
+    let at: u64 = from
+    while i < want.len() {
+        // Letters of the second colour take two bytes in a `str`.
+        if want[i] >= 128 { return vm.text(ofs) == s }
+        if at >= all.len() || all[at] != want[i] { return false }
+        i += 1
+        at += 1
+    }
+    at >= all.len() || all[at] == 0
+}
+
+/// Whether two texts are the same, as OP_EQ_S compares them.
+pub fn Vm.same_text(vm: Vm, a: i32, b: i32) -> bool {
+    compare_text(vm.strings, if a < 0 { 0 } else { a.to_u32() }, if b < 0 { 0 } else { b.to_u32() }) == 0
+}
+
 /// PR_SetEngineString, ED_NewString without the escapes: a text that stays until the next map. Equal texts get the same place,
 /// so it may be called every frame. "" gives a place too, not 0: `if (self.message)` is true for it, as in C.
 pub fn Vm.new_text(mut vm: Vm, s: str) -> i32 {

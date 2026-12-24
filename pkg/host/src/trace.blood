@@ -58,6 +58,8 @@ pub struct Trace {
     seed_in: u32 = 0
     line: str = ""
     server_ran: bool = false
+    /// d_lightstylevalue
+    styles: [i32; 64] = [264; 64]
     /// SV_SendClientMessages is running: goodbyes and "reconnect" don't count.
     sending: bool = false
 }
@@ -214,9 +216,17 @@ priv fn trace_sound(mut t: Trace, frame: u64, s: q.SndCmd) {
         .Static { name, org, volume, atten } => t.text.push("N $frame static $name 0 0 ${bits(volume)} ${bits(atten)} ${bits3(org)}\n")
         .Stop { ent, channel } => t.text.push("N $frame stop - $ent $channel ${bits(0.0)} ${bits(0.0)} ${bits3(q.Vec3 {})}\n")
         .Local { name } => t.text.push("N $frame local $name 0 0 ${bits(1.0)} ${bits(0.0)} ${bits3(q.Vec3 {})}\n")
-        .Music { track, looping } => { if track != 0 { t.text.push("N $frame music $track 0 0 ${bits(0.0)} ${bits(0.0)} ${bits3(q.Vec3 {})}\n") } }
+        // Without looping it is only the end of the last piece.
+        .Music { track, looping } => { if looping { t.text.push("N $frame music $track 0 0 ${bits(0.0)} ${bits(0.0)} ${bits3(q.Vec3 {})}\n") } }
         _ => {}
     }
+}
+
+priv fn hash_part(p: cl.Part) -> u64 {
+    let h: u64 = fnv_v(FNV_START, p.org)
+    h = fnv_v(fnv_f(h, p.color.to_f32()), p.vel)
+    let how: u32 = match p.how { .Static => 0, .Grav => 1, .Fire => 3, .Explode => 4, .Explode2 => 5, .Blob => 6, .Blob2 => 7 }
+    fnv_u(fnv_f(fnv_f(h, p.ramp), p.die), how)
 }
 
 /// The brightness of a light style as C counts it (R_AnimateLight).
@@ -258,11 +268,16 @@ fn Game.trace_view(mut g: Game) {
         lh = fnv_f(fnv_f(fnv_f(fnv_f(lh, l.radius), l.die), l.decay), l.minlight)
         lh = fnv_v(lh, l.color)
     }
+    // C works them out when it draws the view, and sets them back when a map arrives.
+    if g.cl.cls.signon >= 4 {
+        for i in 0..64u64 {
+            g.trace.styles[i] = if i < g.cl.st.lightstyles.len() { style_value(g.cl.st.lightstyles[i], g.cl.st.time) } else { 256 }
+        }
+    } else if g.cl.cls.signon > 0 { g.trace.styles = [264; 64] }
     let sh: u64 = FNV_START
-    for i in 0..64u64 {
-        let v: i32 = if i < g.cl.st.lightstyles.len() { style_value(g.cl.st.lightstyles[i], g.cl.st.time) } else { 256 }
-        sh = fnv_u(sh, v.to_u32())
-    }
+    for i in 0..64u64 { sh = fnv_u(sh, g.trace.styles[i].to_u32()) }
+    let ph: u64 = 0
+    for p in g.cl.v.parts.list { ph = std.u64.wrapping_add(ph, hash_part(p)) }
     let bh: u64 = FNV_START
     for i in 0..4u64 { bh = fnv_f(bh, if g.scene.tint[3] > 0.0 { g.scene.tint[i] } else { g.scene.blend[i] }) }
     let th: u64 = FNV_START
@@ -271,10 +286,11 @@ fn Game.trace_view(mut g: Game) {
     th = fnv_u(fnv_u(th, if g.cl.st.onground { 1 } else { 0 }), if g.cl.st.inwater { 1 } else { 0 })
     let gun: str = if g.cl.viewent.model.is_some() { model_name(g.cl, g.cl.viewent.model) } else { "-" }
     g.trace.text.push("C $frame ${bits64(g.cl.st.time)} ${g.cl.cls.signon} ${bits3(g.cl.v.org)} ${bits3(g.cl.v.angles)} $seen:${hex(vis, 16)} ")
-    g.trace.text.push("${g.cl.v.parts.list.len()}:${hex(0, 16)} $lights:${hex(lh, 16)} ${hex(sh, 16)} ${hex(bh, 16)} ${hex(th, 16)} ")
+    g.trace.text.push("${g.cl.v.parts.list.len()}:${hex(ph, 16)} $lights:${hex(lh, 16)} ${hex(sh, 16)} ${hex(bh, 16)} ${hex(th, 16)} ")
     g.trace.text.push("$gun:${g.cl.viewent.frame}:0 ${hex(g.cx.rng.seed.to_u64(), 8)}\n")
     if !g.trace.detailed { return }
     g.trace.detail.push("== view $frame time ${bits64(g.cl.st.time)}\nvieworg = ${bits3(g.cl.v.org)}\nviewangles = ${bits3(g.cl.v.angles)}\n")
     print_ent(mut g.trace, g.cl, "gun", 0, g.cl.viewent)
+    for p in g.cl.v.parts.list { g.trace.detail.push("particle = ${bits3(p.org)} colour ${bits(p.color.to_f32())} vel ${bits3(p.vel)} ramp ${bits(p.ramp)} die ${bits(p.die)}\n") }
     for i in 0..32u64 { if g.cl.st.stats[i] != 0 { g.trace.detail.push("stat$i = ${g.cl.st.stats[i]}\n") } }
 }

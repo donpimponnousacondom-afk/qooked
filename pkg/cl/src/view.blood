@@ -27,6 +27,8 @@ pub struct ViewState {
     pub dmg_roll: f32 = 0.0
     pub dmg_pitch: f32 = 0.0
     pub dmg_hurt: f32 = 0.0
+    /// Time since the tints last faded.
+    pub fading: f64 = 0.0
     /// cshift_empty, set by v_cshift.
     pub empty_shift: Shift = Shift { r: 130, g: 80, b: 50 }
     /// Height that stairs are smoothed from.
@@ -38,11 +40,6 @@ pub struct ViewState {
     /// +zoom is held; 0 normal, 1 zoomed in.
     pub zoom_on: bool = false
     pub zoom: f32 = 0.0
-    /// The interface may zoom by itself, in the view it passes in: the widest view it gave with the settings in `wide_for`, as the
-    /// tangent of half the angle, and the view of the last frame compared with it.
-    pub wide: f32 = 0.0
-    pub wide_for: [f32; 4] = [0.0; 4]
-    pub narrowed: f32 = 1.0
 
     /// What the last frame showed, to notice cuts.
     pub last_org: q.Vec3 = q.Vec3 {}
@@ -97,14 +94,14 @@ pub fn stop_pitch_drift(mut c: Client) {
 
 /// V_DriftPitch
 priv fn drift_pitch(mut cx: q.Ctx, mut c: Client) {
-    let dt: f32 = cx.frametime.to_f32()
+    let dt: f64 = cx.frametime
     if !c.st.onground || c.cls.playing {
         c.st.driftmove = 0.0
         c.st.pitchvel = 0.0
         return
     }
     if c.st.nodrift {
-        if std.f32.abs(c.st.cmd.forwardmove) < cx.cv.f(.ClForwardspeed) { c.st.driftmove = 0.0 } else { c.st.driftmove += dt }
+        if std.f32.abs(c.st.cmd.forwardmove) < cx.cv.f(.ClForwardspeed) { c.st.driftmove = 0.0 } else { c.st.driftmove = (c.st.driftmove.to_f64() + dt).to_f32() }
         if c.st.driftmove > cx.cv.f(.VCentermove) && cx.cv.on(.Lookspring) { start_pitch_drift(mut cx, mut c) }
         return
     }
@@ -113,8 +110,8 @@ priv fn drift_pitch(mut cx: q.Ctx, mut c: Client) {
         c.st.pitchvel = 0.0
         return
     }
-    let step: f32 = dt * c.st.pitchvel
-    c.st.pitchvel += dt * cx.cv.f(.VCenterspeed)
+    let step: f32 = (dt * c.st.pitchvel.to_f64()).to_f32()
+    c.st.pitchvel = (c.st.pitchvel.to_f64() + dt * cx.cv.f(.VCenterspeed).to_f64()).to_f32()
     if step > std.f32.abs(delta) {
         c.st.pitchvel = 0.0
         step = std.f32.abs(delta)
@@ -132,7 +129,7 @@ priv fn view_ent(c: Client) -> Ent {
 pub fn damage(mut cx: q.Ctx, mut c: Client, armor: i32, blood: i32, from: q.Vec3) {
     let count: f32 = std.f32.max(blood.to_f32() * 0.5 + armor.to_f32() * 0.5, 10.0)
     c.st.faceanimtime = (c.st.time + 0.2).to_f32()
-    let percent: f32 = std.f32.clamp(c.st.cshifts[CSHIFT_DAMAGE].percent + 3.0 * count, 0.0, 150.0)
+    let percent: f32 = std.f32.clamp(std.f32.trunc(c.st.cshifts[CSHIFT_DAMAGE].percent + 3.0 * count), 0.0, 150.0)
     c.st.cshifts[CSHIFT_DAMAGE] =
         if armor > blood { Shift { r: 200, g: 100, b: 100, percent } }
         else if armor != 0 { Shift { r: 220, g: 50, b: 50, percent } }
@@ -166,17 +163,26 @@ priv fn powerup_shift(items: i32) -> Shift {
     else { Shift {} }
 }
 
-/// One step of V_CalcBlend: lays a shift over the colour so far.
-priv fn lay_over(mut to: [f32; 4], s: Shift, percent: f32) {
-    let a2: f32 = s.percent * percent / 100.0 / 255.0
-    if a2 <= 0.0 { return }
+/// One step of V_CalcBlend: lays a shift over the colour so far, which counts to 255 until `blend_done`. `all` is gl_cshiftpercent, `own` the
+/// one for this kind.
+priv fn lay_over(mut to: [f32; 4], s: Shift, all: f32, own: f32) {
+    let a2: f32 = ((s.percent * all).to_f64() / 100.0 / 255.0).to_f32()
+    a2 = (a2.to_f64() * (own.to_f64() / 100.0)).to_f32()
+    if !(a2 > 0.0) { return }
     let a: f32 = to[3] + a2 * (1.0 - to[3])
     let k: f32 = a2 / a
-    to[0] = to[0] * (1.0 - k) + s.r.to_f32() / 255.0 * k
-    to[1] = to[1] * (1.0 - k) + s.g.to_f32() / 255.0 * k
-    to[2] = to[2] * (1.0 - k) + s.b.to_f32() / 255.0 * k
-    to[3] = std.f32.clamp(a, 0.0, 1.0)
+    to[0] = to[0] * (1.0 - k) + s.r.to_f32() * k
+    to[1] = to[1] * (1.0 - k) + s.g.to_f32() * k
+    to[2] = to[2] * (1.0 - k) + s.b.to_f32() * k
+    to[3] = a
 }
+
+priv fn blend_done(b: [f32; 4]) -> [f32; 4] { [b[0] / 255.0, b[1] / 255.0, b[2] / 255.0, std.f32.clamp(b[3], 0.0, 1.0)] }
+
+/// C counts percents in whole numbers, so each frame takes up to 1 more than it should. At 72 frames a second red fades by 216 a second, not by
+/// 150, and that is how the game always looked. Faster pictures wait until this time has passed, or it would be gone at once.
+const FADE_STEP: f64 = 0.999 / 72.0
+priv fn faded(percent: f32, by: f64) -> f32 { std.f64.trunc(std.f64.max(percent.to_f64() - by, 0.0)).to_f32() }
 
 /// V_UpdateBlend and V_CalcBlend. The tint of water, slime and lava goes to `tint`, the one that v_cshift sets and all others to `blend`.
 priv fn update_blend(cx: q.Ctx, mut c: Client, contents: i32, mut out: q.Scene) {
@@ -185,19 +191,25 @@ priv fn update_blend(cx: q.Ctx, mut c: Client, contents: i32, mut out: q.Scene) 
     out.blend = [0.0; 4]
     out.tint = [0.0; 4]
     if cx.cv.on(.GlPolyblend) {
-        let all: f32 = cx.cv.f(.GlCshiftpercent) / 100.0
+        let all: f32 = cx.cv.f(.GlCshiftpercent)
         let wet: bool = contents <= q.CONTENTS_WATER && contents != q.CONTENTS_SKY
-        let own: f32 = all * cx.cv.f(.GlCshiftContents)
-        if wet { lay_over(mut out.tint, c.st.cshifts[CSHIFT_CONTENTS], own) } else { lay_over(mut out.blend, c.st.cshifts[CSHIFT_CONTENTS], own) }
+        let own: f32 = cx.cv.f(.GlCshiftContents)
+        if wet { lay_over(mut out.tint, c.st.cshifts[CSHIFT_CONTENTS], all, own) }
+        else { lay_over(mut out.blend, c.st.cshifts[CSHIFT_CONTENTS], all, own) }
         if c.st.intermission == 0 {
-            lay_over(mut out.blend, c.st.cshifts[CSHIFT_DAMAGE], all * cx.cv.f(.GlCshiftDamage))
-            lay_over(mut out.blend, c.st.cshifts[CSHIFT_BONUS], all * cx.cv.f(.GlCshiftBonus))
-            lay_over(mut out.blend, c.st.cshifts[CSHIFT_POWERUP], all * cx.cv.f(.GlCshiftPowerup))
+            lay_over(mut out.blend, c.st.cshifts[CSHIFT_DAMAGE], all, cx.cv.f(.GlCshiftDamage))
+            lay_over(mut out.blend, c.st.cshifts[CSHIFT_BONUS], all, cx.cv.f(.GlCshiftBonus))
+            lay_over(mut out.blend, c.st.cshifts[CSHIFT_POWERUP], all, cx.cv.f(.GlCshiftPowerup))
         }
+        out.tint = blend_done(out.tint)
+        out.blend = blend_done(out.blend)
     }
-    let dt: f32 = cx.frametime.to_f32()
-    c.st.cshifts[CSHIFT_DAMAGE].percent = std.f32.max(c.st.cshifts[CSHIFT_DAMAGE].percent - dt * 150.0, 0.0)
-    c.st.cshifts[CSHIFT_BONUS].percent = std.f32.max(c.st.cshifts[CSHIFT_BONUS].percent - dt * 100.0, 0.0)
+    c.v.fading += cx.frametime
+    if c.v.fading >= FADE_STEP {
+        c.st.cshifts[CSHIFT_DAMAGE].percent = faded(c.st.cshifts[CSHIFT_DAMAGE].percent, c.v.fading * 150.0)
+        c.st.cshifts[CSHIFT_BONUS].percent = faded(c.st.cshifts[CSHIFT_BONUS].percent, c.v.fading * 100.0)
+        c.v.fading = 0.0
+    }
     out.hurt = 0.0
     let kick: f32 = cx.cv.f(.VKicktime)
     if c.v.dmg_time > 0.0 && kick > 0.0 { out.hurt = c.v.dmg_hurt * std.f32.min(c.v.dmg_time / kick, 1.0) }
@@ -222,14 +234,9 @@ priv fn view_roll(cx: q.Ctx, mut c: Client, angles: q.Vec3) {
             c.v.angles.z += c.v.dmg_time / kick * c.v.dmg_roll
             c.v.angles.x += c.v.dmg_time / kick * c.v.dmg_pitch
         }
-        c.v.dmg_time -= cx.frametime.to_f32()
+        c.v.dmg_time = (c.v.dmg_time.to_f64() - cx.frametime).to_f32()
     }
     if c.st.stats[q.STAT_HEALTH.to_u64()] <= 0 { c.v.angles.z = 80.0 }
-}
-
-/// Moves `from` towards `to` by at most `step`.
-priv fn approach(from: f32, to: f32, step: f32) -> f32 {
-    if to > from { std.f32.min(from + step, to) } else { std.f32.max(from - step, to) }
 }
 
 /// CalcGunAngle. The view angles already have roll and kick in them, but not the punch. The lag of the gun behind the view that C
@@ -260,8 +267,9 @@ priv fn gun_kick(cx: q.Ctx, mut c: Client) {
         let to: f32 = c.v.punch_new.at(i)
         let from: f32 = c.v.punch.at(i)
         if from == to { continue }
-        let step: f32 = std.f32.abs(to - c.v.punch_old.at(i)) * cx.frametime.to_f32() * 10.0
-        c.v.punch.set(i, approach(from, to, step))
+        // The speed and its direction come from the last two kicks, not from where the view is.
+        let step: f32 = ((to - c.v.punch_old.at(i)).to_f64() * cx.frametime * 10.0).to_f32()
+        if step > 0.0 { c.v.punch.set(i, std.f32.min(from + step, to)) } else if step < 0.0 { c.v.punch.set(i, std.f32.max(from + step, to)) }
     }
     c.v.angles = c.v.angles.add(c.v.punch)
 }
@@ -287,7 +295,7 @@ priv fn player_view(mut cx: q.Ctx, mut c: Client) {
     let bob: f32 = calc_bob(cx, c.st.time, c.st.velocity)
 
     // 1/32 more, so that the eye never lies exactly on the surface of water.
-    c.v.org = e.origin.add(q.v3(0.03125, 0.03125, c.st.viewheight + bob + 0.03125))
+    c.v.org = e.origin.add(q.v3(0.0, 0.0, c.st.viewheight + bob)).add(q.v3(0.03125, 0.03125, 0.03125))
     c.v.angles = c.st.viewangles
     view_roll(cx, mut c, body)
     c.v.angles = idle(cx, c.st.time, cx.cv.f(.VIdlescale), c.v.angles)
@@ -329,20 +337,7 @@ priv fn player_view(mut cx: q.Ctx, mut c: Client) {
 
 /// How far the view is zoomed in: 1 normal, less while +zoom is held. Tangents of half the field of view, new by old. The mouse and the
 /// sticks turn slower by it.
-pub fn zoom_ratio(cx: q.Ctx, c: Client) -> f32 { own_zoom(cx, c) * c.v.narrowed }
-
-/// Notices a view that is narrower than the widest one with the same settings: then the interface zooms.
-priv fn watch_view(cx: q.Ctx, mut c: Client, view: q.View) {
-    let now: f32 = std.f64.tan(std.f32.clamp(view.fov_x, 1.0, 179.0).to_f64() * std.f64.PI / 360.0).to_f32()
-    let what: [f32; 4] = [cx.cv.f(.Fov), cx.cv.f(.FovAdapt), view.w, view.h]
-    if what != c.v.wide_for || now > c.v.wide {
-        c.v.wide_for = what
-        c.v.wide = now
-    }
-    c.v.narrowed = now / c.v.wide
-}
-
-priv fn own_zoom(cx: q.Ctx, c: Client) -> f32 {
+pub fn zoom_ratio(cx: q.Ctx, c: Client) -> f32 {
     if c.v.zoom <= 0.0 { return 1.0 }
     let t: f32 = c.v.zoom * c.v.zoom * (3.0 - 2.0 * c.v.zoom)
     let from: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
@@ -364,8 +359,7 @@ priv fn camera(cx: q.Ctx, mut c: Client, view: q.View, contents: i32) -> q.View 
     let out: q.View = view
     out.org = c.v.org
     out.angles = c.v.angles
-    watch_view(cx, mut c, view)
-    let kx: f64 = own_zoom(cx, c).to_f64()
+    let kx: f64 = zoom_ratio(cx, c).to_f64()
     let ky: f64 = kx
     let wet: bool = contents == q.CONTENTS_WATER || contents == q.CONTENTS_SLIME || contents == q.CONTENTS_LAVA
     if wet && cx.cv.on(.RWaterwarp) {

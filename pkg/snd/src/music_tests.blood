@@ -198,6 +198,18 @@ test "mixing allocates nothing, whatever the length" {
 test "decode all tracks to files" {
     provide { std.sys.Host } {
         if std.sys.Env.var("QOOKED_SND_OUT") is .Some(dir) {
+            // Any other .ogg file in the folder is decoded as well.
+            for e in std.sys.Fs.list(dir)? {
+                if !e.name.ends_with(".ogg") { continue }
+                let f = OggVorbis.open(std.sys.Fs.read("$dir/${e.name}")?)?
+                let raw: Vec<u8> = []
+                while true {
+                    let n: u64 = f.read()
+                    if n == 0 { break }
+                    for i in 0..n { for c in 0..f.dec.channels { raw.push_u32_le(f.dec.pcm[i * 2 + c].to_bits()) } }
+                }
+                std.sys.Fs.write("$dir/${e.name}.f32", raw)?
+            }
             for t in 2..12 {
                 let nn: str = if t < 10 { "0$t" } else { "$t" }
                 let f = OggVorbis.open(std.sys.Fs.read("$MUSIC_DIR/track$nn.ogg")?)?

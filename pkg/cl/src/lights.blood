@@ -171,7 +171,8 @@ priv fn style_value(s: str, step: u64, frac: f32, flat: i32, smooth: i32) -> f32
             sum += v
             peak = std.f32.max(peak, v)
         }
-        return if flat == 2 { peak } else { sum / n.to_f32() }
+        // C keeps the average as a whole letter.
+        return if flat == 2 { peak } else { std.f32.trunc(sum / n.to_f32()) }
     }
     let now: f32 = letter(s, step % n)
     if smooth == 0 { return now }
@@ -185,14 +186,21 @@ priv fn letter(s: str, at: u64) -> f32 { s.byte(at).to_f32() - 97.0 }
 
 /// Fog_Update: svc_fog and the `fog` command. Density as in the map's "fog" key, colours 0..1, seconds until it is reached.
 pub fn fog_update(mut c: Client, density: f32, r: f32, g: f32, b: f32, time: f32) {
-    if time > 0.0 { c.v.map.fog_old = fog_now(c) }
+    if time > 0.0 { c.v.map.fog_old = fog_mix(c) }
     c.v.map.fog = [density, r, g, b]
     c.v.map.fade = time
     c.v.map.fade_done = c.st.time + time.to_f64()
 }
 
-/// Fog_GetDensity, Fog_GetColor
+/// Fog_GetDensity, Fog_GetColor. Maps ask for colours above 1, or for less than no fog.
 priv fn fog_now(c: Client) -> [f32; 4] {
+    let out: [f32; 4] = fog_mix(c)
+    out[0] = std.f32.max(out[0], 0.0)
+    for i in 1..4u64 { out[i] = std.f32.clamp(out[i], 0.0, 1.0) }
+    out
+}
+
+priv fn fog_mix(c: Client) -> [f32; 4] {
     let out: [f32; 4] = c.v.map.fog
     let left: f64 = c.v.map.fade_done - c.st.time
     if left <= 0.0 || c.v.map.fade <= 0.0 { return out }
@@ -262,12 +270,11 @@ priv fn read_worldspawn(cx: q.Ctx, mut m: MapLook, entities: str) {
     m.skyfog = cx.cv.f(.RSkyfog)
     m.alpha = alpha_settings(cx)
     m.alpha_cv = m.alpha
-    // Only the first entity: some maps have 300 KB of them.
-    let end: u64 = entities.find("}") ?? entities.len()
-    let p = q.Parser.new(entities[0..end])
+    let p = q.Parser.new(entities)
     if p.next() != .Some("{") { return }
     while true {
         let .Some(raw) = p.next() else { return }
+        if raw.starts_with("}") { return }
         let .Some(value) = p.next() else { return }
         let key: str = std.text.trim_end(raw)
         if key.starts_with("_") { key = key[1..].clone() }

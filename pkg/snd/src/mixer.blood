@@ -65,6 +65,8 @@ pub struct Channel {
     pub goal_l: f32 = 0.0
     pub goal_r: f32 = 0.0
     pub ramp: u32 = 0
+    /// `mix` has not reached this sound yet: if it is cut off now, nobody has heard any of it.
+    pub fresh: bool = true
 }
 
 pub struct Mixer {
@@ -82,6 +84,8 @@ pub struct Mixer {
     priv ambient_sfx: [i32; 4] = [-1, -1, -1, -1]
     priv ambient_vol: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     priv ambients_known: bool = false
+    /// The game whose sounds are loaded, `cx.files.game`.
+    priv game: str = ""
     /// The `volume` setting.
     priv volume: f32 = 0.7
     /// Fades of sounds that were cut off, and of music that was changed.
@@ -114,10 +118,9 @@ pub fn Mixer.new(rate: u32) -> Mixer {
 /// S_StopAllSounds, for a new map: forgets the static sounds and everything that plays. The music goes on.
 pub fn Mixer.new_map(mut m: Mixer) {
     m.stop_all()
-    m.reverb.clear()
 }
 
-/// S_StopAllSounds.
+/// S_StopAllSounds. Like S_ClearBuffer it leaves nothing to be heard, so the echo ends too.
 pub fn Mixer.stop_all(mut m: Mixer) {
     for i in 0..m.total {
         m.silence(i)
@@ -125,6 +128,20 @@ pub fn Mixer.stop_all(mut m: Mixer) {
     }
     m.total = FIRST_STATIC
     m.ambient_vol = [0.0, 0.0, 0.0, 0.0]
+    m.reverb.clear()
+}
+
+/// Cache_Flush of COM_Game_f: another game has other files under the same names. The numbers of the
+/// sounds stay as they are.
+pub fn Mixer.forget_files(mut m: Mixer) {
+    m.stop_all()
+    for i in 0..m.sfx.len() {
+        m.sfx[i].loaded = false
+        m.sfx[i].failed = false
+        m.sfx[i].data = []
+        m.sfx[i].loopstart = 0 - 1
+    }
+    m.ambients_known = false
 }
 
 /// How many sounds can be heard now.
@@ -244,6 +261,7 @@ priv fn Mixer.silence(mut m: Mixer, i: u64) {
     let c: Channel = m.chans[i]
     if c.sfx < 0 { return }
     m.chans[i].sfx = 0 - 1
+    if c.fresh { return }
     let s: u64 = c.sfx.to_u64()
     m.sfx_tail.add_sound(m.sfx[s].data, m.sfx[s].loopstart, c)
 }
@@ -292,6 +310,12 @@ pub fn Mixer.start(mut m: Mixer, mut cx: q.Ctx, ent: i32, channel: i32, sfx: u64
         break
     }
     m.set_goal(mut c, true)
+    if c.pos > 0 {
+        // It starts in the middle of a wave: two milliseconds of fade instead of a click.
+        c.gain_l = 0.0
+        c.gain_r = 0.0
+        c.ramp = m.rate / 500
+    }
     m.chans[i] = c
 }
 
@@ -321,6 +345,8 @@ pub fn Mixer.add_static(mut m: Mixer, mut cx: q.Ctx, sfx: u64, org: q.Vec3, volu
     let c: Channel = Channel {
         sfx: sfx.to_i32()
         org
+        // C leaves this 0. While cl.viewentity is 0 too, all of them play at full volume.
+        ent: 0 - 1
         master: volume.to_i32()
         dist_mult: (atten / 64.0) / NOMINAL_CLIP_DIST
         end: m.painted + m.sfx[sfx].data.len().to_i64()
@@ -340,6 +366,10 @@ pub fn Mixer.local(mut m: Mixer, mut cx: q.Ctx, name: str) {
 pub fn Mixer.frame(mut m: Mixer, mut cx: q.Ctx, cmds: [q.SndCmd], at: Listener, dt: f64) {
     m.at = at
     m.volume = std.f32.clamp(cx.cv.f(.Volume), 0.0, 2.0)
+    if m.game != cx.files.game {
+        if !m.game.is_empty() { m.forget_files() }
+        m.game = cx.files.game.clone()
+    }
     if !m.ambients_known { m.find_ambients(mut cx) }
     for c in cmds { m.run(mut cx, c) }
     m.update_ambients(mut cx, dt)

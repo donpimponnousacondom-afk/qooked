@@ -65,6 +65,13 @@ priv fn Music.open(mut u: Music, name: str, move data: Vec<u8>) fails { BadOgg, 
         u.src_rate = f.dec.rate
         u.ogg.push(f)
     }
+    // `update` reads on while the ring holds less than a second, and one block of the file can be 4096
+    // samples: a lot of output if the file has a low rate.
+    let most: u64 = u.rate.to_u64() + 4096 * u.rate.to_u64() / u.src_rate.to_u64() + 64
+    if u.size < most {
+        while u.size < most { u.size *= 2 }
+        u.ring = Vec.filled(u.size * 2, 0.0)
+    }
     u.name = name.clone()
     u.playing = true
     u.over = false

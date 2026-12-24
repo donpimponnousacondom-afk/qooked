@@ -2,21 +2,31 @@
 namespace sv
 
 /// PF_VarString: all parameters from `first` on as one text, at most 1023 characters.
-priv fn var_string(mut cx: q.Ctx, sv: Server, first: u32) -> str {
+priv fn var_string(mut cx: q.Ctx, mut sv: Server, first: u32) -> str {
     let out: str = ""
     if first >= sv.vm.argc { return out }
     let format: str = localize(sv.bi, sv.vm.gs(progs.OFS_PARM0 + first * 3))
-    if has_placeholders(sv.bi, format) { out = loc_format(sv, format, first) }
+    let formatted: bool = has_placeholders(sv.bi, format)
+    if formatted { out = loc_format(sv, format, first) }
     else {
         out = format
         for i in first + 1..sv.vm.argc { out.push(localize(sv.bi, sv.vm.gs(progs.OFS_PARM0 + i * 3))) }
     }
-    if out.len() > 1023 {
-        let b: Vec<u8> = q.to_bytes(out)
-        if b.len() > 1023 {
+    if out.len() <= 255 { return out }
+    let b: Vec<u8> = q.to_bytes(out)
+    if b.len() > 1023 {
+        out = q.from_bytes(b.view_of()[0..1023])
+        if !formatted {
             cx.warn("PF_VarString: overflow (string truncated)\n")
-            out = q.from_bytes(b.view_of()[0..1023])
+            return out
         }
+        cx.dprint("LOC_Format: overflow\n")
+    }
+    let n: u64 = std.num.min(b.len(), 1023)
+    // At most every three seconds (CONSOLE_RESPAM_TIME).
+    if n > 255 && (sv.bi.long_text_time == 0.0 || sv.bi.long_text_time + 3.0 < cx.realtime) {
+        if cx.cv.on(.Developer) { cx.warn("PF_VarString: $n characters exceeds standard limit of 255 (max = 1023).\n") }
+        sv.bi.long_text_time = cx.realtime
     }
     out
 }
@@ -35,14 +45,14 @@ priv fn print_self(mut cx: q.Ctx, sv: Server, what: str, s: str) {
 }
 
 priv fn pf_error(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
-    let s: str = var_string(mut cx, sv, 0)
+    let s: str = var_string(mut cx, mut sv, 0)
     print_self(mut cx, sv, "SERVER", s)
     fail q.Stop.Error("Program error")
 }
 
 /// The entity goes, the level goes on (johnfitz).
 priv fn pf_objerror(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
-    let s: str = var_string(mut cx, sv, 0)
+    let s: str = var_string(mut cx, mut sv, 0)
     print_self(mut cx, sv, "OBJECT", s)
     let e: u32 = ent_arg(mut cx, mut sv, progs.G_SELF)?
     free_edict(mut sv, e)
@@ -52,13 +62,13 @@ priv fn pf_objerror(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
 priv fn pf_break(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } { run_error(mut cx, mut sv, "break statement")? }
 
 priv fn pf_bprint(mut cx: q.Ctx, mut sv: Server) {
-    let s: str = var_string(mut cx, sv, 0)
+    let s: str = var_string(mut cx, mut sv, 0)
     broadcast(mut sv, s)
 }
 
 /// PF_sprint and PF_centerprint
 priv fn pf_sprint(mut cx: q.Ctx, mut sv: Server, svc: i32) {
-    let s: str = var_string(mut cx, sv, 1)
+    let s: str = var_string(mut cx, mut sv, 1)
     let .Some(c) = client_arg(sv, progs.OFS_PARM0) else {
         cx.print("tried to sprint to a non-client\n")
         return
@@ -68,7 +78,7 @@ priv fn pf_sprint(mut cx: q.Ctx, mut sv: Server, svc: i32) {
 }
 
 priv fn pf_dprint(mut cx: q.Ctx, mut sv: Server) {
-    let s: str = var_string(mut cx, sv, 0)
+    let s: str = var_string(mut cx, mut sv, 0)
     cx.dprint(s)
 }
 
@@ -86,7 +96,15 @@ priv fn pf_eprint(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
 
 /// The text of `ftos`: whole numbers bare, others as `%5.1f`.
 priv fn float_text(v: f32) -> str {
-    if v == v.to_i32().to_f32() { "${v.to_i32()}" } else { q.fmt_f(v.to_f64(), 5, 1) }
+    let n: i32 = int_of(v)
+    if v == n.to_f32() { "$n" } else { fixed_text(v) }
+}
+
+/// `%5.1f`, with the names that the C library has for what is not a number.
+priv fn fixed_text(v: f32) -> str {
+    if std.f32.is_finite(v) { return q.fmt_f(v.to_f64(), 5, 1) }
+    let minus: str = if std.f32.to_bits(v) >= 0x8000_0000 { "-" } else { "" }
+    q.pad_left(if std.f32.is_nan(v) { "${minus}nan" } else { "${minus}inf" }, 5)
 }
 
 priv fn pf_ftos(mut sv: Server) {
@@ -96,7 +114,7 @@ priv fn pf_ftos(mut sv: Server) {
 
 /// The text of `vtos`: `'%5.1f %5.1f %5.1f'`
 priv fn vector_text(v: q.Vec3) -> str {
-    "'${q.fmt_f(v.x.to_f64(), 5, 1)} ${q.fmt_f(v.y.to_f64(), 5, 1)} ${q.fmt_f(v.z.to_f64(), 5, 1)}'"
+    "'${fixed_text(v.x)} ${fixed_text(v.y)} ${fixed_text(v.z)}'"
 }
 
 priv fn pf_vtos(mut sv: Server) {
@@ -115,6 +133,8 @@ priv fn pf_cvar_set(mut cx: q.Ctx, mut sv: Server) {
     let name: str = sv.vm.gs(progs.OFS_PARM0)
     let ok: bool = cx.cv.set_name(name, sv.vm.gs(progs.OFS_PARM1))
     if !ok { cx.print("Cvar_Set: variable $name not found\n") }
+    // Players read about it before anything the program prints next.
+    if sv.active && cx.cv.notices.len() > 0 { announce_cvars(mut cx, mut sv) }
 }
 
 priv fn pf_stuffcmd(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
@@ -245,27 +265,38 @@ priv fn pf_write(mut cx: q.Ctx, mut sv: Server, n: u32) fails { q.Stop } {
     if n == 59 { ent = sv.vm.gi(progs.OFS_PARM1) }
     let flags: u32 = sv.protocolflags
     match sv.vm.gf(progs.OFS_PARM0).to_i32() {
-        0 => put(mut sv.datagram, flags, n, v, ent, text)
+        0 => {
+            put(mut sv.datagram, flags, n, v, ent, text)
+            if sv.datagram.overflowed { return message_full()? }
+        }
         1 => {
             let .Some(c) = client_arg(sv, progs.G_MSG_ENTITY) else { return run_error(mut cx, mut sv, "WriteDest: not a client")? }
             put(mut sv.clients[c].message, flags, n, v, ent, text)
         }
-        2 => put(mut sv.reliable, flags, n, v, ent, text)
+        2 => {
+            put(mut sv.reliable, flags, n, v, ent, text)
+            if sv.reliable.overflowed { return message_full()? }
+        }
         3 => {
             let s: u64 = if sv.signon.len() == 0 { signon_room(mut sv, 0) } else { sv.signon.len() - 1 }
-            if s < sv.signon.len() { put(mut sv.signon[s], flags, n, v, ent, text) }
+            put(mut sv.signon[s], flags, n, v, ent, text)
+            if sv.signon[s].overflowed { return message_full()? }
         }
         _ => run_error(mut cx, mut sv, "WriteDest: bad destination")?
     }
 }
 
+/// SZ_GetSpace: half a message would confuse every client, so the game ends. Only a client's own buffer may overflow: that client
+/// is dropped.
+priv fn message_full() fails { q.Stop } { fail q.Stop.Error("SZ_GetSpace: overflow without allowoverflow set") }
+
 priv fn put(mut m: q.Msg, flags: u32, n: u32, v: f32, ent: i32, text: str) {
     m.flags = flags
     match n {
-        52 => m.byte(v.to_i32())
-        53 => m.char(v.to_i32())
-        54 => m.short(v.to_i32())
-        55 => m.long(v.to_i32())
+        52 => m.byte(int_of(v))
+        53 => m.char(int_of(v))
+        54 => m.short(int_of(v))
+        55 => m.long(int_of(v))
         56 => m.coord(v)
         57 => m.angle(v)
         58 => m.string(text)
@@ -281,7 +312,7 @@ priv fn pf_makestatic(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
         return
     }
     let model: i32 = model_index(sv, sv.vm.s(e, progs.E_MODEL))?
-    let frame: i32 = sv.vm.f(e, progs.E_FRAME).to_i32()
+    let frame: i32 = int_of(sv.vm.f(e, progs.E_FRAME))
     let bits: i32 = 0
     if sv.protocol == q.PROTOCOL_NETQUAKE {
         if model & 0xff00 != 0 || frame & 0xff00 != 0 {

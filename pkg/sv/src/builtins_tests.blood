@@ -411,5 +411,5 @@ test "texts of the 2021 release" {
     assert(localize(bi, "$$hello") == "Hi {}, \"you\"\n" && localize(bi, "$$two") == "bare text")
     assert(localize(bi, "$$three") == "$$three" && localize(bi, "hello") == "hello")
     assert(has_placeholders(bi, "Hi {}") && has_placeholders(bi, "{12}") && !has_placeholders(bi, "{ } {a}"))
-    assert(cx.take_out() == "Loaded 2 strings from 'localization/loc_english.txt'\n")
+    assert(cx.take_out() == "Loaded 3 strings from 'localization/loc_english.txt'\n")
 }

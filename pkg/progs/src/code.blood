@@ -112,16 +112,26 @@ pub struct FnRec { pub first: i32, pub parm_start: u32, pub locals: u32, pub num
 @derive(Copy)
 pub struct Frame { pub s: i32 = 0, pub f: u32 = 0 }
 
+const NOTHING: u32 = 0xffff_ffff
 /// One PR_ExecuteProgram that has not returned.
 @derive(Copy)
-pub struct Prog {
-    pub exit_depth: u32
-    pub pc: u32
+struct Regs {
+    /// The program ends when the depth falls back to this.
+    exit_depth: u32 = NOTHING
+    pc: u32 = 0
     /// Statements run so far, and how many of them are already in the profile.
-    pub count: u32 = 0
-    pub start: u32 = 0
-    /// Found by `enter`, told by `run`.
-    pub fault: u32 = 0
+    count: u32 = 0
+    start: u32 = 0
+    /// pr_depth, and the used part of `locals`.
+    depth: u32 = 0
+    used: u32 = 0
+    /// Running function, 0 for none.
+    xf: u32 = 0
+    argc: u32 = 0
+    /// Number of a builtin, a bad opcode, a bad text.
+    arg: u32 = 0
+    /// Why it cannot go on.
+    fault: u32 = 0
 }
 
 const MAX_STACK_DEPTH: u32 = 64
@@ -134,16 +144,18 @@ const TEMP_BUFFERS: u64 = 16
 const TEMP_LENGTH: u64 = 1024
 
 pub struct Code {
-    pub depth: u32 = 0
-    /// The program that runs, and a plain copy for exact counting and tracing.
+    /// The program that runs, and those that wait in a builtin.
+    regs: Regs = Regs {}
+    waiting: Vec<Regs> = []
+    /// So many statements may run before `run` has to count exactly.
+    soft: u32 = 0
+    /// The statements that run, and a plain copy for exact counting and tracing.
     pub st: Vec<Stmt> = []
     pub raw: Vec<Stmt> = []
     pub fns: Vec<FnRec> = []
     pub prof: Vec<u32> = []
     pub frames: Vec<Frame> = []
     pub locals: Vec<u32> = []
-    pub used: u32 = 0
-    pub waiting: Vec<Prog> = []
     /// Name to number in `fields`, `defs` and `funcs`; the first one of each name, as C finds it.
     pub field_at: Map<str, u32> = Map.new()
     pub global_at: Map<str, u32> = Map.new()

@@ -87,6 +87,8 @@ pub fn load_entities(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } 
     let p: q.Parser = q.Parser.new(text)
     let inhibited: u32 = 0
     let first: bool = true
+    // As it was when the map began to load: programs may change the setting meanwhile.
+    let peaceful: bool = cx.cv.on(.Nomonsters)
     while true {
         let .Some(word) = p.next() else { break }
         if word != "{" { fail q.Stop.Error("ED_LoadFromFile: found $word when expecting {") }
@@ -108,7 +110,7 @@ pub fn load_entities(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } 
             continue
         }
         let name: str = sv.vm.s(e, progs.E_CLASSNAME)
-        if cx.cv.on(.Nomonsters) && name.starts_with("monster_") {
+        if peaceful && name.starts_with("monster_") {
             free_edict(mut sv, e)
             inhibited += 1
             continue
@@ -131,8 +133,18 @@ pub fn load_progs(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     let .Some(data) = cx.files.load("progs.dat") else { fail q.Stop.Error("PR_LoadProgs: couldn't load progs.dat") }
     cx.dprint("Programs occupy ${data.len() / 1024}K.\n")
     sv.vm = progs.load(data) catch { progs.BadProgs { why } => fail q.Stop.Error(why) }
-    sv.bi = Builtins {}
+    let old: Builtins = std.mem.replace(mut sv.bi, Builtins {})
     // Only in the 2021 progs numbers 90 and 91 are theirs. Everywhere else they belong to DarkPlaces.
-    if sv.vm.function("ex_CheckPlayerEXFlags") is .Some(f) { sv.bi.rerelease = sv.vm.funcs[f].first == 0 - 90 }
-    load_texts(mut cx, mut sv.bi)
+    sv.bi.rerelease = is_rerelease(sv.vm)
+    if old.texts_of == cx.files.game { sv.bi.texts = std.mem.take(mut old.texts) } else { load_texts(mut cx, mut sv.bi) }
+    sv.bi.texts_of = cx.files.game.clone()
+}
+
+/// The first progs of the 2021 release call these functions by number, the later ones by name (`ex_...`, which the machine gives the
+/// same numbers).
+priv fn is_rerelease(vm: progs.Vm) -> bool {
+    for row in [("ex_CheckPlayerEXFlags", -90i32), ("CheckPlayerEXFlags", -90), ("ex_walkpathtogoal", -91), ("walkpathtogoal", -91)] {
+        if vm.function(row.0) is .Some(f) { if vm.funcs[f].first == row.1 { return true } }
+    }
+    false
 }

@@ -110,6 +110,29 @@ test "trails are those of C" {
     }
 }
 
+test "particles are shown where they are born, before they move" {
+    let cx: q.Ctx = q.Ctx.new()
+    let c: Client = Client.new()
+    let out: Vec<q.Particle> = []
+    born(mut c)
+    // A frame passes, and in it the server sends blood.
+    c.st.time += 1.0 / 72.0
+    particle_effect(mut cx, mut c, q.v3(100.0, 0.0, 0.0), q.v3(1.0, 0.0, 0.0), 73, 100)
+    let first: Vec<Part> = c.v.parts.list.clone()
+    run_particles(cx, mut c, mut out)
+    // C draws all of them once, also the fifth that is over at once, and none has fallen yet.
+    assert out.len() == 100
+    for i in 0..100u64 {
+        assert out[i].org.same(first[i].org) && out[i].vel.same(first[i].vel) && out[i].life == 1.0
+    }
+    assert c.v.parts.list[0].org.x > first[0].org.x
+    for _ in 0..2 {
+        c.st.time += 1.0 / 72.0
+        run_particles(cx, mut c, mut out)
+    }
+    assert out.len() < 90 && out[0].vel.z < 0.0
+}
+
 test "a full pool moves without a single allocation" {
     let cx: q.Ctx = q.Ctx.new()
     let c: Client = Client.new()
@@ -145,6 +168,8 @@ test "light styles step or glide" {
     assert style_value("mn", 1, 0.5, 0, 1) == 12.5
     assert style_value(s, 9, 0.0, 2, 1) == 25.0
     assert style_value("ac", 0, 0.0, 1, 1) == 1.0
+    // The average is a whole letter.
+    assert style_value("aad", 0, 0.0, 1, 1) == 1.0 && style_value("aac", 0, 0.0, 1, 1) == 0.0
 }
 
 test "worldspawn sets fog, sky and liquids" {
@@ -164,6 +189,36 @@ test "worldspawn sets fog, sky and liquids" {
     assert liquid_alpha(cx, mut c) == [0.6, 0.6, 1.0, 0.6]
     cx.cv.set(.RWateralpha, "0.3")
     assert liquid_alpha(cx, mut c)[0] == 0.3
+}
+
+test "strange worldspawns" {
+    let cx: q.Ctx = q.Ctx.new()
+    let c: Client = Client.new()
+    let m = MapLook {}
+    // A brace in a text is not the end, and some maps count colours to 255.
+    read_worldspawn(cx, mut m, "{ \"message\" \"the {old} one\" \"fog\" \"0.05 128 0.5 -1\" } { \"sky\" \"no\" }")
+    assert m.fog[0] == 0.05 && m.sky == ""
+    c.v.map = m
+    assert fog_now(c) == [0.05, 1.0, 0.5, 0.0]
+}
+
+test "the kick of a gun swings as in C" {
+    let cx: q.Ctx = q.Ctx.new()
+    let c: Client = Client.new()
+    cx.frametime = 0.01
+    cx.cv.set(.VGunkick, "2")
+    c.st.punchangle = q.v3(-4.0, 0.0, 0.0)
+    gun_kick(cx, mut c)
+    assert std.f32.abs(c.v.punch.x + 0.4) < 0.00001
+    // Back before it was all the way: it goes by the two kicks, so it is there at once.
+    c.st.punchangle = q.v3(-2.0, 0.0, 0.0)
+    gun_kick(cx, mut c)
+    assert c.v.punch.x == -2.0
+    c.st.punchangle = q.Vec3 {}
+    gun_kick(cx, mut c)
+    assert std.f32.abs(c.v.punch.x + 1.8) < 0.00001
+    for _ in 0..12 { gun_kick(cx, mut c) }
+    assert c.v.punch.x == 0.0
 }
 
 test "fog fades" {
@@ -197,6 +252,15 @@ test "damage tilts, tints and fades" {
         update_blend(cx, mut c, q.CONTENTS_LAVA, mut out)
     }
     assert out.blend[3] == 0.0 && out.hurt == 0.0 && out.tint[3] > 0.5
+
+    // Whole numbers as in C: 3 of 100 in a frame of 1/72 s, and no faster when there are more pictures.
+    for (fps, frames) in [(72.0f64, 12u64), (288.0f64, 48u64)] {
+        cx.frametime = 1.0 / fps
+        c.v.fading = 0.0
+        c.st.cshifts[CSHIFT_DAMAGE].percent = 100.0
+        for _ in 0..frames { update_blend(cx, mut c, q.CONTENTS_EMPTY, mut out) }
+        assert c.st.cshifts[CSHIFT_DAMAGE].percent == 64.0
+    }
 }
 
 /// Checks that hold for every frame of every game.
