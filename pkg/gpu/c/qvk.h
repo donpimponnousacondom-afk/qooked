@@ -118,6 +118,7 @@ struct Gpu {
     VkPhysicalDeviceLimits lim;
     VkPhysicalDeviceMemoryProperties mem;
     uint32_t scratch_align;
+    uint64_t max_buffer;
     Info info;
     char pipe_uuid[VK_UUID_SIZE];
 
