@@ -76,12 +76,13 @@ static void draw(VkCommandBuffer c, const Img *m) {
                                     .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
     VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = { { 0, 0 }, g.extent }, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &a };
     vk.CmdBeginRendering(c, &ri);
-    if (m) {
+    VkPipeline p = m ? gk_pipe(pipe, true) : VK_NULL_HANDLE;   /* without it the window stays black, and gk_pipe has kept the reason */
+    if (p) {
         VkViewport v = { 0, 0, (float)g.extent.width, (float)g.extent.height, 0, 1 };
         uint32_t push[2] = { middle, decode };
         vk.CmdSetViewport(c, 0, 1, &v);
         vk.CmdSetScissor(c, 0, 1, &ri.renderArea);
-        vk.CmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, gk_pipe(pipe, true));
+        vk.CmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
         vk.CmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 1, &g.set, 0, NULL);
         vk.CmdPushConstants(c, g.layout, PUSH_STAGES, 0, sizeof push, push);
         vk.CmdDraw(c, 3, 1, 0, 0);
