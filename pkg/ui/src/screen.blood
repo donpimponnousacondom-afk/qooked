@@ -133,7 +133,7 @@ pub fn ask(mut u: Ui, text: str, yes: str) {
 }
 /// A question waits for its answer. A single player game should stand still meanwhile.
 pub fn asking(u: Ui) -> bool { !u.con.ask_text.is_empty() }
-priv fn answer(mut cx: q.Ctx, mut u: Ui, yes: bool) {
+priv fn answer_ask(mut cx: q.Ctx, mut u: Ui, yes: bool) {
     if yes { cx.cmd.add("${u.con.ask_yes}\n") }
     u.con.ask_text = ""
 }
@@ -141,7 +141,7 @@ priv fn answer(mut cx: q.Ctx, mut u: Ui, yes: bool) {
 /// The game wants the mouse for looking around: no menu, no console.
 pub fn wants_mouse(u: Ui) -> bool { u.dest == .Game && !u.con.forced && !asking(u) }
 /// Typed text is wanted now.
-pub fn wants_text(u: Ui) -> bool { u.dest != .Game || asking(u) }
+pub fn wants_text(u: Ui) -> bool { asking(u) || (if u.dest == .Menu { menu_wants_text(u) } else { u.dest != .Game }) }
 
 /// Key_UpdateForDest: without a connection the keys belong to the console, and once there is one they go back to the game.
 priv fn update_dest(mut u: Ui, c: cl.Client) {
