@@ -9,7 +9,8 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 if [ "${1:-}" = --list ]; then exec python3 tools/mpcheck/play.py --list; fi
 [ -d "${DATA:-}/id1" ] || { echo "set DATA to a game folder that has id1 (LibreQuake)" >&2; exit 1; }
-export DATA=$(realpath "$DATA")
+DATA=$(realpath "$DATA")
+export DATA
 mkdir -p build/mpcheck
 if [ -z "${MPREF:-}" ]; then
   export MPREF=$root/build/mpcheck/mpref
