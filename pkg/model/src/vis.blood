@@ -135,11 +135,14 @@ priv fn Bsp.light_ray(b: Bsp, mut ray: LightRay, from: i32, first: q.Vec3, end: 
 priv fn Bsp.light_face(b: Bsp, mut ray: LightRay, f: Face, mid: q.Vec3, end: q.Vec3, styles: [f32]) -> bool {
     let info: TexInfo = b.texinfo[f.texinfo]
     if !lit_kind(f.kind, info.flags) || (f.kind == .NoTexture && f.lightofs < 0) { return false }
-    let ds: i64 = tex_coord64(mid, info.s).to_i64() - f.light_s.to_i64()
-    let dt: i64 = tex_coord64(mid, info.t).to_i64() - f.light_t.to_i64()
-    let w: u64 = f.light_w.to_u64()
-    let h: u64 = f.light_h.to_u64()
-    if ds < 0 || dt < 0 || ds > ((w - 1) * 16).to_i64() || dt > ((h - 1) * 16).to_i64() { return false }
+    let s: i64 = tex_coord64(mid, info.s).to_i64()
+    let t: i64 = tex_coord64(mid, info.t).to_i64()
+    let s0: i64 = f.light_s.to_i64()
+    let t0: i64 = f.light_t.to_i64()
+    // Compared before the difference is taken, which would overflow for a point far outside.
+    if s < s0 || t < t0 || s > s0 + (f.light_w.to_i64() - 1) * 16 || t > t0 + (f.light_h.to_i64() - 1) * 16 { return false }
+    let ds: i64 = s - s0
+    let dt: i64 = t - t0
     let pl: Plane = b.planes[f.plane]
     let sfront: f32 = plane_side(pl, ray.from)
     let sback: f32 = plane_side(pl, end)
@@ -152,9 +155,9 @@ priv fn Bsp.light_face(b: Bsp, mut ray: LightRay, f: Face, mid: q.Vec3, end: q.V
     if dist < ray.maxdist {
         let x: u64 = (ds >> 4).to_u64()
         let y: u64 = (dt >> 4).to_u64()
-        ray.color = q.v3(b.sample(f, 0, x, y, ds.to_i32() & 15, dt.to_i32() & 15, styles)
-            b.sample(f, 1, x, y, ds.to_i32() & 15, dt.to_i32() & 15, styles)
-            b.sample(f, 2, x, y, ds.to_i32() & 15, dt.to_i32() & 15, styles))
+        ray.color = q.v3(b.sample(f, 0, x, y, ds & 15, dt & 15, styles)
+            b.sample(f, 1, x, y, ds & 15, dt & 15, styles)
+            b.sample(f, 2, x, y, ds & 15, dt & 15, styles))
     }
     true
 }
@@ -166,20 +169,20 @@ priv fn tex_coord64(p: q.Vec3, v: [f32; 4]) -> f64 {
 
 /// One colour between four samples, in the whole numbers of the C code. The sample past the last column or row
 /// counts nothing, because its share is zero then.
-priv fn Bsp.sample(b: Bsp, f: Face, channel: u64, x: u64, y: u64, fx: i32, fy: i32, styles: [f32]) -> f32 {
+priv fn Bsp.sample(b: Bsp, f: Face, channel: u64, x: u64, y: u64, fx: i64, fy: i64, styles: [f32]) -> f32 {
     let w: u64 = f.light_w.to_u64()
     let size: u64 = w * f.light_h.to_u64()
-    let sum: [i32; 4] = [0, 0, 0, 0]
+    let sum: [i64; 4] = [0, 0, 0, 0]
     for m in 0..f.numstyles() {
         let style: u64 = f.styles[m].to_u64()
         let scale: f32 = if style < styles.len() { styles[style] } else { 1.0 }
         let base: u64 = f.lightofs.to_u64() + m * size + y * w + x
         for k in 0u64..4 {
             let i: u64 = (base + (k & 1) + (k >> 1) * w) * 3 + channel
-            if i < b.light_rgb.len() { sum[k] = (sum[k].to_f32() + b.light_rgb[i].to_f32() * scale).to_i32() }
+            if i < b.light_rgb.len() { sum[k] = (sum[k].to_f32() + b.light_rgb[i].to_f32() * scale).to_i32().to_i64() }
         }
     }
-    let top: i32 = (((sum[1] - sum[0]) * fx) >> 4) + sum[0]
-    let low: i32 = (((sum[3] - sum[2]) * fx) >> 4) + sum[2]
+    let top: i64 = (((sum[1] - sum[0]) * fx) >> 4) + sum[0]
+    let low: i64 = (((sum[3] - sum[2]) * fx) >> 4) + sum[2]
     ((((low - top) * fy) >> 4) + top).to_f32()
 }
