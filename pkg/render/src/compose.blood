@@ -73,6 +73,8 @@ pub fn Compose.run(mut c: Compose, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod
     // r_wateralpha below 1 wins over the map. A map that says nothing but was made for clear water gets clear water.
     let ask: f32 = std.f32.clamp(cx.cv.f(.RWateralpha), 0.0, 1.0)
     let water: f32 = if ask < 1.0 { ask } else if c.alpha[0] > 0.0 { c.alpha[0] } else { 0.6 }
-    let slime: f32 = if ask < 1.0 { ask } else if c.alpha[1] > 0.0 { c.alpha[1] } else { 0.85 }
+    // r_slimealpha says it for slime alone. 0: slime is like water.
+    let own: f32 = cx.cv.f(.RSlimealpha)
+    let slime: f32 = if own > 0.0 && own < 1.0 { own } else if ask < 1.0 { ask } else if c.alpha[1] > 0.0 { c.alpha[1] } else { 0.85 }
     over(fr, c.front, w, h, [c.lit, c.light, c.body, c.place, bits(water), bits(slime)])
 }
