@@ -8,6 +8,8 @@ difference.
 ```sh
 tools/heavy tools/parity/build.sh                      # 5 seconds; result: build/parity/qsref
 tools/parity/run.sh build/parity/out -map start -frames 200 -script tools/parity/scripts/walk.txt -detail 5,100-102
+build/headless --parity --quiet --map start --frames 200 --script tools/parity/scripts/walk.txt \
+  --trace mine.txt --detail 5,100-102 --detailout mine_detail.txt      # the same in Blood
 tools/parity/compare.py tools/parity/golden/plays/walk/trace.txt.gz mine.txt
 tools/parity/compare.py --detail build/parity/out/detail.txt mine_detail.txt --eps 0.001
 ```

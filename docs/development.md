@@ -124,8 +124,9 @@ It must say that everything is the same. **Run it after every change in `q`, `mo
 For more you need the C program itself, exactly this version:
 
 ```sh
-git clone https://github.com/sezero/quakespasm build/quakespasm
-git -C build/quakespasm checkout 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f
+git init build/quakespasm      # without its history it is 47 MB instead of 350
+git -C build/quakespasm fetch --depth 1 https://github.com/sezero/quakespasm 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f
+git -C build/quakespasm checkout FETCH_HEAD
 export QS=$PWD/build/quakespasm
 tools/parity/build.sh
 tools/parity/beside.sh build/beside random 1 400     # random play on every map, in both programs: under a minute
@@ -175,7 +176,7 @@ Look at the pictures at full size before you call something good. `--validate` t
 - `developer 1` in the console prints what usually stays silent. `-condebug` writes the console into a file.
 - `edicts` lists all entities of the server, `edict 12` shows one with all its fields, `profile` which QuakeC functions take the time.
 - `r_debug 1` to `24` show one image of the renderer instead of the picture; the list is in [rendering.md](rendering.md). `build/shot --speeds` prints the milliseconds of each pass.
-- **Different from C, but where?** `tools/parity/compare.py` shows the first line that differs. `--detail 512` at that frame writes every field of every entity, and the file `calls` of the golden games tells in which order C worked inside the frame.
+- **Different from C, but where?** `tools/parity/compare.py` shows the first line that differs. `build/headless` with `--dump 512` prints every field of every entity in that frame, and [parity.md](parity.md) shows how to compare them with those of C. The file `calls` of the golden games tells in which order C worked inside the frame.
 - `blood build ... --dev --symbols` keeps names and line numbers for `gdb` and `perf`. `blood test --asan` finds bad memory in the C parts.
 - When Blood stops a program it names the place, in release builds too: `blood trap: bounds_check in sv:sv.walk_move at pkg/sv/src/move.blood:120: index 7 out of bounds for len 3`. That is a mistake of ours, never of the player: a broken file must give a message instead.
 
