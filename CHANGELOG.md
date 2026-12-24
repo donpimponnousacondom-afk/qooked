@@ -10,10 +10,6 @@ You have a body now, and the menu fits large screens. Settings and saved games o
 
 - You have a body: it throws a shadow and shows in mirrors, wet floors and water, with the chainsaw in its hands when you hold it. Options, Graphics, "Own body" turns it off.
 
-### Added
-
-- You have a body: it throws a shadow and shows in mirrors, wet floors and water, with the chainsaw in its hands when you hold it. `r_body 0` turns it off.
-
 ### Changed
 
 - Menu, console, status bar and crosshair fit the window from the first start on. LibreQuake used to fix them at a size that is small on a large screen. If you have chosen a size, it stays.
