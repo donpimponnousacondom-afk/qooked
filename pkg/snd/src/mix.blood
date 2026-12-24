@@ -29,6 +29,7 @@ priv fn Mixer.block(mut m: Mixer, mut out: [f32], n: u64) {
         paint_channel(mut m.chans[i], m.sfx[s].data.view_of(), m.sfx[s].loopstart, m.painted, mut out, n)
     }
     m.sfx_tail.paint(mut out, n)
+    m.reverb.apply(mut out, n)
     m.water.apply(mut out, n)
     m.music.paint(mut out, n)
     m.music_tail.paint(mut out, n)

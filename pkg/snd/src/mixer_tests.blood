@@ -120,6 +120,7 @@ fn small(mut cx: q.Ctx) -> Mixer {
     cx.files.add_file("sound/b.wav", make_wav(sine(5512, 300.0, 11025, 0.5), 11025, 8, 0 - 1))
     cx.files.add_file("sound/loop.wav", make_wav(sine(1100, 110.25, 11025, 0.5), 11025, 16, 100))
     cx.cv.set(.Volume, "1")
+    cx.cv.set(.SndReverb, "0")
     let m = Mixer.new(48000)
     m.at = Listener { ent: 1 }
     m
@@ -317,12 +318,39 @@ test "damaged WAV files never trap" {
     let good = make_wav(sine(300, 441.0, 11025, 0.5), 11025, 16, 100)
     let rng = q.Rand {}
     let kern = Kernel.new(1.0)
+    let read: u64 = 0
     for round in 0..600 {
         let b: Vec<u8> = good.clone()
         if round < good.len() { b.truncate(round) }
         else { for _ in 0..4 { b[rng.next().to_u64() % 90] = rng.next().to_u8() } }
         let w = wav_info(b) catch { BadWav { .. } => continue }
+        read += 1
         if w.rate < 2000 { continue }
         let _ = resample(kern, wav_samples(b, w, false), w.loopstart, w.rate, 48000)
     }
+    // Some of them are still good enough to play, and most cut off ones too.
+    assert read > 100 && read < 600
+}
+
+test "the echo of a room fades, ends in silence and stays away outdoors" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    cx.cv.set(.SndReverb, "1")
+    let late: [f32; 2] = [0.0, 0.0]
+    for outside in 0..2 {
+        let at = Listener { ent: 1, ambient: [0, if outside == 1 { 255 } else { 0 }, 0, 0] }
+        cx.cv.set(.AmbientLevel, "0")
+        m.new_map()
+        m.reverb.wet = 0.0
+        for _ in 0..200 { m.frame(mut cx, [], at, 0.01) }
+        // b.wav lasts half a second. The 0.2 seconds after it hold only echo.
+        m.frame(mut cx, [.Start { ent: 1, channel: 1, name: "b.wav", org: q.v3(0.0, 0.0, 0.0), volume: 1.0, atten: 1.0 }], at, 0.01)
+        let out: Vec<f32> = Vec.filled(96000 * 4, 0.0)
+        m.mix(mut out)
+        assert m.active() == 0
+        for i in 48200u64..67200 { late[outside] = std.f32.max(late[outside], std.f32.abs(out[i])) }
+        for i in 383800u64..384000 { assert out[i] == 0.0 }
+    }
+    assert late[0] > 0.002 && late[0] < 0.06
+    assert late[1] < late[0] * 0.3
 }
