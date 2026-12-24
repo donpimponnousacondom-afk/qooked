@@ -20,10 +20,12 @@ gfx/inv_saw.lmp, gfx/inv2_saw.lmp, gfx/inva1_saw.lmp to gfx/inva5_saw.lmp
   (INV_SHOTGUN and its relatives in gfx.wad), BSD-3-Clause:
   Copyright (c) 2019-2023 Contributors to the LibreQuake project.
 
+gfx/ttl_main.lmp
+  The title of the main menu, set by tools/assets/make_title.py in letters of
+  LibreQuake's title pictures (gfx/ttl_main.lmp, gfx/p_load.lmp), BSD-3-Clause:
+  Copyright (c) 2019-2023 Contributors to the LibreQuake project.
+
 Used by the scripts, not part of the files: the table of 162 normals of the
 MDL format (tools/assets/anorms.txt, from Quake's anorms.h, GPL-2.0-or-later,
 Copyright (C) 1996-1997 Id Software, Inc.) and the compiler FTEQCC
 (https://github.com/fte-team/fteqw, GPL-2.0-or-later, only a build tool).
-
-gfx/ttl_main.lmp, the title of the main menu, is set in letters from LibreQuake's title pictures (gfx/ttl_main.lmp and gfx/p_load.lmp, BSD
-licence, https://github.com/lavenderdotpet/LibreQuake) by tools/assets/make_title.py.
