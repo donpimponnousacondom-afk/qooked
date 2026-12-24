@@ -10,6 +10,16 @@ struct Seen {
   bool sky;
 };
 
+// Quake's pictures are painted dark: their stone sends back two to five hundredths of the light, real stone a fifth. Bounced light would be
+// next to nothing. So for light that bounces (not for what a mirror shows) a texture may count as bright as real stone, in its own hue and with its own
+// light and dark places. r_bounce_scale: 0 as painted, 1 a mean of 0.18. Bright textures stay as they are.
+float bounce_lift = 0.0;
+vec3 bounce_albedo(vec3 albedo, uint material, vec2 uv) {
+  if (bounce_lift <= 0.0) return albedo;
+  float mean = luminance(to_linear(textureLod(S2D(F.materials.at[material].albedo, LINEAR_REPEAT), uv, 12.0).rgb));
+  return min(albedo * pow(clamp(0.18 / max(mean, 1e-3), 1.0, 12.0), bounce_lift), max(albedo, vec3(0.7)));
+}
+
 // lightmap() of rays.glsl for this frame's and the last frame's styles at once.
 vec3 lightmap_change(uint face, vec3 local, out vec3 before) {
   Face f = F.faces.at[face];
@@ -62,7 +72,10 @@ bool land(vec3 org, vec3 dir, uint mask, float rough, inout vec3 left, inout flo
     m = material_sample_lod(F.materials.at[at.material], at.uv, mirror_lod(rough, t + h.t));
     t += h.t;
     bool clear = (at.kind == KIND_WATER || at.kind == KIND_SLIME) && at.face != NONE && F.faces.at[at.face].light == NONE;
-    if (!clear || i == 2) return true;
+    if (!clear || i == 2) {
+      m.albedo = bounce_albedo(m.albedo, at.material, at.uv);
+      return true;
+    }
     left *= mix(vec3(0.75), m.albedo, 0.3);
     org += dir * (h.t + 0.1);
   }

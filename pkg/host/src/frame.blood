@@ -307,7 +307,8 @@ priv fn Game.listen(mut g: Game) {
     }
     if g.cl.cls.signon >= 4 { g.carry_loops() }
     let cmds: Vec<q.SndCmd> = g.sounds.clone()
-    g.mixer.frame(mut g.cx, cmds, ear, g.cx.frametime)
+    let still: bool = g.sv.active && (g.sv.paused || (g.sv.maxclients == 1 && g.ui.dest != .Game))
+    g.mixer.frame(mut g.cx, cmds, ear, g.cx.frametime, still)
 }
 
 priv fn Game.count_fps(mut g: Game) {

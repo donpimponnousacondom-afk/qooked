@@ -23,16 +23,22 @@ pub struct Fit {
     /// Average of |log2(sum of the lamps / light map)| over the places, before and after.
     pub before: f32 = 0.0
     pub after: f32 = 0.0
+    /// The part of all light in the light maps that the lamps, the suns and the sky give after the fit; the rest is `ambient`.
+    pub lamps: f32 = 0.0
     /// What the light map shows that no lamp explains (bounces, minimum light), and the whole sky's light, irradiance / pi, average.
     pub ambient: q.Vec3 = q.Vec3 {}
     pub dome: q.Vec3 = q.Vec3 {}
+    /// Places with the light that is left there when lamps, suns, sky and lava have given theirs; less than 0 where they give too much.
+    pub rest: Vec<Rest> = []
 }
+@derive(Copy)
+pub struct Rest { pub pos: q.Vec3, pub light: q.Vec3 }
 
 priv const SPOTS: u64 = 14_000
 priv const ROUNDS: u64 = 10
 /// How far a lamp's strength may move away from its entity.
 priv const LEAST: f32 = 0.06
-priv const MOST: f32 = 4.0
+priv const MOST: f32 = 12.0
 
 @inline
 priv fn lum(c: q.Vec3) -> f32 { 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z }
@@ -90,6 +96,23 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
         }
     }
     out.after = error_of(rows)
+    let total: f32 = 0.0
+    for r in rows { total += lum(r.want) }
+    for k in links { if k.row != NO_ROW && k.lamp.to_u64() < first_block { out.lamps += k.part * lum(x[k.lamp]) } }
+    out.lamps /= std.f32.max(total, 0.001)
+    // Without the blocks: they were only there to keep the lamps from taking the light of bounces.
+    for i in first_block..x.len() { up[i] = x[i] }
+    for i in first_block..x.len() { x[i] = q.Vec3 {} }
+    predict(mut rows, links, x)
+    for i in first_block..x.len() { x[i] = up[i] }
+    for s in spots {
+        let r: Rest = Rest { pos: s.pos, light: q.Vec3 {} }
+        // Only what does not flicker.
+        if row_of(s, 0) == NO_ROW { continue }
+        let row: Row = rows[row_of(s, 0)]
+        r.light = row.want.sub(row.sum)
+        out.rest.push(r)
+    }
     for i in 0..nlamps { m.list[i].color = x[i] }
     for i in 0..m.suns.len() { m.suns[i].color = x[nlamps + i] }
     if had_dome { m.dome = x[all.len()] }
@@ -157,19 +180,24 @@ priv fn take_spots(b: model.Bsp, mut spots: Vec<Spot>, mut rows: Vec<Row>) {
     }
 }
 
-priv fn take_spot(b: model.Bsp, f: model.Face, sx: u64, sy: u64, mut spots: Vec<Spot>, mut rows: Vec<Row>) {
+/// Where a sample of a face's light map lies: where both texture coordinates and the plane meet.
+pub fn sample_place(b: model.Bsp, f: model.Face, sx: u64, sy: u64) -> Option<q.Vec3> {
     let info: model.TexInfo = b.texinfo[f.texinfo]
     let pl: model.Plane = b.planes[f.plane]
-    let n: q.Vec3 = if f.back { pl.normal.neg() } else { pl.normal }
     let s: q.Vec3 = q.v3(info.s[0], info.s[1], info.s[2])
     let t: q.Vec3 = q.v3(info.t[0], info.t[1], info.t[2])
-    // The place where both texture coordinates and the plane meet.
     let tn: q.Vec3 = t.cross(pl.normal)
     let det: f32 = s.dot(tn)
-    if std.f32.abs(det) < 0.0001 { return }
+    if std.f32.abs(det) < 0.0001 { return .None }
     let ws: f32 = (f.light_s + sx.to_i32() * 16).to_f32() - info.s[3]
     let wt: f32 = (f.light_t + sy.to_i32() * 16).to_f32() - info.t[3]
-    let p: q.Vec3 = tn.scale(ws).add(pl.normal.cross(s).scale(wt)).add(s.cross(t).scale(pl.dist)).scale(1.0 / det)
+    .Some(tn.scale(ws).add(pl.normal.cross(s).scale(wt)).add(s.cross(t).scale(pl.dist)).scale(1.0 / det))
+}
+
+priv fn take_spot(b: model.Bsp, f: model.Face, sx: u64, sy: u64, mut spots: Vec<Spot>, mut rows: Vec<Row>) {
+    let pl: model.Plane = b.planes[f.plane]
+    let n: q.Vec3 = if f.back { pl.normal.neg() } else { pl.normal }
+    let .Some(p) = sample_place(b, f, sx, sy) else { return }
     if !on_face(b, f, n, p) { return }
     let at: q.Vec3 = p.ma(1.0, n)
     let leaf: u32 = b.leaf_at(at)
@@ -211,7 +239,7 @@ priv fn link_lamp(nodes: [model.Node], planes: [model.Plane], leafs: [model.Leaf
             if d2 >= l.range * l.range || !model.sees(pvs, s.leaf) { continue }
             along /= std.f32.max(std.f32.sqrt(d2), 0.001)
         }
-        let part: f32 = l.reach(s.pos) * along
+        let part: f32 = l.reach(s.pos) * l.shape(along)
         if part * bright < 0.0005 { continue }
         let hit: i32 = sight(nodes, planes, leafs, 0, s.pos, if l.sun { s.pos.ma(16384.0, l.org) } else { l.org })
         if hit != (if l.sun { q.CONTENTS_SKY } else { q.CONTENTS_EMPTY }) { continue }
