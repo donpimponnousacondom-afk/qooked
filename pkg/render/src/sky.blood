@@ -14,6 +14,8 @@ priv const SKY_WORDS: u64 = 64
 /// Average radiance that a panorama is shown with at least and at most: brighter, and the film curve swallows its clouds.
 priv const SHOWN_LEAST: f32 = 0.02
 priv const SHOWN_AT_MOST: f32 = 0.2
+/// Longest side of a panorama on the card: cards take 16384 at most, and one of that size takes 1.4 GB.
+priv const PANO_MOST: u32 = 8192
 
 pub struct Sky {
     p_draw: u32 = 0
@@ -80,7 +82,8 @@ pub fn made(handle: u32) -> u32 needs { gpu.Vk } fails { RenderError } {
 pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32, time: f64) needs { gpu.Vk, Pod } fails { RenderError } {
     let .Some(at) = models.bsp_of(world) else { return }
     let tex: Option<u64> = .None
-    for i in 0..models.bsps[at].textures.len() { if models.bsps[at].textures[i].kind == .Sky && tex.is_none() { tex = .Some(i) } }
+    // The last one counts: Mod_LoadTextures calls R_InitSky for each.
+    for i in 0..models.bsps[at].textures.len() { if models.bsps[at].textures[i].kind == .Sky { tex = .Some(i) } }
     let ground: q.Vec3 = map_light(models.bsps[at]).scale(0.35)
     let pal: Vec<q.Vec3> = if cx.files.find("gfx/palette.lmp") is .Some(p) { sky_palette(cx.files.view(p)) } else { sky_palette([]) }
     let b: SkyLayer = SkyLayer {}
@@ -194,19 +197,44 @@ fn Sky.load_pano(mut s: Sky, mut cx: q.Ctx, name: str) -> Option<PanoLight> need
                 return .None
             }
             let light: PanoLight = pano_light(mut p)
-            s.pano = put_pano(mut p)?
-            s.soft = put_pano(mut light.soft)?
-            light.soft.px.clear()
-            .Some(light)
+            while p.w > PANO_MOST || p.h > PANO_MOST { p = half_pano(p) }
+            // One that the card has no room for is no reason to end the game.
+            let put: Result<(u32, u32), RenderError> = try put_both(mut p, mut light.soft)
+            match put {
+                .Err(e) => {
+                    cx.warn("$file: ${e.why}\n")
+                    .None
+                }
+                .Ok(two) => {
+                    s.pano = two.0
+                    s.soft = two.1
+                    light.soft.px.clear()
+                    .Some(light)
+                }
+            }
         }
     }
+}
+
+/// The panorama and the soft one: both or none.
+priv fn put_both(mut p: HdrPicture, mut soft: HdrPicture) -> (u32, u32) needs { gpu.Vk } fails { RenderError } {
+    let a: u32 = put_pano(mut p)?
+    let b: u32 = put_pano(mut soft) catch { RenderError { why } => {
+        gpu.Vk.img_free(a)
+        fail RenderError { why }
+    } }
+    (a, b)
 }
 
 priv fn put_pano(mut p: HdrPicture) -> u32 needs { gpu.Vk } fails { RenderError } {
     // Half floats end at 65504.
     for v in mut p.px { v = std.f32.min(v, 60000.0) }
     let img: u32 = made(gpu.Vk.img_new(gpu.ImageDesc { w: p.w, h: p.h, mips: 0, format: gpu.FMT_RGBA16F, usage: gpu.USE_SAMPLED }))?
-    if gpu.Vk.img_put_f32(img, 0, 0, p.px.view_of()) != 0 { fail RenderError { why: gpu.error_text() } }
+    if gpu.Vk.img_put_f32(img, 0, 0, p.px.view_of()) != 0 {
+        let why: str = gpu.error_text()
+        gpu.Vk.img_free(img)
+        fail RenderError { why }
+    }
     gpu.Vk.img_mips(img)
     img
 }
