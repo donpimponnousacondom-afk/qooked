@@ -1,0 +1,24 @@
+# Security
+
+## Report a hole
+
+Please do not open an issue for it. Write to us in private through GitHub: [report a vulnerability](https://github.com/donpimponnousacondom-afk/qooked/security/advisories/new). Tell us how to repeat it; a small file or packet that shows it helps most. We answer there, and we name you in the fix if you like.
+
+Only the newest version gets fixes.
+
+## What counts
+
+Quake reads files and network packets of strangers. These are the places that matter:
+
+- a map, model, demo, saved game, sound or pak file that makes the program read or write memory it should not, or write files outside of its own folder
+- a packet from a server or a player that does more than end the connection
+- a server that reaches more of your computer than the game needs. In Quake a server may send console commands to its players: that is by design, but such a command must never leave the folder of the game.
+
+A broken file that ends the program with `blood trap:` is a bug and belongs in an ordinary issue. The program stops there before it touches the wrong memory.
+
+## How the program protects itself
+
+- All game code is Blood without `Unsafe`: every index is checked, also in release builds.
+- About 3,300 lines of C talk to SDL and Vulkan. They see no file of the game, only the numbers that Blood gives them.
+- Tests feed broken files and packets to the loaders, the QuakeC machine and the network code.
+- The files of a release are built by GitHub from the tag, with checksums and a signed record of where they come from. [docs/releasing.md](docs/releasing.md) says how to check that.
