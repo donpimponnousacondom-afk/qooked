@@ -97,6 +97,7 @@ build/qooked
 | [Development](docs/development.md) | set up, build, test, debug, add things |
 | [Rendering](docs/rendering.md) | how the picture is made |
 | [Parity](docs/parity.md) | how Qooked is compared with the C program |
+| [Multiplayer](docs/multiplayer.md) | how network games are tested, and what differs from QuakeSpasm |
 | [Porting](docs/porting.md) | rules for turning Quake's C into Blood |
 | [Blood](docs/blood.md) | what this port says about the language |
 | [Roadmap](docs/roadmap.md) | what is done, what comes next, what does not |

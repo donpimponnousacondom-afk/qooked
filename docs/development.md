@@ -77,6 +77,15 @@ tools/ci/tests.sh server       # one group, compiled anew
 
 What makes a good test here: real files, real maps, broken input, and numbers that came out of the C program.
 
+Larger checks, for a change that touches much and before a release:
+
+| | |
+|---|---|
+| `tools/parity/check.py build/headless` | nine games and every map [against the C program](#comparing-with-the-c-program): ten seconds |
+| `tools/mpcheck.sh` | network games between Qooked and QuakeSpasm, also over bad lines and against attackers: five minutes ([multiplayer.md](multiplayer.md)) |
+| `tools/play-check.sh OUT` | starts the real program on a private display and plays it with real keys: menu, shooting, saving, the console, window sizes, a network game. Look at the pictures in the folder `OUT`. Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe |
+| `build/soak --minutes 60 --map lq_e1m1` | a player who presses keys at random, for hours if you like: does it crash, hang or eat memory? Without `--map` it takes every map. Build it with `blood build qooked.soak.main --release -o build/soak` |
+
 ## Playing without a window
 
 `qooked.headless.main` is the whole game on a terminal. It plays as fast as it can:
@@ -118,11 +127,9 @@ tools/parity/beside.sh build/beside random 1 400     # random play on every map,
 Whole network games, with players and servers of both programs in one game:
 
 ```sh
-tools/mpcheck/build.sh
-blood build qooked.mp.main --release -o build/mpcheck/mp
 export DATA=~/.cache/qooked/librequake/full
-python3 tools/mpcheck/play.py --list                 # the games; without --list it plays them
-python3 tools/mpcheck/play.py mix                    # some of them
+tools/mpcheck.sh --list                              # the names of the games
+tools/mpcheck.sh mix saw                             # some of them; all of them without a name
 ```
 
 And for single parts:

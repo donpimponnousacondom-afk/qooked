@@ -155,6 +155,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_ao` | 1 | darkness in corners and under things |
 | `r_gi` | 1 | light that bounces from wall to wall |
 | `r_gi_scale` | 1 | how strong it is |
+| `r_bounce_scale` | 0 | how much light the walls give back: 0 as they are painted, 1 as real stone does. Quake's textures are darker than that |
 | `r_reflections` | 1 | mirrors in water, metal and wet stone |
 | `r_ibl` | 1 | light and shine from the sky |
 | `r_fog`, `r_fog_density` | 1 | air that catches the light, and how thick it is |
@@ -172,6 +173,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `gamma` | 1 | lower values lift the dark parts |
 | `r_contrast`, `r_saturation` | 1 | contrast and strength of the colours |
 | `r_light_scale` | 1 | strength of the lamps |
+| `r_lampcolor` | 1 | torches shine orange, neon tubes bluish; 0 leaves them white as in 1996. Counts from the next map on |
 | `r_wateralpha` | 1 | how solid water and slime look: from 0 to 0.99 you choose, 1 leaves it to the map. In a map that was not made for clear water they are always solid |
 | `r_waterwarp` | 1 | the picture sways under water |
 | `r_skyfog` | 0.5 | how much of the map's fog lies over the sky |
@@ -303,7 +305,7 @@ map lqdm1
 
 The game uses UDP port 26000; `port 27000` in the console or `-port 27000` at the start changes it. If others can't reach you from the internet, open that port in your router. Only IPv4 works.
 
-QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's (666) or that of the remaster (999) can join, and you can join them. In our tests whole games ran between Qooked and QuakeSpasm's code, both ways and with all three protocols, up to 16 players, also over lines that lose packets. Nobody has tried it over the internet yet. `sv_protocol 666` helps with older programs, the default is 999. Qooked does not speak to QuakeWorld servers.
+QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's (666) or that of the remaster (999) can join, and you can join them. In our [tests](multiplayer.md) whole games ran between Qooked and QuakeSpasm's code, both ways and with all three protocols, up to 16 players, also over lines that lose packets. Nobody has tried it over the internet yet. `sv_protocol 666` helps with older programs, the default is 999. Qooked does not speak to QuakeWorld servers.
 
 ### A server without a window
 
