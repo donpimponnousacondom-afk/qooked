@@ -87,7 +87,11 @@ fn Game.find(mut g: Game, a: q.Args) {
 /// Cvar_Command: a setting alone prints it, with a word it changes. False if there is no such setting.
 fn Game.cvar_line(mut g: Game, a: q.Args) -> bool {
     let .Some(i) = g.cx.cv.find(a.at(0)) else { return false }
-    if a.len() == 1 { g.cx.print("\"${g.cx.cv.list[i].name}\" is \"${g.cx.cv.list[i].text}\"\n") } else { g.cx.cv.set_at(i, a.at(1)) }
+    if a.len() == 1 { g.cx.print("\"${g.cx.cv.list[i].name}\" is \"${g.cx.cv.list[i].text}\"\n") } else {
+        g.cx.cv.set_at(i, a.at(1))
+        // Whoever sets the quality has chosen it.
+        if i == q.Cv.RQuality.tag() || i == q.Cv.RScale.tag() { g.cx.cv.set(.RAutoquality, "0") }
+    }
     true
 }
 

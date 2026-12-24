@@ -1,0 +1,71 @@
+namespace qooked.autoquality
+
+/// Plays `seconds` with a card that needs `cost[rung]` milliseconds, plus what `noise` says for the number of the frame.
+/// Returns the answer and the times at which the quality changed.
+priv fn Auto.play(mut a: Auto, cost: [f64; 7], noise: (u64) -> f64, seconds: f64) -> (Verdict, Vec<f64>) {
+    let changes: Vec<f64> = []
+    let t: f64 = 0.0
+    let n: u64 = 0
+    while t < seconds {
+        let ms: f64 = cost[a.at] + noise(n)
+        let past: f64 = std.f64.max(ms, 4.0) / 1000.0
+        t += past
+        n += 1
+        match a.add(past, ms, budget(60.0)) {
+            .Found => return (.Found, changes)
+            .Changed => changes.push(t)
+            .Measuring => {}
+        }
+    }
+    (.Measuring, changes)
+}
+
+test "a card begins where its kind belongs" {
+    assert first_step(2, true) == Step { level: 2 } && first_step(1, true) == Step { level: 1 }
+    assert first_step(2, false) == Step { level: 0 } && first_step(4, true) == Step { level: 0, scale: 0.5 }
+    for s in STEPS { assert Auto.start(s).step() == s }
+    assert Auto.start(Step { level: 4 }).step() == Step { level: 3 }
+}
+
+test "a slow card goes down, below the lowest level with fewer pixels, and never waits less than two seconds" {
+    let a: Auto = Auto.start(first_step(2, true))
+    let (end, changes) = a.play([9.0, 12.0, 18.0, 25.0, 30.0, 45.0, 80.0], { _ => 0.0 }, 60.0)
+    assert end == .Found && a.step() == Step { level: 0, scale: 0.59 } && a.ms == 12.0
+    assert changes.len() == 4
+    for i in 1..changes.len() { assert changes[i] - changes[i - 1] >= 2.0 }
+    // Hopeless: it stops at the bottom.
+    let b: Auto = Auto.start(first_step(4, true))
+    assert b.play([400.0; 7], { _ => 0.0 }, 60.0).0 == .Found && b.step() == Step { level: 0, scale: 0.5 }
+}
+
+test "a fast card goes up, and not back to what was too slow" {
+    let a: Auto = Auto.start(first_step(2, true))
+    assert a.play([1.0, 1.0, 1.0, 1.0, 2.0, 3.0, 5.0], { _ => 0.0 }, 60.0).0 == .Found && a.step() == Step { level: 3 }
+    // The next level costs more than twice as much: tried once, left again.
+    let b: Auto = Auto.start(first_step(2, true))
+    let (end, changes) = b.play([1.0, 1.0, 1.0, 1.0, 2.0, 5.0, 17.0], { _ => 0.0 }, 60.0)
+    assert end == .Found && b.step() == Step { level: 2 } && changes.len() == 2
+}
+
+test "a card that swings around the limit settles, and a hitch means nothing" {
+    let a: Auto = Auto.start(first_step(2, true))
+    // Seconds above and seconds below 15 ms.
+    let (end, changes) = a.play([1.0, 2.0, 3.0, 4.0, 6.0, 15.0, 30.0], { n => if (n / 70) % 2 == 0 { 2.0 } else { -2.0 } }, 120.0)
+    assert end == .Found && changes.len() <= 2 && a.step() == Step { level: 1 }
+    let b: Auto = Auto.start(first_step(2, true))
+    let (still, none) = b.play([1.0, 2.0, 3.0, 4.0, 6.0, 9.0, 30.0], { n => if n % 100 == 50 { 900.0 } else { 0.0 } }, 60.0)
+    assert still == .Found && none.is_empty() && b.step() == Step { level: 2 } && b.ms == 9.0
+}
+
+test "time in menus does not count" {
+    let a: Auto = Auto.start(first_step(2, true))
+    for _ in 0..500 { let _ = a.add(0.016, 40.0, 15.0); a.rest() }
+    assert a.step() == Step { level: 2 } && a.on
+}
+
+test "a result counts for one card and one class of size" {
+    let k: str = key("Card \"X\"", 1920, 1080, 60.0, "0.1")
+    assert k == key("Card X", 1920, 1200, 60.0, "0.1") && !k.contains("\"")
+    assert k != key("Card X", 2560, 1440, 60.0, "0.1") && k != key("Card X", 1280, 720, 60.0, "0.1")
+    assert k != key("Card Y", 1920, 1080, 60.0, "0.1") && k != key("Card X", 1920, 1080, 144.0, "0.1") && k != key("Card X", 1920, 1080, 60.0, "0.2")
+}

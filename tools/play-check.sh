@@ -296,8 +296,8 @@ go() { # KEY AXIS TARGET: holds the key until the player has passed TARGET on th
 fresh() { # somebody who has never seen it: from the title to the first shot in the first level, on foot
   export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
   rm -rf "$here/data"; mkdir -p "$(game)"
-  # Nothing but what a processor needs to play the part of a graphics card.
-  printf 'r_quality "0"\nvid_width "480"\nvid_height "270"\n' > "$(game)/config.cfg"
+  # Only a small window: the quality finds itself.
+  printf 'vid_width "480"\nvid_height "270"\n' > "$(game)/config.cfg"
   desk 485
   start fresh
   window || return
@@ -312,7 +312,8 @@ fresh() { # somebody who has never seen it: from the title to the first shot in 
   local shells=$(saved ammo_shells)
   xd mousedown 1; sleep 1.5; snap 06_shot; xd mouseup 1; save 20
   less "$(saved ammo_shells)" "$shells" && ok "the first shot in $(sed -n 5p "$(newest)" | tr -d '\r'), $(grep -m1 -oE '^(lq_)?e[0-9]m[0-9]' "$(newest)")" || wrong "no shot"
-  keys Escape Up Return Left Return
+  await 'Picture quality: low' 60 && ok "$(grep 'Picture quality' "$log")"
+  keys Escape; sleep 1; keys Up Return; sleep 1; keys Left Return
   finish 0
 }
 
