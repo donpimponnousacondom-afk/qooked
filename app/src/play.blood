@@ -243,7 +243,7 @@ priv fn Desk.wait(mut d: Desk) needs { plat.Host } {
 
 // Input -----------------------------------------------------------------------------------------------------------------------------
 
-priv fn Desk.take_input(mut d: Desk) needs { plat.Host } {
+fn Desk.take_input(mut d: Desk) needs { plat.Host } {
     let had: bool = d.input.focused
     let playing: bool = ui.wants_mouse(d.g.ui)
     d.input.pump(playing, 0.2)

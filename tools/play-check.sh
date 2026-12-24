@@ -221,13 +221,13 @@ bare() {
   finish 0
 }
 
+runs=() all=0
 for part in "${parts[@]}"; do
-  ( here=$out/$part; mkdir -p "$here"; pids=(); trap stop EXIT; "$part"; exit $bad ) > "$out/$part.log" 2>&1 & jobs[${#jobs[@]}]=$!
+  ( here=$out/$part; mkdir -p "$here"; pids=(); trap stop EXIT; "$part"; exit $bad ) > "$out/$part.log" 2>&1 & runs+=($!)
   pids+=($!)
 done
-all=0
-for j in "${jobs[@]}"; do wait "$j" || all=1; done
+for r in "${runs[@]}"; do wait "$r" || all=1; done
 pids=()
-for part in "${parts[@]}"; do cat "$out/$part.log"; done
-[ $all = 0 ] && echo "play check passed" || echo "play check: something is wrong, see above"
+for part in "${parts[@]}"; do cat "$out/$part.log" || all=1; done
+if [ $all = 0 ]; then echo "play check passed"; else echo "play check: something is wrong, see above"; fi
 exit $all
