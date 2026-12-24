@@ -58,8 +58,8 @@ void main() {
   vec3 rgb = col.rgb;
   if (work.z < 0.5) {
     vec3 lin = pow(rgb, vec3(2.2)) * pow(even, 2.2);
-    // Dark metal is painted grey; as a mirror it needs more.
-    lin *= mix(1.0, j.metal_gain, metal);
+    // Metal is painted nearly black here. It has no colour but what it mirrors, so it needs more, and even dark iron mirrors a little.
+    lin = mix(lin, lin * j.metal_gain + 0.02, metal);
     lin = lin / (1.0 + max(lin - 0.6, 0.0));
     rgb = pow(clamp(lin, 0.0, 1.0), vec3(1.0 / 2.2));
   }

@@ -68,7 +68,7 @@ Surf material_sample_lod(Material m, vec2 uv, float lod) {
   Surf s;
   s.albedo = to_linear(a.rgb);
   s.opacity = a.a;
-  s.n = vec3(0.0);
+  s.n = vec3(0.0, 0.0, 1.0);   // rays use the normal of the face
   s.rough = b.z;
   s.metal = b.w;
   s.cavity = 1.0;
