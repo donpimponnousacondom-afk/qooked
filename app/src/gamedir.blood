@@ -136,6 +136,20 @@ priv fn read_saved(g: host.Game, s: Setup, path: str) -> Option<Vec<u8>> needs {
     if other.len() > 0 { .Some(other) } else { .None }
 }
 
+/// The saved games that `read_saved` would find, by their names without ".sav".
+pub fn saved_games(g: host.Game, s: Setup) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for dir in [g.cx.files.save_dir.clone(), qooked.folders.game(s.base, g.cx.files.game) ?? ""] {
+        if dir.is_empty() { continue }
+        for e in std.sys.Fs.list(dir) ?? [] {
+            if !e.name.ends_with(".sav") { continue }
+            let name: str = e.name[..e.name.len() - 4].clone()
+            if !out.contains(name) { out.push(name) }
+        }
+    }
+    out
+}
+
 /// What the program around has to do itself.
 pub struct Left {
     /// Pictures of the window to keep: file names, or empty for the next free number.
@@ -222,6 +236,7 @@ priv fn change(mut g: host.Game, mut s: Setup, name: str, pack: str) -> bool nee
     match files {
         .Some(f) => {
             g.change_game(f)
+            g.saved = saved_games(g, s)
             true
         }
         .None => {

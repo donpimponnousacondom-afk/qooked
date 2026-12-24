@@ -265,12 +265,7 @@ priv fn find_matches(cx: q.Ctx, u: Ui, command: str, typed: str) -> Vec<Match> {
             for m in u.mods { add_match(mut out, partial, m, "") }
         }
         "exec" => for f in cx.files.list("", ".cfg") { add_match(mut out, partial, f, "") }
-        "load" | "save" => {
-            for f in cx.files.list("", ".sav") { add_match(mut out, partial, f[0..f.len() - 4].clone(), "") }
-            for i in 0..u.saves.len() {
-                if u.saves[i].is_some() && !cx.files.has("s$i.sav") { add_match(mut out, partial, "s$i", "") }
-            }
-        }
+        "load" | "save" => for s in u.saved { add_match(mut out, partial, s, "") }
         "bind" | "unbind" => for i in 127..256 {
             let name: str = q.keynum_to_string(i.to_i32())
             if !name.starts_with("<") { add_match(mut out, partial, name, "") }
