@@ -65,7 +65,7 @@ pub fn saw_inst(mut i: Inst, mut cx: q.Ctx, a: model.Alias, sc: q.Scene, mut mat
     i.part[2] = bits(s.chain)
     // The runes breathe while the engine idles, burn when it bites; the pipes glow with their heat.
     let on: f32 = std.f32.min(s.rev / 0.12, 1.0)
-    let runes: f32 = 0.10 + 0.40 * on + 0.55 * std.f32.max(s.rev - 0.12, 0.0) + 1.5 * s.load
+    let runes: f32 = 0.03 + 0.47 * on * on + 0.55 * std.f32.max(s.rev - 0.12, 0.0) + 1.5 * s.load
     let pipes: f32 = 0.06 + 1.25 * s.heat * s.heat + 0.9 * s.pop
     i.part[3] = saw_u16(runes) | saw_u16(pipes) << 16
 }
