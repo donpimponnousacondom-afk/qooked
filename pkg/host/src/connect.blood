@@ -188,10 +188,21 @@ fn Game.save(mut g: Game, a: q.Args) {
     let path: str = with_extension(a.at(1), ".sav")
     let .Some(text) = sv.save_game(mut g.cx, mut g.sv) else { return }
     g.cx.print("Saving game to $path...\n")
+    g.saving.push(path.clone())
     g.write(path, text)
-    let name: str = if path.ends_with(".sav") { path[..path.len() - 4].clone() } else { path }
-    if !g.saved.contains(name) { g.saved.push(name) }
-    g.cx.print("done.\n")
+}
+/// The answer to `Want.Write`: whether the file is there now. A saved game is done only then, and `load` finds it.
+pub fn Game.written(mut g: Game, path: str, ok: bool) {
+    if ok && path == "condump.txt" { g.cx.print("Dumped console text to condump.txt.\n") }
+    for i in 0..g.saving.len() {
+        if g.saving[i] != path { continue }
+        let _ = g.saving.try_remove(i)
+        if !ok { return }
+        let name: str = if path.ends_with(".sav") { path[..path.len() - 4].clone() } else { path.clone() }
+        if !g.saved.contains(name) { g.saved.push(name) }
+        g.cx.print("done.\n")
+        return
+    }
 }
 fn good_path(p: str) -> bool { !p.contains("..") && !p.starts_with("/") && !p.contains("\\") && !p.contains(":") && p.len() > 0 }
 

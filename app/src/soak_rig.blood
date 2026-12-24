@@ -106,7 +106,7 @@ fn Rig.serve(mut r: Rig) {
     let wants: Vec<host.Want> = std.mem.take(mut r.g.wants)
     for w in wants {
         match w {
-            .Write { path, data } => r.saved.insert(path.clone(), data.clone())
+            .Write { path, data } => { r.saved.insert(path.clone(), data.clone()); r.g.written(path, true) }
             .Append { .. } => { if r.once_in(20) { r.g.pieces_failed() } }
             .Load { path } => {
                 let data: Option<Vec<u8>> = r.saved.lookup(path)

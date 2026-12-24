@@ -164,7 +164,10 @@ pub fn serve(mut g: host.Game, mut s: Setup) -> Left needs { std.sys.Fs } {
     let wants: Vec<host.Want> = std.mem.take(mut g.wants)
     for w in wants {
         match w {
-            .Write { path, data } => { let _ = write(mut g, path, data) }
+            .Write { path, data } => {
+                let ok: bool = write(mut g, path, data)
+                g.written(path, ok)
+            }
             .Append { path, data, first } => append(mut g, path, data, first)
             .Load { path } => {
                 let data: Option<Vec<u8>> = read_saved(g, s, path)

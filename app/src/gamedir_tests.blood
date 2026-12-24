@@ -162,3 +162,21 @@ test "a recorded demo grows on the disk, and a disk that takes nothing is told o
         assert g.cx.take_out().starts_with("ERROR: couldn't write ${s.save}/bad.dem")
     }
 }
+
+test "a game is saved when its file is there, and not before" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s: Setup = Setup { base: "data/../full", save: t.path() }
+        if !(std.sys.Fs.exists("data/../full/id1/pak0.pak") ?? false) { s.base = "data" }
+        let g: host.Game = host.Game.new(load(s)?, [])
+        g.cx.cmd.text = "map start\n"
+        for _ in 0..30 { let _ = say(mut g, mut s, "") }
+        put("${s.save}/bad.sav/x", "x")?
+        let said: str = say(mut g, mut s, "save bad")
+        assert said.contains("Saving game to bad.sav") && said.contains("ERROR: couldn't write") && !said.contains("done.")
+        assert g.saved == []
+        said = say(mut g, mut s, "save good")
+        assert said.contains("Saving game to good.sav") && said.contains("done.") && g.saved == ["good"]
+    }
+}
