@@ -115,6 +115,8 @@ priv fn pf_cvar_set(mut cx: q.Ctx, mut sv: Server) {
     let name: str = sv.vm.gs(progs.OFS_PARM0)
     let ok: bool = cx.cv.set_name(name, sv.vm.gs(progs.OFS_PARM1))
     if !ok { cx.print("Cvar_Set: variable $name not found\n") }
+    // Players read about it before anything the program prints next.
+    if sv.active && cx.cv.notices.len() > 0 { announce_cvars(mut cx, mut sv) }
 }
 
 priv fn pf_stuffcmd(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
