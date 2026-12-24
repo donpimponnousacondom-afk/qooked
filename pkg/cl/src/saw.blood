@@ -94,9 +94,9 @@ pub fn saw_stuff(name: str) -> q.SawStuff {
 }
 
 test "walls are of what they look like" {
-    for n in ["med_wood_riv1c", "med_metw1a", "plank3", "crate4", "crwdl12"] { std.testing.expect(saw_stuff(n) == .Wood, n) }
-    for n in ["t_blok05", "crate0_side", "med_rmet_tile", "grk_door1", "aqrust04", "met_blu_flat"] { std.testing.expect(saw_stuff(n) == .Metal, n) }
-    for n in ["med_ebrick9", "med_dbrick6b", "uwall1_2", "med_csl_brk10b", "med_tanwall7"] { std.testing.expect(saw_stuff(n) == .Stone, n) }
+    for n in ["med_wood_riv1c", "med_metw1a", "plank3", "crate4", "crwdl12"] { assert saw_stuff(n) == .Wood }
+    for n in ["t_blok05", "crate0_side", "med_rmet_tile", "grk_door1", "aqrust04", "met_blu_flat"] { assert saw_stuff(n) == .Metal }
+    for n in ["med_ebrick9", "med_dbrick6b", "uwall1_2", "med_csl_brk10b", "med_tanwall7"] { assert saw_stuff(n) == .Stone }
 }
 
 /// A line through the map and its doors.
