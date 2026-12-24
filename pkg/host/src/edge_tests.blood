@@ -207,7 +207,7 @@ test "every command that is listed exists, and the lists show what it does" {
         assert said(mut g, "cycle fov 90 100 110; fov", 1).contains("\"90\"")
         assert said(mut g, "alias a \"echo a\"; unaliasall; alias", 1).contains("no alias commands found")
         assert said(mut g, "net_stats", 1).contains("packetsSent")
-        assert said(mut g, "port 26005; port 70000; port", 1).contains("Bad value, must be between 1 and 65534\n\"port\" is \"26005\"")
+        assert said(mut g, "port 26005; port 70000; port", 1).contains("Bad value, must be between 1 and 65534\"port\" is \"26005\"")
     }
 }
 
