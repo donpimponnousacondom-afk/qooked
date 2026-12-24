@@ -1,7 +1,7 @@
 // `give` for clients (Host_Give_f): weapons by number, ammunition, health, armour. With the items of the two mission packs.
 namespace sv
 
-fn give(cx: q.Ctx, mut sv: Server, c: u32, a: q.Args) {
+fn give_item(cx: q.Ctx, mut sv: Server, c: u32, a: q.Args) {
     if is_deathmatch(sv) { return }
     let e: u32 = sv.clients[c].edict
     let what: str = a.at(1)
