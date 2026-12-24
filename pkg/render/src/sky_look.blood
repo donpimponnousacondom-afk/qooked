@@ -32,6 +32,10 @@ pub fn look_of(mut b: SkyLayer, f: SkyLayer, k: SkyKeys, ground: q.Vec3) -> SkyL
         o.haze = ground
         return o
     }
+    // A strong moon makes a halo, not a day.
+    let sun: f32 = sky_lum(k.sun_color)
+    let most: f32 = 0.15 + 8.0 * sky_lum(b.average)
+    if sun > most { o.sun_color = k.sun_color.scale(most / sun) }
     let front: f32 = if f.cover > 0.02 { f.cover } else { 0.0 }
     o.cover = if front > 0.0 { 1.0 } else { 0.0 }
     let back_lum: f32 = sky_lum(b.average)
