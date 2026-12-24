@@ -97,6 +97,7 @@ fn check_skies(names: [str]) needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys
         let lit: MapLamps = parse_lamps(m.bsps[m.bsp_of(world) ?? 0])
         s.lit_by(lit.dome, lit.suns)
         s.load_map(mut cx, mut fr, m, world, q.Scene { time: 1.0 })?
+        assert s.choose(mut cx, mut fr)?
         let whole: q.Vec3 = cube_average(fr.d.img.env, 0, ENV_SIZE)
         std.sys.Stdio.eprintln("$name: average ${whole.x} ${whole.y} ${whole.z}, sky ${fr.d.sky_average.x} ${fr.d.sky_average.y} ${fr.d.sky_average.z}, dome ${s.keys.dome}, sun ${s.keys.sun_color.x}")
         for mip in 1..ENV_MIPS {

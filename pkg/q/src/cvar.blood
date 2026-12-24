@@ -179,6 +179,7 @@ pub enum Cv {
     RBounceScale
     RReflections
     RIbl
+    RSkyhdr
     RPom
     RDetail
     RClassic
@@ -402,6 +403,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RBounceScale, "r_bounce_scale", "0", true, false)
         cvar_def(.RReflections, "r_reflections", "1", true, false)
         cvar_def(.RIbl, "r_ibl", "1", true, false)
+        cvar_def(.RSkyhdr, "r_skyhdr", "0", true, false)
         cvar_def(.RPom, "r_pom", "1", true, false)
         cvar_def(.RDetail, "r_detail", "1", true, false)
         cvar_def(.RClassic, "r_classic", "0", true, false)

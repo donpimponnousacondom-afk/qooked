@@ -15,7 +15,7 @@ enum RowKind {
 }
 /// Rows that are more than one setting.
 @derive(Copy, Eq, Show)
-enum Special { Size, Window, Apply, AlwaysRun, Invert, Quality, Classic, Scale, Console, Reset }
+enum Special { Size, Window, Apply, AlwaysRun, Invert, Quality, Sky, Classic, Scale, Console, Reset }
 
 struct Row {
     label: str

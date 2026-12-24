@@ -20,6 +20,9 @@ pub struct Lights {
     /// Moving lights of the last frame: number and strength.
     was: Vec<(u32, f32)> = []
     styles: [f32; 64] = [1.0; 64]
+    /// The sun of the map, and how many lights fit into a part of `buf`.
+    own_sun: Option<Lamp> = .None
+    room: u64 = 0
 }
 /// Moving lights in one frame. Quake has room for 32, QuakeSpasm for 64.
 pub const MAX_MOVING: u64 = 64
@@ -84,7 +87,10 @@ pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: mode
     l.fit.rest.clear()
     for i in 0..l.lamps.len() { l.lamps[i].color = l.lamps[i].color.mul(l.lamps[i].tint) }
     for b in [l.buf, l.cells, l.items] { if b != 0 { gpu.Vk.buf_free(b) } }
-    l.buf = gpu.Vk.buf_new((l.lamps.len() + MAX_MOVING) * 64 * 3, gpu.UPLOAD)
+    l.own_sun = if l.lamps.len() > 0 && l.lamps[l.lamps.len() - 1].sun { .Some(l.lamps[l.lamps.len() - 1]) } else { .None }
+    // One more: a photographed sky may bring a sun to a map without one.
+    l.room = l.lamps.len() + 1 + MAX_MOVING
+    l.buf = gpu.Vk.buf_new(l.room * 64 * 3, gpu.UPLOAD)
     l.cells = gpu.Vk.buf_new(l.grid.cells.len() * 4, gpu.GPU)
     l.items = gpu.Vk.buf_new(std.num.max(l.grid.items.len(), 1) * 4, gpu.GPU)
     if l.buf == 0 || l.cells == 0 || l.items == 0 { fail RenderError { why: "no memory for lights: ${gpu.error_text()}" } }
@@ -92,6 +98,12 @@ pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: mode
     if l.grid.items.len() > 0 { let _ = gpu.Vk.buf_put_u32(l.items, 0, l.grid.items) }
     l.was.clear()
     cx.dprint("${l.lamps.len()} lamps, ${l.grid.items.len()} in the light grid, fitted to ${l.fit.after} stops\n")
+}
+
+/// Another sky, another sun: `other` with the one of a photographed sky, which may have none, else the map's own.
+pub fn Lights.sky_sun(mut l: Lights, other: bool, sun: Option<Lamp>) {
+    if l.lamps.len() > 0 && l.lamps[l.lamps.len() - 1].sun { let _ = l.lamps.pop() ?? l.lamps[0] }
+    if (if other { sun } else { l.own_sun }) is .Some(s) { l.lamps.push(s) }
 }
 
 /// The mean tint of the lamps of a cell, by their light at the lamp and their place in the list.
@@ -158,7 +170,7 @@ pub fn Lights.update(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) n
         }
     }
     l.was = now
-    let part: u64 = gpu.Vk.frame_index().to_u64() * (l.lamps.len() + MAX_MOVING)
+    let part: u64 = gpu.Vk.frame_index().to_u64() * l.room
     if l.buf != 0 && l.list.len() > 0 { let _ = put_lights(l.buf, part, l.list) }
     fr.d.lights = gpu.Vk.buf_addr(l.buf) + part * 64
     fr.d.light_cells = gpu.Vk.buf_addr(l.cells)
