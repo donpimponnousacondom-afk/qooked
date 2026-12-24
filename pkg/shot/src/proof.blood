@@ -1,7 +1,7 @@
 // qooked.proof: is the direct light right? Loads a view once, sums it up with one ray to every lamp, and measures the picked ray and the
 // denoiser against that. blood build proof.main -o build/proof, then build/proof with the options of shot (--frames: how many go into
 // the truth). --move and --turn: the camera ends at --at, as in shot. The sheet in --out shows the images that the numbers are about.
-namespace qooked
+namespace shot
 
 struct Proof { cx: q.Ctx, models: model.Models, sc: q.Scene, r: render.Renderer, o: ShotOptions, bsp: u32, gun: u32 }
 
