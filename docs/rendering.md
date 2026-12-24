@@ -125,6 +125,10 @@ while the camera rests. Settings can turn each part off. With HDR output, paper 
 surface). `r_reference 1` traces full paths and gathers them while the camera rests: the truth to compare with, and good for
 pictures. `r_speeds 1` prints the milliseconds of each pass.
 
+Bounced light: `r_gi 0` turns it off, `r_gi_scale` multiplies it. `r_bounce_scale` says how bright textures count when light bounces off them: 0 as painted (two to
+five hundredths for most stone, so bounces hardly show), 1 as bright as real stone (a mean of 0.18) in the texture's own hue. `r_reference 2` shows what the bounces and
+mirrors aim at (one ray each, without a denoiser); `build/lab try` measures how far off they are.
+
 ## Working on it
 
 ```sh

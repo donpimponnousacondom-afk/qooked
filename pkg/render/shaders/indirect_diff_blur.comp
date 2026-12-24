@@ -6,14 +6,15 @@
 // Where there is no past the first run takes three times the points on a much larger disc.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint geo; int step_; uvec2 size; uint a; uint b; uint m; uint to_a; uint to_b; uint round; float radius; uint kept_a; uint kept_b; uint past_a; uint past_b;)
+PUSH(uint geo; int step_; uvec2 size; uint a; uint b; uint m; uint to_a; uint to_b; uint round; float radius; uint kept_a; uint kept_b; uint past_a; uint past_b;
+     uint c; uint to_c; uint kept_c; uint past_c;)
 #include "view.glsl"
 #include "indirect.glsl"
 void main() {
   ivec2 lo = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(lo, ivec2(pc.size)))) return;
   Geo g = geo_at(pc.geo, lo, pc.step_);
-  vec4 A = FETCH(pc.a, lo), B = FETCH(pc.b, lo);
+  vec4 A = FETCH(pc.a, lo), B = FETCH(pc.b, lo), C = FETCH(pc.c, lo);
   float n = 0.0;
   if (!g.sky) {
     vec4 M = FETCH(pc.m, lo);
@@ -47,17 +48,21 @@ void main() {
       if (w <= 0.0) continue;
       A += w * FETCH(pc.a, t);
       B += w * FETCH(pc.b, t);
+      C += w * FETCH(pc.c, t);
       sum += w;
     }
     float self = lost ? 0.0 : max(even + 1.0 - sum, 0.0);
     A = to_half((A + self * FETCH(pc.a, lo)) / (sum + self));
     B = to_half((B + self * FETCH(pc.b, lo)) / (sum + self));
+    C = to_half((C + self * FETCH(pc.c, lo)) / (sum + self));
   }
   imageStore(img2d[pc.to_a], lo, A);
   imageStore(img2d[pc.to_b], lo, B);
+  imageStore(img2d[pc.to_c], lo, C);
   if (pc.round == 1u) {
     float old = smoothstep(4.0, 16.0, n);
     imageStore(img2d[pc.past_a], lo, to_half(mix(A, FETCH(pc.kept_a, lo), old)));
     imageStore(img2d[pc.past_b], lo, to_half(mix(B, FETCH(pc.kept_b, lo), old)));
+    imageStore(img2d[pc.past_c], lo, to_half(mix(C, FETCH(pc.kept_c, lo), old)));
   }
 }
