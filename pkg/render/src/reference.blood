@@ -15,6 +15,7 @@ pub struct Reference {
     pub view: [f32; 16] = [0.0; 16]
     pub styles: [f32; 64] = [0.0; 64]
     pub lights: u32 = 0
+    pub lift: f32 = 0.0
 }
 
 pub fn Reference.new(mut cx: q.Ctx, mut sh: Shaders) -> Reference needs { gpu.Vk } fails { RenderError } {
@@ -37,7 +38,8 @@ pub fn Reference.run(mut r: Reference, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk 
         r.frames = 0
     }
     let mode: u32 = cx.cv.f(.RReference).to_u32()
-    let same: bool = !fr.cut && mode == r.mode && r.lights == fr.d.num_lights
+    let lift: f32 = cx.cv.f(.RBounceScale)
+    let same: bool = !fr.cut && mode == r.mode && lift == r.lift && r.lights == fr.d.num_lights
     for i in 0..16u64 { if r.view[i] != fr.d.still_view_proj[i] { same = false } }
     for i in 0..64u64 { if r.styles[i] != fr.d.styles[i] { same = false } }
     if !same { r.frames = 0 }
@@ -45,7 +47,8 @@ pub fn Reference.run(mut r: Reference, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk 
     r.styles = fr.d.styles
     r.lights = fr.d.num_lights
     r.mode = mode
+    r.lift = lift
     let gi: f32 = if cx.cv.on(.RGi) { cx.cv.f(.RGiScale) } else { 0.0 }
-    over(fr, r.pipe, fr.d.size[0], fr.d.size[1], [r.sums[0], r.sums[1], r.sums[2], r.sums[3], r.frames, mode, bits(gi)])
+    over(fr, r.pipe, fr.d.size[0], fr.d.size[1], [r.sums[0], r.sums[1], r.sums[2], r.sums[3], r.frames, mode, bits(gi), bits(lift)])
     r.frames += 1
 }
