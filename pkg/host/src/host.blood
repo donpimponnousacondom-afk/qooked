@@ -14,8 +14,8 @@ pub enum Want {
     Shot { path: str }
     /// VID_Restart: give the window the size and mode of the vid_ settings.
     Video
-    /// COM_Game_f: read the files of this game (id1 stays beneath) and answer with `change_game`.
-    Game { name: str }
+    /// COM_Game_f: read the files of this game (id1 stays beneath, and a mission pack if one is named) and answer with `change_game`.
+    Game { name: str, pack: str }
 }
 
 /// The answer to `Want.Load`.

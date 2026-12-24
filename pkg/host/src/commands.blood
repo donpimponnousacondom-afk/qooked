@@ -323,12 +323,15 @@ priv fn Game.game(mut g: Game, a: q.Args) {
     let known: bool = q.same_nocase(name, "id1")
     for m in g.mods { if q.same_nocase(m, name) { known = true; name = m.clone() } }
     if !known { g.cx.print("No such game directory \"$name\"\n"); return }
+    let pack: str = std.text.ascii_lower_str(a.at(2))
+    if pack.len() > 0 && pack != "-hipnotic" && pack != "-rogue" && pack != "-quoth" { g.cx.print("invalid mission pack argument to \"game\"\n"); return }
+    if pack.len() > 0 { pack = pack[1..].clone() }
     // Both belong into the folder of this game, so they have to be written before the program goes over to the other one.
     if g.cl.cls.recording { cl.stop_recording(mut g.cx, mut g.cl) }
     g.save_recording()
     g.save_settings()
     g.asked = true
-    g.wants.push(Want.Game { name })
+    g.wants.push(Want.Game { name, pack })
 }
 
 priv fn Game.list_mods(mut g: Game) {

@@ -54,7 +54,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let setup: qooked.gamedir.Setup = qooked.gamedir.Setup { base: base.clone(), own: o.get("--own", ""), games, save: o.get("--save-dir", ""), music: o.has("--sound") }
     let files: q.Files = qooked.gamedir.load(setup)?
     let g: host.Game = host.Game.new(files, args)
-    g.mods = qooked.folders.games(base)
+    g.mods = qooked.folders.games(base, "")
     g.exact = true
     g.audible = o.has("--sound") || o.has("--pcm")
     let dt: f64 = seconds(o.get("--dt", "1/72"))

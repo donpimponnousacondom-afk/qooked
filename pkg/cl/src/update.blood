@@ -180,4 +180,4 @@ fn parse_clientdata(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) {
 }
 
 /// False for the mission packs and Quoth, which number their weapons in another way.
-fn standard_quake(cx: q.Ctx) -> bool { cx.files.game != "hipnotic" && cx.files.game != "rogue" && cx.files.game != "quoth" }
+fn standard_quake(cx: q.Ctx) -> bool { !cx.files.hipnotic() && !cx.files.rogue() }

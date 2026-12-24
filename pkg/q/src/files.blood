@@ -20,9 +20,20 @@ pub struct Files {
     pub save_dir: str = ""
     /// The name of that game, `id1` for the original.
     pub game: str = "id1"
+    /// All games that lie over id1, in their order; `game` is the last one. Whoever adds their files fills it.
+    pub games: Vec<str> = []
 }
 
 pub fn Files.new() -> Files { Files {} }
+
+/// `hipnotic` and `rogue` of common.c: mission pack 1 (or Quoth) and mission pack 2 number their weapons and items in ways of their
+/// own, and a mod that lies over one of them goes on with that.
+pub fn Files.hipnotic(f: Files) -> bool { f.plays("hipnotic") || f.plays("quoth") }
+pub fn Files.rogue(f: Files) -> bool { f.plays("rogue") }
+priv fn Files.plays(f: Files, name: str) -> bool {
+    for g in f.games { if same_nocase(g, name) { return true } }
+    same_nocase(f.game, name)
+}
 
 pub struct BadPack { pub why: str }
 

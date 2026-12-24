@@ -182,7 +182,7 @@ priv fn wanted(mut g: Game) -> str {
     for w in std.mem.take(mut g.wants) {
         match w {
             .Write { path, .. } => out.push(path.clone())
-            .Game { name } => out.push("game $name")
+            .Game { name, .. } => out.push("game $name")
             _ => {}
         }
     }

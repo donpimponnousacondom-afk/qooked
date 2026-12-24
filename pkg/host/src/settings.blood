@@ -1,6 +1,9 @@
 // Commands for scripts and settings (cmd.c, the commands of cvar.c).
 namespace host
 
+/// "-70" on the command line is a value and no option.
+pub fn below_zero(word: str) -> bool { word.len() > 1 && word.byte(0) == '-' && (word.byte(1) == '.' || (word.byte(1) >= '0' && word.byte(1) <= '9')) }
+
 /// Cmd_StuffCmds_f: "+map start +skill 2" becomes "map start; skill 2". A word with "-" ends a command.
 fn command_line(args: Vec<str>) -> str {
     let out: str = ""
@@ -10,7 +13,7 @@ fn command_line(args: Vec<str>) -> str {
             on = true
             if out.len() > 0 { out.push("; ") }
             out.push(a[1..])
-        } else if a.starts_with("-") && !(a.len() > 1 && a.byte(1) >= '0' && a.byte(1) <= '9') { on = false }
+        } else if a.starts_with("-") && !below_zero(a) { on = false }
         else if on {
             out.push(" ")
             if a.contains(" ") { out.push("\"$a\"") } else { out.push(a) }

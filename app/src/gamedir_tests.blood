@@ -28,7 +28,7 @@ test "a game whose folder is missing, went away or is broken leaves the old one 
         put("$root/good/there.cfg", "echo it is there\n")?
         let s: Setup = Setup { base: root.clone() }
         let g: host.Game = host.Game.new(load(s)?, [])
-        g.mods = qooked.folders.games(root)
+        g.mods = qooked.folders.games(root, "")
         for name in ["nosuch", "..", "../id1", "a/b", "", "\"\"", "con:", "good;game nosuch"] {
             let _ = say(mut g, mut s, "game $name")
             if name.starts_with("good") { let _ = say(mut g, mut s, "game id1") }

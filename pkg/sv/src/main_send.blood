@@ -424,8 +424,8 @@ fn lowest_bit(x: i32) -> i32 {
 }
 /// Mission packs, where `weapon` holds one bit of 32 (!standard_quake).
 fn is_mission_pack(cx: q.Ctx) -> bool { is_hipnotic(cx) || is_rogue(cx) }
-fn is_hipnotic(cx: q.Ctx) -> bool { cx.files.game == "hipnotic" || cx.files.game == "quoth" }
-fn is_rogue(cx: q.Ctx) -> bool { cx.files.game == "rogue" }
+fn is_hipnotic(cx: q.Ctx) -> bool { cx.files.hipnotic() }
+fn is_rogue(cx: q.Ctx) -> bool { cx.files.rogue() }
 
 /// NET_SendMessage: the reliable messages of a client go out.
 fn send_message(mut cx: q.Ctx, mut sv: Server, c: u32) {
