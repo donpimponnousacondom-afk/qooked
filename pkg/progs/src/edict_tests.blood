@@ -1,0 +1,200 @@
+// Entities and saved games against pr_edict.c: the C program read the same texts and wrote the files whose sums stand here.
+namespace progs
+
+priv fn hash_text(s: str) -> u32 {
+    let h: u32 = HASH_START
+    for c in q.to_bytes(s) { h = (h ^ c.to_u32()).wrapping_mul(16777619) }
+    h
+}
+
+/// The entity lump of a map.
+priv fn entity_text(bsp: [u8]) -> str { q.cstr(bsp, std.bytes.load_u32_le(bsp, 4).to_u64()) }
+
+/// Reads all entities like ED_LoadFromFile, but frees every seventh, one second later each time.
+priv fn load_entities(mut vm: Vm, mut cx: q.Ctx, text: str) -> bool {
+    vm.alloc_edicts(600, 2)
+    let p: q.Parser = q.Parser.new(text)
+    let k: u32 = 0
+    let time: f64 = 0.0
+    while p.next() is .Some(brace) {
+        assert(brace == "{")
+        let e: u32 = 0
+        if k > 0 {
+            let .Some(new) = vm.alloc(2, time) else { return false }
+            e = new
+        }
+        k += 1
+        if vm.parse_edict(mut cx, mut p, e).is_none() { return false }
+        if k % 7 == 0 {
+            time = (k / 7).to_f64()
+            vm.release(e, time)
+        }
+    }
+    true
+}
+
+priv fn edicts_text(vm: Vm) -> str {
+    let out: str = ""
+    for e in 0..vm.num_edicts { out.push(vm.write_edict(e)) }
+    out
+}
+priv fn print_text(vm: Vm) -> str {
+    let out: str = ""
+    for e in 0..vm.num_edicts { out.push(vm.print_edict(e)) }
+    out
+}
+/// Length and sum of a saved game as C writes it.
+priv fn check_saved(vm: Vm, len: u64, sum: u32) {
+    let saved: str = "${edicts_text(vm)}${vm.write_globals()}"
+    assert(q.to_bytes(saved).len() == len)
+    assert(hash_text(saved) == sum)
+}
+
+test "loads LibreQuake's progs.dat" {
+    provide { std.sys.Host } {
+        let vm: Vm = load(std.sys.Fs.read(PROGS)?)?
+        assert(vm.stride == 198)
+        assert(vm.num_globals == 3536)
+        assert(vm.code.st.len() == 22216)
+        assert(vm.funcs.len() == 2152)
+        assert(vm.fields.len() == 221)
+        assert(vm.defs.len() == 2359)
+        let builtins: u32 = 0
+        for f in vm.funcs { if f.first < 0 { builtins += 1 } }
+        assert(builtins == 67)
+        assert((vm.field("nextthink") ?? 0) == E_NEXTTHINK)
+        assert((vm.field("noise3") ?? 0) == E_NOISE3)
+        assert((vm.global("self") ?? 0) == G_SELF)
+        assert((vm.global("time") ?? 0) == G_TIME)
+        assert(vm.function("worldspawn").is_some())
+        assert(vm.function("no such function").is_none())
+        assert(vm.opt.alpha.is_none())
+        assert(vm.effects_mask == -113)
+    }
+}
+
+test "the entities of a map are saved and printed byte for byte as in C" {
+    provide { std.sys.Host } {
+        let image: Vec<u8> = std.sys.Fs.read(PROGS)?
+        let vm: Vm = load(image)?
+        let cx: q.Ctx = q.Ctx.new()
+        let bsp: Vec<u8> = std.sys.Fs.read("data/maps/start.bsp")?
+        assert(load_entities(mut vm, mut cx, entity_text(bsp)))
+        check_saved(vm, 11209, 0xa0c486ba)
+        assert(hash_text(print_text(vm)) == 0xe14b8aa8)
+        // And back again.
+        let other: Vm = load(image)?
+        other.alloc_edicts(600, vm.num_edicts)
+        let p: q.Parser = q.Parser.new(edicts_text(vm))
+        for e in 0..vm.num_edicts {
+            assert((p.next() ?? "") == "{")
+            assert(other.parse_edict(mut cx, mut p, e).is_some())
+        }
+        assert(p.next().is_none())
+        vm.set_gf(G_PARM1, 0.1)
+        let start: i32 = vm.new_text("start")
+        vm.set_gi(G_MAPNAME, start)
+        let globals: str = vm.write_globals()
+        let g: q.Parser = q.Parser.new(globals)
+        assert((g.next() ?? "") == "{")
+        assert(other.parse_globals(mut cx, mut g))
+        assert(edicts_text(other) == edicts_text(vm))
+        assert(other.write_globals() == globals)
+        assert(other.gs(G_MAPNAME) == "start")
+    }
+}
+
+test "every type of value is written as in C, also nan, infinity and minus zero" {
+    provide { std.sys.Host } {
+        let vm: Vm = load(std.sys.Fs.read(PROGS)?)?
+        let rng: q.Rand = q.Rand {}
+        random_entities(mut vm, mut rng)
+        for i in 0u32..23 {
+            vm.set_u(i, E_HEALTH, VALS[i])
+            for k in 0u32..3 { vm.set_u(i, E_ORIGIN + k, VALS[(i + k) % 23]) }
+            vm.alpha[i] = (i * 11).to_u8()
+            vm.set_u(i, E_THINK, i)
+        }
+        check_saved(vm, 228969, 0x4c44913d)
+        assert(hash_text(print_text(vm)) == 0xc1fc1858)
+    }
+}
+
+const ODD: [str; 26] = [
+    "// note"
+    "{"
+    "\"classname\" \"misc_odd\""
+    "\"angle\" \"-1\""
+    "\"origin \" \"1 2.5 -3e2\""
+    "\"mangle\" \"10 20\""
+    "\"velocity\" \"1  2 3\""
+    "\"_editor\" \"thing\""
+    "\"light\" \"250\""
+    "\"alpha\" \"0.5\""
+    "\"message\" \"one\\ntwo\\tthree\\\\four\""
+    "\"health\" \"0x10\""
+    "\"sky_x\" \"a\""
+    "\"unknown\" \"b\""
+    "\"think\" \"SUB_Remove\""
+    "\"owner\" \"1\""
+    "\"netname\" \"\""
+    "\"frags\" \".5\""
+    "\"armorvalue\" \"+12.75abc\""
+    "}"
+    "{"
+    "}"
+    "{ classname info_null spawnflags 3 targetname a:b }"
+    "{"
+    "\"classname\" \"x\" \"alpha\" \"-1\" \"target\" \"tr\""
+    "}"
+]
+const ODD_SAVED: [str; 29] = [
+    "{"
+    "\"origin\" \"1.000000 2.500000 -300.000000\""
+    "\"velocity\" \"1.000000 0.000000 2.000000\""
+    "\"angles\" \"0.000000 -1.000000 0.000000\""
+    "\"classname\" \"misc_odd\""
+    "\"think\" \"SUB_Remove\""
+    "\"health\" \"16.000000\""
+    "\"frags\" \"0.500000\""
+    "\"netname\" \"\""
+    "\"armorvalue\" \"12.750000\""
+    "\"owner\" \"1\""
+    "\"message\" \"one"
+    "two\\three\\four\""
+    "\"light_lev\" \"250.000000\""
+    "\"mangle\" \"10.000000 20.000000 0.000000\""
+    "\"alpha\" \"0.500000\""
+    "}"
+    "{"
+    "}"
+    "{"
+    "\"classname\" \"info_null\""
+    "\"spawnflags\" \"3.000000\""
+    "\"targetname\" \"a:b\""
+    "}"
+    "{"
+    "\"classname\" \"x\""
+    "\"target\" \"tr\""
+    "\"alpha\" \"-1.000000\""
+    "}"
+]
+
+priv fn join_lines(all: [str]) -> str {
+    let out: str = ""
+    for l in all { out.push("$l\n") }
+    out
+}
+
+test "strange entity text gives what C gives" {
+    provide { std.sys.Host } {
+        let vm: Vm = load(std.sys.Fs.read(PROGS)?)?
+        let cx: q.Ctx = q.Ctx.new()
+        assert(load_entities(mut vm, mut cx, join_lines(ODD)))
+        assert(edicts_text(vm) == join_lines(ODD_SAVED))
+        // The empty entity in the middle was marked free, and the next one took its place.
+        // An empty text is not "no text": QuakeC's `if (self.netname)` is true.
+        assert(vm.i(0, E_NETNAME) != 0)
+        assert(vm.s(0, E_NETNAME) == "")
+    }
+}

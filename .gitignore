@@ -10,3 +10,4 @@
 # Compiled shaders (tools/shaders.sh) and pictures from test runs
 /assets/qooked/shaders/
 /out/
+__pycache__/

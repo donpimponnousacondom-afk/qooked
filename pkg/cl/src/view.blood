@@ -1,30 +1,383 @@
-// Camera, tints, particles and the scene for the renderer (view.c, chase.c, r_part.c, parts of gl_rmain.c, r_alias.c, gl_rlight.c).
+// Where the eye is and what tints it (view.c).
 namespace cl
 
-pub struct ViewState {}
+/// What this package's drawing half remembers between frames. Everybody else leaves it alone.
+pub struct ViewState {
+    pub inp: Input = Input {}
+    pub parts: Particles = Particles {}
+    /// Client time of the last step of the particles.
+    pub part_step: f64 = 0.0
+    pub map: MapLook = MapLook {}
+    pub flashes: Vec<Flash> = []
+    pub flash_count: u32 = 0
+    pub looks: Vec<Look> = []
+    pub looks_serial: u64 = 0
 
-/// V_RenderView and the client's half of R_RenderView: fills the scene for a window of w by h pixels, `view` being the part of it
-/// that shows the world. Also sets `eye`, `eye_axes`, `eye_contents`. Particles move by `cx.frametime`.
-pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene) {}
+    /// r_refdef: the eye and the weapon. They stay while the game is paused.
+    pub org: q.Vec3 = q.Vec3 {}
+    pub angles: q.Vec3 = q.Vec3 {}
+    pub gun_org: q.Vec3 = q.Vec3 {}
+    pub gun_angles: q.Vec3 = q.Vec3 {}
+    pub have_view: bool = false
+    /// The client forgot its state: a new map, or the same one again.
+    pub fresh: bool = true
+
+    /// v_dmg_time, v_dmg_roll, v_dmg_pitch, and how hard the hit was, 0..1.
+    pub dmg_time: f32 = 0.0
+    pub dmg_roll: f32 = 0.0
+    pub dmg_pitch: f32 = 0.0
+    pub dmg_hurt: f32 = 0.0
+    /// Time since the tints last faded.
+    pub fading: f64 = 0.0
+    /// cshift_empty, set by v_cshift.
+    pub empty_shift: Shift = Shift { r: 130, g: 80, b: 50 }
+    /// Height that stairs are smoothed from.
+    pub oldz: f32 = 0.0
+    /// v_gunkick 2: the kick as it is shown, the last one the server sent, and the one before.
+    pub punch: q.Vec3 = q.Vec3 {}
+    pub punch_new: q.Vec3 = q.Vec3 {}
+    pub punch_old: q.Vec3 = q.Vec3 {}
+    /// +zoom is held; 0 normal, 1 zoomed in.
+    pub zoom_on: bool = false
+    pub zoom: f32 = 0.0
+
+    /// What the last frame showed, to notice cuts.
+    pub last_org: q.Vec3 = q.Vec3 {}
+    pub last_time: f64 = 0.0
+    pub last_mode: i32 = -1
+    pub cut: bool = true
+}
+
+/// V_CalcRoll: leaning into sideways movement.
+pub fn calc_roll(cx: q.Ctx, angles: q.Vec3, velocity: q.Vec3) -> f32 {
+    let axes: q.Axes = q.angle_vectors(angles)
+    let side: f32 = velocity.dot(axes.right)
+    let size: f32 = std.f32.abs(side)
+    let value: f32 = cx.cv.f(.ClRollangle)
+    let speed: f32 = cx.cv.f(.ClRollspeed)
+    let roll: f32 = if size < speed { size * value / speed } else { value }
+    if side < 0.0 { 0.0 - roll } else { roll }
+}
+
+/// V_CalcBob
+pub fn calc_bob(cx: q.Ctx, time: f64, velocity: q.Vec3) -> f32 {
+    let period: f32 = cx.cv.f(.ClBobcycle)
+    if period == 0.0 { return 0.0 }
+    let up: f64 = cx.cv.f(.ClBobup).to_f64()
+    let turns: f64 = std.f64.trunc(time / period.to_f64())
+    let cycle: f32 = (time - (turns.to_f32() * period).to_f64()).to_f32()
+    cycle /= period
+    let part: f64 = cycle.to_f64()
+    if part < up { cycle = (std.f64.PI * part / up).to_f32() }
+    else if up < 1.0 { cycle = (std.f64.PI + std.f64.PI * (part - up) / (1.0 - up)).to_f32() }
+    let flat: f32 = velocity.x * velocity.x + velocity.y * velocity.y
+    let bob: f32 = (std.f64.sqrt(flat.to_f64()) * cx.cv.f(.ClBob).to_f64()).to_f32()
+    bob = (bob.to_f64() * 0.3 + bob.to_f64() * 0.7 * std.f64.sin(cycle.to_f64())).to_f32()
+    std.f32.clamp(bob, -7.0, 4.0)
+}
+
+/// V_StartPitchDrift: the view turns to the slope it walks on.
+pub fn start_pitch_drift(mut cx: q.Ctx, mut c: Client) {
+    if c.st.laststop == c.st.time { return }
+    if c.st.nodrift || c.st.pitchvel == 0.0 {
+        c.st.pitchvel = cx.cv.f(.VCenterspeed)
+        c.st.nodrift = false
+        c.st.driftmove = 0.0
+    }
+}
+/// V_StopPitchDrift
+pub fn stop_pitch_drift(mut c: Client) {
+    c.st.laststop = c.st.time
+    c.st.nodrift = true
+    c.st.pitchvel = 0.0
+}
+
+/// V_DriftPitch
+priv fn drift_pitch(mut cx: q.Ctx, mut c: Client) {
+    let dt: f64 = cx.frametime
+    if !c.st.onground || c.cls.playing {
+        c.st.driftmove = 0.0
+        c.st.pitchvel = 0.0
+        return
+    }
+    if c.st.nodrift {
+        if std.f32.abs(c.st.cmd.forwardmove) < cx.cv.f(.ClForwardspeed) { c.st.driftmove = 0.0 } else { c.st.driftmove = (c.st.driftmove.to_f64() + dt).to_f32() }
+        if c.st.driftmove > cx.cv.f(.VCentermove) && cx.cv.on(.Lookspring) { start_pitch_drift(mut cx, mut c) }
+        return
+    }
+    let delta: f32 = c.st.idealpitch - c.st.viewangles.x
+    if delta == 0.0 {
+        c.st.pitchvel = 0.0
+        return
+    }
+    let step: f32 = (dt * c.st.pitchvel.to_f64()).to_f32()
+    c.st.pitchvel = (c.st.pitchvel.to_f64() + dt * cx.cv.f(.VCenterspeed).to_f64()).to_f32()
+    if step > std.f32.abs(delta) {
+        c.st.pitchvel = 0.0
+        step = std.f32.abs(delta)
+    }
+    if delta > 0.0 { c.st.viewangles.x += step } else { c.st.viewangles.x -= step }
+}
+
+/// The player's own entity.
+priv fn view_ent(c: Client) -> Ent {
+    let i: i32 = c.st.viewentity
+    if i >= 0 && i.to_u64() < c.ents.len() { c.ents[i.to_u64()] } else { Ent {} }
+}
+
 /// V_ParseDamage, called by the parser: blood and armour lost, and where it came from.
-pub fn damage(mut cx: q.Ctx, mut c: Client, armor: i32, blood: i32, from: q.Vec3) {}
-/// V_StartPitchDrift, V_StopPitchDrift
-pub fn start_pitch_drift(mut cx: q.Ctx, mut c: Client) {}
-pub fn stop_pitch_drift(mut c: Client) {}
-/// Colour of the bonus flash (bf).
-pub fn bonus_flash(mut c: Client) {}
+pub fn damage(mut cx: q.Ctx, mut c: Client, armor: i32, blood: i32, from: q.Vec3) {
+    let count: f32 = std.f32.max(blood.to_f32() * 0.5 + armor.to_f32() * 0.5, 10.0)
+    c.st.faceanimtime = (c.st.time + 0.2).to_f32()
+    let percent: f32 = std.f32.clamp(std.f32.trunc(c.st.cshifts[CSHIFT_DAMAGE].percent + 3.0 * count), 0.0, 150.0)
+    c.st.cshifts[CSHIFT_DAMAGE] =
+        if armor > blood { Shift { r: 200, g: 100, b: 100, percent } }
+        else if armor != 0 { Shift { r: 220, g: 50, b: 50, percent } }
+        else { Shift { r: 255, g: 0, b: 0, percent } }
+    let e: Ent = view_ent(c)
+    let dir: q.Vec3 = from.sub(e.origin).unit()
+    let axes: q.Axes = q.angle_vectors(e.angles)
+    c.v.dmg_roll = count * dir.dot(axes.right) * cx.cv.f(.VKickroll)
+    c.v.dmg_pitch = count * dir.dot(axes.forward) * cx.cv.f(.VKickpitch)
+    c.v.dmg_time = cx.cv.f(.VKicktime)
+    c.v.dmg_hurt = std.f32.clamp(count / 50.0, 0.2, 1.0)
+}
 
-// Particles (r_part.c). All of them may also add other things that suit the renderer, such as short lights.
-pub fn clear_particles(mut c: Client) {}
-/// R_RunParticleEffect: svc_particle. Count 1024 is an explosion.
-pub fn particle_effect(mut cx: q.Ctx, mut c: Client, org: q.Vec3, dir: q.Vec3, color: i32, count: i32) {}
-/// R_ParticleExplosion, R_ParticleExplosion2, R_BlobExplosion, R_LavaSplash, R_TeleportSplash
-pub fn particle_explosion(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {}
-pub fn particle_explosion2(mut cx: q.Ctx, mut c: Client, org: q.Vec3, first: i32, length: i32) {}
-pub fn blob_explosion(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {}
-pub fn lava_splash(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {}
-pub fn teleport_splash(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {}
-/// R_RocketTrail: kind 0 rocket, 1 smoke, 2 blood, 3 tracer, 4 slight blood, 5 tracer 2, 6 voor.
-pub fn rocket_trail(mut cx: q.Ctx, mut c: Client, start: q.Vec3, end: q.Vec3, kind: i32) {}
-/// R_EntityParticles: the cloud around EF_BRIGHTFIELD.
-pub fn entity_particles(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {}
+/// V_BonusFlash_f: something was picked up.
+pub fn bonus_flash(mut c: Client) { c.st.cshifts[CSHIFT_BONUS] = Shift { r: 215, g: 186, b: 69, percent: 50.0 } }
+
+/// V_SetContentsColor
+priv fn contents_shift(c: Client, contents: i32) -> Shift {
+    if contents == q.CONTENTS_EMPTY || contents == q.CONTENTS_SOLID || contents == q.CONTENTS_SKY { c.v.empty_shift }
+    else if contents == q.CONTENTS_LAVA { Shift { r: 255, g: 80, b: 0, percent: 150.0 } }
+    else if contents == q.CONTENTS_SLIME { Shift { r: 0, g: 25, b: 5, percent: 150.0 } }
+    else { Shift { r: 130, g: 80, b: 50, percent: 128.0 } }
+}
+
+/// V_CalcPowerupCshift
+priv fn powerup_shift(items: i32) -> Shift {
+    if (items & q.IT_QUAD) != 0 { Shift { r: 0, g: 0, b: 255, percent: 30.0 } }
+    else if (items & q.IT_SUIT) != 0 { Shift { r: 0, g: 255, b: 0, percent: 20.0 } }
+    else if (items & q.IT_INVISIBILITY) != 0 { Shift { r: 100, g: 100, b: 100, percent: 100.0 } }
+    else if (items & q.IT_INVULNERABILITY) != 0 { Shift { r: 255, g: 255, b: 0, percent: 30.0 } }
+    else { Shift {} }
+}
+
+/// One step of V_CalcBlend: lays a shift over the colour so far, which counts to 255 until `blend_done`. `all` is gl_cshiftpercent, `own` the
+/// one for this kind.
+priv fn lay_over(mut to: [f32; 4], s: Shift, all: f32, own: f32) {
+    let a2: f32 = ((s.percent * all).to_f64() / 100.0 / 255.0).to_f32()
+    a2 = (a2.to_f64() * (own.to_f64() / 100.0)).to_f32()
+    if !(a2 > 0.0) { return }
+    let a: f32 = to[3] + a2 * (1.0 - to[3])
+    let k: f32 = a2 / a
+    to[0] = to[0] * (1.0 - k) + s.r.to_f32() * k
+    to[1] = to[1] * (1.0 - k) + s.g.to_f32() * k
+    to[2] = to[2] * (1.0 - k) + s.b.to_f32() * k
+    to[3] = a
+}
+
+priv fn blend_done(b: [f32; 4]) -> [f32; 4] { [b[0] / 255.0, b[1] / 255.0, b[2] / 255.0, std.f32.clamp(b[3], 0.0, 1.0)] }
+
+/// C counts percents in whole numbers, so each frame takes up to 1 more than it should. At 72 frames a second red fades by 216 a second, not by
+/// 150, and that is how the game always looked. Faster pictures wait until this time has passed, or it would be gone at once.
+const FADE_STEP: f64 = 0.999 / 72.0
+priv fn faded(percent: f32, by: f64) -> f32 { std.f64.trunc(std.f64.max(percent.to_f64() - by, 0.0)).to_f32() }
+
+/// V_UpdateBlend and V_CalcBlend. The tint of water, slime and lava goes to `tint`, the one that v_cshift sets and all others to `blend`.
+priv fn update_blend(cx: q.Ctx, mut c: Client, contents: i32, mut out: q.Scene) {
+    c.st.cshifts[CSHIFT_CONTENTS] = contents_shift(c, contents)
+    c.st.cshifts[CSHIFT_POWERUP] = powerup_shift(c.st.items)
+    out.blend = [0.0; 4]
+    out.tint = [0.0; 4]
+    if cx.cv.on(.GlPolyblend) {
+        let all: f32 = cx.cv.f(.GlCshiftpercent)
+        let wet: bool = contents <= q.CONTENTS_WATER && contents != q.CONTENTS_SKY
+        let own: f32 = cx.cv.f(.GlCshiftContents)
+        if wet { lay_over(mut out.tint, c.st.cshifts[CSHIFT_CONTENTS], all, own) }
+        else { lay_over(mut out.blend, c.st.cshifts[CSHIFT_CONTENTS], all, own) }
+        if c.st.intermission == 0 {
+            lay_over(mut out.blend, c.st.cshifts[CSHIFT_DAMAGE], all, cx.cv.f(.GlCshiftDamage))
+            lay_over(mut out.blend, c.st.cshifts[CSHIFT_BONUS], all, cx.cv.f(.GlCshiftBonus))
+            lay_over(mut out.blend, c.st.cshifts[CSHIFT_POWERUP], all, cx.cv.f(.GlCshiftPowerup))
+        }
+        out.tint = blend_done(out.tint)
+        out.blend = blend_done(out.blend)
+    }
+    c.v.fading += cx.frametime
+    if c.v.fading >= FADE_STEP {
+        c.st.cshifts[CSHIFT_DAMAGE].percent = faded(c.st.cshifts[CSHIFT_DAMAGE].percent, c.v.fading * 150.0)
+        c.st.cshifts[CSHIFT_BONUS].percent = faded(c.st.cshifts[CSHIFT_BONUS].percent, c.v.fading * 100.0)
+        c.v.fading = 0.0
+    }
+    out.hurt = 0.0
+    let kick: f32 = cx.cv.f(.VKicktime)
+    if c.v.dmg_time > 0.0 && kick > 0.0 { out.hurt = c.v.dmg_hurt * std.f32.min(c.v.dmg_time / kick, 1.0) }
+}
+
+/// V_AddIdle: the slow sway of a drunk or of the intermission camera.
+priv fn idle(cx: q.Ctx, time: f64, scale: f32, v: q.Vec3) -> q.Vec3 {
+    let k: f64 = scale.to_f64()
+    let x: f64 = k * std.f64.sin(time * cx.cv.f(.VIpitchCycle).to_f64()) * cx.cv.f(.VIpitchLevel).to_f64()
+    let y: f64 = k * std.f64.sin(time * cx.cv.f(.VIyawCycle).to_f64()) * cx.cv.f(.VIyawLevel).to_f64()
+    let z: f64 = k * std.f64.sin(time * cx.cv.f(.VIrollCycle).to_f64()) * cx.cv.f(.VIrollLevel).to_f64()
+    // Rounded once, after the sum, as in C.
+    q.v3((v.x.to_f64() + x).to_f32(), (v.y.to_f64() + y).to_f32(), (v.z.to_f64() + z).to_f32())
+}
+
+/// The kicks of V_CalcViewRoll.
+priv fn view_roll(cx: q.Ctx, mut c: Client, angles: q.Vec3) {
+    c.v.angles.z += calc_roll(cx, angles, c.st.velocity)
+    if c.v.dmg_time > 0.0 {
+        let kick: f32 = cx.cv.f(.VKicktime)
+        if kick > 0.0 {
+            c.v.angles.z += c.v.dmg_time / kick * c.v.dmg_roll
+            c.v.angles.x += c.v.dmg_time / kick * c.v.dmg_pitch
+        }
+        c.v.dmg_time = (c.v.dmg_time.to_f64() - cx.frametime).to_f32()
+    }
+    if c.st.stats[q.STAT_HEALTH.to_u64()] <= 0 { c.v.angles.z = 80.0 }
+}
+
+/// CalcGunAngle. The view angles already have roll and kick in them, but not the punch. The lag of the gun behind the view that C
+/// computes here is always 0: it subtracts the view angles from themselves.
+priv fn gun_angle(cx: q.Ctx, mut c: Client) {
+    let at: q.Vec3 = c.v.angles
+    c.v.gun_angles = idle(cx, c.st.time, -1.0 * cx.cv.f(.VIdlescale), q.v3(-1.0 * at.x, at.y, c.v.gun_angles.z))
+}
+
+/// V_CalcIntermissionRefdef
+priv fn intermission_view(cx: q.Ctx, mut c: Client) {
+    let e: Ent = view_ent(c)
+    c.v.org = e.origin
+    c.v.angles = idle(cx, c.st.time, 1.0, e.angles)
+}
+
+/// The kick of the weapon: at once (1) or over a tenth of a second (2).
+priv fn gun_kick(cx: q.Ctx, mut c: Client) {
+    let now: q.Vec3 = c.st.punchangle
+    if !now.same(c.v.punch_new) {
+        c.v.punch_old = c.v.punch_new
+        c.v.punch_new = now
+    }
+    let mode: i32 = cx.cv.i(.VGunkick)
+    if mode == 1 { c.v.angles = c.v.angles.add(now) }
+    if mode != 2 { return }
+    for i in 0..3u64 {
+        let to: f32 = c.v.punch_new.at(i)
+        let from: f32 = c.v.punch.at(i)
+        if from == to { continue }
+        // The speed and its direction come from the last two kicks, not from where the view is.
+        let step: f32 = ((to - c.v.punch_old.at(i)).to_f64() * cx.frametime * 10.0).to_f32()
+        if step > 0.0 { c.v.punch.set(i, std.f32.min(from + step, to)) } else if step < 0.0 { c.v.punch.set(i, std.f32.max(from + step, to)) }
+    }
+    c.v.angles = c.v.angles.add(c.v.punch)
+}
+
+/// V_BoundOffsets: the eye never leaves the player's box, so it is never inside a wall.
+priv fn bound_view(org: q.Vec3, at: q.Vec3) -> q.Vec3 {
+    q.v3(
+        std.f32.clamp(org.x, at.x - 14.0, at.x + 14.0)
+        std.f32.clamp(org.y, at.y - 14.0, at.y + 14.0)
+        std.f32.clamp(org.z, at.z - 22.0, at.z + 30.0)
+    )
+}
+
+/// V_CalcRefdef
+priv fn player_view(mut cx: q.Ctx, mut c: Client) {
+    drift_pitch(mut cx, mut c)
+    let e: Ent = view_ent(c)
+    // The body faces where the player looks. Entity pitch is the other way round.
+    let body: q.Vec3 = q.v3(-1.0 * c.st.viewangles.x, c.st.viewangles.y, e.angles.z)
+    // It keeps these angles: `damage` measures the next hit against them, before the server's next angles arrive.
+    let own: i32 = c.st.viewentity
+    if own >= 0 && own.to_u64() < c.ents.len() { c.ents[own.to_u64()].angles = body }
+    let bob: f32 = calc_bob(cx, c.st.time, c.st.velocity)
+
+    // 1/32 more, so that the eye never lies exactly on the surface of water.
+    c.v.org = e.origin.add(q.v3(0.0, 0.0, c.st.viewheight + bob)).add(q.v3(0.03125, 0.03125, 0.03125))
+    c.v.angles = c.st.viewangles
+    view_roll(cx, mut c, body)
+    c.v.angles = idle(cx, c.st.time, cx.cv.f(.VIdlescale), c.v.angles)
+
+    let axes: q.Axes = q.angle_vectors(q.v3(c.st.viewangles.x, body.y, body.z))
+    if c.st.maxclients <= 1 {
+        c.v.org = c.v.org.ma(cx.cv.f(.ScrOfsx), axes.forward).ma(cx.cv.f(.ScrOfsy), axes.right).ma(cx.cv.f(.ScrOfsz), axes.up)
+    }
+    c.v.org = bound_view(c.v.org, e.origin)
+
+    c.v.gun_angles = c.st.viewangles
+    gun_angle(cx, mut c)
+    c.v.gun_org = e.origin.add(q.v3(0.0, 0.0, c.st.viewheight)).ma(bob * 0.4, axes.forward)
+    c.v.gun_org.z += bob
+    if cx.cv.on(.RViewmodelQuake) {
+        let size: i32 = cx.cv.i(.Viewsize)
+        c.v.gun_org.z += if size == 110 || size == 90 { 1.0 } else if size == 100 { 2.0 } else if size == 80 { 0.5 } else { 0.0 }
+    }
+    if (e.lerpflags & LERP_FINISH) != 0 {
+        c.viewent.lerpflags |= LERP_FINISH
+        c.viewent.lerpfinish = e.lerpfinish
+    } else {
+        c.viewent.lerpflags &= 0xffff_ffff - LERP_FINISH
+    }
+    gun_kick(cx, mut c)
+
+    // Stairs: the eye climbs at 80 units per second and stays at most 12 below.
+    if c.st.onground && e.origin.z - c.v.oldz > 0.0 {
+        let time: f32 = std.f64.max(c.st.time - c.st.oldtime, 0.0).to_f32()
+        c.v.oldz = std.f32.min(c.v.oldz + time * 80.0, e.origin.z)
+        if e.origin.z - c.v.oldz > 12.0 { c.v.oldz = e.origin.z - 12.0 }
+        c.v.org.z += c.v.oldz - e.origin.z
+        c.v.gun_org.z += c.v.oldz - e.origin.z
+    } else {
+        c.v.oldz = e.origin.z
+    }
+    if cx.cv.on(.ChaseActive) { chase_view(cx, mut c) }
+}
+
+/// How far the view is zoomed in: 1 normal, less while +zoom is held. Tangents of half the field of view, new by old. The mouse and the
+/// sticks turn slower by it.
+pub fn zoom_ratio(cx: q.Ctx, c: Client) -> f32 {
+    if c.v.zoom <= 0.0 { return 1.0 }
+    let t: f32 = c.v.zoom * c.v.zoom * (3.0 - 2.0 * c.v.zoom)
+    let from: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
+    let to: f32 = std.f32.clamp(cx.cv.f(.ZoomFov), 5.0, 170.0)
+    let half: f64 = std.f64.PI / 360.0
+    (std.f64.tan((from + (to - from) * t).to_f64() * half) / std.f64.tan(from.to_f64() * half)).to_f32()
+}
+
+/// A field of view in degrees with the tangent of its half multiplied by `k`.
+priv fn scale_fov(fov: f32, k: f64) -> f32 {
+    let half: f64 = std.f64.PI / 360.0
+    (std.f64.atan(std.f64.tan(fov.to_f64() * half) * k) / half).to_f32()
+}
+
+/// The camera of this frame, from the window's view: zoom, and the wobble under water of R_SetupView.
+priv fn camera(cx: q.Ctx, mut c: Client, view: q.View, contents: i32) -> q.View {
+    let speed: f32 = cx.frametime.to_f32() * cx.cv.f(.ZoomSpeed)
+    c.v.zoom = std.f32.clamp(if c.v.zoom_on { c.v.zoom + speed } else { c.v.zoom - speed }, 0.0, 1.0)
+    let out: q.View = view
+    out.org = c.v.org
+    out.angles = c.v.angles
+    let kx: f64 = zoom_ratio(cx, c).to_f64()
+    let ky: f64 = kx
+    let wet: bool = contents == q.CONTENTS_WATER || contents == q.CONTENTS_SLIME || contents == q.CONTENTS_LAVA
+    if wet && cx.cv.on(.RWaterwarp) {
+        let wave: f64 = std.f64.sin(c.st.time * 1.5) * 0.03
+        kx *= 0.97 + wave
+        ky *= 1.03 - wave
+    }
+    if kx != 1.0 || ky != 1.0 {
+        out.fov_x = scale_fov(view.fov_x, kx)
+        out.fov_y = scale_fov(view.fov_y, ky)
+    }
+    out
+}
+
+/// v_blend, with the tint of water in it, as V_UpdateBlend leaves it at the end of a frame.
+pub fn whole_blend(cx: q.Ctx, c: Client) -> [f32; 4] {
+    let b: [f32; 4] = [0.0; 4]
+    let own: [f32; 4] = [cx.cv.f(.GlCshiftContents), cx.cv.f(.GlCshiftDamage), cx.cv.f(.GlCshiftBonus), cx.cv.f(.GlCshiftPowerup)]
+    for i in 0..4u64 { if i == CSHIFT_CONTENTS || c.st.intermission == 0 { lay_over(mut b, c.st.cshifts[i], cx.cv.f(.GlCshiftpercent), own[i]) } }
+    blend_done(b)
+}

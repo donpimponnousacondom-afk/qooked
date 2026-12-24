@@ -1,4 +1,4 @@
-// What a map says about its sky: the two small pictures of the sky texture, cleaned up for the shaders, and the light keys of the world.
+// What a map says about its sky: the two small pictures of the sky texture, cleaned up for the shaders, and the light of the map.
 // Owner: the air job.
 namespace render
 
@@ -130,35 +130,7 @@ priv const GAUSS: [f32; 7] = [0.03, 0.11, 0.22, 0.28, 0.22, 0.11, 0.03]
 priv const RING_X: [u64; 16] = [0, 1, 2, 3, 4, 4, 4, 4, 4, 3, 2, 1, 0, 0, 0, 0]
 priv const RING_Y: [u64; 16] = [0, 0, 0, 0, 0, 1, 2, 3, 4, 4, 4, 4, 4, 3, 2, 1]
 
-/// The value of a key of the world, the first entity of a map's entity text. Empty if it is not there.
-pub fn world_key(ents: str, key: str) -> str {
-    let i: u64 = 0
-    let word: Vec<str> = []
-    while i < ents.len() {
-        let c: u8 = ents.byte(i)
-        if c == '}' { return "" }
-        if c != '"' { i += 1; continue }
-        let end: u64 = i + 1
-        while end < ents.len() && ents.byte(end) != '"' { end += 1 }
-        if end >= ents.len() { return "" }
-        word.push(ents[i + 1..end].clone())
-        i = end + 1
-        if word.len() == 2 {
-            if word[0] == key { return word[1].clone() }
-            word.clear()
-        }
-    }
-    ""
-}
-
-/// The numbers in a value, as atof reads them. Words that are no numbers count as 0.
-pub fn sky_numbers(text: str) -> Vec<f32> {
-    let out: Vec<f32> = []
-    for part in text.split(" ") { if part.trim().len() > 0 { out.push(q.atof(part.trim()).to_f32()) } }
-    out
-}
-
-/// Sun and sky light as the map's light tool read them.
+/// Sun and sky light of the map.
 @derive(Copy)
 pub struct SkyKeys {
     /// Direction towards the sun, irradiance / pi of a surface that faces it.
@@ -167,36 +139,6 @@ pub struct SkyKeys {
     pub sun: bool = false
     /// Irradiance / pi that the open sky gives a floor, 0 if the map does not say.
     pub dome: f32 = 0.0
-}
-
-pub fn sky_keys(ents: str) -> SkyKeys {
-    let out: SkyKeys = SkyKeys {}
-    let sun: f32 = q.atof(world_key(ents, "_sunlight")).to_f32()
-    if sun > 0.0 {
-        out.sun = true
-        let c: Vec<f32> = sky_numbers(world_key(ents, "_sunlight_color"))
-        let tint: q.Vec3 = q.v3(1.0, 1.0, 1.0)
-        if c.len() >= 3 {
-            let most: f32 = std.f32.max(c[0], std.f32.max(c[1], c[2]))
-            let unit: f32 = if most > 1.0 { 255.0 } else { 1.0 }
-            tint = q.v3(c[0] / unit, c[1] / unit, c[2] / unit)
-        }
-        // The light tools halve all light at the end, 128 is paper white.
-        let e: f32 = std.f32.pow(sun * 0.5 / 128.0, 2.2)
-        out.sun_color = tint.scale(e)
-        let m: Vec<f32> = sky_numbers(world_key(ents, "_sun_mangle"))
-        if m.len() == 0 { m = sky_numbers(world_key(ents, "_sunlight_mangle")) }
-        if m.len() >= 2 {
-            let yaw: f32 = m[0] * std.f32.PI / 180.0
-            let pitch: f32 = m[1] * std.f32.PI / 180.0
-            // The key says where the light goes.
-            out.sun_dir = q.v3(0.0 - std.f32.cos(yaw) * std.f32.cos(pitch), 0.0 - std.f32.sin(yaw) * std.f32.cos(pitch), 0.0 - std.f32.sin(pitch))
-        }
-    }
-    // Spread over the dome, a floor gets three quarters of it, and half of that is written.
-    let dome: f32 = q.atof(world_key(ents, "_sunlight2")).to_f32()
-    if dome > 0.0 { out.dome = std.f32.pow(dome * 0.375 / 128.0, 2.2) }
-    out
 }
 
 /// Average light of the map's light maps, irradiance / pi, from every 61st sample.

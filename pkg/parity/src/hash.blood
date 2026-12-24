@@ -1,0 +1,103 @@
+// FNV-1a, 64 bit, and the hashes of the server's state: what parity.c computes in the C reference build.
+namespace parity
+
+pub const FNV_START: u64 = 0xcbf2_9ce4_8422_2325
+const FNV_PRIME: u64 = 0x100_0000_01b3
+
+@inline @overflow(wrap)
+pub fn hash_byte(h: u64, b: u8) -> u64 { (h ^ b.to_u64()) * FNV_PRIME }
+
+pub fn hash_bytes(h: u64, data: [u8]) -> u64 {
+    let x = h
+    for b in data { x = hash_byte(x, b) }
+    x
+}
+
+/// Four bytes, the lowest first.
+@inline @overflow(wrap)
+pub fn hash_u32(h: u64, v: u32) -> u64 {
+    let x = h
+    x = (x ^ (v & 255).to_u64()) * FNV_PRIME
+    x = (x ^ ((v >> 8) & 255).to_u64()) * FNV_PRIME
+    x = (x ^ ((v >> 16) & 255).to_u64()) * FNV_PRIME
+    (x ^ (v >> 24).to_u64()) * FNV_PRIME
+}
+@inline
+pub fn hash_i32(h: u64, v: i32) -> u64 { hash_u32(h, v.to_u32()) }
+@inline
+pub fn hash_f32(h: u64, v: f32) -> u64 { hash_u32(h, std.f32.to_bits(v)) }
+pub fn hash_vec(h: u64, v: q.Vec3) -> u64 { hash_f32(hash_f32(hash_f32(h, v.x), v.y), v.z) }
+/// The Quake bytes of a text and one zero.
+pub fn hash_text(h: u64, s: str) -> u64 { hash_byte(hash_bytes(h, q.to_bytes(s)), 0) }
+
+const RAW: u8 = 0
+const TEXT: u8 = 1
+const SKIP: u8 = 2
+const UNKNOWN: u8 = 255
+
+/// How each cell of an entity and each global goes into a hash. Make it once for each loaded `progs.dat`.
+pub struct Kinds { priv fields: Vec<u8>, priv globals: Vec<u8> }
+
+pub fn Kinds.of(vm: progs.Vm) -> Kinds {
+    let fields: Vec<u8> = Vec.filled(vm.stride.to_u64(), RAW)
+    for d in vm.fields {
+        if d.kind == progs.EV_STRING && d.ofs < vm.stride { fields[d.ofs] = TEXT }
+    }
+    let globals: Vec<u8> = Vec.filled(vm.globals.len(), UNKNOWN)
+    for i in 1..vm.defs.len() {
+        let kind = vm.defs[i].kind
+        if kind == progs.EV_VOID || kind >= progs.EV_POINTER || vm.defs[i].name.is_empty() { continue }
+        let k = if kind == progs.EV_STRING { TEXT } else { RAW }
+        // C also tells entities from numbers here; a cell that is both is left out
+        let mark = if kind == progs.EV_ENTITY { 4u8 } else { k }
+        let cells: u32 = if kind == progs.EV_VECTOR { 3 } else { 1 }
+        for c in vm.defs[i].ofs..vm.defs[i].ofs + cells {
+            if c.to_u64() >= globals.len() { break }
+            globals[c] = if globals[c] == UNKNOWN || globals[c] == mark { mark } else { SKIP }
+        }
+    }
+    for c in 0..globals.len() {
+        if c < progs.RESERVED_OFS.to_u64() || globals[c] == UNKNOWN { globals[c] = SKIP }
+        if globals[c] == 4 { globals[c] = RAW }
+    }
+    Kinds { fields, globals }
+}
+
+@inline
+priv fn hash_cell(h: u64, kind: u8, v: u32, texts: [u8]) -> u64 {
+    if kind == RAW { return hash_u32(h, v) }
+    if kind == SKIP { return h }
+    let x = h
+    let at = v.to_i32().to_i64()
+    if at > 0 {
+        let i = at.to_u64()
+        while i < texts.len() && texts[i] != 0 {
+            x = hash_byte(x, texts[i])
+            i += 1
+        }
+    }
+    hash_byte(x, 0)
+}
+
+/// All globals with a name.
+pub fn globals_hash(vm: progs.Vm, k: Kinds) -> u64 {
+    let h = FNV_START
+    for i in progs.RESERVED_OFS.to_u64()..k.globals.len() { h = hash_cell(h, k.globals[i], vm.globals[i], vm.strings) }
+    h
+}
+
+/// All cells of all entities that are not free.
+pub fn entities_hash(vm: progs.Vm, k: Kinds) -> u64 {
+    let h = FNV_START
+    let stride = vm.stride.to_u64()
+    for e in 0..vm.num_edicts {
+        if vm.free[e] { continue }
+        h = hash_u32(h, e)
+        let at = e.to_u64() * stride
+        for f in 0..stride { h = hash_cell(h, k.fields[f], vm.cells[at + f], vm.strings) }
+    }
+    h
+}
+
+/// Does this global count? The detail leaves out the others.
+pub fn Kinds.has_global(k: Kinds, cell: u32) -> bool { cell.to_u64() < k.globals.len() && k.globals[cell] != SKIP }

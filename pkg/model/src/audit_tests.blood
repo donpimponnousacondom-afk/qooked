@@ -1,0 +1,143 @@
+// What the C code does in rare cases: numbers far outside of the map, odd files, files that lie next to a map.
+namespace model
+
+priv fn start_map(mut log: Vec<str>) -> Bsp needs { std.sys.Fs } fails { BadModel, std.sys.IoError } {
+    parse_bsp("maps/start.bsp", std.sys.Fs.read("data/maps/start.bsp")?, [], mut log)?
+}
+
+test "light far outside of the map" {
+    provide { std.sys.Host } {
+        let log: Vec<str> = []
+        let b: Bsp = start_map(mut log)?
+        let far: [f32; 7] = [1.0e30, -1.0e30, std.f32.INFINITY, 0.0 - std.f32.INFINITY, std.f32.NAN, 1.0e19, 0.0]
+        for x in far {
+            for y in far {
+                for z in [100.0f32, 1.0e30, 4000.0, std.f32.NAN] {
+                    let c: q.Vec3 = b.light_at(q.v3(x, y, z), [1.0e30, std.f32.NAN])
+                    assert(c.x >= 0.0 && b.leaf_at(q.v3(x, y, z)).to_u64() < b.leafs.len())
+                }
+            }
+        }
+        // Styles that are far too bright.
+        for l in b.leafs { let _ = b.light_at(l.mins.lerp(l.maxs, 0.5), [1.0e30, 1.0e7, -1.0e30]) }
+    }
+}
+
+test "child 0 of a BSP2 node is the solid leaf" {
+    provide { std.sys.Host } {
+        let d: Vec<u8> = widened(std.sys.Fs.read("data/maps/start.bsp")?, true)
+        let nodes: u64 = std.bytes.load_u32_le(d, 4 + LUMP_NODES * 8).to_u64()
+        d.put_u32_le(nodes + 44 * 5 + 4, 0)
+        let log: Vec<str> = []
+        let b: Bsp = parse_bsp("a", d, [], mut log)?
+        assert(b.nodes[5].children[0] == -1 && b.hull0[5].children[0] == q.CONTENTS_SOLID && log.len() == 1)
+    }
+}
+
+test "an empty part of a map may start anywhere" {
+    provide { std.sys.Host } {
+        let d: Vec<u8> = std.sys.Fs.read("data/maps/start.bsp")?
+        d.put_u32_le(4 + LUMP_VISIBILITY * 8, 0xffff_ff00)
+        d.put_u32_le(8 + LUMP_VISIBILITY * 8, 0)
+        let log: Vec<str> = []
+        let b: Bsp = parse_bsp("a", d, [], mut log)?
+        let pvs: Vec<u8> = []
+        b.leaf_pvs(7, mut pvs)
+        assert(b.vis.len() == 0 && pvs[3] == 255)
+    }
+}
+
+test "a sprite whose header has no size" {
+    provide { std.sys.Host } {
+        let d: Vec<u8> = std.sys.Fs.read("data/progs/s_bubble.spr")?
+        d.put_u32_le(16, 0)
+        d.put_u32_le(20, 0)
+        assert(parse_sprite("x", d)?.maxwidth == 0)
+    }
+}
+
+/// Faces that all use the same long list of corners must not fill the memory.
+test "a small map cannot ask for endless corners" {
+    provide { std.sys.Host } {
+        let d: Vec<u8> = widened(std.sys.Fs.read("data/maps/lq_e1m6.bsp")?, true)
+        let faces: u64 = std.bytes.load_u32_le(d, 4 + LUMP_FACES * 8).to_u64()
+        let count: u64 = std.bytes.load_u32_le(d, 8 + LUMP_FACES * 8).to_u64() / 28
+        let list: u32 = std.bytes.load_u32_le(d, 8 + LUMP_SURFEDGES * 8) / 4
+        for i in 0..count {
+            d.put_u32_le(faces + i * 28 + 8, 0)
+            d.put_u32_le(faces + i * 28 + 12, list)
+        }
+        let log: Vec<str> = []
+        assert((try parse_bsp("a", d, [], mut log)).is_err())
+    }
+}
+
+/// One texture as a WAD2 file with a single lump, whose name is in capitals.
+priv fn wad_with(name: str, miptex: [u8], kind: u8) -> Vec<u8> {
+    let d: Vec<u8> = []
+    d.push_str("WAD2")
+    d.push_u32_le(1)
+    d.push_u32_le((12 + miptex.len()).to_u32())
+    d.push_bytes(miptex)
+    d.push_u32_le(12)
+    d.push_u32_le(miptex.len().to_u32())
+    d.push_u32_le(miptex.len().to_u32())
+    for b in [kind, 0u8, 0, 0] { d.push(b) }
+    d.push_str(std.text.ascii_upper_str(name))
+    for _ in name.len()..16 { d.push(0) }
+    d
+}
+
+test "textures from WAD files" {
+    let whole: Vec<u8> = lump_of(["+0a", "+1a", "wall", "*lava1"])
+    let d: Vec<u8> = whole.clone()
+    for i in 0u64..4 { d.put_u32_le(20 + i * 380 + 24, 0) }
+    let cx: q.Ctx = q.Ctx.new()
+    let all: [u8] = whole
+    cx.files.add_file("one.wad", wad_with("+0a", all[20..400], 68))
+    cx.files.add_file("gfx/two.wad", wad_with("+1a", all[400..780], 68))
+    cx.files.add_file("three.wad", wad_with("wall", all[780..1160], 67))
+    let log: Vec<str> = []
+    let b: Bsp = Bsp { name: "t", version: 29, entities: "{ \"classname\" \"worldspawn\" \"_wad\" \"C:\\quake\\ONE.wad;/home/me/two.wad;three;;nowhere.wad\" }" }
+    load_textures(mut b, cx.files, d, mut log)?
+    let a: Bsp = Bsp { name: "t", version: 29 }
+    load_textures(mut a, cx.files, whole, mut log)?
+    assert(b.textures[0].pixels == a.textures[0].pixels && b.textures[1].pixels == a.textures[1].pixels && a.textures[0].pixels.len() == 340)
+    assert(b.animate(0, 0, 0.21) == 1 && b.textures[2].kind == .NoTexture && b.textures[3].kind == .NoTexture && b.textures[3].name == "*lava1")
+    assert(log.len() == 2)
+}
+
+test "files beside a map count only from its own folder or one above" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = game_with(["maps/start.lit"])?
+        cx.files.layer = 1
+        let map: Vec<u8> = std.sys.Fs.read("data/maps/start.bsp")?
+        cx.files.add_file("maps/start.bsp", map.clone())
+        let m: Models = Models {}
+        let _ = m.load_world(mut cx, "maps/start.bsp")
+        assert(m.bsps[0].light_rgb[0] == m.bsps[0].light[0] && m.bsps[0].light_rgb[1] == m.bsps[0].light[0])
+        let own: str = m.bsps[0].entities.clone()
+        assert(own.len() > 1000)
+
+        cx.files.layer = 2
+        cx.files.add_file("maps/start.ent", std.bytes.of_str("{ \"a\" \"b\" }"))
+        m.clear_maps()
+        let _ = m.load_world(mut cx, "maps/start.bsp")
+        assert(m.bsps[0].entities == "{ \"a\" \"b\" }")
+
+        // The one with the checksum of the entities in the map goes first. Python's binascii.crc_hqx gave the number.
+        cx.files.add_file("maps/start@7306.ent", std.bytes.of_str("{ \"c\" \"d\" }"))
+        m.clear_maps()
+        let _ = m.load_world(mut cx, "maps/start.bsp")
+        assert(m.bsps[0].entities == "{ \"c\" \"d\" }")
+        cx.cv.add("external_ents", "0", false, false)
+        m.clear_maps()
+        let _ = m.load_world(mut cx, "maps/start.bsp")
+        assert(m.bsps[0].entities == own)
+
+        let serial: u64 = m.serial
+        m.reset()
+        assert(m.list.len() == 0 && m.world.is_none() && m.serial > serial && m.find("*1").is_none())
+        assert(m.load_world(mut cx, "maps/start.bsp") == .Some(0) && cx.take_out() == "")
+    }
+}

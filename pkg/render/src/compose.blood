@@ -14,6 +14,8 @@ pub struct Compose {
     priv light: u32 = 0
     priv body: u32 = 0
     priv place: u32 = 0
+    /// How opaque the map wants water, slime and teleporters. 0: it does not say.
+    priv alpha: [f32; 3] = [0.0; 3]
 }
 
 pub fn Compose.new(mut cx: q.Ctx, mut sh: Shaders) -> Compose needs { gpu.Vk, Pod } fails { RenderError } {
@@ -42,6 +44,24 @@ pub fn Compose.resize(mut c: Compose, mut cx: q.Ctx, mut fr: Frame) needs { gpu.
     fr.d.img.hdr = new_image(fr.d.size[0], fr.d.size[1], gpu.FMT_RGBA16F, RW | gpu.USE_TARGET)?
 }
 
+/// The keys of the light and visibility tools for liquids, `_wateralpha` and the like, from the map's first entity.
+pub fn Compose.load_map(mut c: Compose, models: model.Models, world: u32) {
+    c.alpha = [0.0; 3]
+    let .Some(at) = models.bsp_of(world) else { return }
+    c.alpha = liquid_alphas(models.bsps[at].entities)
+}
+pub fn liquid_alphas(text: str) -> [f32; 3] {
+    let out: [f32; 3] = [0.0; 3]
+    let all: Vec<EntText> = read_entities(text)
+    if all.len() == 0 { return out }
+    let names: [str; 3] = ["wateralpha", "slimealpha", "telealpha"]
+    for i in 0..3u64 {
+        let v: f32 = all[0].num("_${names[i]}", all[0].num(names[i], 0.0))
+        if v > 0.0 { out[i] = std.f32.clamp(v, 0.05, 1.0) }
+    }
+    out
+}
+
 /// Fills `hdr`.
 pub fn Compose.run(mut c: Compose, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
     // Without the images of the surfaces there is nothing to put together.
@@ -50,5 +70,9 @@ pub fn Compose.run(mut c: Compose, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod
     let h: u32 = fr.d.size[1]
     over(fr, c.solid, w, h, [c.lit])
     over(fr, c.prep, (w + 7) / 8, (h + 7) / 8, [c.light, c.body, c.place])
-    over(fr, c.front, w, h, [c.lit, c.light, c.body, c.place])
+    // r_wateralpha below 1 wins over the map. A map that says nothing but was made for clear water gets clear water.
+    let ask: f32 = std.f32.clamp(cx.cv.f(.RWateralpha), 0.0, 1.0)
+    let water: f32 = if ask < 1.0 { ask } else if c.alpha[0] > 0.0 { c.alpha[0] } else { 0.6 }
+    let slime: f32 = if ask < 1.0 { ask } else if c.alpha[1] > 0.0 { c.alpha[1] } else { 0.85 }
+    over(fr, c.front, w, h, [c.lit, c.light, c.body, c.place, bits(water), bits(slime)])
 }

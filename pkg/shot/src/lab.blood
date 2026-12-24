@@ -1,0 +1,212 @@
+// qooked.lab: loads a map once and compares bounced light and mirrors with the truth, in pictures and numbers, for people who write
+// denoisers. blood build lab.main -o build/lab, then
+//   lab aim FILE --frames 256 ...     gathers what the denoisers should give (r_reference 2) into FILE; aim1: whole paths (r_reference 1)
+//   lab try FILE ...                  1, 8 and 32 frames standing still and 24 moving, against FILE
+// The other options are those of shot.
+namespace shot
+
+/// The scene of the lab with everything that draws it.
+struct Lab { cx: q.Ctx, models: model.Models, sc: q.Scene, r: render.Renderer, o: ShotOptions, gun: u32 }
+
+/// What the renderer made at one moment: bounced light, mirrors (three numbers per pixel) and the picture.
+struct Shown { diff: Vec<f32>, spec: Vec<f32>, pic: Vec<u8> }
+
+/// One frame, `back` steps of --move and --turn before the view of --at.
+priv fn Lab.draw(mut l: Lab, back: f32, cut: bool) needs { gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    let v: q.View = q.View { org: l.o.at.ma(0.0 - back, l.o.move_by), angles: l.o.angles.ma(0.0 - back, l.o.turn_by), fov_x: l.o.fov, w: l.o.w.to_f32(), h: l.o.h.to_f32() }
+    let half: f32 = std.f32.tan(l.o.fov * 0.5 * 0.017453292)
+    v.fov_y = std.f32.atan(half * l.o.h.to_f32() / l.o.w.to_f32()) * 2.0 / 0.017453292
+    l.sc.view = v
+    l.sc.cut = cut
+    if l.o.gun.len() > 0 {
+        l.sc.gun = .Some(q.DrawEnt { id: 300000, model: l.gun, org: q.v3(v.org.x, v.org.y, v.org.z + 2.0), angles: q.v3(0.0 - v.angles.x, v.angles.y, v.angles.z) })
+    }
+    let st: u32 = l.r.frame(mut l.cx, l.models, l.sc, [], [], l.o.w, l.o.h)?
+    if st != gpu.FRAME_OK { fail ShotError { why: "state $st" } }
+}
+
+priv fn rgb_of(img: u32, w: u32, h: u32) -> Vec<f32> needs { gpu.Vk } {
+    let n: u64 = w.to_u64() * h.to_u64()
+    let all: Vec<f32> = Vec.filled(n * 4, 0.0)
+    let _ = gpu.Vk.img_get_f32(img, 0, 0, mut all)
+    let out: Vec<f32> = Vec.with_capacity(n * 3)
+    for i in 0..n { for k in 0..3u64 { out.push(all[i * 4 + k]) } }
+    out
+}
+
+priv fn Lab.show(mut l: Lab) -> Shown needs { gpu.Vk } fails { render.RenderError } {
+    let (_w, _h, pic) = l.r.picture()?
+    let s: [u32; 2] = l.r.fr.d.size
+    Shown { diff: rgb_of(l.r.fr.d.img.indirect_diff, s[0], s[1]), spec: rgb_of(l.r.fr.d.img.indirect_spec, s[0], s[1]), pic }
+}
+
+/// Mean of `a` over the mean of `b`; mean difference of pixels over the mean of `b`; the same for blocks of 8 x 8, which leaves out
+/// noise and keeps what is wrong.
+priv fn compare(a: Vec<f32>, b: Vec<f32>, w: u64, h: u64) -> (f32, f32, f32) {
+    let sa: f64 = 0.0
+    let sb: f64 = 0.0
+    let off: f64 = 0.0
+    for i in 0..a.len() {
+        sa += a[i].to_f64()
+        sb += b[i].to_f64()
+        off += std.f64.abs((a[i] - b[i]).to_f64())
+    }
+    let wide: f64 = 0.0
+    for by in 0..h / 8 {
+        for bx in 0..w / 8 {
+            for k in 0..3u64 {
+                let d: f64 = 0.0
+                for y in 0..8u64 {
+                    for x in 0..8u64 {
+                        let i: u64 = ((by * 8 + y) * w + bx * 8 + x) * 3 + k
+                        d += (a[i] - b[i]).to_f64()
+                    }
+                }
+                wide += std.f64.abs(d)
+            }
+        }
+    }
+    let m: f64 = std.f64.max(sb, 1e-9)
+    ((sa / m).to_f32(), (off / m).to_f32(), (wide / m).to_f32())
+}
+
+/// Puts a picture of numbers, or of bytes, into the sheet at column x, row y.
+priv fn paste(mut sheet: Vec<u8>, cols: u64, x: u64, y: u64, w: u64, h: u64, light: Vec<f32>, pic: Vec<u8>, gain: f32) {
+    for j in 0..h {
+        for i in 0..w {
+            let to: u64 = ((y * h + j) * cols * w + x * w + i) * 4
+            for k in 0..3u64 {
+                sheet[to + k] = if light.len() > 0 {
+                    (std.f32.pow(std.f32.clamp(light[(j * w + i) * 3 + k] * gain, 0.0, 1.0), 0.45454547) * 255.0).to_u8()
+                } else {
+                    pic[(j * w + i) * 4 + k]
+                }
+            }
+            sheet[to + 3] = 255
+        }
+    }
+}
+
+priv fn lab_run(mode: str, file: str, o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    let cx: q.Ctx = q.Ctx.new()
+    shot_files(mut cx, o)?
+    cx.cv.set(.RQuality, "3")
+    for s in o.sets {
+        let w: Vec<str> = s.trim().split(" ")
+        if w.len() < 2 || !cx.cv.set_name(w[0], w[1]) { fail ShotError { why: "bad setting $s" } }
+    }
+    let models: model.Models = model.Models {}
+    let .Some(world) = models.load_world(mut cx, "maps/${o.map}.bsp") else { fail ShotError { why: "no map ${o.map}" } }
+    let sc: q.Scene = q.Scene { world: .Some(world), map_serial: 1, dt: o.dt, time: o.time }
+    let bsp: u32 = models.bsp_of(world) ?? 0
+    let things: Vec<Thing> = map_things(models.bsps[bsp])
+    if o.ents { place_things(mut cx, mut models, bsp, things, mut sc) }
+    world_settings(models.bsps[bsp].entities, mut sc)
+    sc.lights = o.lights.clone()
+    sc.styles = q_styles(o.time)
+    sc.contents = contents_at(models.bsps[bsp], o.at)
+    for e in mut sc.ents { animate_thing(models, mut e, sc.time) }
+    let gun: u32 = if o.gun.len() > 0 { models.load(mut cx, o.gun) } else { 0 }
+    let r: render.Renderer = render.Renderer.new(mut cx, render.Config { width: o.w, height: o.h, validate: 0 })?
+    let l: Lab = Lab { cx: cx, models: models, sc: sc, r: r, o: o.clone(), gun }
+
+    if mode != "try" {
+        l.cx.cv.set(.RReference, if mode == "aim1" { "1" } else { "2" })
+        for n in 0..o.frames { l.draw(0.0, n == 0)? }
+        let x: Shown = l.show()?
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        for v in x.diff { out.push_u32_le(v.to_bits()) }
+        for v in x.spec { out.push_u32_le(v.to_bits()) }
+        std.sys.Fs.write(file, std.bytes.Bytes.into_vec(out)) catch { _ => fail ShotError { why: "cannot write $file" } }
+        l.r.close()
+        return
+    }
+
+    // Standing still for 1, 8 and 32 frames, then at the end of a movement of 24, then the aim.
+    let names: Vec<str> = ["1 frame", "8 frames", "32 frames", "moving"]
+    let all: Vec<Shown> = []
+    for n in 0..32u32 {
+        l.draw(0.0, n == 0)?
+        if n == 0 || n == 7 || n == 31 { all.push(l.show()?) }
+    }
+    // One more: what differs from the frame before is what the eye sees crawl.
+    l.draw(0.0, false)?
+    let next: Shown = l.show()?
+    let size: [u32; 2] = l.r.fr.d.size
+    let surface: Vec<u8> = Vec.filled(size[0].to_u64() * size[1].to_u64() * 4, 0)
+    let _ = gpu.Vk.img_get_u8(l.r.fr.d.img.gb_surface, 0, 0, mut surface)
+    if l.o.move_by.dot(l.o.move_by) + l.o.turn_by.dot(l.o.turn_by) == 0.0 { l.o.turn_by = q.v3(0.0, 0.75, 0.0) }
+    for n in 0..24u32 { l.draw((23 - n).to_f32(), n == 0)? }
+    all.push(l.show()?)
+
+    let w: u64 = l.r.fr.d.size[0].to_u64()
+    let h: u64 = l.r.fr.d.size[1].to_u64()
+    let raw: Vec<u8> = std.sys.Fs.read(file) catch { _ => fail ShotError { why: "cannot read $file" } }
+    if raw.len() != w * h * 24 { fail ShotError { why: "$file has another size" } }
+    let aim: Shown = Shown { diff: [], spec: [], pic: [] }
+    for i in 0..w * h * 3 {
+        aim.diff.push(std.f32.from_bits(std.bytes.load_u32_le(raw, i * 4)))
+        aim.spec.push(std.f32.from_bits(std.bytes.load_u32_le(raw, (w * h * 3 + i) * 4)))
+    }
+    let cols: u64 = all.len() + 1
+    let sheet: Vec<u8> = Vec.filled(cols * w * h * 12, 0)
+    // As bright as the aim asks for: its mean becomes a fifth.
+    let sum: f64 = 0.0
+    for x in aim.diff { sum += x.to_f64() }
+    let gain: f32 = (0.2 * aim.diff.len().to_f64() / std.f64.max(sum, 1e-6)).to_f32()
+    let none: Vec<f32> = []
+    let text: str = "${o.out}: mean / aim, error of pixels, error of 8 x 8 blocks (aim mean ${sum / aim.diff.len().to_f64()})\n"
+    for i in 0..all.len() {
+        paste(mut sheet, cols, i, 0, w, h, all[i].diff, [], gain)
+        paste(mut sheet, cols, i, 1, w, h, all[i].spec, [], gain)
+        paste(mut sheet, cols, i, 2, w, h, none, all[i].pic, 1.0)
+        let d: (f32, f32, f32) = compare(all[i].diff, aim.diff, w, h)
+        let s: (f32, f32, f32) = compare(all[i].spec, aim.spec, w, h)
+        text.push("  ${names[i]}: bounces ${pct(d.0)} ${pct(d.1)} ${pct(d.2)}  mirrors ${pct(s.0)} ${pct(s.1)} ${pct(s.2)}\n")
+    }
+    let crawl: (f32, f32, f32) = compare(next.diff, all[2].diff, w, h)
+    let crawl_s: (f32, f32, f32) = compare(next.spec, all[2].spec, w, h)
+    text.push("  crawl: bounces ${pct(crawl.1)}, mirrors ${pct(crawl_s.1)}; mirrors by roughness:")
+    for b in 0..5u64 {
+        // Mean of the mirrors after 32 frames over their aim, for pixels of one fifth of all roughness.
+        let got: f64 = 0.0
+        let want: f64 = 0.0
+        for i in 0..w * h {
+            if surface[i * 4].to_u64() / 52 != b { continue }
+            for k in 0..3u64 {
+                got += all[2].spec[i * 3 + k].to_f64()
+                want += aim.spec[i * 3 + k].to_f64()
+            }
+        }
+        text.push(" ${pct((got / std.f64.max(want, 1e-9)).to_f32())} (${pct((want / std.f64.max(sum, 1e-9)).to_f32())})")
+    }
+    text.push("\n")
+    paste(mut sheet, cols, cols - 1, 0, w, h, aim.diff, [], gain)
+    paste(mut sheet, cols, cols - 1, 1, w, h, aim.spec, [], gain)
+    std.sys.Fs.make_dir_all(std.path.parent(o.out) ?? ".") catch { _ => {} }
+    std.sys.Fs.write(o.out, render.png((cols * w).to_u32(), (h * 3).to_u32(), sheet)) catch { _ => fail ShotError { why: "cannot write ${o.out}" } }
+    if o.speeds { print_speeds() }
+    l.r.close()
+    std.sys.Stdio.eprintln(text)
+}
+priv fn pct(f: f32) -> str { "${(f * 1000.0).to_i32().to_f32() / 10.0}%" }
+
+pub fn lab.main() -> u8 {
+    provide { std.sys.Host, gpu.Vk, render.Pod } {
+        try {
+            let args: Vec<str> = std.os.args()
+            if args.len() < 2 { fail ShotError { why: "lab aim|aim1|try FILE ..." } }
+            lab_run(args[0], args[1], shot_options(args.slice(2, args.len()))?)?
+            0
+        } catch {
+            ShotError { why } => {
+                std.sys.Stdio.eprintln("lab: $why")
+                1
+            }
+            render.RenderError { why } => {
+                std.sys.Stdio.eprintln("lab: $why")
+                1
+            }
+        }
+    }
+}

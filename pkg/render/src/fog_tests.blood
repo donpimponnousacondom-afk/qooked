@@ -1,0 +1,66 @@
+// The fog against the formula of the engine that mappers tested with: Quakespasm leaves exp(-(distance * density / 64)^2) of a surface.
+// Needs assets/qooked/shaders (tools/shaders.sh).
+namespace render
+
+/// Runs the fog of a scene without any light, looking along x, and compares every cell. Returns the largest error.
+fn fog_error(mut cx: q.Ctx, mut f: Fog, density: f32, thick: f32, contents: i32) -> f32 needs { gpu.Vk, Pod } fails { RenderError } {
+    cx.cv.set_f(.RFogDensity, thick)
+    let fr: Frame = Frame {}
+    fr.q.fog = 1
+    fr.d.fwd = q.v3(1.0, 0.0, 0.0)
+    fr.d.right = q.v3(0.0, -1.0, 0.0)
+    fr.d.up = q.v3(0.0, 0.0, 1.0)
+    fr.d.tan_y = 0.5625
+    fr.d.size = [96, 54]
+    fr.d.contents = contents
+    fr.d.fog = [0.8, 0.5, 0.2, density / 64.0]
+    let buf: u32 = gpu.Vk.buf_new(std.mem.size_of<FrameData>(), gpu.GPU)
+    let _ = put_frame(buf, 0, fr.d)
+    fr.addr = gpu.Vk.buf_addr(buf)
+    f.resize(mut cx, mut fr)?
+    f.run(mut cx, fr)?
+    let dim: [u32; 3] = fog_size(1)
+    let n: u64 = dim[0].to_u64() * dim[1].to_u64() * dim[2].to_u64() * 4
+    let px: Vec<f32> = Vec.filled(n, 0.0)
+    assert gpu.Vk.img_get_f32(fr.d.img.fog, 0, 0, mut px.items.slice_mut(0, n)) == 0
+    gpu.Vk.buf_free(buf)
+    let worst: f32 = 0.0
+    for z in 0..dim[2] {
+        let w: f32 = (z.to_f32() + 0.5) / dim[2].to_f32()
+        for y in 0..dim[1] {
+            for x in 0..dim[0] {
+                let u: f32 = (x.to_f32() + 0.5) / 48.0 - 1.0
+                let v: f32 = ((y.to_f32() + 0.5) / 27.0 - 1.0) * 0.5625
+                let d: f32 = w * w * 4096.0 * std.f32.sqrt(1.0 + u * u + v * v)
+                let e: f32 = d * density / 64.0
+                let murk: f32 = if contents == q.CONTENTS_WATER { 0.0025 } else { 0.0 }
+                let want: f32 = std.f32.exp(0.0 - e * e - d * (HAZE * thick + murk))
+                let i: u64 = ((z.to_u64() * dim[1].to_u64() + y.to_u64()) * dim[0].to_u64() + x.to_u64()) * 4
+                assert std.f32.is_finite(px[i]) && std.f32.is_finite(px[i + 1]) && std.f32.is_finite(px[i + 2])
+                // Light only goes up with the fog, and never beyond what its colour allows.
+                assert px[i] >= 0.0 && px[i] <= (1.0 - px[i + 3]) * 0.8 + 0.001
+                worst = std.f32.max(worst, std.f32.abs(px[i + 3] - want))
+            }
+        }
+    }
+    worst
+}
+
+test "a map's fog leaves as much of a surface as the formula of Quakespasm says" {
+    // No air at all, then the densities of lq_e1m8, lq_e3m2 and lq_e3m3.
+    provide { gpu.Vk, Pod, std.sys.Host } { check_fog([[0.0, 0.0], [0.01, 0.0], [0.04, 0.0], [0.05, 0.0]], q.CONTENTS_EMPTY)? }
+}
+
+test "haze and murky water take away the same share of every unit" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_fog([[0.0, 1.0], [0.02, 2.0]], q.CONTENTS_WATER)? }
+}
+
+/// Pairs of a map's density and r_fog_density.
+fn check_fog(cases: [[f32; 2]], contents: i32) needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys.IoError, RenderError } {
+    let cx: q.Ctx = test_cx("fog_")?
+    let sh: Shaders = Shaders {}
+    test_start(mut sh)
+    let f: Fog = Fog.new(mut cx, mut sh)?
+    for c in cases { assert fog_error(mut cx, mut f, c[0], c[1], contents)? < 0.002 }
+    test_end()
+}

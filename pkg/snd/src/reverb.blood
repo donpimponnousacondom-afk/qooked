@@ -1,0 +1,105 @@
+// The echo of a room, for the setting snd_reverb. New: C has none. Eight delay lines feed each other
+// (a Householder network). Where the sky can be heard the echo nearly goes.
+namespace snd
+
+priv const LINES: u64 = 8
+/// Lengths in milliseconds, without common factors so that no tone stands out.
+priv const LENGTH_MS: [f64; 8] = [23.3, 29.1, 34.9, 41.3, 47.9, 53.7, 61.1, 67.3]
+/// Seconds until an echo has fallen by 60 dB.
+priv const DECAY: f64 = 0.9
+/// How loud the echo is at snd_reverb 1. A held tone leaves an echo about 15 dB below itself.
+priv const LEVEL: f32 = 0.07
+
+pub struct Reverb {
+    priv rate: f32
+    /// All lines behind each other, `size` (a power of 2) samples each.
+    priv ring: Vec<f32>
+    priv size: u64
+    priv len: [u64; 8] = [0; 8]
+    priv keep: [f32; 8] = [0.0; 8]
+    /// The low-pass in each line: walls swallow high tones first.
+    priv low: [f32; 8] = [0.0; 8]
+    priv damp: f32
+    priv at: u64 = 0
+    pub wet: f32 = 0.0
+    priv goal: f32 = 0.0
+    /// Nothing is in the lines.
+    priv empty: bool = true
+}
+
+pub fn Reverb.new(rate: u32) -> Reverb {
+    let r: f64 = rate.to_f64()
+    let size: u64 = 256
+    while size.to_f64() < r * 0.07 { size *= 2 }
+    let v: Reverb = Reverb { rate: rate.to_f32(), ring: Vec.filled(size * LINES, 0.0), size, damp: (1.0 - std.f64.exp(-2.0 * std.f64.PI * 4500.0 / r)).to_f32() }
+    for i in 0..LINES {
+        v.len[i] = std.num.min((LENGTH_MS[i] * r / 1000.0).to_u64(), size - 1)
+        v.keep[i] = std.f64.pow(10.0, -3.0 * v.len[i].to_f64() / (DECAY * r)).to_f32()
+    }
+    v
+}
+
+/// `sky` is the ambient level of the sky where the listener is, 0..255.
+pub fn Reverb.update(mut v: Reverb, strength: f32, sky: u8) {
+    let inside: f32 = 1.0 - 0.85 * std.f32.min(sky.to_f32() / 128.0, 1.0)
+    v.goal = std.f32.clamp(strength, 0.0, 2.0) * LEVEL * inside
+}
+
+/// Forgets every echo, for a new map.
+pub fn Reverb.clear(mut v: Reverb) {
+    if v.empty { return }
+    std.slice.fill(mut v.ring, 0.0)
+    v.low = [0.0; 8]
+    v.empty = true
+}
+
+pub fn Reverb.apply(mut v: Reverb, mut out: [f32], n: u64) {
+    if v.wet == 0.0 && v.goal == 0.0 { v.clear(); return }
+    if v.empty {
+        let any: bool = for s in out { if s != 0.0 { break true } } else { false }
+        if !any { v.wet = v.goal; return }
+        v.empty = false
+    }
+    let mask: u64 = v.size - 1
+    let step: f32 = LEVEL * 2.0 / v.rate
+    let loud: f32 = 0.0
+    let ring = v.ring.view_of_mut()
+    let low: [f32; 8] = v.low
+    let len: [u64; 8] = v.len
+    let keep: [f32; 8] = v.keep
+    let wet: f32 = v.wet
+    let at: u64 = v.at
+    for i in 0..n {
+        if wet < v.goal { wet = std.f32.min(wet + step, v.goal) } else if wet > v.goal { wet = std.f32.max(wet - step, v.goal) }
+        let sum: f32 = 0.0
+        let l: f32 = 0.0
+        let r: f32 = 0.0
+        for k in 0..LINES {
+            let y: f32 = ring[k * v.size + ((at + v.size - len[k]) & mask)]
+            low[k] += v.damp * (y - low[k])
+            let z: f32 = low[k] * keep[k]
+            sum += z
+            if k & 1 == 0 { l += z } else { r += z }
+        }
+        let share: f32 = sum * 0.25
+        for k in 0..LINES {
+            // Left goes into the even lines and right into the odd ones: the echo keeps its side at
+            // first and then spreads.
+            let send: f32 = out[i * 2 + (k & 1)]
+            ring[k * v.size + (at & mask)] = send + low[k] * keep[k] - share
+        }
+        at += 1
+        out[i * 2] += l * wet
+        out[i * 2 + 1] += r * wet
+        let e: f32 = std.f32.abs(l) + std.f32.abs(r)
+        if e > loud { loud = e }
+    }
+    v.at = at & mask
+    v.low = low
+    v.wet = wet
+    // Below -120 dB for a whole block, and nothing new in this block: silence.
+    if loud < 1.0e-6 {
+        let any: bool = for s in ring { if s > 1.0e-6 || s < -1.0e-6 { break true } } else { false }
+        if !any { v.clear() }
+    }
+}

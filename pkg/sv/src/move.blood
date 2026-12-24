@@ -1,11 +1,244 @@
-// Monsters walk (sv_move.c).
+// Monsters walk (sv_move.c, and PF_changeyaw of pr_cmds.c).
 namespace sv
 
 /// SV_CheckBottom: false if any part of the bottom is over an edge that is not a stair.
-pub fn check_bottom(sv: Server, e: u32) -> bool { true }
-/// SV_movestep
-pub fn movestep(mut cx: q.Ctx, mut sv: Server, e: u32, step: q.Vec3, relink: bool) -> bool fails { q.Stop } { false }
-/// SV_MoveToGoal: `self` of the program walks `dist` units towards its goal. The result goes to OFS_RETURN.
-pub fn move_to_goal(mut cx: q.Ctx, mut sv: Server, dist: f32) fails { q.Stop } {}
-/// PF_changeyaw for `self`
-pub fn change_yaw(mut sv: Server) {}
+pub fn check_bottom(sv: Server, e: u32) -> bool {
+    let org = sv.vm.v(e, progs.E_ORIGIN)
+    let mins = org.add(sv.vm.v(e, progs.E_MINS))
+    let maxs = org.add(sv.vm.v(e, progs.E_MAXS))
+    let xs: [f32; 2] = [mins.x, maxs.x]
+    let ys: [f32; 2] = [mins.y, maxs.y]
+
+    // The easy way: solid ground under all four corners.
+    let firm = true
+    for i in 0u32..4 {
+        if point_contents(sv, q.v3(xs[i >> 1], ys[i & 1], mins.z - 1.0)) != q.CONTENTS_SOLID {
+            firm = false
+            break
+        }
+    }
+    if firm { return true }
+
+    // The middle must be near the ground, and the corners near the height of the middle.
+    let none = q.Vec3 {}
+    let start = q.v3(((mins.x + maxs.x).to_f64() * 0.5).to_f32(), ((mins.y + maxs.y).to_f64() * 0.5).to_f32(), mins.z)
+    let stop = q.v3(start.x, start.y, start.z - 2.0 * STEPSIZE)
+    let middle = move_box(sv, start, none, none, stop, q.MOVE_NOMONSTERS, e)
+    if middle.fraction == 1.0 { return false }
+    let mid: f32 = middle.endpos.z
+    for i in 0u32..4 {
+        let x: f32 = xs[i >> 1]
+        let y: f32 = ys[i & 1]
+        let tr = move_box(sv, q.v3(x, y, start.z), none, none, q.v3(x, y, stop.z), q.MOVE_NOMONSTERS, e)
+        if tr.fraction == 1.0 || mid - tr.endpos.z > STEPSIZE { return false }
+    }
+    true
+}
+
+/// SV_movestep: one step of a monster, up and down stairs and slopes. If it is not possible, nothing moves and the result is false.
+pub fn movestep(mut cx: q.Ctx, mut sv: Server, e: u32, step: q.Vec3, relink: bool) -> bool fails { q.Stop } {
+    let oldorg = sv.vm.v(e, progs.E_ORIGIN)
+    let flags = ent_flags(sv, e)
+    if flags & (q.FL_SWIM | q.FL_FLY) != 0 { return fly_step(mut cx, mut sv, e, step, relink)? }
+
+    // Down from a step's height above the wished place.
+    let neworg = oldorg.add(step)
+    neworg.z += STEPSIZE
+    let end = neworg
+    end.z -= STEPSIZE * 2.0
+    let tr = move_ent(sv, e, neworg, end, q.MOVE_NORMAL)
+    if tr.allsolid { return false }
+    if tr.startsolid {
+        neworg.z -= STEPSIZE
+        tr = move_ent(sv, e, neworg, end, q.MOVE_NORMAL)
+        if tr.allsolid || tr.startsolid { return false }
+    }
+    let partial = flags & q.FL_PARTIALGROUND != 0
+    if tr.fraction == 1.0 {
+        // Over an edge. A monster whose ground was pulled away may fall.
+        if !partial { return false }
+        sv.vm.set_v(e, progs.E_ORIGIN, oldorg.add(step))
+        if relink { link_edict(mut cx, mut sv, e, true)? }
+        clear_flag(mut sv, e, q.FL_ONGROUND)
+        return true
+    }
+
+    // Do its corners hang in the air?
+    sv.vm.set_v(e, progs.E_ORIGIN, tr.endpos)
+    if !check_bottom(sv, e) {
+        if partial {
+            // Most of the floor is gone, and it tries to get back.
+            if relink { link_edict(mut cx, mut sv, e, true)? }
+            return true
+        }
+        sv.vm.set_v(e, progs.E_ORIGIN, oldorg)
+        return false
+    }
+    if partial { clear_flag(mut sv, e, q.FL_PARTIALGROUND) }
+    sv.vm.set_u(e, progs.E_GROUNDENTITY, tr.ent ?? 0)
+    if relink { link_edict(mut cx, mut sv, e, true)? }
+    true
+}
+
+/// The part of SV_movestep for monsters that fly or swim: first towards the height of the enemy, then level.
+fn fly_step(mut cx: q.Ctx, mut sv: Server, e: u32, step: q.Vec3, relink: bool) -> bool fails { q.Stop } {
+    let enemy = ent_in(sv, e, progs.E_ENEMY)
+    let org = sv.vm.v(e, progs.E_ORIGIN)
+    for i in 0..2 {
+        let neworg = org.add(step)
+        if i == 0 && enemy != 0 {
+            let dz: f32 = org.z - sv.vm.v(enemy, progs.E_ORIGIN).z
+            if dz > 40.0 { neworg.z -= 8.0 }
+            if dz < 30.0 { neworg.z += 8.0 }
+        }
+        let tr = move_ent(sv, e, org, neworg, q.MOVE_NORMAL)
+        if tr.fraction == 1.0 {
+            // Fish stay in the water.
+            if ent_flags(sv, e) & q.FL_SWIM != 0 && point_contents(sv, tr.endpos) == q.CONTENTS_EMPTY { return false }
+            sv.vm.set_v(e, progs.E_ORIGIN, tr.endpos)
+            if relink { link_edict(mut cx, mut sv, e, true)? }
+            return true
+        }
+        if enemy == 0 { break }
+    }
+    false
+}
+
+/// SV_StepDirection: turns towards `yaw` and walks `dist` units if it already looks that way.
+fn step_direction(mut cx: q.Ctx, mut sv: Server, e: u32, yaw: f32, dist: f32) -> bool fails { q.Stop } {
+    sv.vm.set_f(e, progs.E_IDEAL_YAW, yaw)
+    change_yaw(mut sv)
+    let a: f32 = (yaw.to_f64() * std.f64.PI * 2.0 / 360.0).to_f32()
+    let step = q.v3((std.f64.cos(a.to_f64()) * dist.to_f64()).to_f32(), (std.f64.sin(a.to_f64()) * dist.to_f64()).to_f32(), 0.0)
+    let oldorigin = sv.vm.v(e, progs.E_ORIGIN)
+    let moved = movestep(mut cx, mut sv, e, step, false)?
+    if moved {
+        let delta: f32 = sv.vm.v(e, progs.E_ANGLES).y - sv.vm.f(e, progs.E_IDEAL_YAW)
+        // Not turned far enough yet: no step.
+        if delta > 45.0 && delta < 315.0 { sv.vm.set_v(e, progs.E_ORIGIN, oldorigin) }
+    }
+    link_edict(mut cx, mut sv, e, true)?
+    moved
+}
+
+const NO_DIR: f32 = -1.0
+
+/// SV_NewChaseDir: looks for a way to `enemy` around what is in the way.
+fn new_chase_dir(mut cx: q.Ctx, mut sv: Server, e: u32, enemy: u32, dist: f32) fails { q.Stop } {
+    let eighth: i32 = int_of(sv.vm.f(e, progs.E_IDEAL_YAW) / 45.0)
+    let olddir: f32 = q.anglemod(eighth.wrapping_mul(45).to_f32())
+    let turnaround: f32 = q.anglemod(olddir - 180.0)
+    let to = sv.vm.v(enemy, progs.E_ORIGIN)
+    let from = sv.vm.v(e, progs.E_ORIGIN)
+    let dx: f32 = to.x - from.x
+    let dy: f32 = to.y - from.y
+    let d1: f32 = if dx > 10.0 { 0.0 } else if dx < -10.0 { 180.0 } else { NO_DIR }
+    let d2: f32 = if dy < -10.0 { 270.0 } else if dy > 10.0 { 90.0 } else { NO_DIR }
+
+    // Straight there. 215 is what the C code says.
+    if d1 != NO_DIR && d2 != NO_DIR {
+        let dir: f32 = if d1 == 0.0 { if d2 == 90.0 { 45.0 } else { 315.0 } } else { if d2 == 90.0 { 135.0 } else { 215.0 } }
+        let ok = try_dir(mut cx, mut sv, e, dir, turnaround, dist)?
+        if ok { return }
+    }
+
+    // Along one axis.
+    let r = cx.rng.next()
+    if r & 1 != 0 || whole(dy) > whole(dx) {
+        let t = d1
+        d1 = d2
+        d2 = t
+    }
+    if d1 != NO_DIR {
+        let ok = try_dir(mut cx, mut sv, e, d1, turnaround, dist)?
+        if ok { return }
+    }
+    if d2 != NO_DIR {
+        let ok = try_dir(mut cx, mut sv, e, d2, turnaround, dist)?
+        if ok { return }
+    }
+
+    // No direct way: any other direction, the old one first.
+    if olddir != NO_DIR {
+        let ok = step_direction(mut cx, mut sv, e, olddir, dist)?
+        if ok { return }
+    }
+    let up = cx.rng.next() & 1 != 0
+    for i in 0i32..8 {
+        let dir: f32 = (if up { i * 45 } else { 315 - i * 45 }).to_f32()
+        let ok = try_dir(mut cx, mut sv, e, dir, turnaround, dist)?
+        if ok { return }
+    }
+    if turnaround != NO_DIR {
+        let ok = step_direction(mut cx, mut sv, e, turnaround, dist)?
+        if ok { return }
+    }
+
+    // It cannot move. If a bridge was pulled away under it, there may be no good place at all.
+    sv.vm.set_f(e, progs.E_IDEAL_YAW, olddir)
+    if !check_bottom(sv, e) { set_flag(mut sv, e, q.FL_PARTIALGROUND) }
+}
+
+/// A step in a direction, but not back to where it came from.
+fn try_dir(mut cx: q.Ctx, mut sv: Server, e: u32, dir: f32, turnaround: f32, dist: f32) -> bool fails { q.Stop } {
+    if dir == turnaround { return false }
+    step_direction(mut cx, mut sv, e, dir, dist)?
+}
+
+/// abs((int)x), which is negative for the smallest number.
+fn whole(x: f32) -> i32 {
+    let n = int_of(x)
+    if n < 0 { 0i32.wrapping_sub(n) } else { n }
+}
+
+/// SV_CloseEnough
+fn close_enough(sv: Server, e: u32, goal: u32, dist: f32) -> bool {
+    let gmin = sv.vm.v(goal, progs.E_ABSMIN)
+    let gmax = sv.vm.v(goal, progs.E_ABSMAX)
+    let emin = sv.vm.v(e, progs.E_ABSMIN)
+    let emax = sv.vm.v(e, progs.E_ABSMAX)
+    for i in 0u64..3 {
+        if gmin.at(i) > emax.at(i) + dist || gmax.at(i) < emin.at(i) - dist { return false }
+    }
+    true
+}
+
+/// SV_MoveToGoal: `self` of the program walks `dist` units towards its goal. The result goes to OFS_RETURN, and as in C only when it
+/// is 0 because the monster is in the air.
+pub fn move_to_goal(mut cx: q.Ctx, mut sv: Server, dist: f32) fails { q.Stop } {
+    let e = sv.vm.gu(progs.G_SELF)
+    let goal = ent_in(sv, e, progs.E_GOALENTITY)
+    if ent_flags(sv, e) & (q.FL_ONGROUND | q.FL_FLY | q.FL_SWIM) == 0 {
+        sv.vm.set_gf(progs.OFS_RETURN, 0.0)
+        return
+    }
+    // The next step hits the enemy: nothing to do.
+    if ent_in(sv, e, progs.E_ENEMY) != 0 && close_enough(sv, e, goal, dist) { return }
+
+    let r = cx.rng.next()
+    if r & 3 != 1 {
+        let yaw: f32 = sv.vm.f(e, progs.E_IDEAL_YAW)
+        let ok = step_direction(mut cx, mut sv, e, yaw, dist)?
+        if ok { return }
+    }
+    new_chase_dir(mut cx, mut sv, e, goal, dist)?
+}
+
+/// PF_changeyaw: `self` turns towards its ideal_yaw, at most yaw_speed degrees.
+pub fn change_yaw(mut sv: Server) {
+    let e = sv.vm.gu(progs.G_SELF)
+    let angles = sv.vm.v(e, progs.E_ANGLES)
+    let current: f32 = q.anglemod(angles.y)
+    let ideal: f32 = sv.vm.f(e, progs.E_IDEAL_YAW)
+    let speed: f32 = sv.vm.f(e, progs.E_YAW_SPEED)
+    if current == ideal { return }
+    let turn: f32 = ideal - current
+    if ideal > current {
+        if turn >= 180.0 { turn -= 360.0 }
+    } else if turn <= -180.0 { turn += 360.0 }
+    if turn > 0.0 {
+        if turn > speed { turn = speed }
+    } else if turn < -speed { turn = -speed }
+    angles.y = q.anglemod(current + turn)
+    sv.vm.set_v(e, progs.E_ANGLES, angles)
+}

@@ -1,0 +1,22 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Motion blur, first step: the fastest motion in each tile of `tile` x `tile` pixels of the window.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint dst; uint tile; uvec2 size; float gain;)
+#include "post_blur.glsl"
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, imageSize(img2d[pc.dst])))) return;
+  vec2 back = vec2(F.size) / vec2(pc.size);
+  ivec2 from = ivec2(vec2(px * int(pc.tile)) * back), to = min(ivec2(ceil(vec2((px + 1) * int(pc.tile)) * back)), ivec2(F.size));
+  vec2 best = vec2(0);
+  float most = 0.0;
+  // Every second pixel, in a chessboard: a quarter to half of the reads, and nothing of two pixels' width escapes.
+  for (int y = from.y; y < to.y; y++) for (int x = from.x + (y & 1); x < to.x; x += 2) {
+    vec2 v = velocity(ivec2(x, y), pc.gain, vec2(pc.size), float(pc.tile));
+    float l = dot(v, v);
+    if (l > most) { most = l; best = v; }
+  }
+  imageStore(img2d[pc.dst], px, vec4(best, 0, 0));
+}

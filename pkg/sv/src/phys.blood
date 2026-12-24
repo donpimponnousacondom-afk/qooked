@@ -1,10 +1,462 @@
-// Moves everything (sv_phys.c).
+// Moves everything (sv_phys.c): the frame, doors and lifts, things that fly, fall and bounce, monsters that fall. The player's own
+// movement is in phys_client.blood.
+//
+// Doors and lifts are SOLID_BSP and MOVETYPE_PUSH: no gravity, no touching of triggers, but they push what is in their way.
+// Items are SOLID_TRIGGER and MOVETYPE_TOSS, corpses SOLID_NOT and MOVETYPE_TOSS, monsters SOLID_SLIDEBOX and MOVETYPE_STEP.
+// Every call of `execute` may remove or create entities, so nothing about them is remembered across one.
 namespace sv
 
-pub struct Phys {}
+/// The entities that a door has moved so far, lent to the one push that runs. A push inside of a push gets a new list.
+pub struct Phys {
+    moved: Vec<Moved> = []
+}
+
+@derive(Copy)
+struct Moved { ent: u32, from: q.Vec3 }
+
+const MAX_CLIP_PLANES: u32 = 5
+
+/// A field of C that holds a small whole number: movetype and solid.
+@inline
+fn is(sv: Server, e: u32, field: u32, k: i32) -> bool { sv.vm.f(e, field) == k.to_f32() }
+@inline
+fn ent_flags(sv: Server, e: u32) -> i32 { int_of(sv.vm.f(e, progs.E_FLAGS)) }
+@inline
+fn set_flag(mut sv: Server, e: u32, flag: i32) {
+    let f = ent_flags(sv, e) | flag
+    sv.vm.set_f(e, progs.E_FLAGS, f.to_f32())
+}
+@inline
+fn clear_flag(mut sv: Server, e: u32, flag: i32) {
+    let f = ent_flags(sv, e) & ~flag
+    sv.vm.set_f(e, progs.E_FLAGS, f.to_f32())
+}
+/// PROG_TO_EDICT for a field, 0 if a program wrote nonsense there.
+fn ent_in(sv: Server, e: u32, field: u32) -> u32 {
+    let n = sv.vm.u(e, field)
+    if n < sv.vm.max_edicts { n } else { 0 }
+}
+/// SV_Move for an entity from where it is.
+fn move_ent(sv: Server, e: u32, start: q.Vec3, end: q.Vec3, kind: i32) -> Trace {
+    move_box(sv, start, sv.vm.v(e, progs.E_MINS), sv.vm.v(e, progs.E_MAXS), end, kind, e)
+}
+/// Bits that are not a number, or infinite: IS_NAN.
+fn no_number(f: f32) -> bool { std.f32.to_bits(f) & 0x7f80_0000 == 0x7f80_0000 }
+
+/// SV_CheckVelocity
+fn check_velocity(mut cx: q.Ctx, mut sv: Server, e: u32) {
+    let max: f32 = cx.cv.f(.SvMaxvelocity)
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    let org = sv.vm.v(e, progs.E_ORIGIN)
+    for i in 0u64..3 {
+        if no_number(vel.at(i)) {
+            let who = sv.vm.s(e, progs.E_CLASSNAME)
+            cx.print("Got a NaN velocity on $who\n")
+            vel.set(i, 0.0)
+        }
+        if no_number(org.at(i)) {
+            let who = sv.vm.s(e, progs.E_CLASSNAME)
+            cx.print("Got a NaN origin on $who\n")
+            org.set(i, 0.0)
+        }
+        if vel.at(i) > max {
+            vel.set(i, max)
+        } else if vel.at(i) < -max { vel.set(i, -max) }
+    }
+    sv.vm.set_v(e, progs.E_VELOCITY, vel)
+    sv.vm.set_v(e, progs.E_ORIGIN, org)
+}
+
+/// SV_RunThink: runs a think that is due; false if the entity was removed by it. Not for doors and lifts, whose time must be exact.
+pub fn run_think(mut cx: q.Ctx, mut sv: Server, e: u32) -> bool fails { q.Stop } {
+    let thinktime: f32 = sv.vm.f(e, progs.E_NEXTTHINK)
+    if thinktime <= 0.0 || thinktime.to_f64() > sv.time + cx.frametime { return true }
+    // Nothing stays in the past. A trigger with a local time can start there.
+    if thinktime.to_f64() < sv.time { thinktime = sv.time.to_f32() }
+
+    sv.ents[e].oldthinktime = thinktime
+    sv.ents[e].oldframe = sv.vm.f(e, progs.E_FRAME)
+    sv.vm.set_f(e, progs.E_NEXTTHINK, 0.0)
+    sv.vm.set_gf(progs.G_TIME, thinktime)
+    sv.vm.set_gu(progs.G_SELF, e)
+    sv.vm.set_gu(progs.G_OTHER, 0)
+    let func = sv.vm.u(e, progs.E_THINK)
+    execute(mut cx, mut sv, func)?
+    !sv.vm.free[e]
+}
+
+/// SV_Impact: two entities have touched, so their touch functions run.
+fn impact(mut cx: q.Ctx, mut sv: Server, a: u32, b: u32) fails { q.Stop } {
+    let old_self = sv.vm.gu(progs.G_SELF)
+    let old_other = sv.vm.gu(progs.G_OTHER)
+    sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
+    impact_one(mut cx, mut sv, a, b)?
+    impact_one(mut cx, mut sv, b, a)?
+    sv.vm.set_gu(progs.G_SELF, old_self)
+    sv.vm.set_gu(progs.G_OTHER, old_other)
+}
+
+fn impact_one(mut cx: q.Ctx, mut sv: Server, me: u32, other: u32) fails { q.Stop } {
+    let func = sv.vm.u(me, progs.E_TOUCH)
+    if func == 0 || is(sv, me, progs.E_SOLID, q.SOLID_NOT) { return }
+    sv.vm.set_gu(progs.G_SELF, me)
+    sv.vm.set_gu(progs.G_OTHER, other)
+    execute(mut cx, mut sv, func)?
+}
+
+/// ClipVelocity: slides off the plane that was hit.
+pub fn clip_velocity(v: q.Vec3, normal: q.Vec3, overbounce: f32) -> q.Vec3 {
+    let backoff: f32 = v.dot(normal) * overbounce
+    q.v3(slide(v.x, normal.x, backoff), slide(v.y, normal.y, backoff), slide(v.z, normal.z, backoff))
+}
+@inline
+fn slide(v: f32, n: f32, backoff: f32) -> f32 {
+    let change: f32 = n * backoff
+    let out: f32 = v - change
+    if out.to_f64() > -0.1 && out.to_f64() < 0.1 { 0.0 } else { out }
+}
+
+/// SV_FlyMove: moves a solid body for `time` seconds and slides along up to four planes. The result has 1 for a floor, 2 for a wall
+/// or step, 4 for a dead stop. `wall` gets the trace of the last wall, if one was hit.
+fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -> i32 fails { q.Stop } {
+    let blocked: i32 = 0
+    let original = sv.vm.v(e, progs.E_VELOCITY)
+    let primal = original
+    let planes: [q.Vec3; 5] = [q.Vec3 {}; 5]
+    let numplanes: u32 = 0
+    let time_left: f32 = time
+
+    for _ in 0..4 {
+        let vel = sv.vm.v(e, progs.E_VELOCITY)
+        if vel.is_zero() { break }
+        let org = sv.vm.v(e, progs.E_ORIGIN)
+        let end = org.ma(time_left, vel)
+        let tr = move_ent(sv, e, org, end, q.MOVE_NORMAL)
+        if tr.allsolid {
+            // Trapped in something solid.
+            sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {})
+            return 3
+        }
+        if tr.fraction > 0.0 {
+            sv.vm.set_v(e, progs.E_ORIGIN, tr.endpos)
+            original = vel
+            numplanes = 0
+        }
+        if tr.fraction == 1.0 { break }
+        let hit = tr.ent ?? 0
+
+        if tr.normal.z.to_f64() > 0.7 {
+            blocked |= 1
+            if is(sv, hit, progs.E_SOLID, q.SOLID_BSP) {
+                set_flag(mut sv, e, q.FL_ONGROUND)
+                sv.vm.set_u(e, progs.E_GROUNDENTITY, hit)
+            }
+        }
+        if tr.normal.z == 0.0 {
+            blocked |= 2
+            wall = tr
+        }
+
+        impact(mut cx, mut sv, e, hit)?
+        if sv.vm.free[e] { break }
+        time_left -= time_left * tr.fraction
+
+        if numplanes >= MAX_CLIP_PLANES {
+            sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {})
+            return 3
+        }
+        planes[numplanes] = tr.normal
+        numplanes += 1
+
+        // A velocity that runs along all of the planes.
+        let new_vel = q.Vec3 {}
+        let found = false
+        for i in 0..numplanes {
+            new_vel = clip_velocity(original, planes[i], 1.0)
+            let fits = true
+            for j in 0..numplanes {
+                if j != i && new_vel.dot(planes[j]) < 0.0 {
+                    fits = false
+                    break
+                }
+            }
+            if fits {
+                found = true
+                break
+            }
+        }
+        if !found {
+            if numplanes != 2 {
+                sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {})
+                return 7
+            }
+            // Along the crease.
+            let dir = planes[0].cross(planes[1])
+            let d: f32 = dir.dot(sv.vm.v(e, progs.E_VELOCITY))
+            new_vel = dir.scale(d)
+        }
+        sv.vm.set_v(e, progs.E_VELOCITY, new_vel)
+
+        // Against the first direction: stop, so that it does not tremble in sloping corners.
+        if new_vel.dot(primal) <= 0.0 {
+            sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {})
+            return blocked
+        }
+    }
+    blocked
+}
+
+/// SV_AddGravity
+fn add_gravity(cx: q.Ctx, mut sv: Server, e: u32) {
+    let own: f32 = if sv.vm.opt.gravity is .Some(cell) { sv.vm.f(e, cell) } else { 0.0 }
+    let pull: f32 = (if own != 0.0 { own } else { 1.0 }) * cx.cv.f(.SvGravity)
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    vel.z = (vel.z.to_f64() - pull.to_f64() * cx.frametime).to_f32()
+    sv.vm.set_v(e, progs.E_VELOCITY, vel)
+}
+
+/// SV_PushEntity: moves an entity and runs what it touches. Its velocity stays as it is.
+fn push_entity(mut cx: q.Ctx, mut sv: Server, e: u32, push: q.Vec3) -> Trace fails { q.Stop } {
+    let org = sv.vm.v(e, progs.E_ORIGIN)
+    let kind: i32 = if is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_FLYMISSILE) { q.MOVE_MISSILE }
+        else if is(sv, e, progs.E_SOLID, q.SOLID_TRIGGER) || is(sv, e, progs.E_SOLID, q.SOLID_NOT) { q.MOVE_NOMONSTERS }
+        else { q.MOVE_NORMAL }
+    let tr = move_ent(sv, e, org, org.add(push), kind)
+    sv.vm.set_v(e, progs.E_ORIGIN, tr.endpos)
+    link_edict(mut cx, mut sv, e, true)?
+    if tr.ent is .Some(hit) { impact(mut cx, mut sv, e, hit)? }
+    tr
+}
+
+/// SV_PushMove: a door or lift moves, takes along what stands on it and pushes what is in its way. If something cannot give way,
+/// everything goes back and the "blocked" function runs.
+fn push_move(mut cx: q.Ctx, mut sv: Server, pusher: u32, movetime: f32) fails { q.Stop } {
+    let vel = sv.vm.v(pusher, progs.E_VELOCITY)
+    let ltime: f32 = sv.vm.f(pusher, progs.E_LTIME) + movetime
+    if vel.is_zero() {
+        sv.vm.set_f(pusher, progs.E_LTIME, ltime)
+        return
+    }
+    let move_by = vel.scale(movetime)
+    let mins = sv.vm.v(pusher, progs.E_ABSMIN).add(move_by)
+    let maxs = sv.vm.v(pusher, progs.E_ABSMAX).add(move_by)
+    let pushorig = sv.vm.v(pusher, progs.E_ORIGIN)
+
+    sv.vm.set_v(pusher, progs.E_ORIGIN, pushorig.add(move_by))
+    sv.vm.set_f(pusher, progs.E_LTIME, ltime)
+    link_edict(mut cx, mut sv, pusher, false)?
+
+    let moved = std.mem.take(mut sv.phys.moved)
+    moved.clear()
+    let e: u32 = 1
+    while e < sv.vm.num_edicts {
+        let check = e
+        e += 1
+        if sv.vm.free[check] || !pushable(sv, check) { continue }
+        // What stands on the pusher moves with it in any case.
+        let riding = ent_flags(sv, check) & q.FL_ONGROUND != 0 && sv.vm.u(check, progs.E_GROUNDENTITY) == pusher
+        if !riding {
+            let cmin = sv.vm.v(check, progs.E_ABSMIN)
+            let cmax = sv.vm.v(check, progs.E_ABSMAX)
+            if cmin.x >= maxs.x || cmin.y >= maxs.y || cmin.z >= maxs.z { continue }
+            if cmax.x <= mins.x || cmax.y <= mins.y || cmax.z <= mins.z { continue }
+            if !test_entity_position(sv, check) { continue }
+        }
+        if !is(sv, check, progs.E_MOVETYPE, q.MOVETYPE_WALK) { clear_flag(mut sv, check, q.FL_ONGROUND) }
+
+        let entorig = sv.vm.v(check, progs.E_ORIGIN)
+        moved.push(Moved { ent: check, from: entorig })
+
+        // The pusher is not solid while it pushes.
+        let solid: f32 = sv.vm.f(pusher, progs.E_SOLID)
+        if solid == q.SOLID_BSP.to_f32() || solid == q.SOLID_BBOX.to_f32() || solid == q.SOLID_SLIDEBOX.to_f32() {
+            sv.vm.set_f(pusher, progs.E_SOLID, q.SOLID_NOT.to_f32())
+            let _ = push_entity(mut cx, mut sv, check, move_by)?
+            sv.vm.set_f(pusher, progs.E_SOLID, solid)
+        }
+
+        if !test_entity_position(sv, check) { continue }
+        // Still inside of the pusher.
+        let cmins = sv.vm.v(check, progs.E_MINS)
+        if cmins.x == sv.vm.v(check, progs.E_MAXS).x { continue }
+        if is(sv, check, progs.E_SOLID, q.SOLID_NOT) || is(sv, check, progs.E_SOLID, q.SOLID_TRIGGER) {
+            // A corpse is squashed.
+            let flat = q.v3(0.0, 0.0, cmins.z)
+            sv.vm.set_v(check, progs.E_MINS, flat)
+            sv.vm.set_v(check, progs.E_MAXS, flat)
+            continue
+        }
+
+        sv.vm.set_v(check, progs.E_ORIGIN, entorig)
+        link_edict(mut cx, mut sv, check, true)?
+        sv.vm.set_v(pusher, progs.E_ORIGIN, pushorig)
+        link_edict(mut cx, mut sv, pusher, false)?
+        let back: f32 = sv.vm.f(pusher, progs.E_LTIME) - movetime
+        sv.vm.set_f(pusher, progs.E_LTIME, back)
+
+        let func = sv.vm.u(pusher, progs.E_BLOCKED)
+        if func != 0 {
+            sv.vm.set_gu(progs.G_SELF, pusher)
+            sv.vm.set_gu(progs.G_OTHER, check)
+            execute(mut cx, mut sv, func)?
+        }
+        for m in moved {
+            sv.vm.set_v(m.ent, progs.E_ORIGIN, m.from)
+            link_edict(mut cx, mut sv, m.ent, false)?
+        }
+        break
+    }
+    sv.phys.moved = move moved
+}
+
+/// Whether doors push it.
+fn pushable(sv: Server, e: u32) -> bool {
+    let mt: f32 = sv.vm.f(e, progs.E_MOVETYPE)
+    mt != q.MOVETYPE_PUSH.to_f32() && mt != q.MOVETYPE_NONE.to_f32() && mt != q.MOVETYPE_NOCLIP.to_f32()
+}
+
+/// SV_Physics_Pusher
+fn physics_pusher(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
+    let oldltime: f32 = sv.vm.f(e, progs.E_LTIME)
+    let thinktime: f32 = sv.vm.f(e, progs.E_NEXTTHINK)
+    let movetime: f32 = cx.frametime.to_f32()
+    if thinktime.to_f64() < oldltime.to_f64() + cx.frametime {
+        movetime = thinktime - oldltime
+        if movetime < 0.0 { movetime = 0.0 }
+    }
+    if movetime != 0.0 { push_move(mut cx, mut sv, e, movetime)? }
+
+    if thinktime > oldltime && thinktime <= sv.vm.f(e, progs.E_LTIME) {
+        sv.vm.set_f(e, progs.E_NEXTTHINK, 0.0)
+        sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
+        sv.vm.set_gu(progs.G_SELF, e)
+        sv.vm.set_gu(progs.G_OTHER, 0)
+        let func = sv.vm.u(e, progs.E_THINK)
+        execute(mut cx, mut sv, func)?
+    }
+}
+
+/// SV_Physics_Noclip: moves without regard to anything.
+fn physics_noclip(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
+    let there = run_think(mut cx, mut sv, e)?
+    if !there { return }
+    let dt: f32 = cx.frametime.to_f32()
+    sv.vm.set_v(e, progs.E_ANGLES, sv.vm.v(e, progs.E_ANGLES).ma(dt, sv.vm.v(e, progs.E_AVELOCITY)))
+    sv.vm.set_v(e, progs.E_ORIGIN, sv.vm.v(e, progs.E_ORIGIN).ma(dt, sv.vm.v(e, progs.E_VELOCITY)))
+    link_edict(mut cx, mut sv, e, false)?
+}
+
+/// SV_CheckWaterTransition: a splash when something falls into water or comes out of it.
+fn check_water_transition(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
+    let cont = point_contents(sv, sv.vm.v(e, progs.E_ORIGIN))
+    let was: f32 = sv.vm.f(e, progs.E_WATERTYPE)
+    if was == 0.0 {
+        // It has just appeared here.
+        sv.vm.set_f(e, progs.E_WATERTYPE, cont.to_f32())
+        sv.vm.set_f(e, progs.E_WATERLEVEL, 1.0)
+        return
+    }
+    let dry = was == q.CONTENTS_EMPTY.to_f32()
+    if cont <= q.CONTENTS_WATER {
+        if dry { start_sound(mut cx, mut sv, e, 0, "misc/h2ohit1.wav", 255, 1.0)? }
+        sv.vm.set_f(e, progs.E_WATERTYPE, cont.to_f32())
+        sv.vm.set_f(e, progs.E_WATERLEVEL, 1.0)
+    } else {
+        if !dry { start_sound(mut cx, mut sv, e, 0, "misc/h2ohit1.wav", 255, 1.0)? }
+        sv.vm.set_f(e, progs.E_WATERTYPE, q.CONTENTS_EMPTY.to_f32())
+        sv.vm.set_f(e, progs.E_WATERLEVEL, cont.to_f32())
+    }
+}
+
+/// SV_Physics_Toss: things that are thrown, bounce or fly. On the ground they lie still.
+fn physics_toss(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
+    let there = run_think(mut cx, mut sv, e)?
+    if !there || ent_flags(sv, e) & q.FL_ONGROUND != 0 { return }
+    check_velocity(mut cx, mut sv, e)
+    if !is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_FLY) && !is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_FLYMISSILE) { add_gravity(cx, mut sv, e) }
+
+    let dt: f32 = cx.frametime.to_f32()
+    sv.vm.set_v(e, progs.E_ANGLES, sv.vm.v(e, progs.E_ANGLES).ma(dt, sv.vm.v(e, progs.E_AVELOCITY)))
+    let step = sv.vm.v(e, progs.E_VELOCITY).scale(dt)
+    let tr = push_entity(mut cx, mut sv, e, step)?
+    if tr.fraction == 1.0 || sv.vm.free[e] { return }
+
+    let bounces = is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_BOUNCE)
+    let vel = clip_velocity(sv.vm.v(e, progs.E_VELOCITY), tr.normal, if bounces { 1.5 } else { 1.0 })
+    sv.vm.set_v(e, progs.E_VELOCITY, vel)
+    if tr.normal.z.to_f64() > 0.7 && (vel.z < 60.0 || !bounces) {
+        set_flag(mut sv, e, q.FL_ONGROUND)
+        sv.vm.set_u(e, progs.E_GROUNDENTITY, tr.ent ?? 0)
+        sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {})
+        sv.vm.set_v(e, progs.E_AVELOCITY, q.Vec3 {})
+    }
+    check_water_transition(mut cx, mut sv, e)?
+}
+
+/// SV_Physics_Step: monsters fall while nothing is under them. All their other movement is done by their programs, step by step.
+fn physics_step(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
+    if ent_flags(sv, e) & (q.FL_ONGROUND | q.FL_FLY | q.FL_SWIM) == 0 {
+        let hard = sv.vm.v(e, progs.E_VELOCITY).z.to_f64() < cx.cv.f(.SvGravity).to_f64() * -0.1
+        add_gravity(cx, mut sv, e)
+        check_velocity(mut cx, mut sv, e)
+        let wall = Trace {}
+        let _ = fly_move(mut cx, mut sv, e, cx.frametime.to_f32(), mut wall)?
+        link_edict(mut cx, mut sv, e, true)?
+        if hard && ent_flags(sv, e) & q.FL_ONGROUND != 0 { start_sound(mut cx, mut sv, e, 0, "demon/dland2.wav", 255, 1.0)? }
+    }
+    let _ = run_think(mut cx, mut sv, e)?
+    check_water_transition(mut cx, mut sv, e)?
+}
 
 /// SV_Physics: one step of `cx.frametime` for all entities. Runs StartFrame, thinks, touches.
-pub fn physics(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {}
-/// SV_CheckWater and SV_WallFriction are used by the player's movement in here only. SV_RunThink runs a think that is due; false if
-/// the entity was removed by it.
-pub fn run_think(mut cx: q.Ctx, mut sv: Server, e: u32) -> bool fails { q.Stop } { true }
+pub fn physics(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    sv.vm.set_gu(progs.G_SELF, 0)
+    sv.vm.set_gu(progs.G_OTHER, 0)
+    sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
+    let start = sv.vm.gu(progs.G_STARTFRAME)
+    execute(mut cx, mut sv, start)?
+
+    // Entities that appear in this frame wait for the next one.
+    let cap: u32 = if cx.cv.on(.SvFreezenonclients) { sv.maxclients + 1 } else { sv.vm.num_edicts }
+    for e in 0..cap {
+        if sv.vm.free[e] { continue }
+        if sv.vm.gf(progs.G_FORCE_RETOUCH) != 0.0 { link_edict(mut cx, mut sv, e, true)? }
+        move_entity(mut cx, mut sv, e)?
+
+        // FitzQuake: tell the client when the next think comes, unless it is the usual 0.1 s.
+        sv.ents[e].sendinterval = false
+        let next: f32 = sv.vm.f(e, progs.E_NEXTTHINK)
+        if sv.vm.free[e] || !(next.to_f64() > sv.time) { continue }
+        if is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_STEP) || is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_WALK) || sv.vm.f(e, progs.E_FRAME) != sv.ents[e].oldframe {
+            let x: f32 = (next - sv.ents[e].oldthinktime) * 255.0
+            let j: i32 = if x > 0.0 { (x.to_f64() + 0.5).to_i32() } else { (x.to_f64() - 0.5).to_i32() }
+            // `x == x`: a think time that is no number is never sent.
+            sv.ents[e].sendinterval = x == x && j >= 0 && j < 256 && j != 25 && j != 26
+        }
+    }
+
+    let retouch: f32 = sv.vm.gf(progs.G_FORCE_RETOUCH)
+    if retouch != 0.0 { sv.vm.set_gf(progs.G_FORCE_RETOUCH, retouch - 1.0) }
+    if !cx.cv.on(.SvFreezenonclients) { sv.time += cx.frametime }
+}
+
+fn move_entity(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
+    if e > 0 && e <= sv.maxclients {
+        physics_client(mut cx, mut sv, e)?
+        return
+    }
+    let mt: f32 = sv.vm.f(e, progs.E_MOVETYPE)
+    if mt == q.MOVETYPE_PUSH.to_f32() {
+        physics_pusher(mut cx, mut sv, e)?
+    } else if mt == q.MOVETYPE_NONE.to_f32() {
+        let _ = run_think(mut cx, mut sv, e)?
+    } else if mt == q.MOVETYPE_NOCLIP.to_f32() {
+        physics_noclip(mut cx, mut sv, e)?
+    } else if mt == q.MOVETYPE_STEP.to_f32() {
+        physics_step(mut cx, mut sv, e)?
+    } else if mt == q.MOVETYPE_TOSS.to_f32() || mt == q.MOVETYPE_GIB.to_f32() || mt == q.MOVETYPE_BOUNCE.to_f32() || mt == q.MOVETYPE_FLY.to_f32() || mt == q.MOVETYPE_FLYMISSILE.to_f32() {
+        physics_toss(mut cx, mut sv, e)?
+    } else {
+        fail .Error("SV_Physics: bad movetype ${int_of(mt)}")
+    }
+}

@@ -1,0 +1,15 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Bloom, on the way back: the wide glow of the next smaller step, softened by a tent, mixed with this step's own.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint wide; uint own; uint dst; float share;)
+vec3 get(vec2 uv) { return textureLod(S2D(pc.wide, LINEAR_CLAMP), uv, 0.0).rgb; }
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy), size = imageSize(img2d[pc.dst]);
+  if (any(greaterThanEqual(px, size))) return;
+  vec2 uv = (vec2(px) + 0.5) / vec2(size), t = 1.0 / vec2(textureSize(tex2d[pc.wide], 0));
+  vec3 s = get(uv) * 4.0 + (get(uv + vec2(t.x, 0)) + get(uv - vec2(t.x, 0)) + get(uv + vec2(0, t.y)) + get(uv - vec2(0, t.y))) * 2.0
+         + get(uv + t) + get(uv - t) + get(uv + vec2(t.x, -t.y)) + get(uv + vec2(-t.x, t.y));
+  imageStore(img2d[pc.dst], px, vec4(mix(FETCH(pc.own, px).rgb, s / 16.0, pc.share), 1.0));
+}

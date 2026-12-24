@@ -1,0 +1,9 @@
+// Draws pictures of maps and of the running game without a window: for tests, and for everybody who writes shaders.
+// A package of its own, so that it builds without SDL.   blood build shot.main -o build/shot
+Package {
+    name: "shot"
+    src: "src"
+    entry: "shot.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Stdio]
+    deps: [Dep { name: "q" }, Dep { name: "model" }, Dep { name: "progs" }, Dep { name: "sv" }, Dep { name: "cl" }, Dep { name: "ui" }, Dep { name: "net", allow_ffi: true }, Dep { name: "snd" }, Dep { name: "host", allow_ffi: true }, Dep { name: "gpu", allow_ffi: true }, Dep { name: "render", allow_ffi: true }]
+}

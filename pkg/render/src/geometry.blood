@@ -92,6 +92,11 @@ pub fn Geometry.begin(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene
     if fr.cut_size || sc.cut || !g.started { fr.cut = true }
     g.was = g.cam
     g.cam = camera_of(sc.view)
+    // A picture smaller than the window (viewsize): the angles are those of the part. The rest is hidden behind the frame.
+    if sc.view.w >= 1.0 && sc.view.h >= 1.0 {
+        g.cam.tan_x *= std.num.max(1.0, w.to_f32() / sc.view.w)
+        g.cam.tan_y *= std.num.max(1.0, h.to_f32() / sc.view.h)
+    }
     if fr.cut { g.was = g.cam }
     g.started = true
 
@@ -186,9 +191,18 @@ pub fn Geometry.load_map(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: 
     g.corners.used = 0
     g.poses.used = 0
     g.alias.clear()
+    // Another game folder may have given the numbers of models to others.
+    for s in g.slots { if s.blas != 0 { gpu.Vk.blas_free(s.blas) } }
+    g.slots.clear()
     let .Some(at) = models.bsp_of(world) else { fail RenderError { why: "the world is no map" } }
     g.need_bsp(mut cx, models, at, mut mats)?
     g.clear = clear_water(models.bsps[at])
+    // Everything the map may show, now rather than in the middle of a fight.
+    for b in 0..models.bsps.len() { g.need_bsp(mut cx, models, b.to_u32(), mut mats)? }
+    for i in 0..models.alias.len() {
+        g.need_alias(models, i.to_u32())?
+        for s in 0..models.alias[i].skins.len() { let _ = mats.skin(mut cx, models.alias[i], s.to_u32(), 0.0, .None) }
+    }
     g.seen_from = 0xffff_fffe
     if g.trace && gpu.Vk.blas_compact() != 0 { fail RenderError { why: gpu.error_text() } }
 }
@@ -252,6 +266,8 @@ pub fn Geometry.update(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: mo
 
 pub fn Geometry.add_ent(mut g: Geometry, mut cx: q.Ctx, fr: Frame, models: model.Models, e: q.DrawEnt, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
     if e.model.to_u64() >= models.list.len() || e.alpha <= 0.0 { return }
+    // Sprites and lightning belong to the effects.
+    if fx_draws(models, e) { return }
     match models.list[e.model].what {
         .Brush { bsp, sub } => {
             g.need_bsp(mut cx, models, bsp, mut mats)?

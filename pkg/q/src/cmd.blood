@@ -38,7 +38,7 @@ pub fn CmdBuf.next_line(mut b: CmdBuf) -> Option<str> {
     .Some(line)
 }
 
-/// A command split into words. `argv[0]` is the command, `args` all the text after it.
+/// A command split into words. `argv[0]` is the command, `args` all the text after it, as it was written: spaces at the end count.
 pub struct Args { pub argv: Vec<str> = [], pub args: str = "" }
 
 /// Cmd_TokenizeString.
@@ -48,7 +48,7 @@ pub fn tokenize(line: str) -> Args {
     loop {
         while p.at < p.src.len() && p.src[p.at] <= ' ' && p.src[p.at] != '\n' && p.src[p.at] != 0 { p.at += 1 }
         if p.at >= p.src.len() || p.src[p.at] == '\n' || p.src[p.at] == 0 { break }
-        if out.argv.len() == 1 { out.args = std.text.trim_end(from_bytes(p.src.view_of()[p.at..])) }
+        if out.argv.len() == 1 { out.args = from_bytes(p.src.view_of()[p.at..]) }
         let .Some(word) = p.next() else { break }
         out.argv.push(word)
         if out.argv.len() >= 80 { break }
