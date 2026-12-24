@@ -87,7 +87,7 @@ fn lab_new(mut r: Room, w: u32, h: u32) -> Lab needs { gpu.Vk, Pod, std.sys.Fs }
     assert put_faces(fb, 0, r.faces) == 0
     let mb: u32 = gpu.Vk.buf_new(r.mats.len() * 80, gpu.GPU)
     assert put_materials(mb, 0, r.mats) == 0
-    let ib: u32 = gpu.Vk.buf_new(152, gpu.GPU)
+    let ib: u32 = gpu.Vk.buf_new(156, gpu.GPU)
     assert put_insts(ib, 0, [Inst {}]) == 0
     fr.d.verts = gpu.Vk.buf_addr(vb)
     fr.d.faces = gpu.Vk.buf_addr(fb)
