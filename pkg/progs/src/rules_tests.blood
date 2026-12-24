@@ -1,0 +1,342 @@
+// The rules of the machine that LibreQuake's own code does not reach: small programs put together by hand.
+namespace progs
+
+/// A machine whose function 1 is `code`, with entities. Globals from 200 on are free for the test.
+priv fn small(image: [u8], code: [Stmt]) -> Vm fails { BadProgs } {
+    let vm: Vm = load(image)?
+    vm.alloc_edicts(8, 8)
+    for i in 0..code.len() { vm.code.raw[i + 1] = code[i] }
+    vm.code.st = fuse(vm.code.raw)
+    vm.code.fns[1] = FnRec { first: 1, parm_start: 0, locals: 0, numparms: 0, sizes: 0 }
+    vm
+}
+
+test "jumps go where C goes: minus zero is true for IF" {
+    provide { std.sys.Host } {
+        let image: Vec<u8> = std.sys.Fs.read(PROGS)?
+        let cases: [(u16, u32, bool); 6] = [
+            (OP_IF, 0, false), (OP_IF, 0x8000_0000, true), (OP_IF, 1, true), (OP_IFNOT, 0, true), (OP_IFNOT, 0x8000_0000, false), (OP_IFNOT, 1, false)
+        ]
+        for k in cases {
+            let vm: Vm = small(image, [stmt(k.0, 200, 3, 0), stmt(OP_RETURN, 201, 0, 0), stmt(OP_DONE, 0, 0, 0), stmt(OP_RETURN, 202, 0, 0)])?
+            vm.set_gu(200, k.1)
+            vm.set_gu(201, 1000)
+            vm.set_gu(202, 2000)
+            assert(exec(mut vm, 1) == "done")
+            assert(vm.gu(OFS_RETURN) == (if k.2 { 2000 } else { 1000 }))
+        }
+        // GOTO forwards, then backwards.
+        let vm: Vm = small(image, [stmt(OP_GOTO, 3, 0, 0), stmt(OP_RETURN, 200, 0, 0), stmt(OP_DONE, 0, 0, 0), stmt(OP_GOTO, 65534, 0, 0)])?
+        vm.set_gu(200, 7)
+        assert(exec(mut vm, 1) == "done")
+        assert(vm.gu(OFS_RETURN) == 7)
+    }
+}
+
+test "every kind of load and store reaches its cell" {
+    provide { std.sys.Host } {
+        let image: Vec<u8> = std.sys.Fs.read(PROGS)?
+        for op in OP_LOAD_F..OP_LOAD_FNC + 1 {
+            for store in OP_STOREP_F..OP_STOREP_FNC + 1 {
+                // globals: 200 entity, 201 field, 203 result, 210 entity, 211 field, 212 address
+                let vm: Vm = small(image, [stmt(op, 200, 201, 203), stmt(OP_ADDRESS, 210, 211, 212), stmt(store, 203, 212, 0), stmt(OP_DONE, 0, 0, 0)])?
+                vm.set_gu(200, 3)
+                vm.set_gu(201, E_ORIGIN)
+                vm.set_gu(210, 5)
+                vm.set_gu(211, E_VELOCITY)
+                vm.set_v(3, E_ORIGIN, q.v3(1.0, 2.0, 3.0))
+                assert(exec(mut vm, 1) == "done")
+                let whole: bool = op == OP_LOAD_V && store == OP_STOREP_V
+                let y: f32 = if whole { 2.0 } else { 0.0 }
+                assert(vm.v(5, E_VELOCITY) == q.v3(1.0, y, if whole { 3.0 } else { 0.0 }))
+            }
+        }
+    }
+}
+
+test "STATE sets frame, think and the time of the next one" {
+    provide { std.sys.Host } {
+        let vm: Vm = small(std.sys.Fs.read(PROGS)?, [stmt(OP_STATE, 200, 201, 0), stmt(OP_DONE, 0, 0, 0)])?
+        vm.set_gu(G_SELF, 4)
+        vm.set_gf(G_TIME, 1234.5)
+        vm.set_gf(200, 17.0)
+        vm.set_gu(201, 99)
+        assert(exec(mut vm, 1) == "done")
+        assert(vm.f(4, E_FRAME) == 17.0)
+        assert(vm.u(4, E_THINK) == 99)
+        assert(vm.f(4, E_NEXTTHINK) == (1234.5f64 + 0.1).to_f32())
+    }
+}
+
+test "calls hand over up to eight parameters and give the locals back" {
+    provide { std.sys.Host } {
+        let image: Vec<u8> = std.sys.Fs.read(PROGS)?
+        for n in 0u16..9 {
+            let vm: Vm = small(image, [stmt(OP_CALL0 + n, 200, 0, 0), stmt(OP_RETURN, OFS_RETURN.to_u16(), 0, 0), stmt(OP_STORE_F, 201, 300, 0), stmt(OP_RETURN, 301, 0, 0)])?
+            vm.set_gu(200, 2)
+            // Parameters 1, 4 and 7 are vectors.
+            let sizes: u64 = 0
+            for i in 0u64..n.to_u64() { sizes = sizes | ((if i % 3 == 1 { 3u64 } else { 1u64 }) << (i * 8)) }
+            vm.code.fns[2] = FnRec { first: 3, parm_start: 300, locals: 20, numparms: n.to_u32(), sizes }
+            for i in 0u32..24 { vm.set_gu(OFS_PARM0 + i, 500 + i) }
+            for i in 0u32..20 { vm.set_gu(300 + i, 900 + i) }
+            vm.set_gu(201, 7)
+            assert(exec(mut vm, 1) == "done")
+            assert(vm.argc == n.to_u32())
+            for i in 0u32..20 { assert(vm.gu(300 + i) == 900 + i) }
+            // 301 holds the second parameter if there is one, else what was there.
+            assert(vm.gu(OFS_RETURN) == (if n >= 2 { 503 } else { 901 }))
+            if n >= 2 { assert(vm.gu(OFS_RETURN + 2) == 505) }
+        }
+    }
+}
+
+test "what goes wrong is a fault with the words of C" {
+    provide { std.sys.Host } {
+        let image: Vec<u8> = std.sys.Fs.read(PROGS)?
+        let end: Stmt = stmt(OP_DONE, 0, 0, 0)
+        // A loop of three statements, and the exact place where C gives up: after 0x1000000 of them.
+        let vm: Vm = small(image, [stmt(OP_ADD_F, 200, 201, 200), stmt(OP_STORE_F, 200, 202, 0), stmt(OP_GOTO, 65534, 0, 0), end])?
+        vm.set_gf(201, 1.0)
+        assert(exec(mut vm, 1) == "runaway loop error")
+        assert(vm.gf(200) == 5592406.0)
+        assert(vm.gf(202) == 5592405.0)
+        assert(vm.xstatement == 2)
+        vm.unwind()
+        // It calls itself for ever.
+        vm = small(image, [stmt(OP_CALL0, 200, 0, 0), end])?
+        vm.set_gu(200, 1)
+        assert(exec(mut vm, 1) == "stack overflow")
+        assert(vm.stack_trace().lines().len() >= 64)
+        vm.unwind()
+        vm.code.fns[1].locals = 100
+        assert(exec(mut vm, 1) == "PR_ExecuteProgram: locals stack overflow")
+        vm.unwind()
+        assert(vm.stack_trace() == "<NO STACK>\n")
+        vm.set_gu(200, 0)
+        assert(exec(mut vm, 1) == "NULL function")
+        vm.unwind()
+        vm.set_gu(200, 0xffff_fff0)
+        assert(exec(mut vm, 1) == "Bad function number 4294967280")
+        vm.unwind()
+        assert(exec(mut vm, 0) == "PR_ExecuteProgram: NULL function")
+        vm.unwind()
+        assert(exec(mut vm, 1000000) == "PR_ExecuteProgram: NULL function")
+        vm.unwind()
+        vm = small(image, [stmt(OP_BAD, 666, 0, 0), end])?
+        assert(exec(mut vm, 1) == "Bad opcode 666")
+        assert(vm.run_error("Bad opcode 666").ends_with("Bad opcode 666\n"))
+        // Jumps out of the program.
+        vm = small(image, [stmt(OP_GOTO, 40000, 0, 0), end])?
+        assert(exec(mut vm, 1).starts_with("Bad statement"))
+        // Entities and addresses that do not exist.
+        for op in [OP_LOAD_F, OP_LOAD_V, OP_ADDRESS] {
+            for e in [8u32, 0x7fff_ffff, 0xffff_ffff] {
+                vm = small(image, [stmt(op, 200, 201, 202), end])?
+                vm.set_gu(200, e)
+                assert(exec(mut vm, 1) == "NUM_FOR_EDICT: bad pointer")
+                vm = small(image, [stmt(op, 200, 201, 202), end])?
+                vm.set_gu(200, 7)
+                vm.set_gu(201, 0xffff_ffff - (e & 0xffff))
+                assert(exec(mut vm, 1) == "NUM_FOR_EDICT: bad pointer")
+            }
+        }
+        for op in [OP_STOREP_F, OP_STOREP_V] {
+            vm = small(image, [stmt(op, 200, 201, 0), end])?
+            vm.set_gu(201, 8 * vm.stride)
+            assert(exec(mut vm, 1) == "NUM_FOR_EDICT: bad pointer")
+        }
+        vm = small(image, [stmt(OP_STATE, 200, 201, 0), end])?
+        vm.set_gu(G_SELF, 8)
+        assert(exec(mut vm, 1) == "NUM_FOR_EDICT: bad pointer")
+        for op in [OP_EQ_S, OP_NE_S, OP_NOT_S] {
+            vm = small(image, [stmt(op, 200, 201, 202), end])?
+            vm.set_gi(200, -5)
+            assert(exec(mut vm, 1) == "PR_GetString: invalid string offset -5")
+        }
+        // The world may be changed only while a map loads.
+        vm = small(image, [stmt(OP_ADDRESS, 200, 201, 202), end])?
+        assert(exec(mut vm, 1) == "assignment to world entity")
+        vm.unwind()
+        vm.loading = true
+        assert(exec(mut vm, 1) == "done")
+    }
+}
+
+test "a builtin may run another program" {
+    provide { std.sys.Host } {
+        // 1: builtin, store its result, builtin, return. 2 (at 10): adds one to 210, in a loop far longer than 1 may still run.
+        let vm: Vm = small(std.sys.Fs.read(PROGS)?, [
+            stmt(OP_CALL1, 200, 0, 0), stmt(OP_STORE_F, OFS_RETURN.to_u16(), 205, 0), stmt(OP_CALL2, 200, 0, 0), stmt(OP_RETURN, 205, 0, 0)
+            stmt(OP_DONE, 0, 0, 0), stmt(OP_ADD_F, 210, 211, 210), stmt(OP_LT, 210, 212, 213), stmt(OP_IFNOT, 213, 2, 0), stmt(OP_GOTO, 65533, 0, 0)
+            stmt(OP_RETURN, 210, 0, 0)
+        ])?
+        vm.code.fns[2] = FnRec { first: 6, parm_start: 210, locals: 0, numparms: 0, sizes: 0 }
+        vm.code.fns[3] = FnRec { first: -32, parm_start: 0, locals: 0, numparms: 0, sizes: 0 }
+        vm.set_gu(200, 3)
+        vm.set_gf(211, 1.0)
+        // Four statements a round: three quarters of what a program may run, twice, inside one that has a counter of its own.
+        vm.set_gf(212, 3000000.0)
+        let outer: u32 = vm.enter(1)
+        for argc in 1u32..3 {
+            assert(vm.run(outer) is .Builtin(32))
+            assert(vm.argc == argc)
+            assert(vm.xfunction == 1)
+            let at: i32 = vm.xstatement
+            vm.set_gf(210, 0.0)
+            let inner: u32 = vm.enter(2)
+            assert(inner == outer + 1)
+            assert(vm.run(inner) is .Done)
+            assert(vm.gf(OFS_RETURN) == 3000000.0)
+            assert(vm.xfunction == 1)
+            assert(vm.xstatement == at)
+            vm.set_gf(OFS_RETURN, 40.0 + argc.to_f32())
+        }
+        assert(vm.run(outer) is .Done)
+        assert(vm.gf(OFS_RETURN) == 41.0)
+        assert(vm.run(outer) is .Fault(_))
+        assert(vm.profile().contains("24000000 "))
+        assert(vm.profile() == "")
+    }
+}
+
+test "texts of the engine" {
+    provide { std.sys.Host } {
+        let vm: Vm = load(std.sys.Fs.read(PROGS)?)?
+        let a: i32 = vm.new_text("progs/x.mdl")
+        let b: i32 = vm.new_text("progs/y.mdl")
+        let c: i32 = vm.new_text("progs/x.mdl")
+        assert(a != b && a == c)
+        assert(vm.text(a) == "progs/x.mdl")
+        assert(vm.text(0) == "" && vm.text(-1) == "" && vm.text(std.i32.MAX) == "")
+        // Sixteen short-lived texts exist at once, as in C, and the machine does not grow.
+        let size: u64 = vm.strings.len()
+        let all: Vec<i32> = []
+        for i in 0u32..100 {
+            let t: i32 = vm.temp_text("text $i")
+            all.push(t)
+        }
+        for i in 84u64..100 { assert(vm.text(all[i]) == "text $i") }
+        assert(vm.strings.len() == size)
+        let long: i32 = vm.temp_text(std.text.repeat("x", 3000))
+        assert(vm.text(long).len() == 1023)
+        // Letters of the second colour are one byte each.
+        let gold: i32 = vm.new_text(q.from_bytes([200, 201]))
+        assert(q.to_bytes(vm.text(gold)) == [200, 201])
+        for t in [a, b, gold, long, vm.code.empty, 0] {
+            for u in [a, b, gold, long, vm.code.empty, 0] {
+                let same: bool = vm.text(t) == vm.text(u)
+                assert(vm.same_text(t, u) == same)
+                assert(vm.text_is(t, vm.text(u)) == same)
+            }
+        }
+        assert(!vm.text_is(a, "progs/x") && !vm.text_is(a, "progs/x.mdl2"))
+    }
+}
+
+test "entities are reused as in C" {
+    provide { std.sys.Host } {
+        let vm: Vm = load(std.sys.Fs.read(PROGS)?)?
+        vm.alloc_edicts(6, 3)
+        assert((vm.alloc(3, 5.0) ?? 0) == 3)
+        assert((vm.alloc(3, 5.0) ?? 0) == 4)
+        vm.set_f(3, E_HEALTH, 50.0)
+        vm.set_v(3, E_ORIGIN, q.v3(1.0, 2.0, 3.0))
+        vm.release(3, 5.0)
+        assert(vm.free[3])
+        assert(vm.f(3, E_HEALTH) == 50.0)
+        assert(vm.v(3, E_ORIGIN).is_zero())
+        assert(vm.f(3, E_NEXTTHINK) == -1.0)
+        // Freed just now: a new one is taken, and there is only one left.
+        assert((vm.alloc(3, 5.5) ?? 0) == 5)
+        assert(vm.alloc(3, 5.5).is_none())
+        assert(vm.err == "ED_Alloc: no free edicts (max_edicts is 6)")
+        assert((vm.alloc(3, 5.51) ?? 0) == 3)
+        assert(vm.f(3, E_HEALTH) == 0.0 && !vm.free[3])
+        // In the first two seconds nothing has to rest.
+        vm.release(4, 1.9)
+        assert((vm.alloc(3, 1.9) ?? 0) == 4)
+    }
+}
+
+/// Gives function `f` of a progs.dat another name and first statement. The name is written over the end of the texts.
+priv fn rename(mut image: Vec<u8>, f: u64, name: str, first: i32, at: u64) {
+    let functions: u64 = std.bytes.load_u32_le(image, 32).to_u64()
+    let strings: u64 = std.bytes.load_u32_le(image, 40).to_u64()
+    image.put_u32_le(functions + f * 36, first.to_u32())
+    image.put_u32_le(functions + f * 36 + 16, at.to_u32())
+    let i: u64 = 0
+    for c in q.to_bytes("$name\0") {
+        image[strings + at + i] = c
+        i += 1
+    }
+}
+
+test "progs of the 2021 release find their builtins by name" {
+    provide { std.sys.Host } {
+        let image: Vec<u8> = std.sys.Fs.read(PROGS)?
+        rename(mut image, 5, "ex_bot_movetopoint", 0, 20000)
+        rename(mut image, 6, "centerprint", -90, 20040)
+        rename(mut image, 7, "sprint", -24, 20080)
+        let vm: Vm = load(image)?
+        assert(vm.funcs[5].first == -92)
+        assert(vm.funcs[6].first == -73)
+        assert(vm.funcs[7].first == -24)
+        assert(vm.code.fns[6].first == -73)
+        assert((vm.function("ex_bot_movetopoint") ?? 0) == 5)
+    }
+}
+
+priv fn why_not(image: [u8]) -> str { try { let _ = load(image)?; "" } catch { BadProgs { why } => why } }
+
+test "broken files are refused, never trusted" {
+    provide { std.sys.Host } {
+        let image: Vec<u8> = std.sys.Fs.read(PROGS)?
+        assert(why_not(image) == "")
+        for n in [0u64, 3, 59, 60, 1000, 50000, 331000] { assert(why_not(image.view_of()[0..n]) != "") }
+        let bad: Vec<u8> = image.clone()
+        bad[0] = 7
+        assert(why_not(bad) == "progs.dat has wrong version number (7 should be 6)")
+        bad[0] = 6
+        bad[4] = 0
+        assert(why_not(bad) == "progs.dat system vars have been modified, progdefs.h is out of date")
+        // Any byte may be wrong. What still loads must run without ending the program.
+        let rng: q.Rand = q.Rand { seed: 99 }
+        let loaded: u32 = 0
+        for round in 0u32..60 {
+            bad = image.clone()
+            for i in 0u32..200 {
+                let hi: u64 = rng.next().to_u64()
+                let lo: u64 = rng.next().to_u64()
+                let x: u8 = (rng.next() & 255).to_u8()
+                // Header bytes only in some rounds, or nothing would load.
+                let at: u64 = if round % 6 == 0 && i < 2 { 8 + lo % 52 } else { 60 + (hi * 32768 + lo) % (bad.len() - 60) }
+                bad[at] = x
+            }
+            let vm: Vm = try { load(bad)? } catch { BadProgs { .. } => { continue } }
+            loaded += 1
+            vm.alloc_edicts(16, 16)
+            vm.set_gu(G_SELF, 1)
+            for f in 1u32..vm.funcs.len().to_u32() {
+                if f % 7 != round % 7 { continue }
+                let d: u32 = vm.enter(f)
+                let budget: u32 = 200
+                while budget > 0 {
+                    budget -= 1
+                    match vm.run(d) {
+                        .Done => { break }
+                        .Builtin(n) => fake_builtin(mut vm, mut rng, n)
+                        .Fault(why) => {
+                            assert(vm.run_error(why).len() > 0)
+                            break
+                        }
+                    }
+                }
+                vm.unwind()
+            }
+            for e in 0u32..16 { assert(vm.write_edict(e).len() + vm.print_edict(e).len() > 0) }
+            assert(vm.write_globals().len() > 0)
+        }
+        assert(loaded >= 40)
+    }
+}
