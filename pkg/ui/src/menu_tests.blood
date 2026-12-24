@@ -277,11 +277,27 @@ test "rows that are more than one setting" {
         assert page_text(mut cx, mut u, c).contains("insane\n")
         cx.cv.set(.RGi, "0")
         assert page_text(mut cx, mut u, c).contains("insane, changed")
-        for _ in 0..13 { press(mut cx, mut u, c, q.K_DOWNARROW) }
+        for _ in 0..14 { press(mut cx, mut u, c, q.K_DOWNARROW) }
         keys(mut cx, mut u, c, [q.K_ENTER])
         assert cx.cv.on(.RClassic) && !cx.cv.on(.RTaa) && !cx.cv.on(.RRt)
         keys(mut cx, mut u, c, [q.K_ENTER])
         assert !cx.cv.on(.RClassic) && cx.cv.on(.RTaa) && cx.cv.on(.RGi)
+        // Skies: only what is there, and around the end.
+        for _ in 0..6 { press(mut cx, mut u, c, q.K_UPARROW) }
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW])
+        assert cx.cv.text(.RSkyhdr) == "0" && page_text(mut cx, mut u, c).contains("drawn")
+        cx.files.add_file("gfx/env/Night_Clouds.hdr", [1])
+        cx.files.add_file("gfx/env/a_sky_with_a_name_that_never_ends.hdr", [1])
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert cx.cv.text(.RSkyhdr) == "night_clouds" && page_text(mut cx, mut u, c).contains("night clouds")
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert page_text(mut cx, mut u, c).contains("a sky with a name") && !page_text(mut cx, mut u, c).contains("a sky with a name that")
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert cx.cv.text(.RSkyhdr) == "0"
+        cx.cv.set(.RSkyhdr, "gone")
+        assert page_text(mut cx, mut u, c).contains("drawn")
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW, q.K_RIGHTARROW, q.K_RIGHTARROW])
+        assert cx.cv.text(.RSkyhdr) == "0"
         // Always run: on, off, classic.
         assert menu_open(mut cx, mut u, c, "menu_game")
         keys(mut cx, mut u, c, [q.K_RIGHTARROW])

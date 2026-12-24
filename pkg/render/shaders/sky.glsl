@@ -25,7 +25,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Sky
   float boost;         // how far bright parts go beyond the picture
   float bright;        // where those begin
   float flat_light;    // how much of the cube is its average: calms bounces
-  float spare;
+  uint pano_soft;      // the panorama without its sun, for the cube: that one is a lamp
 };
 #ifndef SKY_DATA
 #define SKY_DATA SkyRef(F.spare[3])
@@ -103,15 +103,18 @@ vec3 sky_stars(SkyRef s, vec3 d, float pixel) {
   return sum * s.star_color * 14.0;
 }
 
-vec3 sky_pano(SkyRef s, vec3 d, float pixel) {
+vec3 sky_pano(uint img, vec3 d, float pixel) {
   vec2 uv = vec2(0.5 - atan(d.y, d.x) / (2.0 * PI), acos(clamp(d.z, -1.0, 1.0)) / PI);
-  float w = float(textureSize(tex2d[nonuniformEXT(s.pano)], 0).x);
-  return textureLod(S2D(s.pano, LINEAR_REPEAT), uv, max(0.0, log2(pixel * w / (2.0 * PI)))).rgb;
+  vec2 size = vec2(textureSize(tex2d[nonuniformEXT(img)], 0));
+  float lod = max(0.0, log2(pixel * size.x / (2.0 * PI)));
+  // It repeats around the horizon, but the ground does not go on behind the zenith.
+  float edge = min(0.5, 0.5 * exp2(ceil(lod)) / size.y);
+  return textureLod(S2D(img, LINEAR_REPEAT), vec2(uv.x, clamp(uv.y, edge, 1.0 - edge)), lod).rgb;
 }
 
 // `pixel`: size of a pixel in radians. `sharp` 0 leaves out what is too small or too bright for the cube.
 vec3 sky_draw(SkyRef s, vec3 d, float pixel, float sharp) {
-  if (s.pano != 0) return sky_pano(s, d, pixel);
+  if (s.pano != 0) return sky_pano(sharp > 0.0 ? s.pano : s.pano_soft, d, pixel) * s.show;
   float spread;
   vec2 p = sky_plane(d, pixel, spread);
   float up = abs(d.z), toward = s.sun_on * max(0.0, dot(d, s.sun_dir));

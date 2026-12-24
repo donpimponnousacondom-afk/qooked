@@ -53,6 +53,7 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             switch_row("Shadows", .RShadows, "Shadows of monsters, doors and flying rockets.")
             switch_row("Ambient occlusion", .RAo, "Darkness in corners and under things.")
             switch_row("Volumetric fog", .RFog, "Air that catches the light and shows its beams.")
+            special("Sky", .Sky, "Drawn from the map, or a photo that lights it too (tools/get-skies.sh).")
             slider("Motion blur", .RMotionblur, 0.0, 1.0, 0.1, 1, "Smears what moves fast. 0 is off.")
             slider("Bloom", .RBloom, 0.0, 1.0, 0.05, 2, "Glow around bright things. 0 is off.")
             switch_row("Temporal smoothing", .RTaa, "Clean edges from several frames (TAA).")
@@ -162,6 +163,19 @@ pub fn quality_name(cx: q.Ctx) -> str {
     names[std.num.clamp(cx.cv.i(.RQuality), 0, 4).to_u64()].s.clone()
 }
 
+/// The photographed skies that are there: gfx/env/NAME.hdr.
+priv fn sky_photos(cx: q.Ctx) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in cx.files.list("gfx/env/", ".hdr") { out.push(f[8..f.len() - 4].clone()) }
+    out
+}
+/// Which of them is set, counted from 1; 0 is the drawn sky, also when the photo is gone.
+priv fn sky_choice(cx: q.Ctx, photos: [str]) -> u64 {
+    let now: str = std.text.ascii_lower_str(cx.cv.text(.RSkyhdr))
+    for i in 0..photos.len() { if photos[i] == now { return i + 1 } }
+    0
+}
+
 /// 0 off, 1 classic (faster walking), 2 on (cl_alwaysrun).
 priv fn run_mode(cx: q.Ctx) -> i32 { if cx.cv.on(.ClAlwaysrun) { 2 } else if cx.cv.f(.ClForwardspeed) > 200.0 { 1 } else { 0 } }
 
@@ -205,6 +219,12 @@ priv fn change_special(mut cx: q.Ctx, mut u: Ui, what: Special, dir: i32) {
             } else { cx.cv.set(.RQuality, "${v - 1}") }
             use_preset(mut cx)
         }
+        .Sky => {
+            let photos: Vec<str> = sky_photos(cx)
+            let n: i32 = photos.len().to_i32() + 1
+            let i: u64 = ((sky_choice(cx, photos).to_i32() + dir + n) % n).to_u64()
+            cx.cv.set(.RSkyhdr, if i == 0 { "0" } else { photos[i - 1].clone() })
+        }
         .Classic => {
             cx.cv.set(.RClassic, if cx.cv.on(.RClassic) { "0" } else { "1" })
             use_preset(mut cx)
@@ -238,6 +258,13 @@ priv fn special_value(cx: q.Ctx, u: Ui, what: Special) -> str {
             let name: str = quality_name(cx)
             if preset_changed(cx) { name.push(", changed") }
             if cx.cv.on(.RAutoquality) { "auto ($name)" } else { name }
+        }
+        .Sky => {
+            let photos: Vec<str> = sky_photos(cx)
+            let i: u64 = sky_choice(cx, photos)
+            // Seventeen letters fit.
+            let name: str = if i == 0 { "drawn" } else { photos[i - 1].replace("_", " ") }
+            if name.len() > 17 { name[0..name.floor_char_boundary(17)].clone() } else { name }
         }
         .Classic => if cx.cv.on(.RClassic) { "on" } else { "off" }
         .Scale => {
