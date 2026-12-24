@@ -2,7 +2,8 @@
 #extension GL_GOOGLE_include_directive : require
 // Spreads bounced light over the surface it lies on: points in a disc on the plane of the face. The disc shrinks with the number of
 // frames gathered and near other surfaces, so that corners keep their shade. Runs twice. The second run also writes the past of the next frame:
-// the blurred light while it is young, later the light as it was before the blur, or it would spread a little further with every frame.
+// the blurred light while it is young, later the light as it was before the blur, or it would spread a little further with every frame and
+// lose a few percent each time: half of a rare bright light in the end. That holds for all three images.
 // Where there is no past the first run takes three times the points on a much larger disc.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -64,6 +65,6 @@ void main() {
     float old = smoothstep(4.0, 16.0, n);
     imageStore(img2d[pc.past_a], lo, to_half(mix(A, FETCH(pc.kept_a, lo), old)));
     imageStore(img2d[pc.past_b], lo, to_half(mix(B, FETCH(pc.kept_b, lo), old)));
-    imageStore(img2d[pc.past_c], lo, to_half(mix(C, FETCH(pc.kept_c, lo), old * 0.7)));
+    imageStore(img2d[pc.past_c], lo, to_half(mix(C, FETCH(pc.kept_c, lo), old)));
   }
 }
