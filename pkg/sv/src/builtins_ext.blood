@@ -145,8 +145,8 @@ priv fn ext_least(mut sv: Server, most: bool) {
 priv fn ext_substring(mut sv: Server) {
     let b: Vec<u8> = bytes(sv, 0)
     let len: i64 = b.len().to_i64()
-    let start: i64 = num(sv, 1).to_i64()
-    let count: i64 = num(sv, 2).to_i64()
+    let start: i64 = std.f32.clamp(num(sv, 1), -1.0e6, 1.0e6).to_i64()
+    let count: i64 = std.f32.clamp(num(sv, 2), -1.0e6, 1.0e6).to_i64()
     if start < 0 { start = std.num.max(len + start, 0) }
     if count < 0 { count = len - start + count + 1 }
     if start >= len || count <= 0 {

@@ -85,10 +85,11 @@ pub fn angle_vectors(a: Vec3) -> Axes {
     let roll: f32 = (a.z.to_f64() * k).to_f32()
     let sr: f32 = std.f64.sin(roll.to_f64()).to_f32()
     let cr: f32 = std.f64.cos(roll.to_f64()).to_f32()
+    // `-x`, not `0.0 - x`: the sign of a zero goes into the globals and fields of programs, and from there into saved games.
     Axes {
-        forward: v3(cp * cy, cp * sy, 0.0 - sp)
-        right: v3((0.0 - 1.0) * sr * sp * cy + (0.0 - 1.0) * cr * (0.0 - sy), (0.0 - 1.0) * sr * sp * sy + (0.0 - 1.0) * cr * cy, (0.0 - 1.0) * sr * cp)
-        up: v3(cr * sp * cy + (0.0 - sr) * (0.0 - sy), cr * sp * sy + (0.0 - sr) * cy, cr * cp)
+        forward: v3(cp * cy, cp * sy, -sp)
+        right: v3(-1.0 * sr * sp * cy + -1.0 * cr * (-sy), -1.0 * sr * sp * sy + -1.0 * cr * cy, -1.0 * sr * cp)
+        up: v3(cr * sp * cy + (-sr) * (-sy), cr * sp * sy + (-sr) * cy, cr * cp)
     }
 }
 
