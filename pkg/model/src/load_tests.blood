@@ -218,12 +218,30 @@ test "models have what another reader finds in them" {
             push_vec(mut box, a.maxs)
             box.push_u32_le(a.ymaxs.x.to_bits())
             box.push_u32_le(a.rmaxs.x.to_bits())
-            let got: [u64; 14] = [
+            let rest: Vec<u8> = []
+            push_vec(mut rest, a.scale)
+            push_vec(mut rest, a.scale_origin)
+            rest.push_u32_le(a.radius.to_bits())
+            push_vec(mut rest, a.eyepos)
+            rest.push_u32_le(a.size.to_bits())
+            for i in 0..a.st.len() {
+                rest.push_u32_le(if a.onseam[i] { 1 } else { 0 })
+                rest.push_u32_le(a.st[i][0].to_u32())
+                rest.push_u32_le(a.st[i][1].to_u32())
+            }
+            for front in a.tri_front { rest.push(if front { 1 } else { 0 }) }
+            for f in a.frames {
+                rest.push_u32_le(f.firstpose)
+                rest.push_u32_le(f.numposes)
+                rest.push_u32_le(f.interval.to_bits())
+                rest.push_bytes(q.to_bytes(f.name))
+            }
+            let got: [u64; 15] = [
                 a.skins.len(), pics, a.skin_w.to_u64(), a.skin_h.to_u64(), a.numverts.to_u64(), a.tris.len(), a.frames.len(), a.numposes.to_u64()
                 a.synctype.to_u64(), (a.flags & 0x40ff).to_u64(), std.hash.crc32(poses).to_u64(), std.hash.crc32(tris).to_u64()
-                std.hash.crc32(box).to_u64(), skins.to_u64()
+                std.hash.crc32(box).to_u64(), skins.to_u64(), std.hash.crc32(rest).to_u64()
             ]
-            for i in 0u64..14 { if !same("column $i", row, i + 1, got[i])? { ok = false } }
+            for i in 0u64..15 { if !same("column $i", row, i + 1, got[i])? { ok = false } }
             let pose: u32 = 0
             for f in a.frames {
                 assert(f.firstpose == pose && f.numposes > 0 && f.interval > 0.0)
