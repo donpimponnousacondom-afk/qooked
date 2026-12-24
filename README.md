@@ -1,5 +1,121 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/icon.svg" width="96" height="96" alt="The letter Q, its tail is a chainsaw">
 
 # Qooked
+
+Qooked is Quake, the shooter from 1996, ported to the programming language [Blood](https://blood-lang.org). It plays exactly like the original, its light is ray traced, and you carry a chainsaw.
+
+<!-- PICTURES: when docs/images/ holds the four files, delete this line and the line with the arrow below the table.
+
+| | |
+|---|---|
+| ![A corridor with a burning torch on the wall](docs/images/torch.jpg)<br>A torch lights a corridor. The flame is a lamp of its own: its light flickers, bounces from the walls and throws soft shadows. | ![A pool in a stone hall](docs/images/water.jpg)<br>Water bends what lies below it, swallows light with depth and mirrors the hall. |
+| ![A courtyard under a dark sky](docs/images/sky.jpg)<br>A night sky. It is made from the colours of Quake's own sky picture, and it lights the yard below. | ![The chainsaw in the player's hands](docs/images/chainsaw.jpg)<br>The chainsaw. It needs no ammunition, pulls you towards what it cuts, and monsters hear it. |
+
+-->
+
+## Play it
+
+1. Download the file that ends in `-linux-x86_64-librequake.tar.gz` from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases). It holds the program and [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), a free game with its own maps, monsters and music.
+2. Unpack it and start `./qooked`. There is nothing to install.
+3. Choose Single Player, New Game.
+
+**You own Quake?** Take the smaller file without LibreQuake. Qooked finds the Quake of Steam by itself. For any other copy, name the folder that holds `id1`:
+
+```sh
+./qooked -basedir ~/games/quake
+```
+
+The [guide for players](docs/playing.md) explains the settings, network games, saved games and mods.
+
+## Controls
+
+| Key | |
+|---|---|
+| W A S D, mouse | walk, look |
+| left mouse button | attack |
+| space | jump |
+| 1 | chainsaw, and again for the axe |
+| 2 to 8, mouse wheel | the other weapons |
+| F6, F9 | quick save, quick load |
+| F12 | picture of the screen |
+| ` (left of 1) | console |
+| Alt+Enter | whole screen or window |
+| Esc | menu, where you can change all of this |
+
+These are the keys that LibreQuake sets. The original has keys of its own: Ctrl attacks, the arrow keys walk.
+
+## What is special
+
+- **The rules of 1996.** Given the same input, server, view and sounds are the same as in QuakeSpasm, a well kept C version of Quake, down to the last bit.
+- **Light from its source.** Torches, lava, explosions and the sky light the room with traced rays: soft shadows, light that bounces, mirrors in water and metal.
+- **The old textures as real materials.** Qooked works out relief, roughness and metal from Quake's 256 colours when a map loads, so you need no pack of new textures.
+- **It also runs without ray tracing.** Then the light comes from the maps as in 1996, with the same materials, sky, fog and effects.
+- **HDR.** On a screen and desktop that can show it, lava and explosions are brighter than white.
+- **A chainsaw.** You have it from the start, next to the axe.
+- **Rooms you can hear.** Halls echo, tunnels boom, and under water everything sounds dull.
+- **Network games,** together or against each other, also with QuakeSpasm's network code on the other end, and a server for the terminal.
+- **Almost all of it is Blood:** about 50,000 lines. C appears in two places, where the program talks to SDL and to Vulkan. [What the port says about the language](docs/blood.md) is a result of its own.
+
+## What your computer needs
+
+- a 64-bit PC with Linux and glibc 2.31 or newer: Debian 11, Ubuntu 20.04, Fedora 32 or anything later
+- a graphics card with a driver for Vulkan 1.3
+- for the full picture: ray queries, which NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer cards have
+
+We aim at 60 frames per second at 1920 x 1080 on a GeForce RTX 3060 or Radeon RX 6700 XT. Nobody has measured that yet. There is no version for Windows, it is on the [roadmap](docs/roadmap.md).
+
+## How close it is to the original
+
+Our yardstick is [QuakeSpasm](https://github.com/sezero/quakespasm). Its code and ours run without a window, get the same input and write down in every frame what the server knows and what the player sees and hears. Nine games with 18,800 frames and the first 200 frames of all 54 maps of LibreQuake come out equal. Every change is tested against that. [docs/parity.md](docs/parity.md) explains how it works and how to repeat it.
+
+Different on purpose: the picture, the echo of rooms, the chainsaw, and the rhythm above 72 frames per second, where the picture runs faster than the world, as in vkQuake.
+
+## Build it
+
+You need Linux, git, curl, a C compiler, cmake, ninja and pkg-config. [Development](docs/development.md) has the details.
+
+```sh
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
+export PATH="$HOME/.blood/bin:$PATH"
+
+git clone https://github.com/donpimponnousacondom-afk/qooked
+cd qooked
+tools/deps/sdl3.sh        # builds SDL3, about two minutes
+tools/shaders.sh          # compiles the shaders, fetches the tools for it
+tools/get-data.sh         # fetches LibreQuake
+blood build qooked.main --release -o build/qooked
+build/qooked
+```
+
+## Documents
+
+| | |
+|---|---|
+| [Playing](docs/playing.md) | game data, controls, every setting, network games, mods |
+| [Architecture](docs/architecture.md) | how the parts fit together, and a frame from the key to the picture |
+| [Development](docs/development.md) | set up, build, test, debug, add things |
+| [Rendering](docs/rendering.md) | how the picture is made |
+| [Parity](docs/parity.md) | how Qooked is compared with the C program |
+| [Porting](docs/porting.md) | rules for turning Quake's C into Blood |
+| [Blood](docs/blood.md) | what this port says about the language |
+| [Roadmap](docs/roadmap.md) | what is done, what comes next, what does not |
+| [Releasing](docs/releasing.md) | how a version is made and checked |
+| [Changelog](CHANGELOG.md), [Credits](CREDITS.md) | what changed, and whose work this is |
+| [Contributing](CONTRIBUTING.md), [Security](SECURITY.md) | how to help, how to report a hole |
+
+## Status
+
+Version 0.1 is young. AI agents wrote it in one day, on 24 December 2026, and nobody has played it for long. The whole game is there. What we know to be missing or untested:
+
+- **No real graphics card has drawn it yet.** All tests ran on Mesa's lavapipe, a Vulkan driver for the CPU. If your card shows something odd, please [tell us](https://github.com/donpimponnousacondom-afk/qooked/issues).
+- HDR output, gamepads and Wayland have only been tried with stand-ins, and nobody has listened to the sound with ears.
+- We only have free data. The original Quake and its mission packs should work, but we could not try them.
+- No QuakeWorld, no replacement textures, no music as mp3 or flac.
+
+The [roadmap](docs/roadmap.md) has the full list.
+
+## Credits and licence
+
+Qooked derives from the source code of Quake, copyright (C) 1996-1997 Id Software, Inc., and of QuakeSpasm by its many authors. It is free software under the GNU General Public License, version 2 or (at your option) any later version, see [LICENSE](LICENSE). Quake is a trademark of its owner; this project has no connection to id Software. [CREDITS.md](CREDITS.md) names everything we build on.
 
 Created in [T3 Code](https://t3.codes).
