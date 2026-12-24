@@ -2,26 +2,17 @@
 // builtins_text.blood, the extensions of DarkPlaces and ZQuake in builtins_ext.blood.
 namespace sv
 
-/// Lights of the 2021 release in `effects` (EF_QEX_), which other mods use for something else.
-const NO_QEX_LIGHTS: i32 = -113
-
 /// What the builtins remember between calls. `load_progs` starts it afresh for every map.
 pub struct Builtins {
     /// What the player that monsters look for can see (checkpvs).
     pub pvs: Vec<u8> = []
     /// The text of each precached model inside the machine, 0 if it has none yet.
     pub model_text: Vec<i32> = []
-    /// Bits of `effects` that may go to clients (pr_effects_mask): `effects & sv.bi.effects_mask`.
-    pub effects_mask: i32 = NO_QEX_LIGHTS
+    /// The programs are those of the 2021 release.
+    pub rerelease: bool = false
     /// Texts of the 2021 release by their key.
     pub texts: Map<str, str> = Map.new()
-    /// Words of the last `tokenize`.
-    pub words: Vec<str> = []
 }
-
-/// Numbers that only `load_progs` gives out, for functions of the 2021 progs: one that is not supported, one that says 0.
-const EX_FIXME: i32 = 1000
-const EX_ZERO: i32 = 1001
 
 /// pr_builtins[n]
 pub fn call_builtin(mut cx: q.Ctx, mut sv: Server, n: u32) fails { q.Stop } {
@@ -81,11 +72,12 @@ pub fn call_builtin(mut cx: q.Ctx, mut sv: Server, n: u32) fails { q.Stop } {
         73 => pf_sprint(mut cx, mut sv, q.SVC_CENTERPRINT)
         74 => pf_ambientsound(mut cx, mut sv)
         78 => pf_setspawnparms(mut cx, mut sv)?
-        79 | 1001 => sv.vm.set_gf(progs.OFS_RETURN, 0.0)
+        79 => sv.vm.set_gf(progs.OFS_RETURN, 0.0)
         80 => pf_localsound(mut cx, mut sv)
+        90 | 91 if sv.bi.rerelease => sv.vm.set_gf(progs.OFS_RETURN, 0.0)
         _ => {
             if !call_extension(mut cx, mut sv, n)? {
-                if n >= 93 && n != 1000 { run_error(mut cx, mut sv, "Bad builtin call number $n")? }
+                if n >= 93 { run_error(mut cx, mut sv, "Bad builtin call number $n")? }
                 run_error(mut cx, mut sv, "unimplemented builtin")?
             }
         }
@@ -163,7 +155,7 @@ priv fn pf_setmodel(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
 
 /// PR_SetEngineString for a precached name: the text the entity keeps, which outlives the temporary ones.
 priv fn model_text(mut sv: Server, i: u64) -> i32 {
-    if i == 0 { return 0 }
+    if i >= sv.model_precache.len() { return sv.vm.new_text("") }
     while sv.bi.model_text.len() <= i { sv.bi.model_text.push(0) }
     if sv.bi.model_text[i] == 0 {
         let at: i32 = sv.vm.new_text(sv.model_precache[i])
