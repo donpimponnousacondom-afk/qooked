@@ -64,7 +64,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         g.cx.cmd.add("sv_protocol ${o.get("--protocol", "666")}\nskill ${o.get("--skill", "1")}\n")
     } else if o.has("--map") || o.has("--demo") {
         // Settings as in the real program, but no demo loop.
-        g.cx.cv.set(.ClStartdemos, "0")
+        g.cl.cls.demonum = -1
     }
     if o.has("--cvars") { g.cx.cmd.add("${o.get("--cvars", "")}\n") }
     if o.has("--map") { g.cx.cmd.add("map ${o.get("--map", "")}\n") }

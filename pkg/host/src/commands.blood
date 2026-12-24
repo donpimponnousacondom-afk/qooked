@@ -16,7 +16,7 @@ pub const COMMANDS: [str; 73] = [
 /// Cbuf_Execute: until the buffer is empty, a `wait` was read, or a saved game has to be fetched.
 fn Game.run_commands(mut g: Game) fails { q.Stop } {
     if g.answer.is_some() { g.load_answer()? }
-    let apart: bool = g.cx.cv.f(.HostMaxfps) > 72.0 && !g.cl.cls.timedemo && !g.exact
+    let apart: bool = g.apart()
     // With many pictures for each server frame, `wait` lasts until the next one of those.
     if apart && g.cx.cmd.wait && (g.sv.active || g.cl.cls.state == .Connected) { return }
     g.cx.cmd.wait = false
@@ -178,14 +178,9 @@ priv fn Game.demo_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         g.shutdown_server(false)
         g.cl.cls.demonum = next
     }
-    if name == "record" && a.len() > 2 && !g.cl.cls.playing {
-        g.start_map(a.at(2))?
-        if g.cl.cls.state != .Connected { return true }
-    }
     let done: bool = cl.demo_command(mut g.cx, mut g.cl, a)?
     if done && g.cl.cls.playing && (name == "playdemo" || name == "timedemo") {
         if g.ui.dest == .Console { g.ui.dest = .Game }
-        g.cl.models = model.Models {}
     }
     done
 }
@@ -223,7 +218,7 @@ priv fn Game.startdemos(mut g: Game, a: q.Args) {
     for i in 1..std.num.max(a.len(), 1) { if list.len() < 8 { list.push(a.at(i)) } }
     g.cx.print("${list.len()} demo(s) in loop\n")
     g.cl.cls.demos = list
-    if g.sv.active || g.cl.cls.demonum == -1 && g.cl.cls.state != .Disconnected || g.cl.cls.playing || g.dialing != 0 || g.asked {
+    if g.sv.active || g.cl.cls.demonum == -1 || g.cl.cls.playing {
         g.cl.cls.demonum = -1
         return
     }

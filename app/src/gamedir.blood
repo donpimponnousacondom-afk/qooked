@@ -91,7 +91,7 @@ priv fn write(mut g: host.Game, path: str, data: Vec<u8>) needs { std.sys.Fs } {
 }
 
 priv fn change(mut g: host.Game, base: str, name: str, music: bool) needs { std.sys.Fs } {
-    let files: Option<q.Files> = try { .Some(load(base, [name], "", music)?) } catch {
+    let files: Option<q.Files> = try { .Some(load(base, [name.clone()], "", music)?) } catch {
         std.sys.IoError { .. } => .None
         q.BadPack { .. } => .None
     }

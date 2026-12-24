@@ -50,7 +50,7 @@ priv fn Game.step(mut g: Game) fails { q.Stop } {
     g.dial()?
     g.net.tick(g.cx.realtime)
 
-    if g.cx.cv.f(.HostMaxfps) <= 72.0 || g.cl.cls.timedemo || g.exact {
+    if !g.apart() {
         // One server frame for each picture, exactly as in C.
         g.accum = 0.0
         if g.sv.active {
@@ -73,6 +73,9 @@ priv fn Game.step(mut g: Game) fails { q.Stop } {
     }
     if g.cl.cls.state == .Connected { g.read_server()? }
 }
+
+/// Pictures come faster than the server runs.
+fn Game.apart(g: Game) -> bool { g.cx.cv.f(.HostMaxfps) > 72.0 && !g.cl.cls.timedemo && !g.exact }
 
 /// CL_SendCmd
 priv fn Game.send_moves(mut g: Game) {
@@ -117,7 +120,7 @@ priv fn Game.server_frame(mut g: Game) fails { q.Stop } {
         i += 1
     }
     // In single player the world stands still behind a menu or the console.
-    g.sv.frozen = g.sv.maxclients == 1 && g.ui.dest != .Game && g.ui.dest != .Message
+    g.sv.main.frozen = g.ui.dest != .Game
     sv.frame(mut g.cx, mut g.sv)?
     g.flush_server()
     g.net.set_info(g.sv.name, g.guests.len().to_u32())
@@ -153,6 +156,8 @@ priv fn Game.read_server(mut g: Game) fails { q.Stop } {
         while g.net.recv(conn) is .Some(p) { g.cl.cls.inbox.push(q.Packet { reliable: p.reliable, data: p.data }) }
         if g.net.status(conn) == .Closed && g.cl.cls.inbox.len() == 0 { fail .Error("CL_ReadFromServer: lost server connection") }
     }
+    // Moves without smoothing if a message from our own server comes with every picture.
+    cl.set_local(mut g.cl, g.sv.active && !g.apart())
     cl.read_from_server(mut g.cx, mut g.cl)?
     // SCR_EndLoadingPlaque
     if g.cl.cls.signon >= 4 { g.ui.loading = false }
@@ -206,8 +211,11 @@ priv fn Game.show(mut g: Game) {
     }
     ui.draw(mut g.cx, mut g.ui, g.cl, mut g.quads)
     let cmds: Vec<q.SndCmd> = std.mem.take(mut g.cl.sounds)
+    let more: Vec<q.SndCmd> = std.mem.take(mut g.ui.con.sounds)
+    for c in more { cmds.push(c.clone()) }
     g.sounds = move cmds
     g.listen()
+    for f in ui.take_files(mut g.ui) { g.wants.push(Want.Write { path: f.name.clone(), data: f.data.clone() }) }
     if g.ui.wants_saves { g.ui.wants_saves = false; g.wants.push(Want.Saves) }
     if g.ui.wants_shot { g.ui.wants_shot = false; g.wants.push(Want.Shot { path: "" }) }
     if g.ui.wants_servers { g.ui.wants_servers = false; g.net.search(g.cx.realtime); g.searching = true }

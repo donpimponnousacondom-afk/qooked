@@ -40,7 +40,7 @@ pub fn client_command(mut cx: q.Ctx, mut sv: Server, c: u32, line: str) -> bool 
         "spawn" => spawn(mut cx, mut sv, c)?
         "begin" => { sv.clients[c].spawned = true }
         "kick" => { if !is_deathmatch(sv) { kick(mut cx, mut sv, .Some(c), a)? } }
-        "give" => give(cx, mut sv, c, a)
+        "give" => give_item(cx, mut sv, c, a)
         _ => {
             cx.print("Unknown command \"${a.at(0)}\"\n")
             return false
@@ -440,7 +440,7 @@ fn active_command(mut cx: q.Ctx, mut sv: Server, name: str, a: q.Args) -> bool f
             cx.print("${sv.vm.num_edicts} entities\n")
             for e in 0..sv.vm.num_edicts { cx.print(sv.vm.print_edict(e)) }
         }
-        "edictcount" => count_edicts(mut cx, sv)
+        "edictcount" => cx.print(sv.vm.count_edicts())
         "profile" => {
             let text: str = sv.vm.profile()
             cx.print(text)
@@ -465,22 +465,3 @@ fn choose_protocol(mut cx: q.Ctx, sv: Server, a: q.Args) {
     }
 }
 
-/// ED_Count
-fn count_edicts(mut cx: q.Ctx, sv: Server) {
-    let active: u32 = 0
-    let models: u32 = 0
-    let solid: u32 = 0
-    let step: u32 = 0
-    for e in 0..sv.vm.num_edicts {
-        if sv.vm.free[e] { continue }
-        active += 1
-        if sv.vm.f(e, progs.E_SOLID) != 0.0 { solid += 1 }
-        if sv.vm.i(e, progs.E_MODEL) != 0 { models += 1 }
-        if sv.vm.f(e, progs.E_MOVETYPE) == q.MOVETYPE_STEP.to_f32() { step += 1 }
-    }
-    cx.print("num_edicts:${q.pad_left("${sv.vm.num_edicts}", 3)}\n")
-    cx.print("active    :${q.pad_left("$active", 3)}\n")
-    cx.print("view      :${q.pad_left("$models", 3)}\n")
-    cx.print("touch     :${q.pad_left("$solid", 3)}\n")
-    cx.print("step      :${q.pad_left("$step", 3)}\n")
-}
