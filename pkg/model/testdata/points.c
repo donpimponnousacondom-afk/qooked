@@ -1,6 +1,6 @@
 // Makes points.txt: asks QuakeSpasm's own code what leaf, view and light a map has at many points.
 // RecursiveLightPoint, R_LightPoint and SV_AddToFatPVS are from QuakeSpasm (https://github.com/sezero/quakespasm),
-// (C) id Software, John Fitzgibbons and others, GPL-2.0-or-later. The rest is a small loader for version 29.
+// (C) id Software, John Fitzgibbons and others, GPL-2.0-or-later. The rest is a small loader for version 29 and BSP2.
 //   gcc -O1 -ffp-contract=off -w -o points points.c -lm && ./points data/maps/start data/maps/lq_e1m1 ...
 #include <stdio.h>
 #include <stdlib.h>
@@ -178,24 +178,27 @@ static void SV_AddToFatPVS(vec3_t org,mnode_t*node){while(1){if(node->contents<0
 static unsigned crc(unsigned c,const void*p,int n){const byte*b=p;c=~c;while(n--){c^=*b++;for(int k=0;k<8;k++)c=c&1?(c>>1)^0xedb88320u:c>>1;}return ~c;}
 static byte*load(const char*n,long*len){FILE*f=fopen(n,"rb");if(!f)return 0;fseek(f,0,2);*len=ftell(f);rewind(f);byte*b=malloc(*len+16);fread(b,1,*len,f);fclose(f);return b;}
 int main(int c,char**v){for(int a=1;a<c;a++){char p[500];long len,ll;sprintf(p,"%s.bsp",v[a]);byte*d=load(p,&len);sprintf(p,"%s.lit",v[a]);byte*lit=load(p,&ll);
- if(*(int*)d!=29)continue; int*h=(int*)d+1;
+ int W=*(int*)d==0x32505342; if(*(int*)d!=29&&!W)continue; int*h=(int*)d+1;
 #define L(i) (d+h[2*(i)])
 #define N(i,s) (h[2*(i)+1]/(s))
  qmodel_t m;memset(&m,0,sizeof m);cl.worldmodel=&m;for(int i=0;i<256;i++)d_lightstylevalue[i]=256;
  int nl=N(8,1);m.lightdata=malloc(nl*3+99);if(lit)memcpy(m.lightdata,lit+8,nl*3);else for(int i=0;i<nl*3;i++)m.lightdata[i]=L(8)[i/3];
  int np=N(1,20);mplane_t*pl=(mplane_t*)L(1);mtexinfo_t*ti=(mtexinfo_t*)L(6);
- int nf=N(7,20);m.surfaces=calloc(nf,sizeof(msurface_t));int*se=(int*)L(13);unsigned short*ed=(unsigned short*)L(12);float*ve=(float*)L(3);
- for(int i=0;i<nf;i++){byte*f=L(7)+20*i;msurface_t*s=m.surfaces+i;s->plane=pl+*(unsigned short*)f;s->texinfo=ti+*(unsigned short*)(f+10);int fe=*(int*)(f+4),ne=*(unsigned short*)(f+8);
+ int nf=N(7,W?28:20);m.surfaces=calloc(nf,sizeof(msurface_t));int*se=(int*)L(13);unsigned short*ed=(unsigned short*)L(12);unsigned*el=(unsigned*)ed;
+#define E(i) (W?el[i]:ed[i])
+float*ve=(float*)L(3);
+ for(int i=0;i<nf;i++){byte*f=L(7)+(W?28:20)*i;msurface_t*s=m.surfaces+i;int*fi=(int*)f;s->plane=pl+(W?fi[0]:*(unsigned short*)f);s->texinfo=ti+(W?fi[4]:*(unsigned short*)(f+10));int fe=W?fi[2]:fi[1],ne=W?fi[3]:*(unsigned short*)(f+8);if(W)f+=8;
   if(s->texinfo->flags&1)s->flags=1;memcpy(s->styles,f+12,4);int lo=*(int*)(f+16);s->samples=lo<0?0:m.lightdata+lo*3;
-  float mi[2]={FLT_MAX,FLT_MAX},ma[2]={-FLT_MAX,-FLT_MAX};for(int k=0;k<ne;k++){int e=se[fe+k];float*q=ve+3*(e>=0?ed[2*e]:ed[-2*e+1]);for(int j=0;j<2;j++){float val=(double)q[0]*(double)s->texinfo->vecs[j][0]+(double)q[1]*(double)s->texinfo->vecs[j][1]+(double)q[2]*(double)s->texinfo->vecs[j][2]+(double)s->texinfo->vecs[j][3];if(val<mi[j])mi[j]=val;if(val>ma[j])ma[j]=val;}}
+  float mi[2]={FLT_MAX,FLT_MAX},ma[2]={-FLT_MAX,-FLT_MAX};for(int k=0;k<ne;k++){int e=se[fe+k];float*q=ve+3*(e>=0?E(2*e):E(-2*e+1));for(int j=0;j<2;j++){float val=(double)q[0]*(double)s->texinfo->vecs[j][0]+(double)q[1]*(double)s->texinfo->vecs[j][1]+(double)q[2]*(double)s->texinfo->vecs[j][2]+(double)s->texinfo->vecs[j][3];if(val<mi[j])mi[j]=val;if(val>ma[j])ma[j]=val;}}
   for(int j=0;j<2;j++){int b0=floor(mi[j]/16),b1=ceil(ma[j]/16);s->texturemins[j]=b0*16;s->extents[j]=(b1-b0)*16;}}
- int nlf=N(10,28);m.leafs=calloc(nlf,sizeof(mnode_t));for(int i=0;i<nlf;i++){byte*f=L(10)+28*i;m.leafs[i].contents=*(int*)f;m.leafs[i].visofs=*(int*)(f+4);for(int k=0;k<6;k++)m.leafs[i].mm[k]=((short*)(f+8))[k];}
- int nn=N(5,24);m.nodes=calloc(nn,sizeof(mnode_t));for(int i=0;i<nn;i++){byte*f=L(5)+24*i;mnode_t*n=m.nodes+i;n->plane=pl+*(int*)f;for(int k=0;k<2;k++){int q=((unsigned short*)(f+4))[k];n->children[k]=q<nn?m.nodes+q:m.leafs+65535-q;}n->firstsurface=*(unsigned short*)(f+20);n->numsurfaces=*(unsigned short*)(f+22);}
+ int nlf=N(10,W?44:28);m.leafs=calloc(nlf,sizeof(mnode_t));for(int i=0;i<nlf;i++){byte*f=L(10)+(W?44:28)*i;m.leafs[i].contents=*(int*)f;m.leafs[i].visofs=*(int*)(f+4);for(int k=0;k<6;k++)m.leafs[i].mm[k]=W?((float*)(f+8))[k]:((short*)(f+8))[k];}
+ int nn=N(5,W?44:24);m.nodes=calloc(nn,sizeof(mnode_t));for(int i=0;i<nn;i++){byte*f=L(5)+(W?44:24)*i;mnode_t*n=m.nodes+i;n->plane=pl+*(int*)f;for(int k=0;k<2;k++){int q=W?((int*)(f+4))[k]:((unsigned short*)(f+4))[k];n->children[k]=W?(q>=0?m.nodes+q:m.leafs-1-q):q<nn?m.nodes+q:m.leafs+65535-q;}n->firstsurface=W?*(int*)(f+36):*(unsigned short*)(f+20);n->numsurfaces=W?*(int*)(f+40):*(unsigned short*)(f+22);}
  m.visdata=N(4,1)?L(4):0;m.numleafs=*(int*)(L(14)+52);
- unsigned cl_=0,cv=0,cc=0;int lit_=0;
+ unsigned cl_=0,cv=0,cc=0,cs=0;int lit_=0;
  for(int i=1;i<nlf;i+=7){float*b=m.leafs[i].mm;vec3_t p={(b[0]+b[3])*0.5f,(b[1]+b[4])*0.5f,(b[2]+b[5])*0.5f};
   mnode_t*n=m.nodes;while(n->contents>=0){float dd=DotProduct(p,n->plane->normal)-n->plane->dist;n=n->children[dd>0?0:1];}int li=n-m.leafs;cl_=crc(cl_,&li,4);
   fatbytes=(m.numleafs+7)>>3;memset(fat,0,fatbytes);SV_AddToFatPVS(p,m.nodes);cv=crc(cv,fat,fatbytes);
-  R_LightPoint(p);int col[3]={lightcolor[0],lightcolor[1],lightcolor[2]};if(col[0]+col[1]+col[2])lit_++;cc=crc(cc,col,12);}
- char*s=strrchr(v[a],'/');printf("%s %u %u %u %d\n",s?s+1:v[a],cl_,cv,cc,lit_);}
+  R_LightPoint(p);int col[3]={lightcolor[0],lightcolor[1],lightcolor[2]};if(col[0]+col[1]+col[2])lit_++;cc=crc(cc,col,12);
+  for(int j=0;j<256;j++)d_lightstylevalue[j]=(j*37+100)%300;R_LightPoint(p);for(int j=0;j<3;j++)col[j]=lightcolor[j];cs=crc(cs,col,12);for(int j=0;j<256;j++)d_lightstylevalue[j]=256;}
+ char*s=strrchr(v[a],'/');printf("%s %u %u %u %d %u\n",s?s+1:v[a],cl_,cv,cc,lit_,cs);}
 }
