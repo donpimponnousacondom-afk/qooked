@@ -32,7 +32,7 @@ void main() {
     for (uint i = 0u; i < pc.rays; i++) {
       vec3 dir = sample_cosine(g.ng, blue(lo, 8u + i).xy);
       if (dot(dir, g.ng) < 0.01) dir = normalize(dir + 0.02 * g.ng);
-      Seen s = see(org, dir, MASK_BOUNCE, 1.0, 0.3);
+      Seen s = see(org, dir, MASK_BOUNCE | body_mask(g.flags), 1.0, 0.3);
       float l = luminance(s.light);
       A += vec4(s.light * pc.scale, 1.0 - exp(-s.t / 48.0));   // r_gi 0 darkens the bounces, not what is mirrored
       B += vec4(dir * (l * pc.scale), s.sky ? 1.0 : 0.0);

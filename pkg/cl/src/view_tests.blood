@@ -499,6 +499,8 @@ test "a player at the start of a map" {
     }
 }
 
+fn own_body(s: q.Scene) -> q.DrawEnt { s.body ?? q.DrawEnt { id: 0, model: 0 } }
+
 test "stairs, death, teleport, pause" {
     provide { std.sys.Host } {
         let g: Rig = stage()?
@@ -509,10 +511,13 @@ test "stairs, death, teleport, pause" {
         tick(mut g, mut s)
         // At most 12 below, then up at 80 units per second.
         assert std.f32.abs(s.view.org.z - (z + 4.0)) < 0.01
+        // The body around the eye climbs with it.
+        assert std.f32.abs(own_body(s).org.z - (g.c.ents[1].origin.z - 12.0)) < 0.01
         tick(mut g, mut s)
         assert std.f32.abs(s.view.org.z - (z + 4.0 + 80.0 / 72.0)) < 0.01
         for _ in 0..20 { tick(mut g, mut s) }
         assert std.f32.abs(s.view.org.z - (z + 16.0)) < 0.01
+        assert own_body(s).org.z == g.c.ents[1].origin.z
 
         g.c.st.paused = true
         g.c.ents[1].origin.x += 5.0
@@ -529,6 +534,11 @@ test "stairs, death, teleport, pause" {
         g.c.st.stats[0] = 0
         tick(mut g, mut s)
         assert s.view.angles.z == 80.0 && s.gun.is_none()
+        // Nobody stands where the camera of an intermission is.
+        g.c.st.intermission = 1
+        tick(mut g, mut s)
+        assert s.body.is_none() && s.ents.len() == 3
+        g.c.st.intermission = 0
 
         // The same map again counts as a new one.
         clear_particles(mut g.c)
@@ -559,6 +569,13 @@ test "lights have the colour of what makes them" {
         g.c.lights[rocket].die = 1000.0
         tick(mut g, mut s)
         assert s.lights.len() == 2 && s.lights[1].color.x > s.lights[1].color.z * 2.0
+        // Our powerups shine from inside of our body. A rocket does as long as it is there.
+        g.c.lights[rocket].origin = g.c.ents[1].origin.add(q.v3(8.0, 0.0, 16.0))
+        tick(mut g, mut s)
+        assert s.lights[0].own && s.lights[1].own
+        g.c.lights[rocket].origin.x += 60.0
+        tick(mut g, mut s)
+        assert s.lights[0].own && !s.lights[1].own
 
         // A bolt from the player: pieces that glow, and light along it.
         let bolt: u32 = g.c.models.load(mut g.cx, "progs/bolt2.mdl")
@@ -568,6 +585,11 @@ test "lights have the colour of what makes them" {
         tick(mut g, mut s)
         assert s.ents.len() == 13 && s.lights.len() == 5
         assert s.ents[12].id == 200009 && s.ents[12].glow == 1.0 && s.ents[12].jumped
+        assert s.lights[2].own && s.lights[3].own && s.lights[4].own
+        g.c.p.beams[0].entity = 2
+        update_beams(mut g.cx, mut g.c)
+        tick(mut g, mut s)
+        assert s.lights.len() == 5 && !s.lights[2].own && !s.lights[4].own
         g.cx.cv.set(.RDynamic, "0")
         tick(mut g, mut s)
         assert s.lights.is_empty()
@@ -594,5 +616,49 @@ test "the camera behind the player stays out of walls" {
         let me: q.Vec3 = g.c.ents[1].origin
         let floor: q.Vec3 = trace_line(g.c, me, me.add(q.v3(0.0, 0.0, -4000.0)))
         assert me.z - floor.z > 1.0 && me.z - floor.z < 60.0
+    }
+}
+
+test "the player's own body steps back until no gun sticks in a wall" {
+    provide { std.sys.Host } {
+        let g: Rig = stage()?
+        let s = q.Scene {}
+        let start: q.Vec3 = g.c.ents[1].origin
+        for turn in 0..12 {
+            g.c.st.viewangles = q.v3(0.0, turn.to_f32() * 30.0, 0.0)
+            let ahead: q.Vec3 = q.angle_vectors(g.c.st.viewangles).forward
+            let gun: q.Vec3 = start.add(q.v3(0.0, 0.0, 5.0))
+            let far: f32 = trace_line(g.c, gun, gun.ma(4000.0, ahead)).sub(gun).dot(ahead)
+            for left in [60.0f32, 16.0] {
+                g.c.ents[1].origin = start.ma(far - left, ahead)
+                tick(mut g, mut s)
+                assert std.f32.abs(own_body(s).org.sub(start).dot(ahead) - (far - std.f32.max(left, 30.0))) < 0.2
+            }
+        }
+        // The dead hold no gun.
+        g.c.st.stats[0] = 0
+        tick(mut g, mut s)
+        assert own_body(s).org == g.c.ents[1].origin
+    }
+}
+
+test "the player's own body holds the saw that others see" {
+    provide { std.sys.Host } {
+        let g: Rig = stage()?
+        let s = q.Scene {}
+        g.cx.files.add_file("progs/g_saw.mdl", std.sys.Fs.read("assets/qooked/progs/g_saw.mdl")?)
+        let saw: u32 = g.c.models.load(mut g.cx, "progs/g_saw.mdl")
+        g.c.st.saw_model = .Some(saw)
+        tick(mut g, mut s)
+        assert s.body.is_some() && s.body_saw.is_none()
+        g.c.ents[1].effects = EF_SAW
+        tick(mut g, mut s)
+        // Not among the things that the eye sees, and no second engine.
+        assert s.ents.len() == 3 && s.saws.is_empty()
+        let .Some(held) = s.body_saw else { assert false; return }
+        assert held.model == saw && held.org.sub(own_body(s).org).length() < 30.0
+        g.cx.cv.set(.ChaseActive, "1")
+        tick(mut g, mut s)
+        assert s.body_saw.is_none() && s.ents.len() == 5 && s.ents[4].id == held.id && s.saws.len() == 1
     }
 }

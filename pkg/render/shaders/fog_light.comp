@@ -15,7 +15,7 @@ PUSH(uint light; uint share; uint past; uvec3 dim; uint use_past; uint sky;)
 #define FRAMES 48.0           // as many as are remembered
 vec3 cell_pos(vec3 at) { return F.eye + view_ray(at.xy) * fog_depth(at.z); }
 
-// Does the sky (or nothing) lie at the end of the ray?
+// Does the sky (or nothing) lie at the end of the ray? No ray of the fog sees the player's own body: the nearest cells are inside of it.
 bool sees_sky(vec3 p, vec3 dir) {
   Hit h = trace(p, dir, 0.0, 1e5, MASK_SHADOW | MASK_SKY);
   return !h.hit || h.part == PART_SKY;

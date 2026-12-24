@@ -146,7 +146,9 @@ priv fn show_saws(mut c: Client, chase: bool, mut out: q.Scene) {
     for i in 1..n {
         let e: Ent = c.ents[i]
         let mine: bool = i.to_i64() == own.to_i64()
-        if (e.effects & EF_SAW) == 0 || e.model.is_none() || e.msgtime != c.st.mtime[0] || (mine && !chase) { continue }
+        // Our own engine is known already, and the eye sees the saw in the hands before it. Only `out.body` holds another one.
+        let inside: bool = mine && !chase
+        if (e.effects & EF_SAW) == 0 || e.model.is_none() || e.msgtime != c.st.mtime[0] || (inside && out.body.is_none()) { continue }
         let at: u64 = 0
         if !mine {
             at = c.v.saw.all.len()
@@ -175,13 +177,20 @@ priv fn show_saws(mut c: Client, chase: bool, mut out: q.Scene) {
         s.up = a.up.scale(HAND_SIZE)
         s.speed = if mine { c.st.velocity } else { q.Vec3 {} }
         s.wet = contents_at(c, where) <= q.CONTENTS_WATER
-        c.v.saw.all[at].now = s
-        out.saws.push(s)
+        if !inside {
+            c.v.saw.all[at].now = s
+            out.saws.push(s)
+        }
         if model.to_u64() < c.models.list.len() {
             if c.models.list[model.to_u64()].what is .Alias { at: x } {
                 if c.models.alias[x].frames.len() > SAW_IN_HAND.to_u64() {
                     let pose: u32 = c.models.alias[x].frames[SAW_IN_HAND].firstpose
-                    out.ents.push(q.DrawEnt { id: 600000 + i.to_u32(), model, org: where, angles: turn, pose_a: pose, pose_b: pose, scale: HAND_SIZE, jumped: !e.seen })
+                    let held: q.DrawEnt = q.DrawEnt { id: 600000 + i.to_u32(), model, org: where, angles: turn, pose_a: pose, pose_b: pose, scale: HAND_SIZE, jumped: !e.seen }
+                    if !inside { out.ents.push(held) }
+                    if inside && out.body is .Some(b) {
+                        held.org = where.add(b.org.sub(e.origin))
+                        out.body_saw = .Some(held)
+                    }
                 }
             }
         }
@@ -202,19 +211,20 @@ priv fn saw_lights(cx: q.Ctx, c: Client, saws: [q.Saw], mut out: Vec<q.DynLight>
     for i in 0..saws.len() {
         let s: q.Saw = saws[i]
         let id: u32 = 610000 + s.id * 4
+        let own: bool = s.id.to_i64() == c.st.viewentity.to_i64()
         let n: u32 = s.id * 8
         if s.rev > 0.03 && !s.wet {
             // Between the two ends and a little behind them, so that it lights the engine and the floor and not one spot.
             let from: q.Vec3 = s.pipe(0).lerp(s.pipe(1), 0.5).ma(4.0, s.up).ma(-3.0, s.ahead)
             let flick: f32 = 0.86 + 0.14 * hum(time, 24.0, n + 100)
             let far: f32 = (42.0 + 40.0 * s.heat + 26.0 * s.load) * flick + 95.0 * s.pop
-            out.push(q.DynLight { id, org: from, radius: far, color: q.v3(1.0, 0.38 + 0.16 * s.pop, 0.10 + 0.10 * s.pop) })
+            out.push(q.DynLight { id, org: from, radius: far, color: q.v3(1.0, 0.38 + 0.16 * s.pop, 0.10 + 0.10 * s.pop), own })
         }
         if s.bites && s.stuff != .Flesh && s.stuff != .Wood && !s.wet {
             let flick: f32 = 0.72 + 0.28 * hum(time, 33.0, n + 101) + 0.12 * hum(time, 7.0, n + 102)
             let metal: bool = s.stuff == .Metal
             let color: q.Vec3 = if metal { q.v3(1.0, 0.80, 0.55) } else { q.v3(1.0, 0.58, 0.24) }
-            out.push(q.DynLight { id: id + 1, org: s.at.ma(7.0, s.normal), radius: (if metal { 250.0 } else { 215.0 }) * flick * (0.4 + 0.6 * s.load), color })
+            out.push(q.DynLight { id: id + 1, org: s.at.ma(7.0, s.normal), radius: (if metal { 250.0 } else { 215.0 }) * flick * (0.4 + 0.6 * s.load), color, own })
         }
     }
     for i in 1..c.ents.len() {

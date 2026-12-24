@@ -111,6 +111,7 @@ Seen see(vec3 org, vec3 dir, uint mask, float rough, float sky_rough) {
   return s;
 }
 
+// Both without the player's own body: add body_mask().
 #define MASK_BOUNCE (MASK_WORLD | MASK_MODELS | MASK_LIQUID | MASK_SKY)   // no flames: their light comes from their lamp
 // Mirrors show everything but the gun; flames only where one can make out their shape, for direct light brings the shine of their lamp.
 uint mirror_mask(float rough) { return MASK_BOUNCE | (rough < 0.25 ? MASK_LAMPS : 0u); }
@@ -136,7 +137,7 @@ vec3 mirror_dir(vec3 n, vec3 ng, vec3 v, float rough, vec2 u, out float pdf) {
 vec4 mirror_ray(vec3 p, vec3 n, vec3 ng, vec3 v, float rough, vec2 u) {
   float pdf;
   vec3 d = mirror_dir(n, ng, v, rough, u, pdf);
-  Seen s = see(ray_start(p, ng, F.eye), d, mirror_mask(rough), rough, 0.0);
+  Seen s = see(ray_start(p, ng, F.eye), d, mirror_mask(rough) | MASK_BODY, rough, 0.0);
   return vec4(s.light, s.t);
 }
 #endif

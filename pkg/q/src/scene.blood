@@ -60,6 +60,8 @@ pub struct DynLight {
     /// Reach in map units, as in dlight_t.
     pub radius: f32 = 0.0
     pub color: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// It starts in the player's own body: his flash, his powerups, what he holds. `Scene.body` throws no shadow in it.
+    pub own: bool = false
 }
 
 @repr(u32) @derive(Copy, Eq, Show, std.EnumTag)
@@ -94,9 +96,11 @@ pub struct Scene {
     pub ents: Vec<DrawEnt> = []
     /// The weapon in the player's hands. It is drawn with its own narrow depth range.
     pub gun: Option<DrawEnt> = .None
-    /// The player's own body while the camera looks out of its head. Never draw it for the eye. The renderer takes only its effects from it
-    /// (muzzle flash, light of powerups): it has no shadow and no mirror image yet.
+    /// The player's own body while the camera looks out of its head. Never draw it for the eye: it is there for its effects (muzzle flash,
+    /// light of powerups), its shadow and its mirror image.
     pub body: Option<DrawEnt> = .None
+    /// The chainsaw in the hands of `body`, as others see it.
+    pub body_saw: Option<DrawEnt> = .None
     pub lights: Vec<DynLight> = []
     pub parts: Vec<Particle> = []
     /// Chainsaws whose engine runs: our own first.
@@ -123,6 +127,12 @@ pub struct Scene {
     pub paused: bool = false
     /// A menu, the console or a question lies over the picture. The world may go on behind it, when others play too.
     pub covered: bool = false
+}
+
+/// Does `p` lie in the body of a player who stands at `org`, or in the gun he holds out? A light in there throws no shadow of him.
+pub fn in_body(org: Vec3, p: Vec3) -> bool {
+    let d: Vec3 = p.sub(org)
+    std.f32.abs(d.x) < 24.0 && std.f32.abs(d.y) < 24.0 && d.z > -24.0 && d.z < 40.0
 }
 
 /// A picture for the 2D layer: 8-bit palette indices, 255 is see-through.

@@ -10,6 +10,7 @@ Qooked is Quake, the shooter from 1996, ported to the programming language [Bloo
 |---|---|
 | ![A grenade explodes beside a dome of red glass under a starry sky, sparks fly in all directions.](docs/images/arena.jpg)<br>The grenade of an ogre goes off among knights. | ![A hall full of bright windows, guards fall, others shoot back, and the shotgun fires.](docs/images/fight.jpg)<br>The first level. The water on the floor mirrors the windows. |
 | ![A giant of black rock and fire rises from a pool of lava with one arm raised.](docs/images/boss.jpg)<br>The first boss. Lava is a lamp too, it fills this hall with red light. | ![A castle wall in the moonlight with a sharp shadow on the tower.](docs/images/castle.jpg)<br>One of the skies in the menu. Its moon lights the castle. |
+| ![A shadow with legs, body and a raised saw falls on a wall of pale marble. In front of it is the chainsaw itself.](docs/images/shadow.jpg)<br>Your own shadow in the light of the moon. | ![A monster seen from behind on dark tiles between white walls, the chainsaw is right at its back.](docs/images/behind.jpg)<br>This one has not heard the chainsaw yet. |
 
 These are pictures of the game, drawn by a graphics card with the quality "insane". The [trailer](https://github.com/donpimponnousacondom-afk/qooked/releases/download/v0.1.0/qooked-trailer.mp4) shows it in motion (58 seconds, 87 MB).
 
@@ -49,7 +50,7 @@ These are the keys that LibreQuake sets. The original has keys of its own: Ctrl 
 ## What is special
 
 - **The rules of 1996.** Given the same input, the game does the same as QuakeSpasm, a well kept C version of Quake, down to the last bit.
-- **Light from its source.** Torches, lava, explosions and the sky light the room with traced rays: soft shadows, light that bounces, mirrors in water and metal.
+- **Light from its source.** Torches, lava, explosions and the sky light the room with traced rays: soft shadows, your own among them, light that bounces, mirrors in water and metal.
 - **The old textures as real materials.** Qooked works out relief, roughness and metal from Quake's 256 colours when a map loads, so you need no pack of new textures.
 - **It also runs without ray tracing.** Then the light comes from the maps as in 1996, with the same materials, sky, fog and effects.
 - **HDR.** On a screen and desktop that can show it, lava and explosions are brighter than white.
