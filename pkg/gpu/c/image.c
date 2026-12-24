@@ -100,8 +100,8 @@ static void destroy(Img *m) {
     memset(m, 0, sizeof *m);
 }
 
-uint32_t qvk_img_new(const ImageDesc *want) {
-    if (!g.up) return gk_fail("no device");
+/* Handle, or 0. `none`: the picture behind handle 0. */
+static uint32_t make(const ImageDesc *want, bool none) {
     ImageDesc d = *want;
     if (!d.d) d.d = 1;
     if (!d.layers) d.layers = 1;
@@ -130,8 +130,8 @@ uint32_t qvk_img_new(const ImageDesc *want) {
     if (d.w > p.maxExtent.width || d.h > p.maxExtent.height || d.d > p.maxExtent.depth || d.layers > p.maxArrayLayers || d.mips > p.maxMipLevels)
         return gk_fail("img_new: %ux%ux%u with %u layers is too large for this graphics card", d.w, d.h, d.d, d.layers);
     if (!gk_grow(&fresh, &fresh_cap, nfresh + 1, sizeof *fresh)) return 0;
-    uint32_t h = new_handle();
-    if (!h) return 0;
+    uint32_t h = none ? 0 : new_handle();
+    if (!h && !none) return 0;
     Img *m = &imgs[h];
     *m = (Img){ .d = d, .f = f->f, .bytes = f->bytes, .block = f->block };
     bool ok = gk_ok(vk.CreateImage(g.dev, &ii, NULL, &m->h), "vkCreateImage");
@@ -146,10 +146,20 @@ uint32_t qvk_img_new(const ImageDesc *want) {
         return 0;
     }
     m->live = true;
-    nlive++;
+    nlive += !none;
     fresh[nfresh++] = h;
     describe(h);
     return h;
+}
+
+uint32_t qvk_img_new(const ImageDesc *want) { return g.up ? make(want, false) : gk_fail("no device"); }
+
+/* 0 stands for "no image". A shader that looks it up all the same shall find black, not a descriptor that nobody wrote: some cards
+ * hang on that. */
+bool gk_image_init(void) {
+    ImageDesc d = { 1, 1, 1, 1, 1, FMT_RGBA8, USE_SAMPLED | USE_STORAGE, 0, 0 };
+    make(&d, true);
+    return imgs[0].live;
 }
 
 uint32_t qvk_img_view(uint32_t img, uint32_t mip) {
@@ -183,7 +193,7 @@ void qvk_img_free(uint32_t h) {
 
 void gk_image_quit(void) {
     nfresh = 0;
-    for (uint32_t h = 1; h < MAX_IMAGES; h++)
+    for (uint32_t h = 0; h < MAX_IMAGES; h++)
         if (imgs[h].h) destroy(&imgs[h]);
     free(fresh);
     fresh = NULL, fresh_cap = 0;

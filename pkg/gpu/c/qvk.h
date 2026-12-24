@@ -182,6 +182,7 @@ void gk_memory_quit(void);
 void gk_memory_stats(Stats *s);
 
 /* image.c */
+bool gk_image_init(void);
 Img *gk_img(uint32_t h);
 void gk_layouts(VkCommandBuffer cmd); /* new images leave UNDEFINED and become black */
 void gk_image_slot_free(uint32_t h);

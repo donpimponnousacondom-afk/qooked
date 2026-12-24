@@ -290,7 +290,7 @@ static bool make_device(const Config *c) {
         else if (!best.score && p.missing[0] && !best.missing[0]) memcpy(best.missing, p.missing, sizeof best.missing), memcpy(best.name, p.name, sizeof best.name);
     }
     if (pick == n && best.missing[0]) return gk_fail("%s or its driver lacks %s", best.name, best.missing) != 0;
-    if (pick == n) return gk_fail("there is no graphics card %d, only 0 to %u", c->device, n - 1) != 0;
+    if (pick == n) return gk_fail("there is no graphics card %d, this computer has %u", c->device + 1, n) != 0;
     p = best;
     g.phys = d[pick];
     g.family = p.family;
@@ -450,7 +450,7 @@ uint32_t qvk_init(const Config *c, Info *info) {
     }
     ok = ok && make_device(c);
     if (ok) describe();
-    ok = ok && gk_pipes_init() && gk_frames_init();
+    ok = ok && gk_pipes_init() && gk_frames_init() && gk_image_init();
     g.up = ok; /* a swapchain may need images and pipelines */
     if (ok && g.window) ok = gk_swap_make(c->width, c->height);
     if (!ok) { qvk_quit(); return 1; }
