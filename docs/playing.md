@@ -22,7 +22,7 @@ Qooked's own files (the chainsaw, the shaders) lie over `id1` in every game, and
 
 ## Your files
 
-Everything that the program writes goes to `~/.local/share/qooked/id1`, or the name of the mod instead of `id1`. The folder of the game data is never written to; settings and saved games that another Quake left there can be read.
+Everything that the program writes goes to `~/.local/share/qooked/id1`, or the name of the mod instead of `id1`. The folder of the game data is never written to; settings and saved games that another Quake left there can be read. The other way round a saved game shows wrong models, because Qooked loads more of them: play on where you saved.
 
 | file | what |
 |---|---|

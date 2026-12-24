@@ -1,4 +1,5 @@
-// Saved games (Host_Savegame_f, Host_Loadgame_f). The text is the one of QuakeSpasm, so games move between the two.
+// Saved games (Host_Savegame_f, Host_Loadgame_f). The text is the one of QuakeSpasm, and its games can be loaded here. In a game that
+// we saved it finds wrong models, because it trusts the numbers of its own list.
 namespace sv
 
 const SAVEGAME_VERSION: i32 = 5
