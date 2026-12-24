@@ -19,7 +19,7 @@ tools/mpcheck/smooth.py build/mpcheck/out                                      #
 | `rules`, `talk` | teamplay, time and frag limit, restart; say, say_team, tell, name, color, ping, status, pause, kill |
 | `leave`, `hang`, `crowd`, `kick`, `ban`, `ask` | leaving and coming back, dying without a goodbye, full servers, what other machines ask |
 | `line` | delay, jitter, loss, duplicates, wrong order, three seconds of nothing (`relay.py`) |
-| `foes` | damaged messages, garbage, commands a client may not use, floods, seats taken and never used (`hostile.py`) |
+| `foes` | damaged messages, garbage, commands a client may not use, floods of data and of commands, seats taken and never used (`hostile.py`) |
 | `saw` | the chainsaw: who dies, who hears it and where, and that it falls silent |
 
 The two programs are `app/src/mp.blood` and `tools/mpcheck/mpref.c`; the first describes the format of the reports. The games are in
@@ -38,6 +38,13 @@ found": copy `assets/qooked` beside `id1` and start it with `-game qooked`. Qook
 - One socket and one port for all players of a server, so that a router has to forward one port only.
 - Two players behind the same router can play together.
 - A connection that never says a word loses its seat to others after five seconds if the server is full.
-- `changelevel` to a map that does not exist does not end a dedicated server. Players of a coop game cannot use `ban`.
+- When another program has the port of a server, the server tries again every five seconds. A dedicated server that finds it taken at the
+  start ends instead.
+- `connect` with an address or with a name that has a dot goes there at once. Any other name is looked for in the local network first, and
+  `connect` alone takes the only server there is, both as in QuakeSpasm.
+- `changelevel` to a map that does not exist does not end a dedicated server. If the last exit leads there, the same map starts again.
+- Players of a coop game cannot use `ban`.
+- A player far away may send 100 commands at once and 20 more a second; whoever sends more is thrown out. `spawn` counts once a map,
+  `kill` once a moment, and talk is left out for those whose line is full.
 - Line breaks in names become blanks.
 - The noise of a chainsaw moves with its owner.

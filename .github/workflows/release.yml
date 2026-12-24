@@ -3,12 +3,12 @@
 #   git tag v0.1.0 && git push origin v0.1.0
 #
 # Started by hand (Actions, Release, Run workflow) it is a rehearsal: everything but the draft and its signature. The archives
-# are then kept for a few days with the run. Linux only for now, Windows is on the roadmap.
+# are then kept for a few days with the run. docs/releasing.md has the whole way. Linux only for now: Windows is on the roadmap,
+# windows.yml makes its trial versions.
 name: Release
 on:
   push:
     tags: ["v*"]
-    branches: [project/ci]
   workflow_dispatch:
 permissions:
   contents: read

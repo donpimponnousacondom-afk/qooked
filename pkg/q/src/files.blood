@@ -27,6 +27,14 @@ pub struct Files {
 
 pub fn Files.new() -> Files { Files {} }
 
+/// What is added from now on belongs to the game `name`. A mission pack counts, however its folder is written (capital letters on the
+/// CD), and also when another game lies over it.
+pub fn Files.enter(mut f: Files, name: str) {
+    f.game = name.clone()
+    if same_nocase(name, "hipnotic") || same_nocase(name, "quoth") { f.hipnotic = true }
+    if same_nocase(name, "rogue") { f.rogue = true }
+}
+
 pub struct BadPack { pub why: str }
 
 priv fn file_key(name: str) -> str {

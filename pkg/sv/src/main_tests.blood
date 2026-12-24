@@ -227,6 +227,30 @@ test "two players see each other, talk, change names, get kicked" {
     }
 }
 
+test "a player who leaves in the frame of his new name leaves no ghost" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        let sv = Server.new()
+        sv.maxclients = 4
+        cx.cv.set(.Coop, "1")
+        spawn_server(mut cx, mut sv, "start")?
+        let who: Vec<FakeClient> = [join(mut cx, mut sv, "stays", true)?, join(mut cx, mut sv, "goes", false)?]
+        who[1].colors = "4 4"
+        play(mut cx, mut sv, mut who, 60)?
+        assert who[0].names[1] == "goes"
+        who[1].say("name ghost")
+        who[1].say("color 5 5")
+        carry(mut sv, mut who[1])?
+        // A command that does not exist: the server removes him at once.
+        sv.clients[1].inbox.push(q.Packet { reliable: true, data: [99] })
+        play(mut cx, mut sv, mut who, 3)?
+        assert !sv.clients[1].active
+        assert who[0].names[1] == ""
+        assert who[0].tints[1] == 0
+    }
+}
+
 test "cheats work alone and not in deathmatch" {
     provide { std.sys.Host } {
         let cx = q.Ctx.new()

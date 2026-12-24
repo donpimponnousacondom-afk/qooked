@@ -89,7 +89,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "set" => g.set(a, false)
         "seta" => g.set(a, true)
         "version" => g.cx.print("Qooked, a port of Quake 1.09 to Blood\n")
-        "quit" => g.ask_quit()?
+        "quit" => g.ask_quit(a.len() > 1 && a.at(1) == "now")?
         "writeconfig" => {
             if a.len() < 2 && g.dedicated { g.cx.print("writeconfig <filename> : a server has no settings of a player\n"); return true }
             let path: str = if a.len() > 1 { with_extension(a.at(1), ".cfg") } else { "config.cfg" }
@@ -153,6 +153,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "cmd" => g.forward(a)?
         "status" => g.at_server(a)?
         "kick" => g.at_server(a)?
+        "sv_protocol" => { let _ = sv.console_command(mut g.cx, mut g.sv, line_of(a))? }
         "prespawn" => g.cx.print("prespawn is not valid from the console\n")
         "spawn" => g.cx.print("spawn is not valid from the console\n")
         "begin" => g.cx.print("begin is not valid from the console\n")
@@ -178,7 +179,10 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
             else { g.cx.print("\"listen\" is \"0\"\n") }
         }
         "port" => {
-            if a.len() == 2 { g.net.set_port(q.atoi(a.at(1)).to_u16()) } else { g.cx.print("\"port\" is \"${g.net.port()}\"\n") }
+            let n: i32 = q.atoi(a.at(1))
+            if a.len() != 2 { g.cx.print("\"port\" is \"${g.net.port()}\"\n") }
+            else if n < 1 || n > 65534 { g.cx.print("Bad value, must be between 1 and 65534\n") }
+            else { g.net.set_port(n.to_u16()) }
         }
         "net_stats" => {
             let text: str = g.net.stats_text()
@@ -224,7 +228,7 @@ priv fn Game.sound_command(mut g: Game, name: str, a: q.Args) -> bool {
 /// Cmd_ForwardToServer
 fn Game.forward(mut g: Game, a: q.Args) fails { q.Stop } {
     if g.dedicated {
-        let done: bool = sv.console_command(mut g.cx, mut g.sv, "${a.at(0)} ${a.args}")?
+        let done: bool = sv.console_command(mut g.cx, mut g.sv, line_of(a))?
         if !done { g.cx.print("Can't \"${a.at(0)}\", not connected\n") }
         return
     }
@@ -233,15 +237,16 @@ fn Game.forward(mut g: Game, a: q.Args) fails { q.Stop } {
         return
     }
     if g.cl.cls.playing { return }
-    if q.same_nocase(a.at(0), "cmd") { cl.forward(mut g.cx, mut g.cl, a.args) }
-    else if a.args.len() > 0 { cl.forward(mut g.cx, mut g.cl, "${a.at(0)} ${a.args}") }
-    else { cl.forward(mut g.cx, mut g.cl, a.at(0)) }
+    cl.forward(mut g.cx, mut g.cl, if q.same_nocase(a.at(0), "cmd") { a.args.clone() } else { line_of(a) })
 }
+
+/// A command as it was typed.
+priv fn line_of(a: q.Args) -> str { if a.args.is_empty() { a.at(0) } else { "${a.at(0)} ${a.args}" } }
 
 /// status and kick work at the console of the machine that runs the server.
 priv fn Game.at_server(mut g: Game, a: q.Args) fails { q.Stop } {
     if !g.sv.active { g.forward(a)?; return }
-    let _ = sv.console_command(mut g.cx, mut g.sv, "${a.at(0)} ${a.args}")?
+    let _ = sv.console_command(mut g.cx, mut g.sv, line_of(a))?
 }
 
 /// NET_Ban_f, for the console of the server only: in C every player of a cooperative game can ban, here nobody can.
@@ -251,9 +256,9 @@ priv fn Game.ban(mut g: Game, a: q.Args) fails { q.Stop } {
     g.cx.print(text)
 }
 
-/// Host_Quit_f: asks first, unless the console is open.
-priv fn Game.ask_quit(mut g: Game) fails { q.Stop } {
-    if g.ui.dest != .Console && !g.dedicated {
+/// Host_Quit_f: asks first, unless the console is open. `quit now` never asks.
+priv fn Game.ask_quit(mut g: Game, now: bool) fails { q.Stop } {
+    if !now && g.ui.dest != .Console && !g.dedicated {
         let asked: bool = ui.menu_open(mut g.cx, mut g.ui, g.cl, "menu_quit")
         if asked { return }
     }
@@ -378,8 +383,7 @@ priv fn Game.mapname(mut g: Game) {
 /// ED_PrintEdict_f, ED_Count
 priv fn Game.edict(mut g: Game, e: i32) {
     if e < 0 || e.to_u32() >= g.sv.vm.num_edicts { g.cx.print("Bad edict number\n"); return }
-    g.cx.print("\nEDICT $e:\n")
-    if g.sv.vm.free[e.to_u64()] { g.cx.print("FREE\n") } else { g.cx.print(g.sv.vm.print_edict(e.to_u32())) }
+    g.cx.print(g.sv.vm.print_edict(e.to_u32()))
 }
 priv fn Game.edictcount(mut g: Game) {
     if !g.sv.active { return }

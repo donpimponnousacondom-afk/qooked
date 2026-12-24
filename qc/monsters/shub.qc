@@ -249,7 +249,10 @@ void() finale_4 =
 
 	// start the end text
 	WriteByte (MSG_ALL, SVC_FINALE);
-	WriteString (MSG_ALL, LOC_EPILOGUE_FINALE);
+	if (Is_Original_End ())	// QOOKED
+		WriteString (MSG_ALL, LOC_ID_EPILOGUE_FINALE);
+	else
+		WriteString (MSG_ALL, LOC_EPILOGUE_FINALE);
 
 // put a player model down
 	n = spawn();

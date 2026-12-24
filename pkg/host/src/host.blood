@@ -101,9 +101,13 @@ pub fn Game.new(move files: q.Files, args: Vec<str>) -> Game {
     g.sv = sv.Server.new()
     g.cl = cl.Client.new()
     g.ui = ui.Ui.new(mut g.cx)
-    // Settings that other packages ask for by name: .ent files beside maps, and a game that starts without the chainsaw.
+    // Settings that other packages ask for by name: .ent files beside maps, a game that starts without the chainsaw, and how many
+    // entities a map may have.
     g.cx.cv.add("external_ents", "1", true, false)
     g.cx.cv.add("saw_away", "0", false, false)
+    g.cx.cv.add("max_edicts", "8192", false, false)
+    // The programs of the 2021 release ask for these.
+    for name in ["campaign", "horde", "sv_cheats"] { g.cx.cv.add(name, "0", false, false) }
     g.options()
     g.check_registered()
     g.cx.print("\n========= Qooked Initialized =========\n\n")
@@ -136,7 +140,10 @@ priv fn Game.options(mut g: Game) {
                 g.set_maxclients(n)
                 g.net.listen(true, g.sv.maxclients, g.cx.cv.text(.Hostname))
             }
-            "-port" => { if has { g.net.set_port(q.atoi(next).to_u16()) } }
+            "-port" => {
+                let n: i32 = q.atoi(next)
+                if has && n > 0 && n < 65535 { g.net.set_port(n.to_u16()) }
+            }
             "-skill" => { if has { g.cx.cv.set(.Skill, next) } }
             _ => {}
         }
@@ -219,7 +226,9 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     g.sv = sv.Server.new()
     g.sv.maxclients = seats
     g.sv.main.dedicated = g.dedicated
-    for c in mut g.cx.cv.list { c.text = c.reset.clone(); c.value = q.atof(c.text).to_f32() }
+    // A player gets his own settings from config.cfg again, or the ones of the other game. Those of a server were typed or came from its
+    // command line and are nowhere else, so they stay, as all of them do in C.
+    if !g.dedicated { for c in mut g.cx.cv.list { c.text = c.reset.clone(); c.value = q.atof(c.text).to_f32() } }
     g.cx.cv.serial += 1
     g.check_registered()
     if seats > 1 { g.cx.cv.set(.Deathmatch, "1") }

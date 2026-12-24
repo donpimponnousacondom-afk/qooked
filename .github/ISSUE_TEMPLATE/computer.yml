@@ -1,5 +1,5 @@
 name: How it runs on your computer
-description: Good or bad. So far a single graphics card has drawn the picture, an NVIDIA L4 without a screen, so every report counts.
+description: Good or bad. So far two graphics cards have drawn the picture, both made for servers and without a screen, so every report counts.
 body:
   - type: textarea
     id: bench

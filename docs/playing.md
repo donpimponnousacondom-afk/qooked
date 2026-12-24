@@ -99,6 +99,7 @@ There is no key for the zoom until you choose one: Options, Controls, "zoom".
 
 **Gamepad:** left stick walks, right stick looks. Right trigger attacks, left trigger, A and B jump. The shoulder buttons change the weapon, the directional pad picks a kind of weapon
 (up shotguns, right nail guns, left explosives, down lightning). Pressing the left stick walks slowly, pressing the right one hits with axe or chainsaw. Y saves, X loads.
+If it does nothing, SDL does not know it: put a `gamecontrollerdb.txt` with a line for it into the folder that holds `id1` or into `~/.local/share/qooked`. [This list](https://github.com/mdqinc/SDL_GameControllerDB) has most of them.
 
 With your own copy of Quake its `default.cfg` counts at the first start: Ctrl attacks, the arrow keys walk. Keys that you have used before stay as they are.
 
@@ -179,7 +180,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_skyhdr` | 0 | the name of a photographed sky for every map, see below; 0 keeps the sky of the map |
 | `r_fog`, `r_fog_density` | 1 | air that catches the light, and how thick it is |
 | `r_pom` | 1 | gaps between stones look deep |
-| `r_taa` | 1 | clean edges from several frames; needed for `r_renderscale` below 1 |
+| `r_taa` | 1 | clean edges from several frames. Without it a low `r_renderscale` looks coarse |
 | `r_sharpen` | 0.4 | makes up for the softness of that |
 | `r_motionblur` | 0.5 | smears what moves fast, 0 is off |
 | `r_bloom` | 0.35 | glow around bright things, 0 is off |
@@ -205,11 +206,11 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 
 **Photographed skies.** A panorama can take the place of the sky, and its sun or moon then lights the map. The downloads bring four: moon, night clouds, storm and dusk. Choose one under Options, Graphics, Sky. For another one put a file `NAME.hdr` (Radiance's format, twice as wide as high) into `~/.local/share/qooked/id1/gfx/env`; [Poly Haven](https://polyhaven.com/hdris) gives away many of them. If you built Qooked yourself, `tools/get-skies.sh` fetches the four.
 
-These have a name, and some have a row in the menu, but they change nothing yet:
+These have a name, but they change nothing yet:
 
 | Setting | Default | |
 |---|---|---|
-| `r_classic` | 0 | big pixels and flat light, as in 1996. For now it only turns off the switches above |
+| `r_classic` | 0 | flat light as in 1996. The row "Classic look" of the menu sets it, and turns off the switches above |
 | `r_lavaalpha`, `r_telealpha` | 0 | how solid lava and teleporters look |
 | `r_skyfog` | 0.5 | how much of the map's fog lies over the sky |
 
@@ -227,7 +228,7 @@ While you work in another window, Qooked draws 30 frames a second and is silent.
 | `vid_vsync` | 1 | 1 waits for the screen, so that the picture never tears. -1 shows the newest finished picture, without tearing and with less delay. 0 does not wait |
 | `host_maxfps` | 250 | most frames per second |
 | `vid_hdr` | 1 | 1 uses HDR when the desktop shows it, 0 never, 2 always (for desktops that do not tell) |
-| `r_tonemap` | 1 | fits the range of the light to the screen |
+| `r_tonemap` | 1 | how the range of the light is fitted to a screen without HDR: 1 our curve, 2 Hable, 3 AgX, 4 ACES, 0 cuts off what is too bright |
 | `r_sdr_white` | 203 | HDR: brightness of menus and white walls in nits |
 | `r_hdr_peak` | 1000 | HDR: the brightest your screen can show in nits |
 
@@ -276,6 +277,7 @@ For HDR on Linux you need a Wayland desktop with HDR turned on in its settings, 
 | `joy_sensitivity_yaw` | 240 | degrees per second to the sides |
 | `joy_sensitivity_pitch` | 130 | and up and down |
 | `joy_deadzone_look`, `joy_deadzone_move` | 0.175 | how far a stick moves before it counts |
+| `joy_deadzone_trigger` | 0.2 | how far a trigger must go before it counts, for one that is worn |
 | `joy_outer_threshold_look`, `joy_outer_threshold_move` | 0.02 | the edge of the stick that counts as full |
 | `joy_exponent`, `joy_exponent_move` | 2 | higher values make small movements finer |
 | `joy_invert`, `joy_swapmovelook` | 0 | turn up and down around, swap the sticks |
@@ -346,7 +348,7 @@ It reads `autoexec.cfg`, too, but not `config.cfg`: what you have set for yourse
 
 ## Saved games, demos and pictures
 
-- `save name` and `load name`, the menu with its 20 places, or F6 and F9. QuakeSpasm can read the files, and the other way around, as long as both have the same game data.
+- `save name` and `load name`, the menu with its 20 places, or F6 and F9. Qooked also loads what QuakeSpasm saved, if both have the same game data. The other way round QuakeSpasm needs the files of the chainsaw (see [Multiplayer](#multiplayer)), or it shows wrong models.
 - `record name` writes everything from now on into `name.dem`, piece by piece while you play, `record name lq_e1m1` starts that map first, `stop` ends it. `playdemo name` plays it, `timedemo name` plays it as fast as possible and tells the frame rate. Demos of Quake and QuakeSpasm work.
 - `screenshot` or F12 writes a PNG file.
 
@@ -355,18 +357,18 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 | File | |
 |---|---|
 | `config.cfg`, `autoexec.cfg` | settings and keys, and your own additions |
-| `NAME.sav`, `NAME.dem` | saved games, and demos, which grow while they are recorded |
+| `NAME.sav`, `NAME.dem` | saved games and demos |
 | `qooked0000.png` and so on | pictures of the screen |
 | `qconsole.log` | the text of the console, if you started with `-condebug` |
 | `bench.txt`, `measure/` | the last report of `--bench`, and what `--measure` found |
 
-`history.txt`, what you typed in the console, lies one folder higher, because all games share it.
+Two files lie one folder higher, because all games share them: `history.txt`, what you typed in the console, and `shaders.bin`, which makes the next start faster. You may delete both.
 
 If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too.
 
 ## Mods
 
-A mod is a folder beside `id1` with files that replace or add to it. Start with it, or change to it in the console:
+A mod is a folder with files that replace those of the game or add to them. Put it beside `id1`, or into `~/.local/share/qooked`. Start with it, or change to it in the console:
 
 ```sh
 ./qooked -game mymod
@@ -378,9 +380,9 @@ game mymod
 game id1          // back
 ```
 
-A mod that builds on a mission pack needs both: `./qooked -game hipnotic -game mymod`, or `game mymod -hipnotic` in the console, also with `-rogue` and `-quoth`.
+A mod begins with your settings of `id1` and keeps its own from then on. What you put into your own folder for `id1`, maps for example, is there in every mod too. Qooked reads the files of a game when it starts, or when `game` changes to it. What you put into a folder later is there the next time.
 
-What you put into your own folder for `id1`, maps for example, is there in every mod too. A mod begins with your settings of `id1` and keeps its own from then on. Qooked reads the files of a game when it starts, or when `game` changes to it. What you put into the folder later is there the next time.
+The mission packs of the original are such folders, too: `./qooked -hipnotic` starts the first, `./qooked -rogue` the second. A mod that builds on one of them needs both: `./qooked -hipnotic -game mymod`, or `game mymod -hipnotic` in the console, also with `-rogue` and `-quoth`.
 
 Mods for QuakeSpasm that need its extensions should work: more entities, big maps (BSP2, 2PSB), coloured light (`.lit`), fog and skies, transparent things, the builtins that QuakeSpasm has. A mod with its own `progs.dat` has no chainsaw. Music as `.mp3`, `.flac` or `.opus`, replacement textures and maps of Half-Life or Quake 64 do not work.
 
@@ -394,6 +396,7 @@ Mods for QuakeSpasm that need its extensions should work: more entities, big map
 |---|---|
 | `-basedir DIR` | the folder with the game data: it holds `id1` |
 | `-game NAME` | play a mod; may be there more than once, the last one wins |
+| `-hipnotic`, `-rogue`, `-quoth` | play a mission pack, or a mod of `-game` that builds on it |
 | `-width N`, `-height N` | size of the window |
 | `-window`, `-fullscreen` | start in a window, or on the whole screen with all its pixels |
 | `-gpu N` | use graphics card number N, 1 is the first; otherwise Qooked takes the fastest |
