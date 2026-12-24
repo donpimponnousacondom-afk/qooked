@@ -71,7 +71,8 @@ test "the saw starts, idles, revs, bites and stops" {
         said.clear()
         g.cx.cmd.add("impulse 1\n")
         hear(mut g, 200, mut said)
-        assert weapon(g) == 4096 && said == ["/saw_down.wav"] && humming(g).len() == 0
+        // The silence comes again a few times, for those who lost the message.
+        assert weapon(g) == 4096 && said == ["/saw_down.wav", "/null.wav"] && humming(g).len() == 0
         g.cx.cmd.add("impulse 1\n")
         hear(mut g, 20, mut said)
         assert weapon(g) == 128

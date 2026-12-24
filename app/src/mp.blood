@@ -1,7 +1,7 @@
 // One player or server of a network game without a window, for tools/mpcheck.sh. tools/mpcheck/mpref.c does the same with
 // QuakeSpasm's code, and both write the same report, so that tools/mpcheck/check.py can compare every pair of them.
 //
-//   mp -basedir DIR [-dedicated N | -listen N] [-port P] [-time SECONDS] [-speed X] [-fps N] [-script FILE] [-report FILE]
+//   mp -basedir DIR [-game NAME] [-dedicated N | -listen N] [-port P] [-time SECONDS] [-speed X] [-fps N] [-script FILE] [-report FILE]
 //      [-smooth] [+command ...]
 //
 // A script has lines "seconds command", counted from the start of the program. Three of its commands belong to this program: `aim 1`
@@ -61,7 +61,8 @@ priv fn read_script(text: str) -> Vec<Line> {
 
 priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Dns } fails { std.sys.IoError, q.BadPack } {
     let base: str = get(args, "-basedir", ".")
-    let setup: qooked.gamedir.Setup = qooked.gamedir.Setup { base: base.clone(), save: get(args, "-savedir", "") }
+    let games: Vec<str> = if args.contains("-game") { [get(args, "-game", "")] } else { [] }
+    let setup: qooked.gamedir.Setup = qooked.gamedir.Setup { base: base.clone(), games, save: get(args, "-savedir", "") }
     let files: q.Files = qooked.gamedir.load(setup)?
     let r: Run = Run { g: host.Game.new(files, args), out: std.bytes.Bytes.new(), server: false, smooth: args.contains("-smooth") }
     r.server = r.g.dedicated || args.contains("-listen")

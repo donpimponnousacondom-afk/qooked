@@ -39,9 +39,11 @@ void main() {
   vec4 indirect = vec4(0, 0, 0, 1);
   vec3 direct = vec3(0), shine = vec3(0);
   bool lit = F.img.direct_diff != 0 || F.img.indirect_diff != 0;
-  if (F.img.direct_diff != 0) direct = FETCH(F.img.direct_diff, px).rgb;
+  vec4 lamps = F.img.direct_diff != 0 ? FETCH(F.img.direct_diff, px) : vec4(0);
   if (F.img.direct_spec != 0) shine = FETCH(F.img.direct_spec, px).rgb;
   if (F.img.indirect_diff != 0) indirect = FETCH(F.img.indirect_diff, px);
+  // a of direct_diff: the part that comes from all sides.
+  direct = lamps.rgb * mix(1.0, clamp(indirect.a, 0.0, 1.0) * p.cavity, lamps.a);
   if (!lit) indirect.rgb = plain_light(p, ray);
 
   float nov = max(dot(p.n, p.v), 0.02);

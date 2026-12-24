@@ -51,6 +51,7 @@ pub const K_KP_ENTER: i32 = 167
 pub const K_KP_INS: i32 = 168
 pub const K_KP_DEL: i32 = 169
 pub const K_COMMAND: i32 = 170
+pub const K_PRINTSCREEN: i32 = 171
 pub const K_PAUSE: i32 = 255
 pub const K_MOUSE1: i32 = 200
 pub const K_MOUSE2: i32 = 201
@@ -110,7 +111,7 @@ pub const MAX_KEYS: u64 = 256
 
 struct KeyName { name: str, key: i32 }
 
-const KEY_NAMES: [KeyName; 104] = [
+const KEY_NAMES: [KeyName; 105] = [
     KeyName { name: "TAB", key: K_TAB },
     KeyName { name: "ENTER", key: K_ENTER },
     KeyName { name: "ESCAPE", key: K_ESCAPE },
@@ -200,6 +201,7 @@ const KEY_NAMES: [KeyName; 104] = [
     KeyName { name: "AUX31", key: K_AUX31 },
     KeyName { name: "AUX32", key: K_AUX32 },
     KeyName { name: "PAUSE", key: K_PAUSE },
+    KeyName { name: "PRINTSCREEN", key: K_PRINTSCREEN },
     KeyName { name: "MWHEELUP", key: K_MWHEELUP },
     KeyName { name: "MWHEELDOWN", key: K_MWHEELDOWN },
     KeyName { name: "SEMICOLON", key: 59 },

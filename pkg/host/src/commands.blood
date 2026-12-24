@@ -187,7 +187,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "ban" => g.ban(a)?
         "test" => { let _ = g.net.query_players(g.cx.realtime, a.at(1)) }
         "test2" => { let _ = g.net.query_rules(g.cx.realtime, a.at(1)) }
-        "slist" => { g.net.search(g.cx.realtime); g.searching = true; g.cx.print("Looking for Quake servers...\n") }
+        "slist" => { g.net.search(g.cx.realtime); g.searching = true; g.listing = true; g.cx.print("Looking for Quake servers...\n") }
         _ => {
             for f in FORWARDED { if name == f { g.forward(a)?; return true } }
             return false

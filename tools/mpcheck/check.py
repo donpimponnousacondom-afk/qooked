@@ -65,7 +65,7 @@ class Result:
     def __init__(self):
         self.errors = collections.Counter()
         self.first = {}
-        self.messages = self.states = self.others = 0
+        self.messages = self.states = self.others = self.saws = 0
         self.worst_place = 0.0
         self.maps = []
 
@@ -156,7 +156,43 @@ def compare(server, client, lag=2.0):
                         if not all(g in p for g, p in zip(got, parts)):
                             out.error("scores", f"time {when} slot {slot}: '{text}', server {sorted(known)}")
         del first
+        saws(out, truth, mine)
     return out
+
+
+SAW = 128
+LOOPS = ("weapons/saw_idle.wav", "weapons/saw_rev.wav", "weapons/saw_wet.wav")
+
+
+def saws(out, truth, mine):
+    """The noise of chainsaws: it comes from the player who holds one, and it is over soon after he put it away or died."""
+    events = collections.defaultdict(list)
+    for t, ent, channel, place, name in mine.sounds:
+        if not 0 < ent <= truth.maxclients:
+            continue
+        if channel == 1:
+            events[ent].append((t, name))
+        state = truth.states.get(t, {}).get(ent - 1)
+        if "saw" in name and state:
+            out.saws += 1
+            if state[3] == 0 and math.dist(place, state[1]) > 60:
+                out.error("sound place", f"time {t} player {ent}: {name} at {place}, he is at {state[1]}")
+    times = sorted(truth.states)
+    for ent, list_ in events.items():
+        for i, (t, name) in enumerate(list_):
+            if name not in LOOPS:
+                continue
+            until = list_[i + 1][0] if i + 1 < len(list_) else mine.own[-1][0]
+            since = None
+            for u in times[bisect.bisect_left(times, t):bisect.bisect_right(times, until)]:
+                state = truth.states[u].get(ent - 1)
+                if state is None or (state[0][5] == SAW and state[0][2] > 0):
+                    since = None
+                elif since is None:
+                    since = u
+                elif u - since > 4:
+                    out.error("saw goes on", f"player {ent}: {name} from {t}, still there at {u}")
+                    break
 
 
 def smoothness(frames, mine):
