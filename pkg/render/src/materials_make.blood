@@ -250,7 +250,9 @@ fn MatMaker.run_some(k: MatMaker, from: u64, to: u64, src: u32, jobs: u32) -> bo
     let good: bool = true
     for i in from..to {
         let o: MatOrder = k.orders[i].clone()
-        let desc: gpu.ImageDesc = gpu.ImageDesc { w: o.w * o.scale, h: o.h * o.scale, mips: 0, format: gpu.FMT_RGBA16F, usage: gpu.USE_SAMPLED | gpu.USE_STORAGE }
+        // The shaders look at most 32 texels far: no smaller sizes than that takes.
+        let mips: u32 = std.num.min(mip_count(o.w * o.scale, o.h * o.scale), mip_count(o.scale, 1) + 5)
+        let desc: gpu.ImageDesc = gpu.ImageDesc { w: o.w * o.scale, h: o.h * o.scale, mips, format: gpu.FMT_RGBA16F, usage: gpu.USE_SAMPLED | gpu.USE_STORAGE }
         let work: u32 = gpu.Vk.img_new(desc)
         desc.format = gpu.FMT_R16F
         let height: u32 = gpu.Vk.img_new(desc)

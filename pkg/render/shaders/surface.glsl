@@ -68,13 +68,16 @@ Drawn drawn_surface() {
   else {
     Material m = F.materials.at[hit_material(i, in_face)];
     vec2 uv = in_uv;
+    float relief_open = 1.0;
     if (!model && m.relief > 0.0 && d.kind == KIND_SOLID) {
       vec3 v = F.eye - in_pos;
       float dist = length(v), self;
       v /= dist;
       uv = material_parallax(m, uv, dx, dy, vec3(dot(v, T), dot(v, B), dot(v, d.ng)), dist, self);
+      relief_open = self;
     }
     d.s = material_sample(m, uv, dx, dy, T, B, d.shape);
+    d.s.cavity *= relief_open;
   }
   // Normals that look away from the eye come from smoothed corners and relief: bend them back.
   vec3 v = normalize(F.eye - in_pos);

@@ -1,0 +1,290 @@
+// pr_edict.c: names, texts, and the life of entities.
+namespace progs
+
+/// Makes room for `max` entities, all fields zero, the first `used` in use.
+pub fn Vm.alloc_edicts(mut vm: Vm, max: u32, used: u32) {
+    vm.max_edicts = max
+    vm.num_edicts = used
+    vm.cells = Vec.filled(max.to_u64() * vm.stride.to_u64(), 0)
+    vm.free = Vec.filled(max.to_u64(), false)
+    vm.freetime = Vec.filled(max.to_u64(), 0.0)
+    vm.alpha = Vec.filled(max.to_u64(), 0)
+}
+
+/// PR_GetString. A bad offset gives "".
+pub fn Vm.text(vm: Vm, ofs: i32) -> str { if ofs <= 0 { "" } else { q.cstr(vm.strings, ofs.to_u64()) } }
+
+/// Whether the text at `ofs` is `s`, without making a copy: for searches through all entities.
+pub fn Vm.text_is(vm: Vm, ofs: i32, s: str) -> bool {
+    let want: [u8] = s
+    let from: u64 = if ofs <= 0 { 0 } else { ofs.to_u64() }
+    let all: [u8] = vm.strings
+    let i: u64 = 0
+    let at: u64 = from
+    while i < want.len() {
+        // Letters of the second colour take two bytes in a `str`.
+        if want[i] >= 128 { return vm.text(ofs) == s }
+        if at >= all.len() || all[at] != want[i] { return false }
+        i += 1
+        at += 1
+    }
+    at >= all.len() || all[at] == 0
+}
+
+/// Whether two texts are the same, as OP_EQ_S compares them.
+pub fn Vm.same_text(vm: Vm, a: i32, b: i32) -> bool {
+    compare_text(vm.strings, if a < 0 { 0 } else { a.to_u32() }, if b < 0 { 0 } else { b.to_u32() }) == 0
+}
+
+/// PR_SetEngineString, ED_NewString without the escapes: a text that stays until the next map. Equal texts get the same place,
+/// so it may be called every frame. "" gives a place too, not 0: `if (self.message)` is true for it, as in C.
+pub fn Vm.new_text(mut vm: Vm, s: str) -> i32 {
+    if s.len() == 0 { return vm.code.empty }
+    let old: Option<i32> = vm.code.known.lookup(s)
+    if old is .Some(at) { return at }
+    let at: i32 = vm.strings.len().to_i32()
+    vm.strings.push_bytes(q.to_bytes(s))
+    vm.strings.push(0)
+    vm.code.known.insert(s.clone(), at)
+    at
+}
+
+/// PR_GetTempString: a text for the next moment, from a ring of 16, as `ftos` and `vtos` return it.
+pub fn Vm.temp_text(mut vm: Vm, s: str) -> i32 {
+    if vm.code.temp_at == 0 { return vm.new_text(s) }
+    vm.code.temp_index = (vm.code.temp_index + 1) & (TEMP_BUFFERS - 1)
+    let at: u64 = vm.code.temp_at + vm.code.temp_index * TEMP_LENGTH
+    let b: Vec<u8> = q.to_bytes(s)
+    let n: u64 = std.num.min(b.len(), TEMP_LENGTH - 1)
+    for i in 0..n { vm.strings[at + i] = b[i] }
+    vm.strings[at + n] = 0
+    at.to_i32()
+}
+
+/// The backslashes of ED_NewString: `\n` becomes a new line, any other pair one backslash.
+priv fn unescape(s: str) -> str {
+    if !s.contains("\\") { return s.clone() }
+    let b: Vec<u8> = q.to_bytes(s)
+    let out: Vec<u8> = Vec.with_capacity(b.len())
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '\\' {
+            i += 1
+            out.push(if i < b.len() && b[i] == 'n' { '\n' } else { '\\' })
+        } else {
+            out.push(b[i])
+        }
+        i += 1
+    }
+    q.from_bytes(out)
+}
+
+/// ED_FindField, ED_FindGlobal, ED_FindFunction: cell or number for a name.
+pub fn Vm.field(vm: Vm, name: str) -> Option<u32> {
+    let .Some(i) = vm.code.field_at.lookup(name) else { return .None }
+    .Some(vm.fields[i].ofs)
+}
+pub fn Vm.global(vm: Vm, name: str) -> Option<u32> {
+    let .Some(i) = vm.code.global_at.lookup(name) else { return .None }
+    .Some(vm.defs[i].ofs)
+}
+pub fn Vm.function(vm: Vm, name: str) -> Option<u32> { vm.code.func_at.lookup(name) }
+
+/// ED_ClearEdict: all fields zero, not free.
+pub fn Vm.clear_edict(mut vm: Vm, e: u32) {
+    let at: u64 = e.to_u64() * vm.stride.to_u64()
+    std.slice.fill(mut vm.cells.items.slice_mut(at, at + vm.stride.to_u64()), 0)
+    vm.free[e] = false
+}
+
+/// ED_Alloc: a free or new entity, cleared. `first` is the first one that is not a player: maxclients + 1. `.None` when all
+/// `max_edicts` are in use; `err` then holds the message.
+pub fn Vm.alloc(mut vm: Vm, first: u32, time: f64) -> Option<u32> {
+    let i: u32 = first
+    while i < vm.num_edicts {
+        // The first seconds of a map free and use many entities. After that a freed one rests for half a second, or the
+        // client takes the new entity for the old one and moves it across the map.
+        if vm.free[i] && (vm.freetime[i] < 2.0 || time - vm.freetime[i].to_f64() > 0.5) {
+            vm.clear_edict(i)
+            return .Some(i)
+        }
+        i += 1
+    }
+    if i >= vm.max_edicts {
+        vm.err = "ED_Alloc: no free edicts (max_edicts is ${vm.max_edicts})"
+        return .None
+    }
+    vm.num_edicts = i + 1
+    vm.clear_edict(i)
+    vm.freetime[i] = 0.0
+    vm.alpha[i] = 0
+    .Some(i)
+}
+
+/// ED_Free, without SV_UnlinkEdict, which the server does first. Most fields keep their values, and programs rely on it.
+pub fn Vm.release(mut vm: Vm, e: u32, time: f64) {
+    vm.free[e] = true
+    vm.set_u(e, E_MODEL, 0)
+    vm.set_f(e, E_TAKEDAMAGE, 0.0)
+    vm.set_f(e, E_MODELINDEX, 0.0)
+    vm.set_f(e, E_COLORMAP, 0.0)
+    vm.set_f(e, E_SKIN, 0.0)
+    vm.set_f(e, E_FRAME, 0.0)
+    vm.set_v(e, E_ORIGIN, q.v3(0.0, 0.0, 0.0))
+    vm.set_v(e, E_ANGLES, q.v3(0.0, 0.0, 0.0))
+    vm.set_f(e, E_NEXTTHINK, -1.0)
+    vm.set_f(e, E_SOLID, 0.0)
+    vm.alpha[e] = 0
+    vm.freetime[e] = time.to_f32()
+}
+
+/// ED_ParseEpair for a global or a field: `at` is a cell of the globals or of all entities.
+priv fn parse_value(mut vm: Vm, mut cx: q.Ctx, global: bool, at: u64, d: Def, value: str) -> bool {
+    let size: u64 = if d.kind == EV_VECTOR { 3 } else { 1 }
+    if at + size > (if global { vm.globals.len() } else { vm.cells.len() }) {
+        vm.err = "NUM_FOR_EDICT: bad pointer"
+        return false
+    }
+    match d.kind {
+        EV_STRING => {
+            let t: i32 = vm.new_text(unescape(value))
+            put(mut vm, global, at, t.to_u32())
+        }
+        EV_FLOAT => { put(mut vm, global, at, std.f32.to_bits(q.atof(value).to_f32())) }
+        EV_VECTOR => {
+            let v: q.Vec3 = parse_vector(mut cx, d.name, value)
+            put(mut vm, global, at, std.f32.to_bits(v.x))
+            put(mut vm, global, at + 1, std.f32.to_bits(v.y))
+            put(mut vm, global, at + 2, std.f32.to_bits(v.z))
+        }
+        EV_ENTITY => {
+            let n: i32 = q.atoi(value)
+            if n < 0 || n.to_u32() >= vm.max_edicts {
+                vm.err = "EDICT_NUM: bad number $n"
+                return false
+            }
+            put(mut vm, global, at, n.to_u32())
+        }
+        EV_FIELD => {
+            let .Some(ofs) = vm.field(value) else {
+                if !value.starts_with("sky") && value != "fog" { cx.dprint("Can't find field $value\n") }
+                return false
+            }
+            // Not the field, but the global of that number: so it is in C.
+            let x: u32 = vm.globals[ofs]
+            put(mut vm, global, at, x)
+        }
+        EV_FUNCTION => {
+            let .Some(f) = vm.function(value) else {
+                cx.print("Can't find function $value\n")
+                return false
+            }
+            put(mut vm, global, at, f)
+        }
+        _ => {}
+    }
+    true
+}
+
+priv fn put(mut vm: Vm, global: bool, at: u64, x: u32) { if global { vm.globals[at] = x } else { vm.cells[at] = x } }
+
+/// Three numbers with one space between them. C cuts the text at 127 characters.
+priv fn parse_vector(mut cx: q.Ctx, name: str, value: str) -> q.Vec3 {
+    let all: [u8] = value
+    let b: [u8] = if all.len() > 127 { all[0..127] } else { all }
+    let out: q.Vec3 = q.v3(0.0, 0.0, 0.0)
+    let at: u64 = 0
+    let i: u64 = 0
+    while i < 3 && at <= b.len() {
+        let end: u64 = at
+        while end < b.len() && b[end] != ' ' { end += 1 }
+        let x: f64 = q.atof(q.from_bytes(b[at..end]))
+        out.set(i, x.to_f32())
+        at = end + 1
+        i += 1
+    }
+    if i < 3 { cx.dprint("Warning: Avoided reading garbage for \"$name\" \"$value\"\n") }
+    out
+}
+
+/// ED_ParseEpair for a field of entity `e`. False, with the reason in `err`, if there is no such field or the text makes no
+/// sense for its type.
+pub fn Vm.parse_field(mut vm: Vm, mut cx: q.Ctx, e: u32, field: str, value: str) -> bool {
+    let .Some(i) = vm.code.field_at.lookup(field) else {
+        vm.err = "\"$field\" is not a field"
+        return false
+    }
+    let d: Def = vm.fields[i].clone()
+    vm.err = "ED_ParseEdict: parse error"
+    if d.ofs >= vm.stride { return false }
+    let at: u64 = e.to_u64() * vm.stride.to_u64() + d.ofs.to_u64()
+    parse_value(mut vm, mut cx, false, at, d, value)
+}
+
+/// ED_ParseEdict: reads one "{ key value ... }" (the brace is already gone) into `e`, with the special keys "angle" and "light".
+/// `.None`: the text is broken, `err` says how (C ends the game). `.Some(false)`: nothing was set, `e` is marked as free.
+pub fn Vm.parse_edict(mut vm: Vm, mut cx: q.Ctx, mut p: q.Parser, e: u32) -> Option<bool> {
+    let init: bool = false
+    if e != 0 {
+        let at: u64 = e.to_u64() * vm.stride.to_u64()
+        std.slice.fill(mut vm.cells.items.slice_mut(at, at + vm.stride.to_u64()), 0)
+    }
+    while true {
+        let .Some(word) = p.next() else {
+            vm.err = "ED_ParseEntity: EOF without closing brace"
+            return .None
+        }
+        if word.starts_with("}") { break }
+        let angle: bool = word == "angle"
+        let key: str = if angle { "angles" } else if word == "light" { "light_lev" } else { word }
+        if key.len() > 255 { key = q.from_bytes(q.to_bytes(key).view_of()[0..255]) }
+        while key.ends_with(" ") { key = key[0..key.len() - 1].clone() }
+        let .Some(value) = p.next() else {
+            vm.err = "ED_ParseEntity: EOF without closing brace"
+            return .None
+        }
+        if value.starts_with("}") {
+            vm.err = "ED_ParseEntity: closing brace without data"
+            return .None
+        }
+        init = true
+        // Keys that start with an underscore are notes of the map editor.
+        if key.starts_with("_") { continue }
+        if key == "alpha" { vm.alpha[e] = q.alpha_encode(q.atof(value).to_f32()).to_u8() }
+        if !vm.code.field_at.contains(key) {
+            if !key.starts_with("sky") && key != "fog" && key != "alpha" { cx.dprint("\"$key\" is not a field\n") }
+            continue
+        }
+        if angle { value = "0 $value 0" }
+        if !vm.parse_field(mut cx, e, key, value) { return .None }
+    }
+    if !init { vm.free[e] = true }
+    .Some(init)
+}
+
+/// ED_ParseGlobals: reads what `write_globals` wrote, after the opening brace. False if the text is broken; `err` says how.
+pub fn Vm.parse_globals(mut vm: Vm, mut cx: q.Ctx, mut p: q.Parser) -> bool {
+    while true {
+        let .Some(key) = p.next() else {
+            vm.err = "ED_ParseEntity: EOF without closing brace"
+            return false
+        }
+        if key.starts_with("}") { break }
+        let .Some(value) = p.next() else {
+            vm.err = "ED_ParseEntity: EOF without closing brace"
+            return false
+        }
+        if value.starts_with("}") {
+            vm.err = "ED_ParseEntity: closing brace without data"
+            return false
+        }
+        let .Some(i) = vm.code.global_at.lookup(key) else {
+            cx.print("'$key' is not a global\n")
+            continue
+        }
+        let d: Def = vm.defs[i].clone()
+        vm.err = "ED_ParseGlobals: parse error"
+        if !parse_value(mut vm, mut cx, true, d.ofs.to_u64(), d, value) { return false }
+    }
+    true
+}

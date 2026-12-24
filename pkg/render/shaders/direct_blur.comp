@@ -1,0 +1,62 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// One step of the blur that takes the rest of the noise: 3 x 3 pixels, `step` apart, only on the same surface and only as far as the noise
+// there explains a difference (after Schied et al. 2017, "Spatiotemporal Variance-Guided Filtering"). The last step multiplies with
+// the exact sums.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint src; uint src_variance; uint dst; uint dst_variance; uint step; uint last;)
+#include "view.glsl"
+#include "direct.glsl"
+
+float gray(vec4 s) { return (s.r + s.g + s.b) * 0.3 + s.a * 0.1; }
+
+void finish(ivec2 px, vec4 share) {
+  if (pc.last == 0) return;
+  vec4 d = FETCH(F.img.direct_diff, px), s = FETCH(F.img.direct_spec, px);
+  imageStore(img2d[F.img.direct_diff], px, vec4(d.rgb * share.rgb, 1));
+  imageStore(img2d[F.img.direct_spec], px, vec4(s.rgb * share.a, 1));
+}
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy), size = ivec2(F.size);
+  if (any(greaterThanEqual(px, size))) return;
+  vec4 mid = FETCH(pc.src, px);
+  float viewz = FETCH(F.img.gb_viewz, px).r;
+  if (viewz >= SKY_Z * 0.5) { imageStore(img2d[pc.dst], px, mid); imageStore(img2d[pc.dst_variance], px, vec4(0)); return; }
+  // Noise of the noise estimate: smooth it over 3 x 3 pixels first.
+  float v = 0.0, vw = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
+    v += w * FETCH(pc.src_variance, clamp(px + ivec2(x, y), ivec2(0), size - 1)).r;
+    vw += w;
+  }
+  v /= vw;
+  vec4 nn = FETCH(F.img.gb_normal, px);
+  vec3 n = oct_decode(nn.xy), ng = oct_decode(nn.zw);
+  vec3 pos = px_pos(px, viewz);
+  float bend = 1.0 / (3.0 * sqrt(v) + 1e-3);
+  float g = gray(mid);
+  vec4 sum = mid;
+  float wsum = 1.0, vsum = FETCH(pc.src_variance, px).r;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    if (x == 0 && y == 0) continue;
+    ivec2 q = px + ivec2(x, y) * int(pc.step);
+    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+    float z = FETCH(F.img.gb_viewz, q).r;
+    float off = off_plane(px_pos(q, z), pos, ng, viewz);
+    if (off > 3.0) continue;
+    vec4 c = FETCH(pc.src, q);
+    float w = (x == 0 || y == 0) ? 0.5 : 0.25;
+    w *= exp(-off) * pow(max(dot(oct_decode(FETCH(F.img.gb_normal, q).xy), n), 0.0), 16.0) * exp(-abs(gray(c) - g) * bend);
+    sum += c * w;
+    vsum += FETCH(pc.src_variance, q).r * w * w;
+    wsum += w;
+  }
+  sum /= wsum;
+  if (pc.last == 0) {
+    imageStore(img2d[pc.dst], px, sum);
+    imageStore(img2d[pc.dst_variance], px, vec4(vsum / (wsum * wsum)));
+  }
+  finish(px, sum);
+}

@@ -80,6 +80,11 @@ pub enum Cv {
     JoyDeadzoneMove
     JoyInvert
     JoySwapmovelook
+    JoyOuterLook
+    JoyOuterMove
+    JoyExponent
+    JoyExponentMove
+    MFilter
     // View
     ClRollspeed
     ClRollangle
@@ -107,6 +112,22 @@ pub enum Cv {
     ChaseUp
     ChaseRight
     GlCshiftpercent
+    GlCshiftContents
+    GlCshiftDamage
+    GlCshiftBonus
+    GlCshiftPowerup
+    GlPolyblend
+    ZoomSpeed
+    ClGunFovscale
+    RViewmodelQuake
+    RLerpmove
+    RLerplightstyles
+    RFlatlightstyles
+    RParticleScale
+    RLavaalpha
+    RSlimealpha
+    RTelealpha
+    RSkyfog
     // Screen, console, menu
     Viewsize
     Fov
@@ -120,12 +141,14 @@ pub enum Cv {
     ScrMenuscale
     ScrSbarscale
     ScrSbaralpha
+    ScrHudstyle
     ScrCrosshairscale
     ScrShowfps
     ScrClock
     Showpause
     Showturtle
     ConNotifytime
+    ScrDemomessages
     // Sound
     Volume
     Bgmvolume
@@ -157,6 +180,7 @@ pub enum Cv {
     RIbl
     RPom
     RDetail
+    RClassic
     RFog
     RFogDensity
     RTaa
@@ -276,10 +300,15 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.JoyDeadzoneMove, "joy_deadzone_move", "0.175", true, false)
         cvar_def(.JoyInvert, "joy_invert", "0", true, false)
         cvar_def(.JoySwapmovelook, "joy_swapmovelook", "0", true, false)
+        cvar_def(.JoyOuterLook, "joy_outer_threshold_look", "0.02", true, false)
+        cvar_def(.JoyOuterMove, "joy_outer_threshold_move", "0.02", true, false)
+        cvar_def(.JoyExponent, "joy_exponent", "2", true, false)
+        cvar_def(.JoyExponentMove, "joy_exponent_move", "2", true, false)
+        cvar_def(.MFilter, "m_filter", "0", true, false)
         // View
         cvar_def(.ClRollspeed, "cl_rollspeed", "200", false, false)
-        cvar_def(.ClRollangle, "cl_rollangle", "2.0", false, false)
-        cvar_def(.ClBob, "cl_bob", "0.02", false, false)
+        cvar_def(.ClRollangle, "cl_rollangle", "2.0", true, false)
+        cvar_def(.ClBob, "cl_bob", "0.02", true, false)
         cvar_def(.ClBobcycle, "cl_bobcycle", "0.6", false, false)
         cvar_def(.ClBobup, "cl_bobup", "0.5", false, false)
         cvar_def(.VKicktime, "v_kicktime", "0.5", false, false)
@@ -303,6 +332,22 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.ChaseUp, "chase_up", "16", false, false)
         cvar_def(.ChaseRight, "chase_right", "0", false, false)
         cvar_def(.GlCshiftpercent, "gl_cshiftpercent", "100", false, false)
+        cvar_def(.GlCshiftContents, "gl_cshiftpercent_contents", "100", false, false)
+        cvar_def(.GlCshiftDamage, "gl_cshiftpercent_damage", "100", false, false)
+        cvar_def(.GlCshiftBonus, "gl_cshiftpercent_bonus", "100", false, false)
+        cvar_def(.GlCshiftPowerup, "gl_cshiftpercent_powerup", "100", false, false)
+        cvar_def(.GlPolyblend, "gl_polyblend", "1", false, false)
+        cvar_def(.ZoomSpeed, "zoom_speed", "8", true, false)
+        cvar_def(.ClGunFovscale, "cl_gun_fovscale", "1", true, false)
+        cvar_def(.RViewmodelQuake, "r_viewmodel_quake", "0", true, false)
+        cvar_def(.RLerpmove, "r_lerpmove", "1", false, false)
+        cvar_def(.RLerplightstyles, "r_lerplightstyles", "1", true, false)
+        cvar_def(.RFlatlightstyles, "r_flatlightstyles", "0", false, false)
+        cvar_def(.RParticleScale, "r_particle_scale", "1", true, false)
+        cvar_def(.RLavaalpha, "r_lavaalpha", "0", true, false)
+        cvar_def(.RSlimealpha, "r_slimealpha", "0", true, false)
+        cvar_def(.RTelealpha, "r_telealpha", "0", true, false)
+        cvar_def(.RSkyfog, "r_skyfog", "0.5", true, false)
         // Screen, console, menu
         cvar_def(.Viewsize, "viewsize", "100", true, false)
         cvar_def(.Fov, "fov", "90", true, false)
@@ -316,18 +361,20 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.ScrMenuscale, "scr_menuscale", "0", true, false)
         cvar_def(.ScrSbarscale, "scr_sbarscale", "0", true, false)
         cvar_def(.ScrSbaralpha, "scr_sbaralpha", "0.75", true, false)
+        cvar_def(.ScrHudstyle, "scr_hudstyle", "0", true, false)
         cvar_def(.ScrCrosshairscale, "scr_crosshairscale", "0", true, false)
         cvar_def(.ScrShowfps, "scr_showfps", "0", true, false)
         cvar_def(.ScrClock, "scr_clock", "0", true, false)
         cvar_def(.Showpause, "showpause", "1", false, false)
         cvar_def(.Showturtle, "showturtle", "0", false, false)
         cvar_def(.ConNotifytime, "con_notifytime", "3", true, false)
+        cvar_def(.ScrDemomessages, "scr_demomessages", "1", true, false)
         // Sound
         cvar_def(.Volume, "volume", "0.7", true, false)
         cvar_def(.Bgmvolume, "bgmvolume", "0.7", true, false)
         cvar_def(.Nosound, "nosound", "0", false, false)
         cvar_def(.Precache, "precache", "1", false, false)
-        cvar_def(.AmbientLevel, "ambient_level", "0.3", false, false)
+        cvar_def(.AmbientLevel, "ambient_level", "0.3", true, false)
         cvar_def(.AmbientFade, "ambient_fade", "100", false, false)
         cvar_def(.SndReverb, "snd_reverb", "1", true, false)
         cvar_def(.SndWaterfx, "snd_waterfx", "1", true, false)
@@ -353,6 +400,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RIbl, "r_ibl", "1", true, false)
         cvar_def(.RPom, "r_pom", "1", true, false)
         cvar_def(.RDetail, "r_detail", "1", true, false)
+        cvar_def(.RClassic, "r_classic", "0", true, false)
         cvar_def(.RFog, "r_fog", "1", true, false)
         cvar_def(.RFogDensity, "r_fog_density", "1", true, false)
         cvar_def(.RTaa, "r_taa", "1", true, false)
@@ -376,7 +424,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RWateralpha, "r_wateralpha", "1", true, false)
         cvar_def(.RWaterwarp, "r_waterwarp", "1", true, false)
         cvar_def(.RDrawentities, "r_drawentities", "1", false, false)
-        cvar_def(.RDrawviewmodel, "r_drawviewmodel", "1", false, false)
+        cvar_def(.RDrawviewmodel, "r_drawviewmodel", "1", true, false)
         cvar_def(.RDrawparticles, "r_particles", "1", true, false)
         cvar_def(.RFullbright, "r_fullbright", "0", false, false)
         cvar_def(.RLightmap, "r_lightmap", "0", false, false)

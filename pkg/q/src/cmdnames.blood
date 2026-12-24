@@ -1,0 +1,163 @@
+// Every console command of the game with a line of help, for completion in the console, `cmdlist` and `apropos`. The commands run
+// where they belong (pkg/host, sv, cl, ui). A new command needs a line here, in alphabetical order.
+namespace q
+
+pub struct CmdName { pub name: str, pub help: str }
+
+const COMMANDS: str = """
++attack|fire while held
++back|walk backwards while held
++forward|walk forwards while held
++jump|jump, or swim up, while held
++klook|move keys look up and down while held
++left|turn left while held
++lookdown|look down while held
++lookup|look up while held
++mlook|the mouse looks around while held
++movedown|swim or fly down while held
++moveleft|step to the left while held
++moveright|step to the right while held
++moveup|swim or fly up while held
++right|turn right while held
++showscores|show the scores while held
++speed|run while held, or walk with cl_alwaysrun 1
++strafe|turn keys step sideways while held
++use|button that the original game does not use
++zoom|zoom in to zoom_fov while held
+alias|alias <name> [commands]: a new command made of others
+apropos|apropos <text>: commands and settings that contain the text
+begin|sent by the client when it is ready to play
+bf|bonus flash
+bind|bind <key> [command]: what a key does
+bindlist|all keys that do something
+centerview|look straight ahead
+changelevel|changelevel <map>: go on to a map with all players and weapons
+clear|empty the console
+cmd|cmd <text>: send a command to the server
+cmdlist|cmdlist [start]: all commands
+color|color <shirt> [trousers]: colours in multiplayer, 0 to 13
+condump|write the console text to condump.txt
+connect|connect <address>: join a game
+cvarlist|cvarlist [start]: all settings
+cycle|cycle <setting> <values>: the next one of the values
+cycleback|cycleback <setting> <values>: the one before
+demos|go on with the loop of demos
+disconnect|leave the game
+echo|print text
+edict|edict <number>: the fields of one entity
+edictcount|how many entities there are
+edicts|the fields of all entities
+entities|what the client knows about entities
+exec|exec <file>: run a file of commands
+find|find <text>: commands and settings that contain the text
+fly|fly on or off
+fog|fog [density] [red green blue]
+force_centerview|look straight ahead at once
+game|game <folder>: change to another game folder
+games|the game folders that are there
+give|give <item> [amount]: weapons, ammunition, health, armour, keys
+god|no damage, on or off
+help|the help pages
+impulse|impulse <number>: choose a weapon or call a function of the game
+inc|inc <setting> [step]: raise a setting
+kick|kick <name> or kick # <number>: throw a player out
+kill|give up this life
+listen|listen [0|1]: let others join
+load|load <name>: load a saved game
+map|map <name>: start a map
+mapname|the name of the current map
+maps|maps [text]: all maps
+maxplayers|maxplayers [number]
+menu_credits|menu page
+menu_keys|menu page: keys
+menu_load|menu page: load a game
+menu_main|the main menu
+menu_multiplayer|menu page: multiplayer
+menu_options|menu page: options
+menu_quit|menu page: quit
+menu_save|menu page: save the game
+menu_setup|menu page: name and colours
+menu_singleplayer|menu page: single player
+menu_video|menu page: video
+messagemode|write to everybody
+messagemode2|write to your team
+mods|the game folders that are there
+music|music <track>: play a music track
+music_loop|music_loop [0|1]: repeat the track
+music_pause|pause the music
+music_resume|go on with the music
+music_stop|stop the music
+name|name <text>: your name in multiplayer
+net_stats|numbers about the network
+noclip|fly through walls, on or off
+notarget|monsters do not see you, on or off
+path|the game files that are open, in order
+pause|pause the game
+ping|the delay of every player
+play|play <sound>: play a sound
+playdemo|playdemo <name>: play a demo
+playvol|playvol <sound> <volume>: play a sound at a volume
+port|port [number]: the network port
+prespawn|sent by the client while it connects
+profile|the QuakeC functions that took the most time
+quit|end the program
+randmap|start a map picked at random
+reconnect|connect to the same server again
+record|record <name> [map]: record a demo
+reset|reset <setting>: back to its default
+resetall|all settings back to their defaults
+resetcfg|the saved settings back to their defaults
+restart|start the current map again
+save|save <name>: save the game
+say|say <text>: talk to everybody
+say_team|say_team <text>: talk to your team
+screenshot|write a picture of the screen
+set|set <setting> <value>
+seta|seta <setting> <value>
+setpos|setpos [x y z] [pitch yaw roll]: show your place or go to one
+sizedown|a smaller view
+sizeup|a larger view
+sky|sky <name>: another sky
+slist|look for games in the local network
+soundinfo|numbers about the sound
+soundlist|all sounds in memory
+spawn|sent by the client while it connects
+startdemos|startdemos <names>: the demos that run behind the menu
+status|who plays on this server
+stop|stop recording
+stopdemo|stop the demo
+stopsound|silence
+stuffcmds|run the commands of the command line
+tell|tell <name> <text>: talk to one player
+timedemo|timedemo <name>: play a demo as fast as possible
+timerefresh|measure the speed of the renderer
+toggle|toggle <setting>: 0 to 1 and back
+toggleconsole|open or close the console
+togglemenu|open or close the menu
+tracepos|where you look at
+unalias|unalias <name>: remove an alias
+unaliasall|remove all aliases
+unbind|unbind <key>
+unbindall|remove what all keys do
+v_cshift|v_cshift <red> <green> <blue> <percent>: tint the view
+version|which Qooked this is
+vid_restart|open the window again with the current settings
+viewangles|viewangles <pitch> <yaw> <roll>: look in this direction
+viewframe|viewframe <number>: a frame for the test model
+viewmodel|viewmodel <file>: change the test model
+viewnext|the next frame of the test model
+viewpos|where you are and look
+viewprev|the frame before of the test model
+wait|go on with the next command in the next frame
+writeconfig|writeconfig [file]: save the settings and keys now, to config.cfg if nothing else is said
+"""
+
+/// The table, sorted by name. The minus twin of a `+` command is not in it.
+pub fn cmd_names() -> Vec<CmdName> {
+    let out: Vec<CmdName> = []
+    for l in COMMANDS.split("\n") {
+        let at: u64 = l.find("|") ?? 0
+        if at > 0 { out.push(CmdName { name: l[0..at].clone(), help: l[at + 1..].clone() }) }
+    }
+    out
+}

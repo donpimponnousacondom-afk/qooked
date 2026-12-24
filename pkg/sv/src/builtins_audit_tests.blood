@@ -1,0 +1,240 @@
+// The builtins against numbers of the C program (tools/parity/golden/oracle), and the places where a port easily goes wrong.
+namespace sv
+
+priv fn golden_file(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error } {
+    let packed: Vec<u8> = std.sys.Fs.read("tools/parity/golden/oracle/$name.gz")?
+    std.compress.gzip.decompress(packed, 1u64 << 24)?
+}
+
+test "vectoangles, vectoyaw and ftos give the bits of C" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = small_server(mut cx)?
+        let b: Vec<u8> = golden_file("vectoangles.bin")?
+        assert(b.len() == 4000 * 44)
+        let wrong: u32 = 0
+        for i in 0u64..4000 {
+            for j in 0u32..3 { sv.vm.set_gu(P0 + j, std.bytes.load_u32_le(b, i * 44 + j.to_u64() * 4)) }
+            assert(call_number(mut cx, mut sv, 51, 1) == "ok")
+            for j in 0u32..3 { if sv.vm.gu(progs.OFS_RETURN + j) != std.bytes.load_u32_le(b, i * 44 + 12 + j.to_u64() * 4) { wrong += 1 } }
+            assert(call_number(mut cx, mut sv, 13, 1) == "ok")
+            if sv.vm.gu(progs.OFS_RETURN) != std.bytes.load_u32_le(b, i * 44 + 16) { wrong += 1 }
+        }
+        let text: str = q.from_bytes(golden_file("floats.txt")?)
+        let lines: u32 = 0
+        for line in text.split("\n") {
+            let part: Vec<str> = line.split("|")
+            if part.len() < 5 { continue }
+            lines += 1
+            let x: f32 = std.f32.from_bits(audit_hex(part[0]))
+            sv.vm.set_gf(P0, x)
+            assert(call_number(mut cx, mut sv, 26, 1) == "ok")
+            let whole: bool = q.atoi(part[4]).to_f32() == x
+            if result_text(sv) != (if whole { part[4].clone() } else { part[1].clone() }) { wrong += 1 }
+            sv.vm.set_gv(P0, q.v3(x, x, x))
+            assert(call_number(mut cx, mut sv, 27, 1) == "ok")
+            if result_text(sv) != "'${part[1]} ${part[1]} ${part[1]}'" { wrong += 1 }
+        }
+        assert(lines == 2000 && wrong == 0)
+    }
+}
+
+priv fn audit_hex(s: str) -> u32 {
+    let v: u32 = 0
+    let b: [u8] = s
+    for c in b { v = v * 16 + (if c <= '9' { c - '0' } else { c - 'a' + 10 }).to_u32() }
+    v
+}
+
+test "numbers that do not fit an int" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = small_server(mut cx)?
+        let nan: f32 = std.f32.from_bits(0x7fc0_0000)
+        let inf: f32 = std.f32.from_bits(0x7f80_0000)
+        for row in [(2147483648.0f32, "2147483648.0"), (-2147483648.0, "-2147483648"), (1.0e10, "10000000000.0"), (nan, "  nan"), (inf, "  inf"), (-inf, " -inf"), (-0.0, "0")] {
+            sv.vm.set_gf(P0, row.0)
+            assert(call_number(mut cx, mut sv, 26, 1) == "ok" && result_text(sv) == row.1)
+        }
+        sv.vm.set_gv(P0, q.v3(-0.0, inf, nan))
+        assert(call_number(mut cx, mut sv, 27, 1) == "ok" && result_text(sv) == "' -0.0   inf   nan'")
+        for x in [1.0e10f32, 2147483648.0, nan, inf] {
+            sv.vm.set_gf(P0, x)
+            assert(call_number(mut cx, mut sv, 36, 1) == "ok" && result_f(sv) == -2147483648.0)
+        }
+        // WriteLong and WriteByte
+        sv.vm.set_gf(P0, 2.0)
+        sv.vm.set_gf(P1, 1.0e10)
+        assert(call_number(mut cx, mut sv, 55, 2) == "ok" && call_number(mut cx, mut sv, 52, 2) == "ok")
+        assert(sv.reliable.data == [0u8, 0, 0, 128, 0])
+    }
+}
+
+/// The machine of `small_server` with the map `start` as its world.
+priv fn audit_world(mut cx: q.Ctx) -> Server needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let sv: Server = small_server(mut cx)?
+    cx.files.add_file("maps/start.bsp", std.sys.Fs.read("data/maps/start.bsp")?)
+    sv.modelname = "maps/start.bsp"
+    sv.worldmodel = sv.models.load_world(mut cx, sv.modelname) ?? 0
+    sv.world_bsp = sv.models.bsp_of(sv.worldmodel) ?? 0
+    sv.model_precache = ["", sv.modelname.clone(), "*1"]
+    let door: u32 = sv.models.load(mut cx, "*1")
+    sv.model_at = [0, sv.worldmodel, door]
+    sv.vm.set_f(0, progs.E_MODELINDEX, 1.0)
+    sv.vm.set_f(0, progs.E_SOLID, 4.0)
+    sv.vm.set_f(0, progs.E_MOVETYPE, 7.0)
+    clear_world(mut sv)
+    sv
+}
+
+test "traceline takes an endless place for the middle of the map" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = audit_world(mut cx)?
+        let bad: f32 = std.f32.from_bits(0x7f80_0000)
+        sv.vm.set_gv(P0, q.v3(100.0, bad, 5.0))
+        sv.vm.set_gv(P1, q.v3(8.0, 0.0, 0.0))
+        sv.vm.set_gf(P2, 1.0)
+        sv.vm.set_gu(P3, 0)
+        assert(call_number(mut cx, mut sv, 16, 4) == "ok" && sv.vm.gv(P0).is_zero() && cx.take_out() == "")
+        cx.cv.set(.Developer, "1")
+        sv.vm.set_gv(P1, q.v3(1.5, 0.0, -bad))
+        assert(call_number(mut cx, mut sv, 16, 4) == "ok" && sv.vm.gv(P1).is_zero())
+        assert(cx.take_out().starts_with("Warning: NAN in traceline:\nv1(0.000000 0.000000 0.000000) v2(1.500000 0.000000 "))
+    }
+}
+
+test "setmodel gives the map no size and its doors theirs" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = audit_world(mut cx)?
+        sv.vm.set_gu(P0, 5)
+        arg_text(mut sv, P1, "maps/start.bsp")
+        assert(call_number(mut cx, mut sv, 3, 2) == "ok" && sv.vm.f(5, progs.E_MODELINDEX) == 1.0 && sv.vm.v(5, progs.E_SIZE).is_zero())
+        arg_text(mut sv, P1, "*1")
+        assert(call_number(mut cx, mut sv, 3, 2) == "ok" && sv.vm.f(5, progs.E_MODELINDEX) == 2.0 && !sv.vm.v(5, progs.E_SIZE).is_zero())
+    }
+}
+
+test "checkclient changes its mind every tenth of a second" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = audit_world(mut cx)?
+        // Where the player starts: both players and the monster stand there and see each other.
+        let text: str = sv.models.bsps[sv.world_bsp].entities.clone()
+        let p: q.Parser = q.Parser.new(text)
+        let at: q.Vec3 = q.Vec3 {}
+        while p.next() is .Some(_) {
+            assert(sv.vm.parse_edict(mut cx, mut p, 9) is .Some(_))
+            if sv.vm.s(9, progs.E_CLASSNAME) == "info_player_start" { at = sv.vm.v(9, progs.E_ORIGIN) }
+        }
+        assert(!at.is_zero())
+        for e in [1u32, 2, 5] { sv.vm.set_v(e, progs.E_ORIGIN, at); sv.vm.set_f(e, progs.E_HEALTH, 100.0) }
+        sv.vm.set_gu(progs.G_SELF, 5)
+        let seen: Vec<u32> = []
+        for step in 0..6 {
+            sv.time = 1.0 + step.to_f64() * 0.0625
+            assert(call_number(mut cx, mut sv, 17, 0) == "ok")
+            seen.push(result_ent(sv))
+        }
+        // At 1.0, 1.125 and 1.25: the last one is asked again only when 0.1 seconds are over.
+        assert(seen == [2u32, 2, 1, 1, 2, 2])
+        // A dead one is nobody's enemy, and nobody else is looked for before the time comes.
+        sv.vm.set_f(2, progs.E_HEALTH, 0.0)
+        assert(call_number(mut cx, mut sv, 17, 0) == "ok" && result_ent(sv) == 0)
+        sv.time = 2.0
+        assert(call_number(mut cx, mut sv, 17, 0) == "ok" && result_ent(sv) == 1)
+        // FL_NOTARGET hides the first one, but with nobody else left the last answer stays.
+        sv.vm.set_f(1, progs.E_FLAGS, 128.0)
+        sv.time = 3.0
+        assert(call_number(mut cx, mut sv, 17, 0) == "ok" && result_ent(sv) == 1)
+    }
+}
+
+test "a message that does not fit ends the game" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = small_server(mut cx)?
+        sv.signon = [q.Msg.new(6)]
+        sv.datagram = q.Msg.new(6)
+        sv.reliable = q.Msg.new(6)
+        sv.clients[0].message = q.Msg.new(6)
+        sv.vm.set_gu(progs.G_MSG_ENTITY, 1)
+        sv.vm.set_gf(P1, 1.0)
+        for dest in 0i32..4 {
+            sv.vm.set_gf(P0, dest.to_f32())
+            assert(call_number(mut cx, mut sv, 55, 2) == "ok")
+            assert(call_number(mut cx, mut sv, 55, 2) == (if dest == 1 { "ok" } else { "SZ_GetSpace: overflow without allowoverflow set" }))
+        }
+        assert(sv.clients[0].message.overflowed)
+    }
+}
+
+test "long prints and texts with places for others" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = small_server(mut cx)?
+        cx.realtime = 10.0
+        cx.cv.set(.Developer, "1")
+        arg_text(mut sv, P0, std.text.repeat("x", 256))
+        let warning: str = "Warning: PF_VarString: 256 characters exceeds standard limit of 255 (max = 1023).\n"
+        assert(call_number(mut cx, mut sv, 25, 1) == "ok" && cx.take_out() == "$warning${std.text.repeat("x", 256)}")
+        cx.realtime = 13.0
+        assert(call_number(mut cx, mut sv, 25, 1) == "ok" && cx.take_out() == std.text.repeat("x", 256))
+        cx.realtime = 13.1
+        assert(call_number(mut cx, mut sv, 25, 1) == "ok" && cx.take_out().starts_with(warning))
+
+        parse_texts(mut cx, mut sv.bi, std.bytes.of_str("got = \"{1} gave {0} {2}!\"\nmany = \"{}{}\"\nname = \"Ranger\"\n"))
+        cx.cv.set(.Developer, "0")
+        let _ = cx.take_out()
+        arg_text(mut sv, P0, "$$got")
+        arg_text(mut sv, P1, "$$name")
+        arg_text(mut sv, P2, "Ogre")
+        assert(call_number(mut cx, mut sv, 23, 3) == "ok")
+        sv.clients[0].active = true
+        sv.clients[0].spawned = true
+        assert(call_number(mut cx, mut sv, 23, 3) == "ok")
+        let want: Vec<u8> = [8]
+        want.push_bytes("Ogre gave Ranger !")
+        want.push(0)
+        assert(sv.clients[0].message.data == want)
+        // Cut without a word, as LOC_Format does.
+        arg_text(mut sv, P0, "$$many")
+        arg_text(mut sv, P1, std.text.repeat("y", 600))
+        sv.clients[0].message.clear()
+        assert(call_number(mut cx, mut sv, 23, 2) == "ok" && sv.clients[0].message.len() == 1025 && cx.take_out() == "")
+        // The texts are read once, not with every map.
+        load_progs(mut cx, mut sv)?
+        sv.bi.texts.insert("kept", "yes")
+        load_progs(mut cx, mut sv)?
+        assert(localize(sv.bi, "$$kept") == "yes")
+        cx.files.game = "mod"
+        load_progs(mut cx, mut sv)?
+        assert(sv.bi.texts.len() == 0)
+    }
+}
+
+test "numbers 90 and 91 of the first progs of 2021" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = small_server(mut cx)?
+        assert(!is_rerelease(sv.vm))
+        let .Some(f) = sv.vm.function("SUB_Null") else { assert(false); return }
+        sv.vm.code.func_at.insert("CheckPlayerEXFlags", f)
+        assert(!is_rerelease(sv.vm))
+        sv.vm.funcs[f].first = -90
+        assert(is_rerelease(sv.vm))
+    }
+}
+
+test "nomonsters and skill leave entities out" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = boot(mut cx, "start", 1)?
+        cx.cv.set(.Nomonsters, "1")
+        cx.cv.set(.Developer, "1")
+        let _ = cx.take_out()
+        load_entities(mut cx, mut sv, "{ \"classname\" \"worldspawn\" } { \"classname\" \"monster_ogre\" } { \"classname\" \"info_null\" \"spawnflags\" \"512\" }")?
+        assert(cx.take_out().ends_with("2 entities inhibited\n"))
+    }
+}

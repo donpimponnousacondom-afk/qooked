@@ -1,0 +1,122 @@
+// Speed of pkg/progs, for tools/vmref/build.sh: the same work as main.c in this folder.
+namespace vmbench
+
+fn go(mut vm: progs.Vm, f: u32) -> str {
+    let d: u32 = vm.enter(f)
+    while true {
+        match vm.run(d) {
+            .Done => { return "done" }
+            .Builtin(n) => { if n == 43 { vm.set_gf(1, std.f32.abs(vm.gf(4))) } }
+            .Fault(why) => { return why }
+        }
+    }
+    ""
+}
+/// The builtins of the C program: plausible results from a sequence of random numbers.
+fn fake_builtin(mut vm: progs.Vm, mut rng: q.Rand, n: u32) {
+    let r: i32 = rng.next()
+    vm.set_gu(progs.OFS_RETURN + 1, 0)
+    vm.set_gu(progs.OFS_RETURN + 2, 0)
+    match n {
+        14 | 17 | 18 | 20 | 47 => vm.set_gi(progs.OFS_RETURN, r & 7)
+        26 | 27 | 81 => vm.set_gi(progs.OFS_RETURN, 0)
+        1 | 12 | 15 | 9 => vm.set_gv(progs.OFS_RETURN, q.v3(((r & 63) - 32).to_f32(), (((r >> 6) & 63) - 32).to_f32(), ((r >> 9) - 32).to_f32()))
+        _ => vm.set_gf(progs.OFS_RETURN, (r % 5).to_f32())
+    }
+}
+
+/// Entities with a value of the right type in every field.
+fn random_entities(mut vm: progs.Vm, mut rng: q.Rand) {
+    vm.alloc_edicts(64, 64)
+    for e in 0u32..64 {
+        for i in 1..vm.fields.len() {
+            let n: u64 = vm.fields[i].name.len()
+            if n > 1 && vm.fields[i].name.byte(n - 2) == '_' { continue }
+            let f: u32 = vm.fields[i].ofs
+            let r: i32 = rng.next()
+            match vm.fields[i].kind {
+                progs.EV_STRING => vm.set_i(e, f, if r & 1 == 1 { 0 } else { r % 1000 })
+                progs.EV_FLOAT => vm.set_f(e, f, ((r % 200) - 20).to_f32())
+                progs.EV_VECTOR => {
+                    for k in 0u32..3 {
+                        let x: i32 = rng.next()
+                        vm.set_f(e, f + k, ((x % 400) - 200).to_f32())
+                    }
+                }
+                progs.EV_ENTITY => vm.set_i(e, f, r & 7)
+                _ => {}
+            }
+        }
+    }
+}
+
+
+fn mix(mut vm: progs.Vm, list: str, rounds: u32) needs { std.sys.Stdio } {
+    let rng: q.Rand = q.Rand {}
+    random_entities(mut vm, mut rng)
+    let fs: Vec<u32> = []
+    for w in list.trim().split(" ") { fs.push(q.atoi(w).to_u32()) }
+    let best: f64 = 1.0e9
+    let all: u64 = 0
+    let calls: u32 = 0
+    let faults: u32 = 0
+    for _ in 0..rounds {
+        for k in 0..vm.code.prof.len() { vm.code.prof[k] = 0 }
+        let t: u64 = std.perf.now_ns()
+        for f in fs {
+            vm.set_gu(progs.G_SELF, 1 + (f & 7))
+            vm.set_gu(progs.G_OTHER, 1 + (f * 3 & 7))
+            vm.set_gf(progs.G_TIME, 10.0)
+            let d: u32 = vm.enter(f)
+            while true {
+                match vm.run(d) {
+                    .Done => { break }
+                    .Builtin(n) => { calls += 1; fake_builtin(mut vm, mut rng, n) }
+                    .Fault(_) => { faults += 1; vm.unwind(); break }
+                }
+            }
+        }
+        let e: u64 = std.perf.now_ns() - t
+        let n: u64 = 0
+        for x in vm.code.prof { n += x.to_u64() }
+        all += n
+        let per: f64 = e.to_f64() / n.to_f64()
+        if per < best { best = per }
+    }
+    std.sys.Stdio.eprintln("mix $all statements $calls calls $faults faults, best round ${q.fmt_f(best, 0, 3)} ns/statement")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let a = std.os.args()
+            let data: Vec<u8> = std.sys.Fs.read(a[0])?
+            if a[1] == "mix" {
+                let vm: progs.Vm = progs.load(data)?
+                mix(mut vm, std.sys.Fs.read_text(a[2])?, 300)
+                return 0
+            }
+            for i in 1..a.len() {
+                let vm: progs.Vm = progs.load(data)?
+                vm.alloc_edicts(64, 64)
+                vm.loading = true
+                vm.set_gu(progs.G_SELF, 1)
+                let f: u32 = vm.function(a[i]) ?? 0
+                let best: u64 = 1000000000000
+                let n: u64 = 0
+                let why: str = ""
+                for _ in 0u32..60 {
+                    for k in 0..vm.code.prof.len() { vm.code.prof[k] = 0 }
+                    let t: u64 = std.perf.now_ns()
+                    why = go(mut vm, f)
+                    let e: u64 = std.perf.now_ns() - t
+                    if e < best { best = e }
+                    n = 0
+                    for x in vm.code.prof { n += x.to_u64() }
+                }
+                std.sys.Stdio.eprintln("${q.pad_right(a[i], 12)} $n statements ${q.fmt_f(best.to_f64() / 1.0e6, 8, 3)} ms ${q.fmt_f(best.to_f64() / n.to_f64(), 6, 3)} ns/statement result ${vm.gf(1)} $why")
+            }
+        } catch { std.Malformed { .. } => std.sys.Stdio.eprintln("text"), std.sys.IoError { .. } => std.sys.Stdio.eprintln("no file"), progs.BadProgs { why } => std.sys.Stdio.eprintln(why) }
+    }
+    0
+}

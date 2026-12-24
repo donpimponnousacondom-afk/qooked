@@ -1,0 +1,1 @@
+-detail 100 -protocol 15 -frames 1300

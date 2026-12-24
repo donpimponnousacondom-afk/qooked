@@ -1,0 +1,66 @@
+// How long a trace takes, on the same 4096 moves as `tools/parity/world/build.sh ... speed <map>`, and that it allocates nothing.
+// See the times with: blood test --release --show-output -k "moves allocate nothing"
+namespace sv
+
+test "moves allocate nothing" {
+    provide { std.sys.Host } {
+        for map in ["start", "lq_e1m1"] {
+            let cx = q.Ctx.new()
+            let sv = ref_world(mut cx, map, 64)?
+            let from: Vec<q.Vec3> = []
+            let to: Vec<q.Vec3> = []
+            for _ in 0..4096 {
+                let a = open_spot(mut cx, sv)
+                from.push(a)
+                to.push(a.add(some_way(mut cx, 1024.0)))
+            }
+            let line: str = "$map:"
+            for h in 0u32..3 {
+                let best: u64 = 1_000_000_000
+                let sum: f32 = 0.0
+                for _ in 0..30 {
+                    let t0 = std.perf.now_ns()
+                    sum += time_hull(sv.models.bsps[sv.world_bsp], h, from, to)
+                    best = std.num.min(best, std.perf.now_ns() - t0)
+                }
+                line.push(" hull $h ${best / 4096} ns (${sum / 30.0}),")
+            }
+            let best: u64 = 1_000_000_000
+            let sum: f32 = 0.0
+            let before = std.perf.heap_allocs()
+            for _ in 0..30 {
+                let t0 = std.perf.now_ns()
+                sum += time_moves(sv, from, to)
+                best = std.num.min(best, std.perf.now_ns() - t0)
+            }
+            assert std.perf.heap_allocs() == before
+            line.push(" SV_Move ${best / 4096} ns (${sum / 30.0})")
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}
+
+fn time_hull(b: model.Bsp, h: u32, from: [q.Vec3], to: [q.Vec3]) -> f32 {
+    let hull = b.submodels[0].hulls[h]
+    let sum: f32 = 0.0
+    for i in 0..from.len() {
+        let t = Trace { allsolid: true }
+        if h == 0 {
+            let _ = hull_check(b.planes, b.hull0, hull.firstclip, hull.lastclip, hull.firstclip, 0.0, 1.0, from[i], to[i], mut t)
+        } else {
+            let _ = hull_check(b.planes, b.clipnodes, hull.firstclip, hull.lastclip, hull.firstclip, 0.0, 1.0, from[i], to[i], mut t)
+        }
+        sum += t.fraction
+    }
+    sum
+}
+
+fn time_moves(sv: Server, from: [q.Vec3], to: [q.Vec3]) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..from.len() {
+        let s = (i % 3).to_u32()
+        let t = move_box(sv, from[i], ref_mins(s), ref_maxs(s), to[i], q.MOVE_NORMAL, 1)
+        sum += t.fraction
+    }
+    sum
+}
