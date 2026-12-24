@@ -1,0 +1,76 @@
+// Marks on the walls of a real map: lq_e1m1 has a wall at x 544 beside the first fight, with air before it.
+namespace render
+
+fn fx_hit(mut sc: q.Scene, at: q.Vec3, vel: q.Vec3, kind: q.PartKind, n: u32, seed: u32) {
+    for i in 0..n { sc.parts.push(q.Particle { org: at.add(q.v3(0.0, (i % 5).to_f32() - 2.0, (i % 3).to_f32() - 1.0)), vel, kind, life: 1.0, seed: seed + i }) }
+}
+
+fn fx_map() -> (model.Models, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cx: q.Ctx = q.Ctx.new()
+    let m: model.Models = model.Models {}
+    fx_load(mut cx, "maps/lq_e1m1.bsp", "data/maps/lq_e1m1.bsp")?
+    let w: u32 = m.load_world(mut cx, "maps/lq_e1m1.bsp") ?? 0
+    let at: u64 = (m.bsp_of(w) ?? 0).to_u64()
+    (m, at)
+}
+
+test "a shot leaves a hole on the wall it hit, once" {
+    provide { std.sys.Host } {
+        let (m, at) = fx_map()?
+        let e: Effects = Effects {}
+        let sc: q.Scene = q.Scene { time: 10.0 }
+        fx_hit(mut sc, q.v3(538.0, -471.0, 190.0), q.v3(-5.0, 0.0, 0.0), .Dot, 15, 100)
+        e.note_hits(m.bsps[at], sc)
+        assert e.marks.ring.len() == 1
+        let it: FxItem = e.marks.ring[0].item
+        assert it.kind == MARK_HOLE
+        assert std.f32.abs(it.pos.x - 544.0) < 0.1 && it.dir.x < -0.99
+        // The same particles in the next frame are no new shot.
+        sc.time = 10.02
+        e.note_hits(m.bsps[at], sc)
+        assert e.marks.ring.len() == 1
+    }
+}
+
+test "a shot in the air leaves nothing" {
+    provide { std.sys.Host } {
+        let (m, at) = fx_map()?
+        let e: Effects = Effects {}
+        let sc: q.Scene = q.Scene { time: 10.0 }
+        fx_hit(mut sc, q.v3(400.0, -471.0, 190.0), q.Vec3 {}, .Dot, 15, 100)
+        e.note_hits(m.bsps[at], sc)
+        assert e.marks.ring.is_empty()
+    }
+}
+
+test "blood flies on to the wall behind" {
+    provide { std.sys.Host } {
+        let (m, at) = fx_map()?
+        let e: Effects = Effects {}
+        let sc: q.Scene = q.Scene { time: 10.0 }
+        fx_hit(mut sc, q.v3(510.0, -471.0, 187.0), q.v3(60.0, 0.0, 0.0), .Blood, 30, 100)
+        e.note_hits(m.bsps[at], sc)
+        let walls: u32 = 0
+        for k in e.marks.ring {
+            assert k.item.kind == MARK_BLOOD
+            if std.f32.abs(k.item.pos.x - 544.0) < 0.1 { walls += 1 }
+        }
+        assert walls == 1
+    }
+}
+
+test "the ring of marks holds 256, the oldest makes room" {
+    provide { std.sys.Host } {
+        let (m, at) = fx_map()?
+        let e: Effects = Effects {}
+        for i in 0u32..300 {
+            let sc: q.Scene = q.Scene { time: 10.0 + i.to_f64() * 0.1 }
+            fx_hit(mut sc, q.v3(540.0, -471.0 + (i % 20).to_f32() * 3.0, 190.0), q.Vec3 {}, .Dot, 10, i * 100)
+            e.note_hits(m.bsps[at], sc)
+        }
+        assert e.marks.ring.len() == 256
+        let first: f64 = 1.0e9
+        for k in e.marks.ring { first = std.f64.min(first, k.born) }
+        assert first > 14.0
+    }
+}

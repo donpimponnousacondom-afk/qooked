@@ -32,7 +32,8 @@ fn shot_play(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, g
         try { files.add_pack(path, d)? } catch { q.BadPack { why } => fail ShotError { why } }
     }
     let g: host.Game = host.Game.new(files, [])
-    for d in ["shaders", "gfx", "gfx/env", "env", "materials"] { read_folder(mut g.cx, "assets/qooked", d)? }
+    for d in ["shaders", "gfx", "gfx/env", "env", "materials", "progs"] { read_folder(mut g.cx, "assets/qooked", d)? }
+    read_into(mut g.cx, "assets/qooked", "progs.dat")?
     g.exact = true
     g.cl.cls.demonum = -1
     g.ui.dest = .Game
