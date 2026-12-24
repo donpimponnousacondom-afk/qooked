@@ -350,6 +350,8 @@ priv fn draw_console(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, lines: f32)
     }
     draw_input(cx, u, mut out, lines - 2.0 * step, s)
     let ver: str = "Qooked $VERSION"
+    // A tiny window has no room for it.
+    if ver.len() > u.con.width { return }
     text(mut out, (u.con.width + 1 - ver.len()).to_f32() * step, lines - step, s, bronze(ver), white_alpha(0.8))
 }
 

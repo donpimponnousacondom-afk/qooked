@@ -124,6 +124,30 @@ def loop_rev():
     return level(x / rms(x) + 0.42 * chain(n, 71, L), -12.5)
 
 
+def loop_load():
+    """Something between the teeth: a fifth of its speed gone, uneven, rough, the pipes choke."""
+    L = 1.6
+    n = int(L * SR)
+    t, a = beats(186, L, uneven=0.13, second=0.58, jitter=0.05, wobble=0.26)
+    t = t + 0.0022 * np.sin(2 * np.pi * 11 * t / L) + 0.0012 * np.sin(2 * np.pi * 17 * t / L)
+    a = a * (1 + 0.24 * np.cos(2 * np.pi * 15 * t / L))                  # it fights
+    e = ignition(n, t, a, tau=0.0012, puff=0.75)
+    x = exhaust(e, 3.6, 0.94, (0.0066, -0.62))
+    x = x + 0.40 * exhaust(e, 3.4, 1.45, (0.0037, -0.5))
+    low = band(noise(n), 60, 260)
+    return level(x / rms(x) + 0.30 * chain(n, 54, L, 1300, 5600) + 0.30 * low / rms(low), -11.8)
+
+
+def bend(loop, L, hz, amp, open_):
+    """The way from one speed to another, poured into the loop that follows."""
+    n = int(L * SR)
+    t = np.arange(n) / SR
+    x = exhaust(swept(L, curve(*hz), curve(*amp), tau=0.0010, puff=0.6), 2.8, open_, (0.0057, -0.6)) + 0.09 * chain(n, 60, L)
+    x = level(x, -12.0)
+    x[:200] *= np.linspace(0, 1, 200)
+    return np.concatenate([pour(x, loop, 0.06), loop]), n
+
+
 def loop_wet():
     L = 2.0
     n = int(L * SR)
@@ -276,11 +300,16 @@ def main():
     made = {"saw_idle.wav": (idle, 0), "saw_wet.wav": (wet, 0)}
     r, at = rev(rv)
     made["saw_rev.wav"] = (r, at)
+    made["saw_load.wav"] = bend(loop_load(), 0.15, ((0, 146), (0.15, 116)), ((0, 1.0), (0.15, 1.2)), 1.0)
+    made["saw_back.wav"] = bend(rv, 0.15, ((0, 122), (0.15, 147.5)), ((0, 1.1), (0.15, 1.0)), 1.12)
     made["saw_start.wav"] = (start(idle), None)
     made["saw_down.wav"] = (down(idle), None)
     made["saw_flesh.wav"] = (flesh(), None)
     made["saw_metal.wav"] = (grind([(1730, 22, 1), (2640, 26, 1), (3380, 30, 0.9), (4710, 45, 0.8), (6350, 70, 0.6), (8100, 90, 0.4)], (2500, 9000), 90, 1.6, -13.0), None)
     made["saw_stone.wav"] = (grind([(480, 160, 1), (930, 260, 0.9), (1650, 420, 0.8), (3000, 900, 0.5)], (900, 5200), 170, 0.9, -13.0), None)
+    made["saw_wood.wav"] = (grind([(210, 70, 1), (430, 120, 1), (880, 240, 0.8), (1700, 500, 0.45)], (500, 3600), 210, 0.8, -13.0), None)
+    x = made["saw_wood.wav"][0]                                           # wood swallows the high tones
+    made["saw_wood.wav"] = (level(np.fft.irfft(np.fft.rfft(x) / (1 + (np.fft.rfftfreq(len(x), 1 / SR) / 1900) ** 2), len(x)), -12.5), None)
     made["saw_pickup.wav"] = (pickup(), None)
     for name, (x, loop_at) in made.items():
         write(name, x, loop_at)
@@ -306,7 +335,7 @@ def check(made):
             db = 20 * np.log10(np.abs(np.fft.rfft(fr))[:, 1:h + 1] + 1e-6).T[::-1]
             pic = np.zeros((h, 700)); pic[:, :db.shape[1]] = np.clip((db + 50) / 80, 0, 1)
             rows.append(np.pad((pic * 255).astype(np.uint8), 2, constant_values=90))
-        Image.fromarray(np.vstack([np.hstack(rows[i:i + 3]) for i in range(0, 9, 3)])).save(sys.argv[sys.argv.index("--check") + 1] + "/spectra.png")
+        Image.fromarray(np.vstack([np.hstack(rows[i:i + 3]) for i in range(0, 12, 3)])).save(sys.argv[sys.argv.index("--check") + 1] + "/spectra.png")
 
 
 if __name__ == "__main__":

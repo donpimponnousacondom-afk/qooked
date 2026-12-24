@@ -42,6 +42,40 @@ void add_lamp(uint number, Pixel p, vec3 f0) {
   picked = mix(picked, uvec4(number), take);
 }
 
+// The relief of the wall at this pixel, so that joints lie in the shadow of their bricks when the lamp stands low over the wall. The
+// picture of the surfaces keeps no texture coordinates: a ray a few units long finds the face again.
+struct Relief { bool on; Material m; vec2 uv; float height; vec3 T, B; float dist; };
+Relief relief;
+void find_relief(ivec2 px, Pixel p) {
+  relief.on = false;
+#ifdef RAYS
+  float dist = distance(p.pos, F.eye);
+  if (F.quality < 2 || dist > MAT_RELIEF_FAR || (p.flags & (GB_MODEL | GB_GUN | GB_LIQUID)) != 0) return;
+  vec3 dir = (p.pos - F.eye) / dist;
+  Hit h = trace(F.eye, dir, max(dist * 0.998 - 0.5, 0.0), dist * 1.002 + 0.5, MASK_WORLD);
+  if (!h.hit) return;
+  HitInfo s = hit_info(h, F.eye, dir);
+  if (s.face == NONE || s.kind != KIND_SOLID) return;
+  relief.m = F.materials.at[s.material];
+  if (relief.m.relief <= 0.0) return;
+  Face f = F.faces.at[s.face];
+  mat3 turn = mat3(F.insts.at[h.inst].xform);
+  vec3 T = turn * f.s.xyz, B = turn * f.t.xyz;
+  relief.T = normalize(T - p.ng * dot(p.ng, T));
+  relief.B = normalize(B - p.ng * dot(p.ng, B));
+  relief.height = FETCH(F.img.gb_motion, px).a;
+  relief.dist = dist;
+  // Where material_parallax() put this pixel: along the view, as deep as its height says.
+  float fade = clamp(1.5 - 1.5 * dist / MAT_RELIEF_FAR, 0.0, 1.0);
+  vec3 v = vec3(dot(p.v, relief.T), dot(p.v, relief.B), dot(p.v, p.ng));
+  relief.uv = s.uv - v.xy / max(v.z, 0.22) * (relief.m.relief * fade * (1.0 - relief.height)) / relief.m.size;
+  relief.on = true;
+#endif
+}
+float relief_lets(Pixel p, vec3 L) {
+  return relief.on ? material_shadow(relief.m, relief.uv, relief.height, vec3(dot(L, relief.T), dot(L, relief.B), dot(L, p.ng)), relief.dist) : 1.0;
+}
+
 // 1 if a ray to a random point of the ball gets there.
 float arrives(Light l, Pixel p, vec3 L, float d, vec2 u) {
   vec3 from;
@@ -97,6 +131,7 @@ void main() {
   mixing /= max(dot(mixing, vec4(1)), 1e-9);
 #ifdef RAYS
   if (pc.rays > 0 && dot(sums, vec4(1)) > 0.0) {
+    find_relief(px, p);
     if (pc.test == 1) {
       // The truth to test against: one ray to every lamp.
       vec4 got = vec4(0);
@@ -107,7 +142,7 @@ void main() {
         float d;
         lamp_on(l, p, f0, diff, spec, L, d);
         vec4 c = vec4(diff, luminance(spec));
-        if (dot(c, vec4(1)) > 0.0) got += c * arrives(l, p, L, d, rnd2());
+        if (dot(c, vec4(1)) > 0.0) got += c * arrives(l, p, L, d, rnd2()) * relief_lets(p, L);
       }
       share = mix(vec4(1), got / max(sums, vec4(1e-12)), greaterThan(sums, vec4(0)));
     } else {
@@ -125,7 +160,10 @@ void main() {
         lamp_on(l, p, f0, diff, spec, L, d);
         vec4 part = vec4(diff, luminance(spec)) / max(sums, vec4(1e-12));
         float chance = dot(mixing, part);
-        if (chance > 0.0) share += part / chance * arrives(l, p, L, d, v.zw);
+        if (chance > 0.0) {
+          float got = arrives(l, p, L, d, v.zw);
+          share += part / chance * (got > 0.0 ? relief_lets(p, L) : 0.0);
+        }
       }
       share = mix(vec4(1), share / float(pc.rays), greaterThan(sums, vec4(0)));
     }

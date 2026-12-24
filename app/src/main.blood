@@ -151,7 +151,7 @@ pub fn main() -> u8 {
 
 /// Reads the command line and the game files.
 priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, plat.Sdl } fails { Ended } {
-    if o.help { std.sys.Stdio.write_out(HELP) ?? (); fail Ended { code: EXIT_OK } }
+    if o.help { std.sys.Stdio.write_out("$HELP\n") ?? (); fail Ended { code: EXIT_OK } }
     if o.version { std.sys.Stdio.write_out("Qooked ${ui.VERSION}, a port of Quake 1.09 to Blood\n") ?? (); fail Ended { code: EXIT_OK } }
     let p: qooked.folders.Places = qooked.folders.places(o.args)
     let found: qooked.folders.Found = qooked.folders.base(p)

@@ -131,6 +131,8 @@ pictures. `r_speeds 1` prints the milliseconds of each pass.
 tools/shaders.sh                                   # after every change in pkg/render/shaders
 tools/heavy blood build shot.main -o build/shot    # draws pictures without a window or a graphics card
 build/shot --map lq_e1m1 --at "177 -471 217" --angles "26 269 0" --size 640x360 --frames 32 --out out/fight.png
+build/shot --play --map lq_e1m1 --script "10 god; 20 impulse 9; 34 +attack" --pics "40 60" --out out/play.png    # the running game
+blood test pkg/render -k "scene:"                  # rays meet what is drawn, maps leave nothing behind
 ```
 
 How a shader fares on a real card can be seen without one: Mesa's driver for AMD compiles for any of its chips and tells how many instructions and registers it took. No
@@ -142,6 +144,10 @@ RADV_FORCE_FAMILY=navi22 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json
 ```
 
 Which cards the game runs on, and what it does on those that lack something: [hardware.md](hardware.md).
+
+`shot` lies in `pkg/shot`, with `lab.main` (bounced light against the truth) and `proof.main` (lamp light against the truth), which take the same options.
+`--validate` fails on any message of the validation layer, `--also "lq_e2m4 lq_e2m5"` loads maps one after the other and tells what stays in memory, `--dump FILE`
+writes the depth of each pixel.
 
 Six views are the yardstick (field of view 90 across, time 1.0): `lq_e1m4` -2544 -3984 -114 / 0 90 0 (start, with the gun); `lq_e4m3` 968 -2568 1288 / 15 150 0 (gothic
 hall); `lq_e1m7` 544 -1072 -840 / 15 90 0 (lava); `lq_e3m1` -328 360 232 / 0 -45 0 (tech base); `lq_e3m2` -1592 -1104 616 / 0 60 0 (outdoors); `lq_e1m1` 177 -471 217 /

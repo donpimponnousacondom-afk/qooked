@@ -3,7 +3,7 @@
 // One or two rays per small pixel into the half space over its face: bounced light, sky light and openness in one.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint geo; int step_; uvec2 size; uint a; uint b; uint change; uint rays; float scale;)
+PUSH(uint geo; int step_; uvec2 size; uint a; uint b; uint change; uint rays; float scale; float lift;)
 #include "view.glsl"
 #include "brdf.glsl"
 #include "noise.glsl"
@@ -18,6 +18,7 @@ void main() {
   Geo g = geo_at(pc.geo, lo, pc.step_);
   vec4 A = vec4(0), B = vec4(0);
   vec2 change = vec2(0);
+  bounce_lift = pc.lift;
   if (!g.sky) {
     vec3 p = geo_pos(g);
     // The gun may stick in a wall: its rays start half way to the eye.

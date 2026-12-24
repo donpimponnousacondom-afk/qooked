@@ -27,6 +27,8 @@ pub struct Desk {
     grab: bool = false
     cursor: bool = true
     typing: bool = false
+    /// When the free pointer last moved.
+    moved: u64 = 0
     mode: Mode = Mode {}
     /// Until then changes of the window's size are our own doing.
     settle: u64 = 0
@@ -138,6 +140,7 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
         d.last = now
         d.take_input()
         if d.input.quit { return }
+        d.fit()
         d.speaker.before(mut d.g, qooked.pace.step(past))
         net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
         let _ = d.g.frame(qooked.pace.step(past))
@@ -214,7 +217,7 @@ priv fn Desk.report(d: Desk) -> str needs { plat.Host } {
     let out: str = "Qooked ${ui.VERSION} benchmark\n\n"
     out.push("Graphics card  ${text_of(d.r.info.name)}, ${d.r.info.memory_mb} MB\nDriver         ${text_of(d.r.info.driver)}\n")
     out.push("Picture        ${d.w} x ${d.h}${if i.fullscreen { " fullscreen" } else { " in a window" }}, drawn at ${size[0]} x ${size[1]}\n")
-    out.push("Settings       r_quality ${d.g.cx.cv.i(.RQuality)}, r_scale ${d.g.cx.cv.text(.RScale)}, ${if d.r.fr.rays { "ray tracing" } else { "no ray tracing" }}, vsync off, ${plat.Host.drivers()}\n")
+    out.push("Settings       r_quality ${d.g.cx.cv.i(.RQuality)}, r_renderscale ${d.g.cx.cv.text(.RScale)}, ${if d.r.fr.rays { "ray tracing" } else { "no ray tracing" }}, vsync off, ${plat.Host.drivers()}\n")
     if d.o.validate { out.push("The validation layer was on: these numbers say nothing about speed.\n") }
     out.push("\n${qooked.bench.table(d.bench.done)}")
     out.push("\nThe first ${qooked.bench.WARM} pictures of each demo do not count. CPU is the time the main thread worked, without waiting for the card;\ngame is the part of it that is not the renderer.\n")
@@ -243,12 +246,15 @@ priv fn Desk.wait(mut d: Desk) needs { plat.Host } {
 
 // Input -----------------------------------------------------------------------------------------------------------------------------
 
-priv fn Desk.take_input(mut d: Desk) needs { plat.Host } {
+fn Desk.take_input(mut d: Desk) needs { plat.Host } {
     let had: bool = d.input.focused
     let playing: bool = ui.wants_mouse(d.g.ui)
+    let (x, y): (f32, f32) = (d.input.mouse_x, d.input.mouse_y)
     d.input.pump(playing, 0.2)
+    if d.input.mouse_x != x || d.input.mouse_y != y { d.moved = plat.Host.now_ns() }
     let held: bool = d.input.is_down(q.K_MOUSE1)
     // First the place, then the click that means it.
+    if d.input.resized || plat.Host.now_ns() < d.settle { ui.mouse_rests(mut d.g.ui, d.input.mouse_x, d.input.mouse_y) }
     if !d.grab { ui.menu_mouse(mut d.g.cx, mut d.g.ui, d.input.mouse_x, d.input.mouse_y, held) }
     let acts: Vec<plat.Action> = std.mem.take(mut d.input.acts)
     for a in acts {
@@ -277,13 +283,24 @@ priv fn latin(s: str) -> str {
 
 // The window ------------------------------------------------------------------------------------------------------------------------
 
+/// The game lays out its picture for the size that the window has now. Before its frame: scene and status bar have to agree.
+fn Desk.fit(mut d: Desk) needs { plat.Host } {
+    let i: plat.HostInfo = plat.Host.info()
+    if i.px_w == 0 || i.px_h == 0 || (i.px_w == d.w && i.px_h == d.h) { return }
+    d.w = i.px_w
+    d.h = i.px_h
+    d.g.resize(d.w.to_f32(), d.h.to_f32())
+    d.g.cx.dprint("Window ${d.w} x ${d.h}\n")
+}
+
 /// Mouse and keyboard as the game needs them now, and the size and mode of the window.
-priv fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
+fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
     let i: plat.HostInfo = plat.Host.info()
     // While a demo plays nobody looks around, so the mouse stays free.
     let looks: bool = ui.wants_mouse(d.g.ui) && !d.g.cl.cls.playing
     if looks != d.grab { d.grab = looks; plat.Host.grab_mouse(looks) ?? () }
-    let cursor: bool = !ui.wants_mouse(d.g.ui) || (d.g.cl.cls.playing && !i.fullscreen)
+    // The menu needs a pointer. Over the console and over a demo it would hide something, so there it shows only while it moves.
+    let cursor: bool = !looks && (d.g.ui.dest == .Menu || plat.Host.now_ns() - d.moved < 2_000_000_000)
     if cursor != d.cursor { d.cursor = cursor; plat.Host.show_cursor(cursor) ?? () }
     let typing: bool = ui.wants_text(d.g.ui)
     if typing != d.typing { d.typing = typing; plat.Host.set_text_input(typing) ?? () }
@@ -313,12 +330,6 @@ priv fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host,
     }
 
     i = plat.Host.info()
-    if i.px_w > 0 && i.px_h > 0 && (i.px_w != d.w || i.px_h != d.h) {
-        d.w = i.px_w
-        d.h = i.px_h
-        d.g.resize(d.w.to_f32(), d.h.to_f32())
-        d.g.cx.dprint("Window ${d.w} x ${d.h}\n")
-    }
     let hdr: bool = wants_hdr(d.g.cx.cv, i)
     if hdr != d.hdr { d.restart_renderer()? }
     else if d.g.cx.cv.i(.VidVsync) != d.vsync && !d.bench.on {
