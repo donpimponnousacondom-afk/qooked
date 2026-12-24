@@ -52,7 +52,7 @@ def scene(film, s):
     from make import run
     d = s.d.get("sound", {})
     tail = round(d.get("tail", 0.5) * film.fps)
-    before = round(d.get("before", 0) * film.fps)
+    before = round(d["before"] * film.fps) if "before" in d else s.lead
     folder = film.work / "sound"
     folder.mkdir(exist_ok=True)
     f = folder / f"{s.name}-{s.key()}-{s.n}-{tail}-{before}.wav"
@@ -62,7 +62,7 @@ def scene(film, s):
         run(cmd + ["--fps", film.fps, "--size", "1280x720", "--from", a, "--to", a + before + s.n + tail, "--quiet", "--no-ui", "--dry", "--wav", f])
     x = load(f)
     cut = d.get("out", max(tail / film.fps, 0.02))
-    return x * ramp(len(x), round(d.get("in", 0.01) * RATE), round(cut * RATE)) * db(d.get("gain", 0)), before
+    return x * ramp(len(x), round(d.get("in", max(s.lead / film.fps, 0.01)) * RATE), round(cut * RATE)) * db(d.get("gain", 0)), before
 
 
 def music(film):
