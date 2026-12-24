@@ -44,6 +44,16 @@ priv fn Lan.loops(lan: Lan, i: u64, ent: i32) -> u64 {
     n
 }
 
+/// How far the noise of `ent` is from him, as player `i` hears it.
+priv fn Lan.loop_off(lan: Lan, i: u64, ent: i32) -> f32 {
+    let off: f32 = 1.0e9
+    for c in lan.games[i].mixer.chans {
+        if c.sfx < 0 || c.ent != ent || lan.games[i].mixer.sfx[c.sfx.to_u64()].loopstart < 0 { continue }
+        off = c.org.sub(lan.games[0].sv.vm.v(ent.to_u32(), progs.E_ORIGIN)).length()
+    }
+    off
+}
+
 test "one player saws the other: message, sounds at the right place that end, a pack with the saw in it" {
     provide { std.sys.Host } {
         let lan: Lan = Lan { games: [], said: [] }
@@ -64,11 +74,24 @@ test "one player saws the other: message, sounds at the right place that end, a 
         lan.say(1, "impulse 1")
         lan.say(1, "impulse 1")
         let ears: Vec<Heard> = []
-        lan.hear(30, 2, mut ears)
+        // A pack that he picks up in this moment must not keep the saw howling.
+        lan.hear(40, 2, mut ears)
         if lan.games[0].sv.vm.f(1, progs.E_WEAPON) != 128.0 { lan.say(1, "impulse 1"); lan.hear(20, 2, mut ears) }
         assert lan.games[1].cl.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] == SAW
         lan.hear(120, 2, mut ears)
         assert lan.loops(2, 1) == 1 && lan.loops(1, 1) == 1        // it idles, for both
+
+        // The noise goes where its owner goes.
+        let far: f32 = 0.0
+        for way in [q.v3(-150.0, 0.0, 0.0), q.v3(0.0, 150.0, 0.0), q.v3(0.0, -150.0, 0.0), q.v3(200.0, 0.0, 0.0)] {
+            lan.put(1, at.add(way), 0.0)
+            lan.run(6)
+            far = std.f32.max(far, lan.games[0].sv.vm.v(1, progs.E_ORIGIN).sub(at).length())
+            assert lan.loop_off(2, 1) < 40.0
+        }
+        assert far > 100.0              // not every one of these places was in a wall
+        lan.put(1, at, 0.0)
+        lan.run(3)
 
         lan.say(1, "+attack")
         let frames: u64 = 0
@@ -76,7 +99,8 @@ test "one player saws the other: message, sounds at the right place that end, a 
         assert lan.games[0].sv.vm.f(2, progs.E_HEALTH) <= 0.0 && frames > 40
         lan.hear(10, 2, mut ears)
         lan.say(1, "-attack")
-        lan.hear(10, 2, mut ears)
+        // A pack that he picks up in this moment must not keep the saw howling.
+        lan.hear(40, 2, mut ears)
         let told: bool = false
         for w in ["was cut down to size by bot1", "was sent home in several parcels by bot1", "went to pieces over bot1", "asked bot1 for a little off the top", "is now bot1's firewood"] {
             if lan.said[2].contains("bot2 $w") && lan.said[1].contains("bot2 $w") { told = true }
@@ -106,18 +130,20 @@ test "one player saws the other: message, sounds at the right place that end, a 
         lan.put(2, at.add(q.v3(80.0, 0.0, 0.0)), 180.0)
         lan.games[0].sv.vm.set_f(1, progs.E_HEALTH, 5.0)
         lan.say(2, "+attack")
+        // The message with the silence gets lost on its way to one of them.
+        while lan.games[0].sv.vm.f(1, progs.E_HEALTH) > 0.0 { lan.run(1); lan.deaf = 2; lan.run(1); if lan.games[0].sv.vm.f(1, progs.E_HEALTH) > 0.0 { lan.deaf = 0 } }
         lan.run(10)
-        lan.say(2, "-attack")
-        lan.run(10)
-        assert lan.games[0].sv.vm.f(1, progs.E_HEALTH) <= 0.0
-        assert lan.loops(1, 1) == 0 && lan.loops(2, 1) == 0
-        lan.run(100)
+        lan.deaf = 0
         let pack: u32 = 0
         for e in 3..lan.games[0].sv.vm.num_edicts {
             if lan.games[0].sv.vm.s(e, progs.E_MODEL) == "progs/backpack.mdl" && lan.games[0].sv.vm.f(e, progs.E_ITEMS) == 128.0 { pack = e }
         }
         assert pack != 0
-        lan.put(2, lan.games[0].sv.vm.v(pack, progs.E_ORIGIN).add(q.v3(0.0, 0.0, 26.0)), 0.0)
+        lan.say(2, "-attack")
+        lan.run(150)
+        assert lan.loops(1, 1) == 0 && lan.loops(2, 1) == 0
+        // It may have flown to him already.
+        if lan.games[2].cl.st.items & SAW == 0 { lan.put(2, lan.games[0].sv.vm.v(pack, progs.E_ORIGIN).add(q.v3(0.0, 0.0, 26.0)), 0.0) }
         lan.run(20)
         assert lan.games[2].cl.st.items & SAW != 0 && lan.said[2].contains("Chainsaw")
         // Put away or left behind, it is silent too.
