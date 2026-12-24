@@ -200,6 +200,7 @@ pub enum Cv {
     RSdrWhite
     RHdrPeak
     RLightScale
+    RLampcolor
     REmissiveScale
     RWateralpha
     RWaterwarp
@@ -421,6 +422,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RSdrWhite, "r_sdr_white", "203", true, false)
         cvar_def(.RHdrPeak, "r_hdr_peak", "1000", true, false)
         cvar_def(.RLightScale, "r_light_scale", "1", true, false)
+        cvar_def(.RLampcolor, "r_lampcolor", "1", true, false)
         cvar_def(.REmissiveScale, "r_emissive_scale", "1", true, false)
         cvar_def(.RWateralpha, "r_wateralpha", "1", true, false)
         cvar_def(.RWaterwarp, "r_waterwarp", "1", true, false)
