@@ -59,7 +59,8 @@ pub fn Kernel.new(squeeze: f64) -> Kernel {
 @inline
 pub fn filter_at(rows: [f32], taps: u64, src: [f32], at: u64, frac: f32) -> f32 {
     let p: f32 = frac * 256.0
-    let row: u64 = p.to_u64() & 255
+    // A place just below the next sample can round up to 1. There is a row for that.
+    let row: u64 = std.num.min(p.to_u64(), PHASES - 1)
     let k: simd<f32, 8> = std.simd.f32x8.splat(p - row.to_f32())
     let a: u64 = row * taps
     let b: u64 = a + taps

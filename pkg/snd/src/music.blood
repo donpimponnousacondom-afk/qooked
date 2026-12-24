@@ -158,7 +158,7 @@ priv fn Music.read(mut u: Music) -> u64 {
     } else if !u.wav.is_empty() {
         let w: WavInfo = u.wav[0].info
         let at: u64 = u.wav[0].at
-        n = std.num.min(std.num.min(w.samples - at, 2048), ROOM - u.have)
+        n = std.num.min(std.num.min(w.there - at, 2048), ROOM - u.have)
         let ch: u64 = w.channels.to_u64()
         for i in 0..n {
             u.in_l[u.have + i] = wav_at(u.wav[0].data, w, (at + i) * ch)
@@ -173,10 +173,13 @@ priv fn Music.read(mut u: Music) -> u64 {
 priv fn split(src: [f32], mut l: [f32], mut r: [f32]) {
     let n: u64 = std.num.min(std.num.min(l.len(), r.len()), src.len() / 2)
     for i in 0..n {
-        l[i] = src[i * 2]
-        r[i] = src[i * 2 + 1]
+        l[i] = sane(src[i * 2])
+        r[i] = sane(src[i * 2 + 1])
     }
 }
+/// A broken file can give anything. One number that is infinite would silence the echo and the limiter for good.
+@inline
+priv fn sane(v: f32) -> f32 { if v > -4.0 && v < 4.0 { v } else { 0.0 } }
 
 /// Moves input to the ring, at the output rate.
 priv fn Music.convert(mut u: Music, k: Kernel) {
