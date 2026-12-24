@@ -1,0 +1,51 @@
+// The truth to compare with (r_reference): whole paths from the surfaces one sees, added up for as long as nothing moves.
+//   1  paths of up to four bounces from the lamps, the sun, the sky and whatever glows
+//   2  what the renderer itself aims at, one bounce and one mirror ray into the light maps, without any denoiser
+// Owner: the indirect job (with reference.comp).
+namespace render
+
+pub struct Reference {
+    pub pipe: u32 = 0
+    /// Sums of direct_diff, direct_spec, indirect_diff, indirect_spec. The first one's a counts frames, for each pixel.
+    pub sums: [u32; 4] = [0; 4]
+    pub size: [u32; 2] = [0; 2]
+    pub frames: u32 = 0
+    pub mode: u32 = 0
+    /// What must stay the same: the camera without jitter, the styles, the number of lights.
+    pub view: [f32; 16] = [0.0; 16]
+    pub styles: [f32; 64] = [0.0; 64]
+    pub lights: u32 = 0
+}
+
+pub fn Reference.new(mut cx: q.Ctx, mut sh: Shaders) -> Reference needs { gpu.Vk } fails { RenderError } {
+    Reference { pipe: sh.compute(cx, "reference.comp")? }
+}
+
+/// Gives its images back while it is not used.
+pub fn Reference.stop(mut r: Reference) needs { gpu.Vk } {
+    if r.size[0] == 0 { return }
+    for i in r.sums { gpu.Vk.img_free(i) }
+    r.size = [0; 2]
+}
+
+/// Adds one path per pixel and writes the mean into direct_* and indirect_* (mode 2: only indirect_*).
+pub fn Reference.run(mut r: Reference, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk } fails { RenderError } {
+    if r.size[0] != fr.d.size[0] || r.size[1] != fr.d.size[1] {
+        r.stop()
+        for k in 0..4u64 { r.sums[k] = new_image(fr.d.size[0], fr.d.size[1], gpu.FMT_RGBA32F, RW)? }
+        r.size = fr.d.size
+        r.frames = 0
+    }
+    let mode: u32 = cx.cv.f(.RReference).to_u32()
+    let same: bool = !fr.cut && mode == r.mode && r.lights == fr.d.num_lights
+    for i in 0..16u64 { if r.view[i] != fr.d.still_view_proj[i] { same = false } }
+    for i in 0..64u64 { if r.styles[i] != fr.d.styles[i] { same = false } }
+    if !same { r.frames = 0 }
+    r.view = fr.d.still_view_proj
+    r.styles = fr.d.styles
+    r.lights = fr.d.num_lights
+    r.mode = mode
+    let gi: f32 = if cx.cv.on(.RGi) { cx.cv.f(.RGiScale) } else { 0.0 }
+    over(fr, r.pipe, fr.d.size[0], fr.d.size[1], [r.sums[0], r.sums[1], r.sums[2], r.sums[3], r.frames, mode, bits(gi)])
+    r.frames += 1
+}

@@ -1,0 +1,61 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Without rays: how open the place around a small pixel is, from the depth picture alone (horizons in two directions, after Jimenez et al. 2016,
+// "Practical real-time strategies for accurate indirect occlusion"), and a little sky light that comes through. The light maps hold all other
+// bounces already.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint geo; int step_; uvec2 size; uint a; uint b; uint change; uint rays; float scale;)
+#include "view.glsl"
+#include "noise.glsl"
+#include "indirect.glsl"
+#define REACH 64.0     // units
+#define STEPS 5
+vec3 place(vec2 uv, float z) { return F.eye + view_ray(uv) * z; }
+// The part of a half slice between the view direction (0) and horizon h that a surface tilted by g sees, weighted by the cosine.
+float arc(float h, float g) { return 0.25 * (-cos(2.0 * h - g) + cos(g) + 2.0 * h * sin(g)); }
+void main() {
+  ivec2 lo = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(lo, ivec2(pc.size)))) return;
+  Geo g = geo_at(pc.geo, lo, pc.step_);
+  float open = 1.0;
+  if (!g.sky && (g.flags & GB_GUN) == 0u) {
+    vec3 p = geo_pos(g), v = normalize(F.eye - p);
+    vec2 uv = px_uv(g.px);
+    vec4 u = blue(lo, 8u);
+    // Reach on the screen, as a share of its height.
+    float reach = min(REACH / (2.0 * F.tan_y * g.viewz), 0.25);
+    float sum = 0.0;
+    for (int s = 0; s < 2; s++) {
+      float an = (float(s) + u.x) * PI * 0.5;
+      vec2 dir = vec2(cos(an) * F.tan_y / F.tan_x, sin(an));
+      vec3 along = normalize(place(uv + dir * 0.01, g.viewz) - p);
+      vec3 side = normalize(cross(along, v));
+      vec3 t = cross(v, side);                       // in the slice, at right angles to the view
+      vec3 n = g.ng - side * dot(g.ng, side);
+      float len = max(length(n), 1e-4);
+      float tilt = atan(dot(n, t), dot(n, v));
+      vec2 hor = vec2(-1.0);                         // cosine of the horizons: [0] against `dir`, [1] along it
+      for (int e = 0; e < 2; e++) for (int i = 0; i < STEPS; i++) {
+        float d = (float(i) + u.y) / float(STEPS);
+        vec2 at = uv + (e == 1 ? dir : -dir) * reach * d * d;
+        if (any(lessThan(at, vec2(0))) || any(greaterThanEqual(at, vec2(1)))) break;
+        float z = FETCH(F.img.gb_viewz, ivec2(at * vec2(F.size))).r;
+        if (z >= SKY_Z * 0.5) continue;
+        vec3 q = place(at, z) - p;
+        float l = length(q);
+        if (l < 0.5) continue;
+        hor[e] = max(hor[e], mix(-1.0, dot(q / l, v), clamp(1.0 - (l - REACH * 0.4) / (REACH * 0.6), 0.0, 1.0)));
+      }
+      float sgn = dot(along, t) >= 0.0 ? 1.0 : -1.0;
+      float h1 = tilt + max(-acos(clamp(sgn > 0.0 ? hor.x : hor.y, -1.0, 1.0)) - tilt, -PI * 0.5);
+      float h2 = tilt + min(acos(clamp(sgn > 0.0 ? hor.y : hor.x, -1.0, 1.0)) - tilt, PI * 0.5);
+      sum += len * (arc(h1, tilt) + arc(h2, tilt));
+    }
+    open = clamp(sum * 0.5, 0.0, 1.0);
+  }
+  vec3 light = F.sky_average * (0.05 * pc.scale * open);
+  imageStore(img2d[pc.a], lo, g.sky ? vec4(0) : vec4(light, open));
+  imageStore(img2d[pc.b], lo, vec4(0));
+  imageStore(img2d[pc.change], lo, vec4(luminance(light)));
+}

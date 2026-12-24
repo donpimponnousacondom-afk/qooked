@@ -1,1 +1,7 @@
-Package { name: "qooked", src: "src", entry: "qooked.main", deps: [Dep { name: "q" }] }
+Package {
+    name: "qooked"
+    src: "src"
+    entry: "qooked.main"
+    deps: [Dep { name: "q" }, Dep { name: "model" }, Dep { name: "gpu", allow_ffi: true }, Dep { name: "render", allow_ffi: true }]
+    test_caps: [.Fs, .Env]
+}
