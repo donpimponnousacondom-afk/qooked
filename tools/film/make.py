@@ -80,7 +80,7 @@ class Shot:
 
 class Film:
     def __init__(self, o):
-        self.o = o
+        self.o, self.root = o, ROOT
         self.d = json.loads((HERE / o.scenes).read_text())
         self.fps = self.d["fps"]
         self.shots = [Shot(s, self.fps, self.d.get("settings", [])) for s in self.d["shots"]]
@@ -311,6 +311,18 @@ class Film:
         rows.save(f, quality=88)
         print(f)
 
+    def strips(self, per=8):
+        """The same for the chosen shots only, straight from their parts, without letters."""
+        from PIL import Image
+        rows = []
+        for s in self.shots:
+            if s.name in self.o.shots:
+                pics = list(self.frames(s))
+                rows.append(np.hstack([pics[min(int((x + 0.5) * len(pics) / per), len(pics) - 1)] for x in range(per)]))
+        f = self.work / "shots.jpg"
+        Image.fromarray(np.vstack(rows)).save(f, quality=88)
+        print(f)
+
     def stills(self):
         out = ROOT / self.o.out / "stills"
         out.mkdir(parents=True, exist_ok=True)
@@ -358,7 +370,9 @@ def main():
         print(f"{f.n} pictures, {f.n / f.fps:.2f} s, {len(f.shots)} shots, {sum(b - a for _, a, b in f.mine())} pictures to draw in {len(f.mine())} parts")
     if o.draw:
         f.draw()
-    if o.join:
+    if o.preview and o.shots:
+        f.strips()
+    elif o.join:
         f.sheet(f.join())
     if o.stills:
         f.stills()

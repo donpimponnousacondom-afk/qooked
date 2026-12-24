@@ -4,7 +4,7 @@ Every shot is played once more without drawing (build/film --dry --wav), so its 
 is cut only just before a beat. At the end the whole is brought to -14 LUFS with true peaks under -1 dB, measured on the decoded AAC
 file, because that is what people hear.
 """
-import re, subprocess
+import os, pathlib, re, subprocess
 import numpy as np
 from scipy.io import wavfile
 from scipy.ndimage import maximum_filter1d, minimum_filter1d, uniform_filter1d
@@ -22,6 +22,18 @@ def load(path, rate=RATE):
     if r.returncode != 0:
         raise SystemExit(f"{path}: {r.stderr.decode()[-500:]}")
     return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).astype(np.float64)
+
+
+def game_file(root, name):
+    """A loose file of the game data: in QOOKED_DATA, in the folder data, or in the whole LibreQuake beside it."""
+    data = root / "data"
+    for d in [pathlib.Path(os.environ.get("QOOKED_DATA", data)), data]:
+        for f in (d / name, d / "id1" / name):
+            if f.exists():
+                return f
+    for f in sorted(data.resolve().parent.glob(f"*/id1/{name}")):
+        return f
+    raise SystemExit(f"{name} is missing: put LibreQuake's {name} into {data}, or name the folder that holds id1 in QOOKED_DATA")
 
 
 def ramp(n, a, b):
@@ -56,7 +68,7 @@ def scene(film, s):
 def music(film):
     """The pieces of the track one after the other, each with a short crossfade that ends before the attack of its first beat."""
     m = film.d["music"]
-    x = load(film.work.parents[2] / m["file"] if not str(m["file"]).startswith("/") else m["file"])
+    x = load(game_file(film.root, m["file"]))
     out = np.zeros((film.n * RATE // film.fps + RATE * 4, 2))
     over = round(0.010 * RATE)
     at = 0
@@ -117,7 +129,7 @@ def make(film, wav):
     game = game[:n]
     for e in film.d.get("extras", []):
         # A single sound of the game, for a hit in the picture that has none.
-        x = load(film.work.parents[2] / e["file"]) * db(e.get("gain", 0))
+        x = load(film.root / e["file"]) * db(e.get("gain", 0))
         at = round(e["at"] * RATE)
         x = x[:n - at]
         game[at:at + len(x)] += x
