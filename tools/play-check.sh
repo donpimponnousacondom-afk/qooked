@@ -48,6 +48,7 @@ seen=0
 start() { # ARGS...: the game, its terminal goes to $log
   log=$here/$1.txt seen=0
   shift
+  [ -d "$(game)" ] && echo 'bind F8 "echo tick"' > "$(game)/autoexec.cfg"
   timeout 500 "$bin" "$@" > "$log" 2>&1 < /dev/null & run=$!
   pids+=($run)
 }
@@ -90,12 +91,21 @@ finish() { # CODE: waits for the end of the game
   wait "$run"; code=$?
   [ $code = "$1" ] && ok "exit code $code" || wrong "exit code $code instead of $1"
 }
-line() { # a line in the console, which opens for it and closes again
-  xd key grave; sleep 1                              # letters that come in the same picture as the key still go to the game
-  timeout 10 xdotool type --delay 25 -- "$1"
-  xd key Return
-  xd key grave
+tick() { # the game has worked off all keys up to here, however slow it is: F8 makes it say so, see start
+  local n end=$((SECONDS + 60)) had
+  had=$(grep -c '^tick *$' "$log")
+  xd key F8
+  while [ $SECONDS -lt $end ]; do
+    [ "$(grep -c '^tick *$' "$log")" -gt "$had" ] && return 0
+    kill -0 "$run" 2>/dev/null || { wrong "the game ended"; return 1; }
+    sleep 0.05
+  done
+  wrong "the game does not listen to the keyboard"
+  return 1
 }
+open_console() { xd key grave; tick; tick; }          # twice: only after its frame does the window take text
+enter() { open_console; timeout 20 xdotool type --delay 25 -- "$1"; xd key Return; }  # a line that closes the console itself
+line() { enter "$1"; tick; xd key grave; tick; }
 game() { echo "$XDG_DATA_HOME/qooked/id1"; }
 newest() { ls -t "$(game)"/*.sav 2>/dev/null | head -1; }
 saved() { # KEY of the player in the newest saved game
@@ -142,7 +152,7 @@ play() {
   xd key Return; sleep 0.5; xd key Return           # single player, new game
   await 'Using protocol' 40 || return
   save 60 || return; snap 03_new_game; local from=$(saved origin) shells=$(saved ammo_shells)
-  xd keydown w; sleep 1.5; xd keyup w
+  xd keydown w; sleep 1.5; xd keyup w; tick
   xd mousemove_relative -- 60 0
   xd mousedown 1; sleep 1.2; snap 04_shot; xd mouseup 1; sleep 0.5
   save
@@ -153,16 +163,16 @@ play() {
   [ "$(saved weapon | cut -d. -f1)" = 128 ] && ok "the chainsaw is in the hands" || wrong "weapon $(saved weapon) instead of the chainsaw"
   local at=$(saved origin)
   xd keydown s; sleep 1; xd keyup s
-  xd key F9; await 'Loading game' 20; await 'Using protocol' 20; sleep 2; snap 06_loaded
+  xd key F9; await 'Loading game' 20; await 'Using protocol' 20; tick; tick; snap 06_loaded
   save; [ "$at" = "$(saved origin)" ] && ok "loading brought the player back" || wrong "loaded at $(saved origin), saved at $at"
-  xd key grave; sleep 1; timeout 10 xdotool type --delay 25 "map $map"; sleep 0.5; snap 07_console
+  open_console; timeout 10 xdotool type --delay 25 "map $map"; tick; tick; snap 07_console
   xd key Return; await 'Using protocol' 40; save 40; snap 08_next_map
-  xd windowsize "$win" 800 500; sleep 1.5; snap 09_larger
-  xd key alt+Return; sleep 1.5; snap 10_fullscreen
-  xd key alt+Return; sleep 1.5; snap 11_window
-  line 'vid_width 480; vid_height 300; vid_restart'; sleep 1.5; snap 12_restart
+  xd windowsize "$win" 800 500; sized 800x500; snap 09_larger
+  xd key alt+Return; sized 1024x640; snap 10_fullscreen
+  xd key alt+Return; sized 800x500; snap 11_window
+  line 'vid_width 480; vid_height 300; vid_restart'; sized 480x300; snap 12_restart
   xd key F12; await 'Wrote .*qooked0000.png' 20 && ok "a picture was written"
-  line quit
+  enter quit
   finish 0
   quiet
   grep -q 'vid_width "480"' "$(game)/config.cfg" && ok "the size is in config.cfg" || wrong "config.cfg lost the size: $(grep vid_ "$(game)/config.cfg" | tr '\n' ' ')"
@@ -218,11 +228,11 @@ net() {
   quiet
 }
 
-keys() { local k; for k in "$@"; do xd key "$k"; done; }
+keys() { local k; for k in "$@"; do xd key "$k"; done; tick; tick; }
 size() { timeout 5 xdotool getwindowgeometry "$win" | awk '/Geometry/ { print $2 }'; }
 sized() { # WIDTHxHEIGHT: until the window has that size
   local end=$((SECONDS + 15))
-  while [ $SECONDS -lt $end ]; do [ "$(size)" = "$1" ] && { ok "the window is $1"; return 0; }; sleep 0.2; done
+  while [ $SECONDS -lt $end ]; do [ "$(size)" = "$1" ] && { tick; tick; sleep 0.5; ok "the window is $1"; return 0; }; sleep 0.2; done
   wrong "the window is $(size) instead of $1"
   return 1
 }
@@ -237,7 +247,7 @@ menus() { # what the first part leaves out, on a map from the command line
   save 240 || return; snap 01_level                  # a game that can be saved is one that is drawn
   keys Escape Down Down Return; sleep 1; snap 02_options
   keys Down Down Down Down Down Return; sleep 1; snap 03_controls
-  keys Return k; sleep 1; snap 04_key_bound          # the first command gets the key K
+  xd key Return; sleep 1; keys k; snap 04_key_bound          # the first command gets the key K
   keys Escape Home Return; sleep 1; snap 05_video    # back to the options, video
   keys Right Down Down Return; sized 640x480; sleep 1; snap 06_640x480
   keys Up Right Down Return; sized 1024x640; sleep 1; snap 07_fullscreen
@@ -245,18 +255,18 @@ menus() { # what the first part leaves out, on a map from the command line
   keys Down Right; sleep 0.5; snap 08_vsync
   keys Escape Down Return Right; sleep 3; snap 09_quality_medium
   keys Left; keys Escape Escape Escape; sleep 1; snap 10_back_in_game
-  keys F2 Down Down Return; await 'Saving game to .*s2' 20 && sleep 1; local at=$(saved origin)
-  xd keydown w; sleep 2; xd keyup w; sleep 0.5
-  keys F2 Down Return; await 'Saving game to .*s3|Saving game to .*s1' 20; sleep 1
+  keys F2; keys Down Down Return; await 'Saving game to .*s2' 20 && sleep 1; local at=$(saved origin)
+  xd keydown w; sleep 2; xd keyup w; tick
+  keys F2; keys Down Return; await 'Saving game to .*s3|Saving game to .*s1' 20; sleep 1
   [ "$at" != "$(saved origin)" ] && ok "two slots, at $at and $(saved origin)" || wrong "both slots are at $at"
   keys F3; sleep 1; snap 11_load_page
-  keys Home Down Down Return; await 'Loading game from .*s2' 20; await 'Using protocol' 20; sleep 1
+  xd key Home; keys Down Down Return; await 'Loading game from .*s2' 20; await 'Using protocol' 20; sleep 1
   save 30; [ "$at" = "$(saved origin)" ] && ok "slot 2 brings the player back" || wrong "slot 2 leads to $(saved origin) instead of $at"
-  line 'changelevel lq_e1m2'; await 'Using protocol' 40; save 40; snap 12_next_level
-  line 'playdemo demo1'; await 'Playing demo from demo1' 20; sleep 4; snap 13_demo
-  line 'stopdemo'; sleep 1
+  enter 'changelevel lq_e1m2'; await 'Using protocol' 40; save 40; tick; tick; snap 12_next_level
+  enter 'playdemo demo1'; await 'Playing demo from demo1' 20; await 'Using protocol' 40; tick; sleep 2; tick; snap 13_demo
+  enter 'stopdemo'; tick                             # there is nothing behind the console now
   keys Escape; sleep 1; snap 14_menu
-  keys Home Up Return; sleep 1; snap 15_quit; keys Left Return
+  xd key Home; xd key Up; xd key Return; sleep 1.5; snap 15_quit; xd key Left; xd key Return
   finish 0
   quiet
   grep -q 'vid_width "640"' "$(game)/config.cfg" && ok "the menu's size is in config.cfg" || wrong "config.cfg: $(grep vid_ "$(game)/config.cfg" | tr '\n' ' ')"
@@ -276,7 +286,7 @@ restart() { # the renderer closes and starts again in the middle of a game, as a
   line 'vid_hdr 2'                                   # another format of the picture needs a new renderer
   await 'ray tracing' 60 || return
   save 240; snap 02_after
-  line quit
+  enter quit
   finish 0
   quiet
 }
@@ -341,9 +351,9 @@ fresh() { # somebody who has never seen it: from the title to the first shot in 
   save 60 || return; snap 05_first_level
   local shells=$(saved ammo_shells)
   xd mousedown 1; sleep 1.5; snap 06_shot; xd mouseup 1; save 20
-  less "$(saved ammo_shells)" "$shells" && ok "the first shot in $(sed -n 5p "$(newest)" | tr -d '\r'), $(grep -m1 -oE '^(lq_)?e[0-9]m[0-9]' "$(newest)")" || wrong "no shot"
-  await 'Picture quality: low' 60 && ok "$(grep 'Picture quality' "$log")"
-  keys Escape; sleep 1; keys Up Return; sleep 1; keys Left Return
+  less "$(saved ammo_shells)" "$shells" && ok "the first shot in $(grep -m1 -oE '^(lq_)?e[0-9]m[0-9]' "$(newest)")" || wrong "no shot"
+  seen=0; await 'Picture quality: low' 60 && ok "$(grep 'Picture quality' "$log")"   # perhaps on the way here already
+  keys Escape; xd key Up; xd key Return; sleep 1.5; xd key Left; xd key Return
   finish 0
 }
 
