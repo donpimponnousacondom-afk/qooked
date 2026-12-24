@@ -15,7 +15,8 @@ priv fn new_map(cx: q.Ctx, mut c: Client) {
     c.v.punch = q.Vec3 {}
     c.v.punch_new = q.Vec3 {}
     c.v.punch_old = q.Vec3 {}
-    c.v.oldz = 0.0
+    // Higher than any player: the first frame must not take the start for a stair.
+    c.v.oldz = 1.0e9
     c.v.zoom = 0.0
     c.v.last_mode = -1
     c.v.last_time = c.st.time
