@@ -15,10 +15,7 @@ priv fn word(args: Vec<str>, name: str, otherwise: str) -> str {
 
 /// The game with the files of LibreQuake and those of Qooked over them.
 pub fn game_files(base: str, assets: str, music: bool) -> q.Files needs { std.sys.Fs } fails { std.sys.IoError, q.BadPack } {
-    let f: q.Files = qooked.gamedir.load(base, [], "", music)?
-    f.layer += 1
-    qooked.gamedir.add(mut f, assets, music)?
-    f
+    qooked.gamedir.load(qooked.gamedir.Setup { base: base.clone(), own: assets.clone(), music })?
 }
 
 /// Starts the program the way a player does, without the demos.

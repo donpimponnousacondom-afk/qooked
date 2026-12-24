@@ -119,6 +119,7 @@ fn Rig.serve(mut r: Rig) {
                 r.g.saves(texts)
             }
             .Shot { path } => { let _ = path.len() }
+            .Video => {}
             .Game { name } => {
                 if r.once_in(2) { r.g.game_failed() } else {
                     let files: q.Files = std.mem.replace(mut r.g.cx.files, q.Files.new())
