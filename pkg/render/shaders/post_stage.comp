@@ -1,0 +1,60 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// A made-up scene for the tests of the post passes: a wall with fine patterns, a fence, lamps, a disc that flies past, a gun.
+// The game never runs it. Everything stands still but the disc (`move` pixels of the window per frame) and the camera (`pan`).
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint dst; uvec2 size; uint samples; uint motion; uint viewz; uint surface; float tick; float move; float pan;)
+
+struct Dot { vec3 c; float z; vec2 speed; uint flags; };
+// p: pixels of a window 640 wide.
+Dot scene(vec2 p, float t) {
+  Dot o;
+  o.flags = 0u;
+  if (p.y > 300.0 && abs(p.x - 420.0) < 40.0 - (360.0 - p.y) * 0.3) {          // the gun: goes with the camera
+    o.c = mix(vec3(0.05, 0.05, 0.06), vec3(0.4), step(0.8, fract(p.x / 13.0)));
+    o.z = 12.0; o.speed = vec2(0); o.flags = GB_GUN | GB_MODEL;
+    return o;
+  }
+  vec2 disc = vec2(100.0 + pc.move * t, 200.0);
+  if (distance(p, disc) < 40.0) {
+    vec2 q = p - disc;
+    o.c = mix(vec3(0.25, 0.07, 0.04), vec3(0.02, 0.05, 0.01), step(0.5, fract((q.x + q.y) / 16.0)));
+    o.z = 100.0; o.speed = vec2(pc.move, 0); o.flags = GB_MODEL;
+    return o;
+  }
+  vec2 w = p + vec2(pc.pan * t, 0);
+  o.speed = vec2(-pc.pan, 0);
+  o.z = 400.0;
+  vec2 b = w / vec2(32.0, 16.0);
+  b.x += 0.5 * mod(floor(b.y), 2.0);
+  float mortar = step(0.94, fract(b.x)) + step(0.9, fract(b.y));
+  float tone = 0.6 + 0.4 * fract(sin(dot(floor(b), vec2(12.99, 78.23))) * 43758.5);
+  o.c = mortar > 0.0 ? vec3(0.008) : vec3(0.06, 0.045, 0.03) * tone * (0.7 + 0.6 * fract(sin(dot(floor(w / 2.0), vec2(39.3, 11.1))) * 4375.5));
+  if (p.y < 110.0 && p.y > 20.0 && fract(w.x / 11.0) < 0.12) { o.c = vec3(0.35); o.z = 200.0; }    // bars, 1.3 pixels wide
+  if (p.y < 110.0 && p.y > 20.0 && abs(p.y - 60.0 - 0.13 * w.x + 30.0) < 0.6) { o.c = vec3(0.35); o.z = 200.0; }
+  if (distance(w, vec2(560.0, 180.0)) < 14.0) o.c = vec3(6.0, 5.0, 3.5);
+  if (distance(w, vec2(500.0, 240.0)) < 2.5) o.c = vec3(9.0, 1.2, 0.1);
+  if (w.y > 280.0 && w.y < 330.0 && w.x < 250.0) o.c = vec3(3.0, 0.35, 0.02) * (0.4 + 0.6 * sin(w.x * 0.13) * sin(w.y * 0.21 + w.x * 0.05));
+  o.c = max(o.c, vec3(0));
+  return o;
+}
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(pc.size)))) return;
+  vec2 back = vec2(640.0, 360.0) / vec2(pc.size);
+  if (pc.samples > 1u) {
+    vec3 sum = vec3(0);
+    for (uint i = 0u; i < pc.samples * pc.samples; i++)
+      sum += scene((vec2(px) + (vec2(i % pc.samples, i / pc.samples) + 0.5) / float(pc.samples)) * back, pc.tick).c;
+    imageStore(img2d[pc.dst], px, vec4(sum / float(pc.samples * pc.samples), 0.0));
+    return;
+  }
+  Dot d = scene((vec2(px) + 0.5 - F.jitter) * back, pc.tick);
+  imageStore(img2d[pc.dst], px, vec4(d.c, 0.0));
+  if (pc.motion == 0) return;
+  imageStore(img2d[pc.motion], px, vec4(-d.speed / vec2(640.0, 360.0), 0, 0));
+  imageStore(img2d[pc.viewz], px, vec4(d.z));
+  imageStore(img2d[pc.surface], px, vec4(0.5, 0, 0, float(d.flags) / 255.0));
+}

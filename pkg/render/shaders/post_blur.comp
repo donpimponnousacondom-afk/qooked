@@ -1,0 +1,58 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Motion blur, last step: gathers along the fastest motion around. What moves in front smears over what stands behind it; what
+// stands in front (the gun while one turns) stays sharp and leaves no trail.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint src; uint tiles; uint dst; uint tile; uvec2 size; float gain;)
+#include "noise.glsl"
+#include "post_curve.glsl"
+#include "post_blur.glsl"
+#define STEPS 6
+
+float cone(float d, float v) { return clamp(1.0 - d / max(v, 0.5), 0.0, 1.0); }
+float cylinder(float d, float v) { return 1.0 - smoothstep(0.95 * v, 1.05 * v + 0.01, d); }
+// 1 when a is not behind b.
+float in_front(float a, float b) { return clamp(1.0 - (a - b) / max(min(a, b) * 0.05, 1.0), 0.0, 1.0); }
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(pc.size)))) return;
+  vec4 mid = FETCH(pc.src, px);
+  vec4 n = blue(px, 5u);
+  // Reads the tile a little beside, so that their borders dissolve.
+  ivec2 t = clamp(ivec2((vec2(px) + (n.xy - 0.5) * float(pc.tile) * 0.5) / float(pc.tile)), ivec2(0), textureSize(tex2d[pc.tiles], 0) - 1);
+  vec2 v = FETCH(pc.tiles, t).xy;
+  float most = length(v);
+  if (most < 0.75) { imageStore(img2d[pc.dst], px, mid); return; }
+
+  vec2 back = vec2(F.size) / vec2(pc.size);
+  ivec2 last = ivec2(F.size) - 1;
+  ivec2 here = clamp(ivec2((vec2(px) + 0.5) * back), ivec2(0), last);
+  float z = FETCH(F.img.gb_viewz, here).r;
+  vec2 own = velocity(here, pc.gain, vec2(pc.size), float(pc.tile));
+  float mine = length(own);
+  float w = 1.0 / max(mine, 1.0), wsum = w;
+  vec3 sum = squeeze(mid.rgb) * w;
+  float part = most / float(STEPS);
+  for (int i = 0; i < 2 * STEPS; i++) {
+    // Pairs to both sides. Every second pair follows the pixel's own motion where it has one, for turns of the camera.
+    float side = (i & 1) == 0 ? 1.0 : -1.0;
+    float k = (float(i >> 1) + n.z) / float(STEPS);
+    vec2 dir = ((i >> 1) & 1) == 1 && mine > 1.0 ? own : v;
+    vec2 off = dir * (k * side);
+    vec2 at = vec2(px) + 0.5 + off;
+    if (any(lessThan(at, vec2(0))) || any(greaterThanEqual(at, vec2(pc.size)))) continue;
+    ivec2 q = clamp(ivec2(at * back), ivec2(0), last);
+    float zs = FETCH(F.img.gb_viewz, q).r;
+    float theirs = length(velocity(q, pc.gain, vec2(pc.size), float(pc.tile)));
+    float d = length(off);
+    float a = in_front(zs, z) * cone(d, theirs)                     // it smears over this pixel
+            + in_front(z, zs) * cone(d, mine)                       // this pixel moves and shows what is behind
+            + cylinder(d, theirs) * cylinder(d, mine) * 2.0;        // both move
+    a *= part / max(1.0, 0.5 * (theirs + mine)) ;
+    sum += squeeze(textureLod(S2D(pc.src, LINEAR_CLAMP), at / vec2(pc.size), 0.0).rgb) * a;
+    wsum += a;
+  }
+  imageStore(img2d[pc.dst], px, vec4(unsqueeze(sum / wsum), mid.a));
+}

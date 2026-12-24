@@ -1,0 +1,64 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Antialiasing of one picture for r_taa 0: finds edges by contrast, walks along them to their ends and shifts the read across the
+// edge, after the idea of FXAA (Lottes 2009). Scales up to the size of the window on the way.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint src; uint dst; uvec2 size;)
+float luma(vec2 p) { vec3 c = textureLod(S2D(pc.src, LINEAR_CLAMP), p / vec2(F.size), 0.0).rgb; float l = luminance(c); return sqrt(l / (1.0 + l)); }
+
+// Catmull-Rom, clamped to its four middle texels so that bright edges do not ring.
+vec3 read(vec2 p) {
+  vec2 c = floor(p - 0.5) + 0.5, f = p - c;
+  vec2 w[4];
+  w[0] = f * (-0.5 + f * (1.0 - 0.5 * f)); w[1] = 1.0 + f * f * (-2.5 + 1.5 * f);
+  w[2] = f * (0.5 + f * (2.0 - 1.5 * f)); w[3] = f * f * (-0.5 + 0.5 * f);
+  vec3 sum = vec3(0), lo = vec3(1e9), hi = vec3(0);
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
+    vec3 s = FETCH(pc.src, clamp(ivec2(c) + ivec2(x - 1, y - 1), ivec2(0), ivec2(F.size) - 1)).rgb;
+    sum += s * (w[x].x * w[y].y);
+    if (x > 0 && x < 3 && y > 0 && y < 3) { lo = min(lo, s); hi = max(hi, s); }
+  }
+  return clamp(sum, lo, hi);
+}
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(pc.size)))) return;
+  vec2 p = (vec2(px) + 0.5) / vec2(pc.size) * vec2(F.size) + F.jitter;
+  vec2 m = floor(p) + 0.5;
+  float l = luma(m), n = luma(m + vec2(0, -1)), s = luma(m + vec2(0, 1)), e = luma(m + vec2(1, 0)), w = luma(m + vec2(-1, 0));
+  float hi = max(l, max(max(n, s), max(e, w))), lo = min(l, min(min(n, s), min(e, w))), range = hi - lo;
+  vec2 shift = vec2(0);
+  if (range > max(0.02, hi * 0.12)) {
+    float nw = luma(m + vec2(-1, -1)), ne = luma(m + vec2(1, -1)), sw = luma(m + vec2(-1, 1)), se = luma(m + vec2(1, 1));
+    bool flat_edge = abs(nw - 2.0 * w + sw) + 2.0 * abs(n - 2.0 * l + s) + abs(ne - 2.0 * e + se)
+                   < abs(nw - 2.0 * n + ne) + 2.0 * abs(w - 2.0 * l + e) + abs(sw - 2.0 * s + se);
+    // flat_edge: the edge runs up and down, one crosses it sideways.
+    vec2 across = flat_edge ? vec2(1, 0) : vec2(0, 1), along = across.yx;
+    float a = flat_edge ? w : n, b = flat_edge ? e : s;
+    float ga = abs(a - l), gb = abs(b - l);
+    if (ga >= gb) across = -across;
+    float grad = max(ga, gb) * 0.25, mean = 0.5 * (l + (ga >= gb ? a : b));
+    vec2 start = m + across * 0.5;
+    float d[2] = float[2](0.0, 0.0), end[2] = float[2](0.0, 0.0);
+    for (int k = 0; k < 2; k++) {
+      float dir = k == 0 ? -1.0 : 1.0, step_len = 1.0;
+      for (int i = 0; i < 10; i++) {
+        d[k] += step_len;
+        end[k] = luma(start + along * dir * d[k]) - mean;
+        if (abs(end[k]) >= grad) break;
+        if (i > 3) step_len = 2.0;
+      }
+    }
+    bool first = d[0] < d[1];
+    float near = min(d[0], d[1]), whole = d[0] + d[1];
+    bool good = ((first ? end[0] : end[1]) < 0.0) != (l - mean < 0.0);
+    float edge = good ? 0.5 - near / whole : 0.0;
+    // Single dots and thin lines have no edge to follow: soften them by how much they stand out.
+    float avg = (2.0 * (n + s + e + w) + nw + ne + sw + se) / 12.0;
+    float dot_ = smoothstep(0.0, 1.0, clamp(abs(avg - l) / range, 0.0, 1.0));
+    shift = across * max(edge, dot_ * dot_ * 0.6);
+  }
+  imageStore(img2d[pc.dst], px, vec4(shift == vec2(0) ? read(p) : textureLod(S2D(pc.src, LINEAR_CLAMP), (p + shift) / vec2(F.size), 0.0).rgb, 1.0));
+}
