@@ -124,6 +124,7 @@ It must say that everything is the same. **Run it after every change in `q`, `mo
 For more you need the C program itself, exactly this version:
 
 ```sh
+sudo apt install libgl-dev     # headers only, nothing is drawn
 git init build/quakespasm      # without its history it is 47 MB instead of 350
 git -C build/quakespasm fetch --depth 1 https://github.com/sezero/quakespasm 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f
 git -C build/quakespasm checkout FETCH_HEAD
@@ -144,7 +145,7 @@ And for single parts:
 
 | | |
 |---|---|
-| `tools/vmref/build.sh build/quakespasm/Quake` | the QuakeC machine: random programs, and with `bench` the speed |
+| `OUT=$PWD/build/vmref tools/vmref/build.sh build/quakespasm/Quake` | the QuakeC machine of C, which the tests of `pkg/progs` have their numbers from. `build/vmref/vmref_gcc data/progs.dat fuzz 200` runs 200 random programs, the head of `tools/vmref/main.c` lists the rest. With `bench` behind it the script measures the speed of both. |
 | `tools/parity/world/build.sh build/quakespasm/Quake build/world $PWD/data/maps/start` | physics and walking monsters of a map; the tests `world_ref_tests` and `world_odd_tests` of `pkg/sv` hold the same numbers |
 | `tools/netcheck/run build/quakespasm/Quake` | network messages, in both directions |
 
@@ -177,7 +178,7 @@ Look at the pictures at full size before you call something good. `--validate` t
 - `edicts` lists all entities of the server, `edict 12` shows one with all its fields, `profile` which QuakeC functions take the time.
 - `r_debug 1` to `24` show one image of the renderer instead of the picture; the list is in [rendering.md](rendering.md). `build/shot --speeds` prints the milliseconds of each pass.
 - **Different from C, but where?** `tools/parity/compare.py` shows the first line that differs. `build/headless` with `--dump 512` prints every field of every entity in that frame, and [parity.md](parity.md) shows how to compare them with those of C. The file `calls` of the golden games tells in which order C worked inside the frame.
-- `blood build ... --dev --symbols` keeps names and line numbers for `gdb` and `perf`. `blood test --asan` finds bad memory in the C parts.
+- `blood build ... --dev --symbols` keeps names and line numbers for `gdb` and `perf`. `ASAN_OPTIONS=detect_leaks=0 blood test pkg/gpu --asan` finds bad memory in the C parts (without the variable it also counts what the graphics driver forgets to give back).
 - When Blood stops a program it names the place, in release builds too: `blood trap: bounds_check in sv:sv.walk_move at pkg/sv/src/move.blood:120: index 7 out of bounds for len 3`. That is a mistake of ours, never of the player: a broken file must give a message instead.
 
 ## Adding things

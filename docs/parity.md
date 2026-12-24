@@ -8,10 +8,11 @@ difference.
 ```sh
 tools/heavy tools/parity/build.sh                      # 5 seconds; result: build/parity/qsref
 tools/parity/run.sh build/parity/out -map start -frames 200 -script tools/parity/scripts/walk.txt -detail 5,100-102
+tools/heavy blood build qooked.headless.main --release -o build/headless
 build/headless --parity --quiet --map start --frames 200 --script tools/parity/scripts/walk.txt \
-  --trace mine.txt --detail 5,100-102 --detailout mine_detail.txt      # the same in Blood
-tools/parity/compare.py tools/parity/golden/plays/walk/trace.txt.gz mine.txt
-tools/parity/compare.py --detail build/parity/out/detail.txt mine_detail.txt --eps 0.001
+  --trace build/mine.txt --detail 5,100-102 --detailout build/mine_detail.txt      # the same game in Blood
+tools/parity/compare.py --skip gun build/parity/out/trace.txt build/mine.txt       # "the same: 417 lines"
+tools/parity/compare.py --detail build/parity/out/detail.txt build/mine_detail.txt --eps 0.001
 ```
 
 `build.sh` needs the QuakeSpasm source (`QS=<folder>`, by default `build/quakespasm`) and the OpenGL headers. It
@@ -135,6 +136,10 @@ vieworg, viewangles, blend, gun0, static0.., stat0.., items, intermission, ongro
 Floats and vectors are hex bits, text is quoted with `\n`, `\"`, `\\` and `\xNN`, other types are `int N`. Values that are all zero bits,
 empty texts and floats whose name ends in `_x`, `_y` or `_z` (parts of vectors) are left out. `compare.py --detail` prints floats as decimal
 numbers, accepts small differences with `--eps`, and does not care about the order of particles.
+
+Blood writes less than C: an empty message has no line, the client's header no number of visible entities, and the view no `blend`, `static`,
+`items`, `intermission`, `onground`, `inwater`, `style` and `dlight`. `compare.py --detail` lists all of these as missing. They are no
+difference in the game: the hashes of the trace cover them, all but `static`.
 
 ## Calls
 
