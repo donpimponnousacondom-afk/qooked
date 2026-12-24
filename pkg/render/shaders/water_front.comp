@@ -60,13 +60,20 @@ float share_of_direct(vec2 uv) {
   return d / max(d + i, 1e-4);
 }
 
+// The air on the way of a ray that leaves a surface: that of the picture in the same direction, which is all we know.
+vec3 air(vec3 color, vec3 to, float way) {
+  if ((F.flags & FRAME_UNDERWATER) != 0) return color;
+  vec3 at = project(to);
+  return fog_apply(color, at.z > F.near ? clamp(at.xy, 0.0, 1.0) : vec2(0.5), way);
+}
+
 // What a ray hits. Where the solid picture shows that place, its better light is taken.
 Seen seen_by(Hit h, vec3 org, vec3 dir, float lod) {
   Seen s = Seen(vec3(0), h.t, h.hit, org + dir * h.t, 0.4);
   float known = 0.0;
   vec3 pic = vec3(0);
   // The cube is as bright as the mapper's sky light. A mirror shows the sky as the eye sees it.
-  if (!h.hit || h.part == PART_SKY) { s.color = sky_color(dir); return s; }
+  if (!h.hit || h.part == PART_SKY) { s.color = air(sky_color(dir), F.eye + dir * 1e4, SKY_Z); return s; }
   {
     vec3 at = project(s.pos);
     if (at.z > F.near && all(greaterThan(at.xy, vec2(0))) && all(lessThan(at.xy, vec2(1)))) {
@@ -81,6 +88,7 @@ Seen seen_by(Hit h, vec3 org, vec3 dir, float lod) {
     }
   }
   s.color = known >= 1.0 ? pic : mix(hit_light(h, org, dir, lod), pic, known);
+  if (h.t > 64.0) s.color = air(s.color, s.pos, h.t);
   return s;
 }
 

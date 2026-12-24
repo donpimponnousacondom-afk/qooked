@@ -115,15 +115,17 @@ vec3 lava_glow(vec3 glow, vec3 p, vec3 n, float time, float pixel) {
   vec2 bent = vec2(fbm(q / 90.0 + drift / 90.0, 3), fbm(q / 90.0 + 31.7 - drift / 70.0, 3)) - 0.5;
   float plates = fbm((q + bent * 95.0) / 46.0 + drift / 46.0, 4);
   float crack = 1.0 - smoothstep(0.0, 0.075, abs(plates - 0.5));
-  float crust = smoothstep(0.44, 0.60, plates);
+  float crust = smoothstep(0.42, 0.56, plates);
   float pulse = 0.85 + 0.3 * value_noise(q / 120.0 + vec2(time * 0.21, -time * 0.17));
   // Too fine to see from afar: use the average.
   float far = smoothstep(4.0, 16.0, pixel);
-  float heat = mix((0.32 + 1.05 * (1.0 - crust)) + 2.6 * crack * crack, 1.25, far) * pulse;
-  // Hotter is yellower: a hot red thing also sends out green and blue.
+  float heat = mix((0.10 + 1.25 * (1.0 - crust)) + 2.8 * crack * crack, 1.1, far) * pulse;
+  // The old picture gives grain, the crust gives the shapes: flatten the picture where it is hot, or both fight.
   float l = max3(glow);
-  vec3 hot = vec3(1.0, 0.36, 0.07) * l;
-  return glow * heat + hot * (max(heat - 1.4, 0.0) * 0.55);
+  vec3 soft = glow * pow(max(l, 0.05) / 4.0, -0.4 * (1.0 - far));
+  // Hotter is yellower: a hot red thing also sends out green and blue.
+  vec3 hot = vec3(1.0, 0.36, 0.07) * max3(soft);
+  return soft * heat + hot * (max(heat - 1.3, 0.0) * 0.5);
 }
 
 // --- Teleporters -------------------------------------------------------------------------------------------------------------
