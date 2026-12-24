@@ -4,14 +4,14 @@
 
 Qooked is Quake, the shooter from 1996, ported to the programming language [Blood](https://blood-lang.org). It plays like the original, its light is ray traced, and you carry a chainsaw.
 
-<!-- PICTURES: when docs/images/ holds the four files, delete this line and the line with the arrow below the table.
+![The player holds a chainsaw in a dark control room. Runes glow on its bar, its two exhaust pipes are red hot, and a guard bleeds in front of it.](docs/images/chainsaw.jpg)
 
 | | |
 |---|---|
-| ![A corridor with a burning torch on the wall](docs/images/torch.jpg)<br>A torch lights a corridor. The flame is a lamp of its own: its light flickers, bounces from the walls and throws soft shadows. | ![A pool in a stone hall](docs/images/water.jpg)<br>Water bends what lies below it, swallows light with depth and mirrors the hall. |
-| ![A courtyard under a dark sky](docs/images/sky.jpg)<br>A night sky. It lights the yard below, and the menu has other ones. | ![The chainsaw in the player's hands](docs/images/chainsaw.jpg)<br>The chainsaw. It needs no ammunition, pulls you towards what it cuts, and monsters hear it. |
+| ![A rocket explodes beside a dome of red glass under a starry sky, sparks fly in all directions.](docs/images/arena.jpg)<br>A rocket goes off among the guards. | ![A hall full of bright windows, guards lie on the floor, and the shotgun fires.](docs/images/fight.jpg)<br>The first level. The water on the floor mirrors the windows. |
+| ![A bridge between lava falls, with torches on both sides.](docs/images/lava.jpg)<br>Lava is a lamp too. It fills this hall with red light. | ![A castle wall in the moonlight with a sharp shadow on the tower.](docs/images/castle.jpg)<br>One of the skies in the menu. Its moon lights the castle. |
 
--->
+These are pictures of the game, drawn by a graphics card with the quality "insane".
 
 ## Play it
 
