@@ -16,7 +16,7 @@ struct Seen {
 float bounce_lift = 0.0;
 // The eye sees lava dimmer than it is, or a pool would be a white hole in the picture. What it lights gets the full heat: LAVA_HEAT.
 vec3 lava_heat = vec3(1);
-#define LAVA_HEAT vec3(1.5, 1.9, 1.5)
+#define LAVA_HEAT vec3(1.15, 1.8, 1.15)
 vec3 bounce_albedo(vec3 albedo, uint material, vec2 uv) {
   if (bounce_lift <= 0.0) return albedo;
   float mean = luminance(to_linear(textureLod(S2D(F.materials.at[material].albedo, LINEAR_REPEAT), uv, 12.0).rgb));

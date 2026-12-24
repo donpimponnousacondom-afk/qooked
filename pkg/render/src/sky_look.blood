@@ -18,6 +18,8 @@ pub struct SkyLook {
     pub flat_light: f32 = 0.0
     /// How much stronger the shader makes light and dark of the clouds, to undo what soft edges take away.
     pub contrast: f32 = 0.0
+    /// How bright the picture is on average, 0 for a night: the clouds drawn from it are to be as bright.
+    pub paint: f32 = 0.0
     pub sun_dir: q.Vec3 = q.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
     pub sun_color: q.Vec3 = q.Vec3 {}
     pub sun: f32 = 0.0
@@ -61,7 +63,7 @@ pub fn look_of(mut b: SkyLayer, f: SkyLayer, k: SkyKeys, ground: q.Vec3) -> SkyL
     // The horizon takes the colour of both layers, a little brighter: more air lies in front of it.
     let level: f32 = if contrast < 0.02 { 1.0 } else { 1.15 }
     o.haze = all.scale(level)
-    if back_lum < DARK { o.haze = all.scale(2.2) }
+    if back_lum < DARK { o.haze = all.scale(2.2) } else { o.paint = sky_lum(all) }
     // Bright parts leave the range of paper, more so the more a picture has to say.
     o.bright = std.f32.max(0.002, std.f32.max(b.high, if front > 0.0 { f.high } else { 0.0 }) * 0.8)
     // A night stays black: only its stars shine.
