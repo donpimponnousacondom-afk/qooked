@@ -200,6 +200,8 @@ bool gk_swap_make(uint32_t w, uint32_t h) {
     if (!gk_ok(vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(g.phys, g.surface, &c), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")) return false;
     VkExtent2D e = c.currentExtent;
     if (e.width == UINT32_MAX) {
+        /* Wayland leaves the size to us. What counts is the window as it is now: the caller's size may be older than a change of mode. */
+        w = g.seen_w, h = g.seen_h;
         e.width = w < c.minImageExtent.width ? c.minImageExtent.width : w > c.maxImageExtent.width ? c.maxImageExtent.width : w;
         e.height = h < c.minImageExtent.height ? c.minImageExtent.height : h > c.maxImageExtent.height ? c.maxImageExtent.height : h;
         if (!w || !h) e.width = e.height = 0;
