@@ -53,7 +53,8 @@ class Shot:
         for l in v:
             w = l.split(None, 1)
             out.append(l if w[0] == "ease" else self.number(w[0]) + " " + w[1])
-        return out
+        # The game takes the lines one after the other, so they must be in order.
+        return sorted(out, key=lambda l: int(l.split()[0])) if key == "script" else out
 
     def key(self):
         """Changes when the pictures would."""
