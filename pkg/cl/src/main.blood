@@ -11,9 +11,8 @@ pub struct ParseState {
     pub sky: Option<str> = .None
     /// svc_fog: density, red, green, blue 0..1 and the seconds to get there.
     pub fog: Option<[f32; 5]> = .None
-    /// Centre texts for the console's log (Con_LogCenterPrint), see `take_center_log`.
-    pub center_log: str = ""
-    pub last_center: str = ""
+    /// A centre text came whose time has not begun to run.
+    pub center_new: bool = false
     /// The server runs in this program and sends a message every frame: no smoothing between messages.
     pub local: bool = false
     /// Numbers of the last messages, for the text of an error. 128 is a fast update.
@@ -36,6 +35,8 @@ pub struct ParseState {
     pub finished: Option<(str, Vec<u8>)> = .None
     /// Messages before the full connection, so that a recording can start later.
     pub head: Vec<Vec<u8>> = []
+    /// `cls.signon` when the last of them came.
+    pub head_signon: i32 = 0
 }
 
 pub const SIGNONS: i32 = 4
@@ -65,7 +66,7 @@ pub fn clear_state(mut c: Client) {
     for i in 0..q.MAX_LIGHTSTYLES { c.st.lightstyles.push("") }
     c.p.beams.clear()
     for i in 0..q.MAX_BEAMS { c.p.beams.push(Beam {}) }
-    c.p.last_center = ""
+    c.p.center_new = false
     c.p.temps.clear()
     c.p.sky = .None
     c.p.fog = .None
@@ -75,6 +76,7 @@ pub fn clear_state(mut c: Client) {
 /// CL_ClearSignons: the signon starts again. Also what "reconnect" does.
 pub fn clear_signons(mut c: Client) {
     c.p.head.clear()
+    c.p.head_signon = 0
     c.cls.signon = 0
 }
 
@@ -323,7 +325,13 @@ pub fn read_from_server(mut cx: q.Ctx, mut c: Client) fails { q.Stop } {
         c.st.last_received_message = cx.realtime
         parse_message(mut cx, mut c, move data)?
     }
+    if cx.cv.on(.ClShownet) { cx.print("\n") }
     relink_entities(mut cx, mut c)
+    if c.p.center_new {
+        // C counts down from when the text came. Here it ends at a time of the client, and that has just jumped if the game began.
+        c.st.center_off = c.st.time + cx.cv.f(.ScrCentertime).to_f64()
+        c.p.center_new = c.cls.signon < SIGNONS
+    }
     update_beams(mut cx, mut c)
 }
 

@@ -1,0 +1,235 @@
+// Whole games against QuakeSpasm: the server reads what a real client sent in tools/parity/golden/plays, and in every frame its clock,
+// globals, entities, random numbers and all bytes for the client must be those of C. The formats are in docs/parity.md.
+namespace sv
+
+const PLAYS: str = "tools/parity/golden/plays"
+
+/// What happened in the C program, in the order of the frames.
+struct Golden {
+    /// The rest of each line M or S, split at the spaces, without the letter.
+    maps: Vec<Vec<str>> = []
+    frames: Vec<Vec<str>> = []
+    /// Messages of the client: the frame that reads them, and the bytes.
+    sent_in: Vec<u64> = []
+    sent: Vec<Vec<u8>> = []
+    /// Commands for the console.
+    said_in: Vec<u64> = []
+    said: Vec<str> = []
+    skill: str = "1"
+    protocol: str = "666"
+}
+
+priv fn golden_text(path: str) -> str needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let raw: Vec<u8> = std.sys.Fs.read(path)?
+    if !path.ends_with(".gz") { return q.from_bytes(raw) }
+    let data: Vec<u8> = std.compress.gzip.decompress(raw, 200_000_000) catch { _ => fail q.Stop.Error("$path is damaged") }
+    q.from_bytes(data)
+}
+
+/// The words after the first one.
+priv fn rest_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let all: Vec<str> = s.split(" ")
+    for i in 1..all.len() { out.push(all[i].clone()) }
+    out
+}
+
+priv fn number_of(s: str) -> u64 { q.atoi(s).to_u64() }
+
+priv fn read_golden(play: str) -> Golden needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let g = Golden {}
+    for line in golden_text("$PLAYS/$play/trace.txt.gz")?.lines() {
+        if line.starts_with("M ") { g.maps.push(rest_of(line)) }
+        if line.starts_with("S ") { g.frames.push(rest_of(line)) }
+    }
+    for line in golden_text("$PLAYS/$play/clc.txt.gz")?.lines() {
+        let w: Vec<str> = line.split(" ")
+        if w.len() != 3 { continue }
+        let data: Vec<u8> = std.text.from_hex(w[2]) catch { _ => fail q.Stop.Error("clc.txt: $line") }
+        g.sent_in.push(number_of(w[1]))
+        g.sent.push(move data)
+    }
+    let args: q.Args = q.tokenize("x ${golden_text("$PLAYS/$play/args.txt")?}")
+    for i in 1..args.len() {
+        let next: str = args.at(i + 1)
+        match args.at(i) {
+            "-map" => { g.said_in.push(0); g.said.push("map $next") }
+            "-skill" => { g.skill = next }
+            "-protocol" => { g.protocol = next }
+            _ => {}
+        }
+    }
+    for line in golden_text("tools/parity/scripts/$play.txt")?.lines() {
+        let a: q.Args = q.tokenize(line)
+        if a.len() < 2 { continue }
+        match a.at(1) {
+            "map" | "changelevel" | "restart" | "save" | "load" => {
+                g.said_in.push(number_of(a.at(0)))
+                g.said.push(a.args.clone())
+            }
+            "record" => {
+                g.said_in.push(number_of(a.at(0)))
+                g.said.push("map ${a.at(3)}")
+            }
+            _ => {}
+        }
+    }
+    g
+}
+
+priv fn seed_of(hex: str) -> u32 {
+    let out: u32 = 0
+    for i in 0..hex.len() {
+        let c: u8 = hex.byte(i)
+        out = (out << 4) | (if c >= 'a' { c - 'a' + 10 } else { c - '0' }).to_u32()
+    }
+    out
+}
+
+/// Globals with a name, texts by what they say.
+priv fn hash_globals(sv: Server, sure: [bool], texts: [bool]) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for i in progs.RESERVED_OFS..sv.vm.num_globals {
+        if !sure[i] { continue }
+        let v: u32 = sv.vm.globals[i]
+        if texts[i] {
+            h = hash_more(h, q.to_bytes(sv.vm.text(v.to_i32())))
+            h = hash_more(h, [0u8])
+        } else { h = hash_u32(h, v) }
+    }
+    h
+}
+/// find_kinds of parity.c: globals of which every name has the same type.
+priv fn named_globals(vm: progs.Vm) -> Vec<bool> {
+    let kinds: Vec<u32> = Vec.filled(vm.globals.len(), 255)
+    for i in 1..vm.defs.len() {
+        let k: u32 = vm.defs[i].kind
+        if k == progs.EV_VOID || k >= progs.EV_POINTER || vm.defs[i].name.len() == 0 { continue }
+        let what: u32 = if k == progs.EV_STRING || k == progs.EV_ENTITY { k } else { 0 }
+        for at in vm.defs[i].ofs..vm.defs[i].ofs + (if k == progs.EV_VECTOR { 3 } else { 1 }) {
+            kinds[at] = if kinds[at] == 255 || kinds[at] == what { what } else { 254 }
+        }
+    }
+    kinds.map { k => k < 254 }
+}
+priv fn text_globals(vm: progs.Vm) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(vm.globals.len(), false)
+    for d in vm.defs { if d.kind == progs.EV_STRING { out[d.ofs] = true } }
+    out
+}
+
+priv fn sum_text(data: [u8]) -> str { "${data.len()}:${hex_u64(hash_more(0xcbf29ce484222325, data))}" }
+
+/// Plays one game. The answer is empty, or says where it went another way first.
+priv fn replay(play: str) -> str needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let g: Golden = read_golden(play)?
+    if g.frames.len() < 1000 { return "$play: too short" }
+    let cx = q.Ctx.new()
+    let maps: Vec<str> = []
+    for m in g.maps { maps.push(m[1].clone()) }
+    server_files(mut cx, maps)?
+    cx.cv.set(.SvProtocol, g.protocol)
+    cx.cv.set(.Skill, g.skill)
+    let sv = Server.new()
+    // What QuakeSpasm asks for in protocol 999
+    sv.main.rmq_flags = q.PRFL_INT32COORD | q.PRFL_SHORTANGLE
+    let saved: str = ""
+    let texts: Vec<bool> = []
+    let sure: Vec<bool> = []
+    let global_texts: Vec<bool> = []
+    let map_at: u64 = 0
+    let sent_at: u64 = 0
+    let said_at: u64 = 0
+    for s in g.frames {
+        let n: u64 = number_of(s[0])
+        cx.realtime += 1.0 / 72.0
+        cx.frametime = 1.0 / 72.0
+        while said_at < g.said_in.len() && g.said_in[said_at] <= n {
+            cx.cmd.add("${g.said[said_at]}\n")
+            said_at += 1
+        }
+        // Set when the client is a new one: what was said to the old one does not count.
+        let fresh: bool = false
+        let moved_on: bool = false
+        if map_at < g.maps.len() && number_of(g.maps[map_at][0]) == n { cx.rng.seed = seed_of(g.maps[map_at][3]) }
+        while true {
+            let .Some(line) = cx.cmd.next_line() else { break }
+            let a: q.Args = q.tokenize(line)
+            if a.at(0) == "save" {
+                saved = save_game(mut cx, mut sv) ?? "refused: ${cx.out}"
+                let c_text: str = golden_text("$PLAYS/$play/parity.sav.gz")?
+                if saved != c_text {
+                    std.sys.write_text("out/$play.sav", saved) catch { _ => {} }
+                    return "$play: the saved game differs"
+                }
+                continue
+            }
+            if a.at(0) == "load" { load_game(mut cx, mut sv, saved)?; fresh = true }
+            else if a.at(0) == "map" { start_map(mut cx, mut sv, a.at(1))?; fresh = true }
+            else if !console_command(mut cx, mut sv, line)? { return "$play $n: unknown command $line" }
+            if a.at(0) != "map" && a.at(0) != "load" && a.at(0) != "changelevel" && a.at(0) != "restart" { continue }
+            if map_at >= g.maps.len() { return "$play $n: $line, but C stays in its map" }
+            let m: Vec<str> = g.maps[map_at].clone()
+            let mine: str = "$n ${sv.name} ${sv.vm.num_edicts} ${m[3]} ${hex_u32(cx.rng.seed)}"
+            // A saved game goes on where it was; the line is written before that.
+            if a.at(0) != "load" && mine != std.text.join(m, " ") { return "$play: map $mine, in C ${std.text.join(m, " ")}" }
+            map_at += 1
+            moved_on = true
+            texts = text_cells(sv.vm)
+            sure = named_globals(sv.vm)
+            global_texts = text_globals(sv.vm)
+        }
+        if map_at < g.maps.len() && number_of(g.maps[map_at][0]) <= n { return "$play $n: C went to ${g.maps[map_at][1]}" }
+        cx.rng.seed = seed_of(s[7])
+        if fresh {
+            sv.clients[0].outbox = []
+            sv.clients[0].conn = 0
+            if connect_client(mut cx, mut sv, 1, "LOCAL", true)? != .Some(0) { return "$play $n: no place" }
+        }
+        while sent_at < g.sent.len() && g.sent_in[sent_at] <= n {
+            // clc_disconnect went to the server that is gone.
+            if g.sent[sent_at] != [2u8] { sv.clients[0].inbox.push(q.Packet { reliable: false, data: g.sent[sent_at].clone() }) }
+            sent_at += 1
+        }
+
+        frame_world(mut cx, mut sv)?
+        let state: str = "$n ${hex_u64(std.f64.to_bits(sv.time))} ${sv.vm.num_edicts} ${hex_u64(hash_globals(sv, sure, global_texts))} ${hex_u64(hash_cells(sv, texts))}"
+        let wanted: str = std.text.join(s, " ")
+        if !wanted.starts_with(state) { std.sys.write_text("out/$play.$n.txt", state_text(sv, cx.rng.seed)) catch { _ => {} } }
+        send_client_messages(mut cx, mut sv)?
+        let near: Vec<u8> = []
+        let sure_bytes: Vec<u8> = []
+        // C sends "reconnect" past the place where the trace is written.
+        if moved_on && !fresh {
+            let first: Vec<u8> = if sv.clients[0].outbox.len() > 0 { sv.clients[0].outbox[0].data.clone() } else { [] }
+            if first != q.to_bytes("\u{9}reconnect\n\u{0}") { return "$play $n: no reconnect" }
+            sv.clients[0].outbox[0].data = []
+        }
+        for p in sv.clients[0].outbox { if p.reliable { sure_bytes.push_bytes(p.data) } else { near.push_bytes(p.data) } }
+        sv.clients[0].outbox = []
+        sv.clients[0].can_send = true
+        // The old connection still got a goodbye, in another way than ours.
+        let reliable: str = if fresh { s[6].clone() } else { sum_text(sure_bytes) }
+        let mine: str = "$state ${sum_text(near)} $reliable ${s[7]} ${hex_u32(cx.rng.seed)}"
+        if mine != wanted {
+            std.sys.write_text("out/$play.bytes.txt", "datagram ${std.text.to_hex(near)}\nreliable ${std.text.to_hex(sure_bytes)}\n") catch { _ => {} }
+            return "$play\n  here $mine\n  in C $wanted"
+        }
+    }
+    ""
+}
+
+priv fn replayed(plays: [str]) -> str needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for p in plays {
+        let r: str = try { replay(p)? } catch { q.Stop.Error(w) => "$p: $w", _ => "$p: stopped" }
+        if r != "" { out.push(r) }
+    }
+    std.text.join(out, "\n")
+}
+
+// In four parts, because tests run at the same time.
+test "whole games as in QuakeSpasm: walk, three protocols" { provide { std.sys.Host } { assert replayed(["walk", "demo1", "demo2", "demo3"]) == "" } }
+test "whole games as in QuakeSpasm: fight, die" { provide { std.sys.Host } { assert replayed(["fight", "die"]) == "" } }
+test "whole games as in QuakeSpasm: swim, bsp2" { provide { std.sys.Host } { assert replayed(["swim", "bsp2"]) == "" } }
+test "whole games as in QuakeSpasm: save and load" { provide { std.sys.Host } { assert replayed(["saveload"]) == "" } }

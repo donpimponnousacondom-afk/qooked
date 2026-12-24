@@ -58,6 +58,8 @@ pub struct Trace {
     seed_in: u32 = 0
     line: str = ""
     server_ran: bool = false
+    /// SV_SendClientMessages is running: goodbyes and "reconnect" don't count.
+    sending: bool = false
 }
 
 priv fn kind_of(kind: u32) -> u8 { if kind == progs.EV_STRING { K_STRING } else if kind == progs.EV_ENTITY { K_ENTITY } else { K_RAW } }
@@ -110,9 +112,7 @@ fn Game.trace_state(mut g: Game) {
 
 /// A packet from the server to the first client.
 fn Game.trace_packet(mut g: Game, p: q.Packet) {
-    if !g.trace.on { return }
-    // Sent at once by SV_SendReconnect, not with the messages of a frame.
-    if p.data == q.to_bytes("\treconnect\n\0") { return }
+    if !g.trace.on || !g.trace.sending { return }
     if p.reliable {
         g.trace.reliable.h = fnv(g.trace.reliable.h, p.data)
         g.trace.reliable.n += p.data.len()

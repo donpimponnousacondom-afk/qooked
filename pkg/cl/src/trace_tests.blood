@@ -98,6 +98,9 @@ fn trace_of(mut g: Rig, demo: str) -> str fails { q.Stop } {
 fn same_as_quakespasm(map: str, demo: str, file: str, want: u64) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, q.Stop } {
     let g: Rig = rig(map, "demo3.dem")?
     g.cx.files.add_file("$demo.dem", std.sys.Fs.read(file)?)
+    same_trace(mut g, demo, want)?
+}
+fn same_trace(mut g: Rig, demo: str, want: u64) needs { std.sys.Fs, std.sys.Env } fails { q.Stop } {
     let t: str = trace_of(mut g, demo)?
     // The trace itself, to look for the first line that differs.
     if std.sys.Env.var("CLIENT_TRACES") is .Some(dir) { std.sys.write_text("$dir/$demo.trace", t) catch { _ => {} } }
