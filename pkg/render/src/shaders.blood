@@ -6,6 +6,8 @@ pub struct Shaders {
     pub rays: bool = false
     /// Pipelines made so far, by name of the shader.
     pub made: Map<str, u32> = Map.new()
+    /// All of them in the order they were made, also those that draw.
+    pub all: Vec<(str, u32)> = []
 }
 
 /// The code of `shaders/<name>.spv`.
@@ -28,15 +30,17 @@ pub fn Shaders.compute(mut sh: Shaders, cx: q.Ctx, name: str) -> u32 needs { gpu
     let pipe: u32 = gpu.Vk.compute_new(code.view_of())
     if pipe == 0 { fail RenderError { why: "$name: ${gpu.error_text()}" } }
     sh.made.insert(name.clone(), pipe)
+    sh.all.push((name.clone(), pipe))
     pipe
 }
 
 /// A pipeline that draws. The caller keeps it.
-pub fn Shaders.raster(sh: Shaders, cx: q.Ctx, desc: gpu.RasterDesc, vs: str, fs: str) -> u32 needs { gpu.Vk } fails { RenderError } {
+pub fn Shaders.raster(mut sh: Shaders, cx: q.Ctx, desc: gpu.RasterDesc, vs: str, fs: str) -> u32 needs { gpu.Vk } fails { RenderError } {
     let v: Vec<u32> = sh.code(cx, vs)?
     let f: Vec<u32> = sh.code(cx, fs)?
     let pipe: u32 = gpu.Vk.raster_new(desc, v.view_of(), f.view_of())
     if pipe == 0 { fail RenderError { why: "$vs, $fs: ${gpu.error_text()}" } }
+    sh.all.push(("$vs $fs", pipe))
     pipe
 }
 

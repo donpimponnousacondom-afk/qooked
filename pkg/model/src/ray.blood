@@ -1,0 +1,77 @@
+// The first wall of a map on a line, with its texture. For effects only: the game itself traces in pkg/sv.
+namespace model
+
+@derive(Copy)
+pub struct Touch {
+    pub at: q.Vec3
+    /// Out of the wall.
+    pub normal: q.Vec3
+    /// 0 at the start, 1 at the end of the line.
+    pub part: f32
+    /// Number in `Bsp.textures`, `.None` if no face is there.
+    pub tex: Option<u32>
+}
+
+/// `sub` 0 is the map itself, others are its doors and lifts, in their own space. Nothing if the start lies in a wall.
+pub fn Bsp.touch(b: Bsp, sub: u64, from: q.Vec3, to: q.Vec3) -> Option<Touch> {
+    if b.nodes.is_empty() || sub >= b.submodels.len() { return .None }
+    let head: i32 = b.submodels[sub].headnode[0]
+    if head < 0 || head.to_u64() >= b.nodes.len() || b.solid_below(head, from) { return .None }
+    let .Some(h) = b.first_touch(head, from, to, -1) else { return .None }
+    let n: Node = b.nodes[h.node.to_u64()]
+    let normal: q.Vec3 = b.planes[n.plane].normal
+    if from.dot(normal) < b.planes[n.plane].dist { normal = normal.neg() }
+    let all: f32 = to.sub(from).length()
+    .Some(Touch { at: h.at, normal, part: if all > 0.0 { h.at.sub(from).length() / all } else { 0.0 }, tex: b.texture_at(n, h.at) })
+}
+
+@derive(Copy)
+priv struct Hit { pub at: q.Vec3, pub node: i32 }
+
+priv fn Bsp.solid_below(b: Bsp, head: i32, p: q.Vec3) -> bool {
+    let at: i32 = head
+    while at >= 0 {
+        let n: Node = b.nodes[at.to_u64()]
+        let side: u64 = if p.dot(b.planes[n.plane].normal) - b.planes[n.plane].dist >= 0.0 { 0 } else { 1 }
+        at = n.children[side]
+    }
+    b.leafs[(-1 - at).to_u64()].contents == q.CONTENTS_SOLID
+}
+
+priv fn Bsp.first_touch(b: Bsp, at: i32, from: q.Vec3, to: q.Vec3, through: i32) -> Option<Hit> {
+    if at < 0 {
+        if b.leafs[(-1 - at).to_u64()].contents != q.CONTENTS_SOLID || through < 0 { return .None }
+        return .Some(Hit { at: from, node: through })
+    }
+    let n: Node = b.nodes[at.to_u64()]
+    let d0: f32 = from.dot(b.planes[n.plane].normal) - b.planes[n.plane].dist
+    let d1: f32 = to.dot(b.planes[n.plane].normal) - b.planes[n.plane].dist
+    if d0 >= 0.0 && d1 >= 0.0 { return b.first_touch(n.children[0], from, to, through) }
+    if d0 < 0.0 && d1 < 0.0 { return b.first_touch(n.children[1], from, to, through) }
+    let near: u64 = if d0 >= 0.0 { 0 } else { 1 }
+    let mid: q.Vec3 = from.lerp(to, d0 / (d0 - d1))
+    if b.first_touch(n.children[near], from, mid, through) is .Some(h) { return .Some(h) }
+    b.first_touch(n.children[1 - near], mid, to, at)
+}
+
+/// The texture of the face around a place on the plane of a node.
+priv fn Bsp.texture_at(b: Bsp, n: Node, p: q.Vec3) -> Option<u32> {
+    for i in n.firstface.to_u64()..n.firstface.to_u64() + n.numfaces.to_u64() {
+        let f: Face = b.faces[i]
+        let normal: q.Vec3 = b.planes[f.plane].normal
+        let sum: i32 = 0
+        for k in 0..f.numverts.to_u64() {
+            let v: q.Vec3 = b.face_verts[f.firstvert.to_u64() + k]
+            let w: q.Vec3 = b.face_verts[f.firstvert.to_u64() + (k + 1) % f.numverts.to_u64()]
+            let side: f32 = w.sub(v).cross(p.sub(v)).dot(normal)
+            // Half a unit beside an edge still counts.
+            if side > 0.5 * w.sub(v).length() { sum += 1 } else if side < -0.5 * w.sub(v).length() { sum -= 1 } else { sum += 1000 }
+        }
+        // All on one side, whichever way the corners run.
+        let free: i32 = f.numverts.to_i32()
+        let near: i32 = 0
+        while sum >= 900 { sum -= 1000; near += 1 }
+        if std.num.max(sum, 0 - sum) + near == free { return .Some(b.texinfo[f.texinfo].tex) }
+    }
+    .None
+}

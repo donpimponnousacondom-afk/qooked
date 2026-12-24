@@ -246,6 +246,13 @@ void qvk_hdr_nits(float peak, float average) {
     vk.SetHdrMetadataEXT(g.dev, 1, &g.swap, &m);
 }
 
+/* "Suboptimal" may stay true for as long as the window lives, on turned screens for one. Only another size is worth new images. */
+static bool outgrown(void) {
+    VkSurfaceCapabilitiesKHR c;
+    if (vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(g.phys, g.surface, &c) != VK_SUCCESS) return true;
+    return c.currentExtent.width != UINT32_MAX && (c.currentExtent.width != g.extent.width || c.currentExtent.height != g.extent.height);
+}
+
 /* Frames */
 
 uint32_t qvk_frame_index(void) { return g.cur; }
@@ -272,7 +279,7 @@ uint32_t qvk_frame_begin(void) {
         if (r == VK_ERROR_SURFACE_LOST_KHR) g.surface_lost = true;
         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) return FRAME_RESIZE;
         if (r == VK_TIMEOUT || r == VK_NOT_READY) return FRAME_HIDDEN; /* some systems give no image to a covered window */
-        if (r == VK_SUBOPTIMAL_KHR) g.stale = true;                    /* the image is ours all the same: show this frame first */
+        if (r == VK_SUBOPTIMAL_KHR) g.stale = outgrown();              /* the image is ours all the same: show this frame first */
         else if (!gk_ok(r, "vkAcquireNextImageKHR")) return g.lost ? FRAME_LOST : FRAME_RESIZE;
     }
     s->nmarks = 0;
@@ -301,7 +308,8 @@ uint32_t qvk_frame_end(uint32_t img) {
                             .pSwapchains = &g.swap, .pImageIndices = &g.image };
     VkResult r = vk.QueuePresentKHR(g.queue, &pi);
     if (r == VK_ERROR_SURFACE_LOST_KHR) g.surface_lost = true;
-    if (r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) g.stale = true;
+    if (r == VK_SUBOPTIMAL_KHR) g.stale |= outgrown();
+    else if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) g.stale = true;
     else if (!gk_ok(r, "vkQueuePresentKHR")) return g.lost ? FRAME_LOST : FRAME_RESIZE;
     return g.stale ? FRAME_RESIZE : FRAME_OK;
 }
