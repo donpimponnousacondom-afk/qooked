@@ -1,0 +1,289 @@
+// Finding servers and connecting to them, the second half of net_dgrm.c, and the server list of
+// net_main.c.
+//
+// One difference from C: a server keeps one socket for all its players instead of opening one for
+// each, and names that port when it accepts. Clients cannot tell, and it works through a router
+// that forwards only one port.
+namespace net
+
+const SEARCH_TIME: f64 = 1.5
+const HOSTCACHESIZE: u64 = 64
+
+fn Net.control(mut n: Net, now: f64, via: u32, from: Addr, move r: q.MsgReader) {
+    if via == VIA_SERVER { if n.listening { n.serve(now, from, mut r) } }
+    else if via == VIA_CONTROL { n.heard_control(now, from, mut r) }
+    else { n.connect_reply(now, via, from, mut r) }
+}
+
+priv fn Net.reply(mut n: Net, via: u32, to: Addr, move m: q.Msg) {
+    n.out.push(Datagram { via, to, data: ctl_done(move m) })
+}
+priv fn Net.reject(mut n: Net, to: Addr, why: str) {
+    let m: q.Msg = ctl(REP_REJECT)
+    m.string(why)
+    n.reply(VIA_SERVER, to, move m)
+}
+priv fn Net.welcome(mut n: Net, to: Addr) {
+    let m: q.Msg = ctl(REP_ACCEPT)
+    m.long((if n.bound != 0 { n.bound } else { n.port }).to_i32())
+    n.reply(VIA_SERVER, to, move m)
+}
+
+/// _Datagram_CheckNewConnections.
+priv fn Net.serve(mut n: Net, now: f64, from: Addr, mut r: q.MsgReader) {
+    let command: i32 = r.byte()
+    if command == REQ_SERVER_INFO {
+        if r.string() != "QUAKE" { return }
+        let own: Addr = Addr { ip: if n.own.len() > 0 { n.own[0] } else { 0x7f00_0001 }, port: n.port }
+        let m: q.Msg = ctl(REP_SERVER_INFO)
+        m.string(own.text())
+        m.string(short(n.name, 15))
+        m.string(short(n.map, 15))
+        m.byte(n.users.to_i32())
+        m.byte(n.max_players.to_i32())
+        m.byte(PROTOCOL)
+        n.reply(VIA_SERVER, from, move m)
+    } else if command == REQ_PLAYER_INFO {
+        let which: i32 = r.byte()
+        if which < 0 || which.to_u64() >= n.players.len() { return }
+        let p: PlayerInfo = n.players[which.to_u64()].clone()
+        let m: q.Msg = ctl(REP_PLAYER_INFO)
+        m.byte(which)
+        m.string(short(p.name, 31))
+        m.long(p.colors)
+        m.long(p.frags)
+        m.long(p.seconds)
+        m.string(short(p.address, 63))
+        n.reply(VIA_SERVER, from, move m)
+    } else if command == REQ_RULE_INFO {
+        // Cvar_FindVarAfter: "" asks for the first one.
+        let last: str = r.string()
+        let at: u64 = n.rules.len()
+        if last.is_empty() { at = 0 }
+        for i in 0..n.rules.len() { if n.rules[i].name == last { at = i + 1 } }
+        let m: q.Msg = ctl(REP_RULE_INFO)
+        if at < n.rules.len() { m.string(n.rules[at].name); m.string(n.rules[at].value) }
+        n.reply(VIA_SERVER, from, move m)
+    } else if command == REQ_CONNECT {
+        if r.string() != "QUAKE" { return }
+        n.serve_connect(now, from, r.byte())
+    }
+}
+
+priv fn Net.serve_connect(mut n: Net, now: f64, from: Addr, version: i32) {
+    if version != PROTOCOL { n.reject(from, "Incompatible version.\n"); return }
+    if n.ban_ip != 0 && from.ip & n.ban_mask == n.ban_ip { n.reject(from, "You have been banned.\n"); return }
+
+    let open: u32 = 0
+    for i in 0..n.conns.len() {
+        if !n.conns[i].server || n.conns[i].status != .Open { continue }
+        if n.conns[i].local || n.conns[i].addr.ip != from.ip { open += 1; continue }
+        let silent: f64 = now - n.conns[i].last_message
+        if n.conns[i].addr.port == from.port {
+            // He has not heard our answer yet, or this is an old request that took a detour. C ends
+            // the connection when the request comes after two seconds.
+            if !n.conns[i].heard { n.welcome(from); return }
+            if silent < 3.0 { return }
+            n.lose(i, "Connected again")
+        } else {
+            // C takes him for the same player after a crash and ends the old connection, so that two
+            // players behind one router can never play. Here the old one goes if it stays silent.
+            n.conns[i].rival = true
+            open += 1
+        }
+    }
+    if open >= n.max_players { n.reject(from, "Server is full.\n"); return }
+
+    let id: u32 = n.new_id()
+    n.conns.push(Conn { id, server: true, via: VIA_SERVER, addr: from, address: from.text(), connect_time: now, last_message: now })
+    n.fresh.push(id)
+    n.welcome(from)
+}
+
+/// Sends CCREQ_CONNECT.
+fn Conn.ask(mut k: Conn, mut out: Vec<Datagram>) {
+    let m: q.Msg = ctl(REQ_CONNECT)
+    m.string("QUAKE")
+    m.byte(PROTOCOL)
+    out.push(Datagram { via: k.via, to: k.addr, data: ctl_done(move m) })
+    k.tries += 1
+}
+
+/// The waiting of _Datagram_Connect: three requests, 2.5 seconds for each.
+fn Net.tick_connect(mut n: Net, now: f64, i: u64) {
+    if !n.conns[i].host.is_empty() || now - n.conns[i].last_message < 2.5 { return }
+    if n.conns[i].tries >= 3 {
+        n.text.push("No Response\n")
+        n.lose(i, "No Response")
+        return
+    }
+    n.text.push("still trying...\n")
+    n.conns[i].last_message = now
+    n.conns[i].ask(mut n.out)
+}
+
+/// The answer to CCREQ_CONNECT.
+priv fn Net.connect_reply(mut n: Net, now: f64, via: u32, from: Addr, mut r: q.MsgReader) {
+    let .Some(i) = n.slot(via) else { return }
+    if n.conns[i].status != .Connecting || !n.conns[i].host.is_empty() || n.conns[i].addr != from { return }
+    let command: i32 = r.byte()
+    if command == REP_REJECT {
+        let why: str = r.string().trim().clone()
+        n.text.push("$why\n")
+        n.lose(i, why)
+        return
+    }
+    let port: i32 = if command == REP_ACCEPT { r.long() } else { 0 }
+    if port < 1 || port > 65535 {
+        n.text.push("Bad Response\n")
+        n.lose(i, "Bad Response")
+        return
+    }
+    n.conns[i].addr.port = port.to_u16()
+    n.conns[i].status = .Open
+    n.conns[i].last_message = now
+    n.text.push("Connection accepted\n")
+}
+
+/// A connection whose host name has to be looked up: its number and the name.
+pub fn Net.unresolved(n: Net) -> Option<(u32, str)> {
+    for k in n.conns { if k.status == .Connecting && !k.host.is_empty() { return .Some((k.id, k.host.clone())) } }
+    .None
+}
+/// The answer to `unresolved`.
+pub fn Net.resolved(mut n: Net, now: f64, c: u32, ip: Option<u32>) {
+    let .Some(i) = n.slot(c) else { return }
+    if n.conns[i].status != .Connecting || n.conns[i].host.is_empty() { return }
+    let name: str = std.mem.take(mut n.conns[i].host)
+    match ip {
+        .Some(a) => {
+            n.conns[i].addr.ip = a
+            n.conns[i].last_message = now
+            n.conns[i].ask(mut n.out)
+        }
+        .None => {
+            n.text.push("Could not resolve $name\n")
+            n.lose(i, "Could not resolve $name")
+        }
+    }
+}
+
+/// NET_Slist_f: looks for servers in the local network for a second and a half.
+pub fn Net.search(mut n: Net, now: f64) {
+    if n.searching(now) { return }
+    n.found.clear()
+    if !n.map.is_empty() {
+        // Loop_SearchForHosts
+        let name: str = if n.name == "UNNAMED" { "local" } else { n.name.clone() }
+        n.found.push(ServerInfo { name, map: n.map.clone(), users: n.users, max_users: n.max_players, address: "local" })
+    }
+    n.search_start = now
+    n.search_sends = 1
+    n.shout()
+}
+pub fn Net.searching(n: Net, now: f64) -> bool { now >= n.search_start && now - n.search_start < SEARCH_TIME }
+/// The servers found so far, by name.
+pub fn Net.found(n: Net) -> Vec<ServerInfo> {
+    let v: Vec<ServerInfo> = n.found.clone()
+    v.sort_by { a, b => a.name.cmp(b.name) }
+    v
+}
+/// The list as `slist` prints it.
+pub fn Net.found_text(n: Net) -> str {
+    let out: str = "Server          Map             Users\n--------------- --------------- -----\n"
+    for f in n.found() {
+        out.push("${q.pad_right(short(f.name, 15), 15)} ${q.pad_right(short(f.map, 15), 15)}")
+        if f.max_users > 0 { out.push(" ${q.pad_left("${f.users}", 2)}/${q.pad_left("${f.max_users}", 2)}") }
+        out.push("\n")
+    }
+    out.push(if n.found.len() > 0 { "== end list ==\n\n" } else { "No Quake servers found.\n\n" })
+    out
+}
+
+priv fn Net.shout(mut n: Net) {
+    let m: q.Msg = ctl(REQ_SERVER_INFO)
+    m.string("QUAKE")
+    m.byte(PROTOCOL)
+    let to: Addr = Addr { ip: BROADCAST, port: n.port }
+    n.reply(VIA_CONTROL, to, move m)
+}
+fn Net.tick_search(mut n: Net, now: f64) {
+    if n.search_sends == 1 && n.searching(now) && now - n.search_start >= 0.75 {
+        n.search_sends = 2
+        n.shout()
+    }
+}
+
+/// `test`: asks a server for its players. The answers are printed with `take_text`.
+pub fn Net.query_players(mut n: Net, now: f64, host: str) -> bool {
+    if !n.query_start(now, host) { return false }
+    for i in 0i32..16 {
+        let m: q.Msg = ctl(REQ_PLAYER_INFO)
+        m.byte(i)
+        n.reply(VIA_CONTROL, n.query, move m)
+    }
+    true
+}
+/// `test2`: asks a server for its rules.
+pub fn Net.query_rules(mut n: Net, now: f64, host: str) -> bool {
+    if !n.query_start(now, host) { return false }
+    n.ask_rule("")
+    true
+}
+priv fn Net.ask_rule(mut n: Net, after: str) {
+    let m: q.Msg = ctl(REQ_RULE_INFO)
+    m.string(after)
+    n.reply(VIA_CONTROL, n.query, move m)
+}
+priv fn Net.query_start(mut n: Net, now: f64, host: str) -> bool {
+    let want: str = host.trim().clone()
+    for f in n.found { if q.same_nocase(f.name.trim(), want) { want = f.address.clone(); break } }
+    let .Some(a) = n.host_address(want) else {
+        n.text.push("Could not resolve $want\n")
+        return false
+    }
+    n.query = a
+    n.query_until = now + 2.0
+    true
+}
+
+/// Answers to a search, `test` and `test2`.
+priv fn Net.heard_control(mut n: Net, now: f64, from: Addr, mut r: q.MsgReader) {
+    let command: i32 = r.byte()
+    if command == REP_SERVER_INFO {
+        if n.search_sends == 0 || n.found.len() >= HOSTCACHESIZE { return }
+        // C takes the address from the message. A machine often does not know its own; the one that
+        // the answer came from works for sure.
+        let _ = r.string()
+        let address: str = from.text()
+        // Our own server is in the list already.
+        if n.listening && from.port == n.port && (n.own.contains(from.ip) || from.ip >> 24 == 127) { return }
+        for f in n.found { if f.address == address { return } }
+        let name: str = short(r.string(), 15)
+        let map: str = short(r.string(), 15)
+        let users: i32 = r.byte()
+        let most: i32 = r.byte()
+        let version: i32 = r.byte()
+        if r.bad { return }
+        if version != PROTOCOL { name = "*$name" }
+        n.found.push(ServerInfo { name, map, users: users.to_u32(), max_users: most.to_u32(), address })
+    } else if command == REP_PLAYER_INFO && now < n.query_until && from == n.query {
+        let _ = r.byte()
+        let name: str = r.string()
+        let colors: i32 = r.long()
+        let frags: i32 = r.long()
+        let seconds: i32 = r.long()
+        let address: str = r.string()
+        if r.bad { return }
+        let score: str = q.pad_left("$frags", 3)
+        n.text.push("$name\n  frags:$score  colors:${colors >> 4} ${colors & 15}  time:${seconds / 60}\n  $address\n")
+    } else if command == REP_RULE_INFO && now < n.query_until && from == n.query {
+        let name: str = r.string()
+        if name.is_empty() { n.query_until = now; return }
+        let value: str = r.string()
+        if r.bad { return }
+        n.text.push("${q.pad_right(short(name, 16), 16)}  ${short(value, 16)}\n")
+        n.query_until = now + 2.0
+        n.ask_rule(name)
+    }
+}

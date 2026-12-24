@@ -1,0 +1,306 @@
+// One turn of everything, in the order of _Host_Frame (host.c), and the errors that end a game.
+namespace host
+
+/// The server runs at this rate at most when the picture is faster (host_netinterval), because its physics depend on it.
+const NET_INTERVAL: f64 = 1.0 / 72.0
+
+/// Host_Frame: `dt` is the time since the last call in seconds. False if it is too early for a frame (host_maxfps); then nothing
+/// has changed.
+pub fn Game.frame(mut g: Game, dt: f64) -> bool {
+    if g.quit { return false }
+    if g.halted {
+        // The second half of a frame that waited for a saved game.
+        g.halted = false
+        if !g.exact { g.cx.realtime += dt }
+    } else {
+        // Keeps the random numbers dependent on time.
+        let _ = g.cx.rng.next()
+        if !g.filter_time(dt) { return false }
+    }
+    g.log.clear()
+    let done = try g.step()
+    match done {
+        .Ok(_) => {}
+        .Err(why) => g.stop(why)
+    }
+    if g.halted { return true }
+    g.show()
+    g.cx.framecount += 1
+    true
+}
+
+/// Host_FilterTime
+priv fn Game.filter_time(mut g: Game, dt: f64) -> bool {
+    if g.exact {
+        g.oldrealtime = g.cx.realtime
+        g.cx.realtime += dt
+        g.cx.frametime = dt
+        return true
+    }
+    g.cx.realtime += dt.to_f32().to_f64()
+    let fps: f32 = std.num.clamp(g.cx.cv.f(.HostMaxfps), 10.0f32, 1000.0f32)
+    if !g.cl.cls.timedemo && g.cx.realtime - g.oldrealtime < 1.0 / fps.to_f64() { return false }
+    let past: f64 = g.cx.realtime - g.oldrealtime
+    g.oldrealtime = g.cx.realtime
+    g.cx.frametime = g.scaled(past)
+    true
+}
+priv fn Game.scaled(g: Game, past: f64) -> f64 {
+    if g.cx.cv.f(.HostTimescale) > 0.0 { return past * g.cx.cv.f(.HostTimescale).to_f64() }
+    if g.cx.cv.f(.HostFramerate) > 0.0 { return g.cx.cv.f(.HostFramerate).to_f64() }
+    std.num.clamp(past, 0.001, 0.1)
+}
+
+priv fn Game.step(mut g: Game) fails { q.Stop } {
+    let waiting: bool = g.asked
+    g.run_commands()?
+    if g.quit { return }
+    if g.asked && !waiting {
+        g.halted = true
+        return
+    }
+    g.dial()?
+    g.net.tick(g.cx.realtime)
+
+    if !g.apart() {
+        // One server frame for each picture, exactly as in C.
+        g.accum = 0.0
+        if g.sv.active {
+            g.send_moves()
+            g.server_frame()?
+        } else { g.send_moves() }
+    } else {
+        // Renderer and server apart from each other, as vkQuake does it.
+        g.accum += std.num.clamp(g.cx.frametime, 0.0, 0.2)
+        cl.build_move(mut g.cx, mut g.cl)
+        if g.accum >= NET_INTERVAL {
+            let real: f64 = g.cx.frametime
+            g.cx.frametime = std.num.min(g.accum, 0.1)
+            g.accum = 0.0
+            g.send_built()
+            if g.sv.active { g.server_frame()? }
+            g.cx.frametime = real
+            g.cx.cmd.wait = false
+        }
+    }
+    if g.cl.cls.state == .Connected { g.read_server()? }
+}
+
+/// Pictures come faster than the server runs.
+fn Game.apart(g: Game) -> bool { g.cx.cv.f(.HostMaxfps) > 72.0 && !g.cl.cls.timedemo && !g.exact }
+
+/// CL_SendCmd
+priv fn Game.send_moves(mut g: Game) {
+    cl.build_move(mut g.cx, mut g.cl)
+    g.send_built()
+}
+priv fn Game.send_built(mut g: Game) {
+    if g.cl.cls.state != .Connected { return }
+    if g.cl.cls.conn != 0 { g.cl.cls.can_send = g.net.can_send(g.cl.cls.conn) }
+    cl.send_cmd(mut g.cx, mut g.cl)
+    g.flush_client()
+}
+
+/// Puts what the client wrote on its way.
+fn Game.flush_client(mut g: Game) {
+    let out: Vec<q.Packet> = std.mem.take(mut g.cl.cls.outbox)
+    let conn: u32 = g.cl.cls.conn
+    if conn == 0 { return }
+    for p in out {
+        g.trace_client(p)
+        if p.reliable { g.net.send(g.cx.realtime, conn, p.data) } else { g.net.send_unreliable(g.cx.realtime, conn, p.data) }
+    }
+}
+
+/// Host_ServerFrame, with the packets carried in and out.
+priv fn Game.server_frame(mut g: Game) fails { q.Stop } {
+    g.ticks += 1
+    // SV_CheckForNewClients
+    while g.net.accept() is .Some(conn) {
+        let address: str = g.net.address(conn)
+        let local: bool = g.net.is_local(conn)
+        let slot: Option<u32> = sv.connect_client(mut g.cx, mut g.sv, conn, address, local)?
+        if slot.is_none() { g.net.close(g.cx.realtime, conn) } else { g.guests.push(conn) }
+    }
+    let i: u64 = 0
+    while i < g.sv.clients.len() {
+        let conn: u32 = g.sv.clients[i].conn
+        if conn != 0 && g.sv.clients[i].active {
+            while g.net.recv(conn) is .Some(p) { g.sv.clients[i].inbox.push(q.Packet { reliable: p.reliable, data: p.data }) }
+            g.sv.clients[i].can_send = g.net.can_send(conn)
+            if g.net.status(conn) == .Closed && g.sv.clients[i].inbox.len() == 0 { sv.drop_client(mut g.cx, mut g.sv, i.to_u32(), false)? }
+        }
+        i += 1
+    }
+    // In single player the world stands still behind a menu or the console.
+    g.sv.main.frozen = g.ui.dest != .Game
+    g.trace.seed_in = g.cx.rng.seed
+    sv.frame_world(mut g.cx, mut g.sv)?
+    if !g.sv.active { return }
+    g.trace_state()
+    sv.send_client_messages(mut g.cx, mut g.sv)?
+    g.trace.sending = true
+    g.flush_server()
+    g.trace.sending = false
+    g.trace_sent()
+    g.net.set_info(g.sv.name, g.guests.len().to_u32())
+}
+
+/// Puts what the server wrote on its way and closes the connections it is done with.
+fn Game.flush_server(mut g: Game) {
+    let i: u64 = 0
+    while i < g.sv.clients.len() {
+        let out: Vec<q.Packet> = std.mem.take(mut g.sv.clients[i].outbox)
+        let conn: u32 = g.sv.clients[i].conn
+        if conn != 0 {
+            for p in out {
+                if i == 0 { g.trace_packet(p) }
+                if p.reliable { g.net.send(g.cx.realtime, conn, p.data) } else { g.net.send_unreliable(g.cx.realtime, conn, p.data) }
+            }
+            if g.sv.clients[i].closing {
+                g.net.close(g.cx.realtime, conn)
+                g.sv.clients[i].conn = 0
+                g.sv.clients[i].closing = false
+                let left: Vec<u32> = []
+                for c in g.guests { if c != conn { left.push(c) } }
+                g.guests = left
+            }
+        }
+        i += 1
+    }
+}
+
+/// CL_ReadFromServer
+priv fn Game.read_server(mut g: Game) fails { q.Stop } {
+    let conn: u32 = g.cl.cls.conn
+    if conn != 0 && !g.cl.cls.playing {
+        while g.net.recv(conn) is .Some(p) { g.cl.cls.inbox.push(q.Packet { reliable: p.reliable, data: p.data }) }
+        if g.net.status(conn) == .Closed && g.cl.cls.inbox.len() == 0 { fail .Error("CL_ReadFromServer: lost server connection") }
+    }
+    // Moves without smoothing if a message from our own server comes with every picture.
+    cl.set_local(mut g.cl, g.sv.active && !g.apart())
+    cl.read_from_server(mut g.cx, mut g.cl)?
+    // SCR_EndLoadingPlaque
+    if g.cl.cls.signon >= 4 { g.ui.loading = false }
+}
+
+/// A connection over the network opens some frames after `connect`.
+priv fn Game.dial(mut g: Game) fails { q.Stop } {
+    if g.dialing == 0 { return }
+    match g.net.status(g.dialing) {
+        .Connecting => {}
+        .Open => {
+            let conn: u32 = g.dialing
+            g.dialing = 0
+            g.established(conn)
+        }
+        .Closed => {
+            let why: str = g.net.why(g.dialing)
+            g.net.close(g.cx.realtime, g.dialing)
+            g.dialing = 0
+            fail .Error("connect failed: $why")
+        }
+    }
+}
+
+/// SCR_UpdateScreen as data, sounds, texts and requests for the outside.
+priv fn Game.show(mut g: Game) {
+    g.count_fps()
+    let news: str = g.net.take_text()
+    g.cx.print(news)
+    if g.sv.active == false { g.cx.cv.notices.clear() }
+    if cl.take_recording(mut g.cl) is .Some(rec) {
+        let (name, data): (str, Vec<u8>) = rec
+        g.write_bytes(name, move data)
+    }
+    let text: str = g.cx.take_out()
+    if text.len() > 0 {
+        g.log.push(text)
+        ui.print(mut g.cx, mut g.ui, text)
+    }
+    if g.cl.cls.signon >= 4 && g.cl.st.worldmodel.is_some() {
+        let view: q.View = ui.view_of(g.cx, g.ui, g.cl)
+        cl.build_scene(mut g.cx, mut g.cl, view, mut g.scene)
+    } else {
+        g.scene.world = .None
+        g.scene.ents.clear()
+        g.scene.lights.clear()
+        g.scene.parts.clear()
+        g.scene.gun = .None
+    }
+    g.trace_view()
+    ui.draw(mut g.cx, mut g.ui, g.cl, mut g.quads)
+    let cmds: Vec<q.SndCmd> = std.mem.take(mut g.cl.sounds)
+    let more: Vec<q.SndCmd> = std.mem.take(mut g.ui.con.sounds)
+    for c in more { cmds.push(c.clone()) }
+    g.sounds = move cmds
+    g.listen()
+    for f in ui.take_files(mut g.ui) { g.wants.push(Want.Write { path: f.name.clone(), data: f.data.clone() }) }
+    if g.ui.wants_saves { g.ui.wants_saves = false; g.wants.push(Want.Saves) }
+    if g.ui.wants_shot { g.ui.wants_shot = false; g.wants.push(Want.Shot { path: "" }) }
+    if g.ui.wants_servers { g.ui.wants_servers = false; g.net.search(g.cx.realtime); g.searching = true }
+    if g.searching {
+        g.ui.servers.clear()
+        for s in g.net.found() { g.ui.servers.push([s.name.clone(), s.map.clone(), "${s.users}/${s.max_users}", s.address.clone()]) }
+        g.searching = g.net.searching(g.cx.realtime)
+    }
+}
+
+/// S_Update
+priv fn Game.listen(mut g: Game) {
+    if !g.audible { return }
+    let ear: snd.Listener = snd.Listener {}
+    if g.cl.cls.signon >= 4 {
+        ear.org = g.cl.eye
+        ear.forward = g.cl.eye_axes.forward
+        ear.right = g.cl.eye_axes.right
+        ear.up = g.cl.eye_axes.up
+        ear.moving = true
+        if g.cl.st.worldmodel is .Some(m) && g.cl.models.bsp_of(m) is .Some(b) {
+            let leaf: u32 = g.cl.models.bsps[b].leaf_at(g.cl.eye)
+            ear.ambient = g.cl.models.bsps[b].leafs[leaf].ambient
+        }
+        ear.ent = g.cl.st.viewentity
+        ear.underwater = g.cl.eye_contents <= q.CONTENTS_WATER && g.cl.eye_contents >= q.CONTENTS_LAVA
+    }
+    let cmds: Vec<q.SndCmd> = g.sounds.clone()
+    g.mixer.frame(mut g.cx, cmds, ear, g.cx.frametime)
+}
+
+priv fn Game.count_fps(mut g: Game) {
+    g.fps_frames += 1
+    let past: f64 = g.cx.realtime - g.fps_time
+    if past < 0.75 { return }
+    g.ui.fps = (g.fps_frames.to_f64() / past).to_f32()
+    g.fps_frames = 0
+    g.fps_time = g.cx.realtime
+}
+
+/// Host_Error, Host_EndGame and Sys_Quit after their longjmp.
+fn Game.stop(mut g: Game, why: q.Stop) {
+    g.asked = false
+    g.answer = .None
+    match why {
+        .Error(s) => {
+            g.errors += 1
+            g.ui.loading = false
+            g.cx.print("Host_Error: $s\n")
+            g.shutdown_server(false)
+            g.disconnect()
+            g.cl.cls.demonum = -1
+            g.cl.st.intermission = 0
+            // C draws the console over the whole window when there is no game (con_forcedup).
+            if g.ui.dest == .Game || g.ui.dest == .Message { g.ui.dest = .Console }
+        }
+        .EndGame(s) => {
+            g.cx.dprint("Host_EndGame: $s\n")
+            g.shutdown_server(false)
+            if g.cl.cls.demonum != -1 && !g.cl.cls.timedemo { cl.next_demo(mut g.cx, mut g.cl) } else {
+                g.disconnect()
+                g.ui.loading = false
+                if g.ui.dest == .Game || g.ui.dest == .Message { g.ui.dest = .Console }
+            }
+        }
+        .Quit => g.shutdown()
+    }
+}

@@ -1,0 +1,207 @@
+// Keys: bindings, who gets a key, chat (keys.c). Key numbers and their names are in q (q.K_TAB, q.keynum_to_string).
+namespace ui
+
+/// The command on a key, empty if there is none.
+pub fn binding(u: Ui, key: i32) -> str {
+    if key < 0 || key >= 256 { return "" }
+    u.con.binds[key.to_u64()].clone()
+}
+/// Key_SetBinding. An empty command unbinds.
+pub fn set_binding(mut u: Ui, key: i32, text: str) {
+    if key < 0 || key >= 256 { return }
+    u.con.binds[key.to_u64()] = text.clone()
+}
+/// Whether a key is held now.
+pub fn is_down(u: Ui, key: i32) -> bool { key >= 0 && key < 256 && u.con.down[key.to_u64()] }
+
+/// consolekeys[]: the console takes this key for itself, so its binding does nothing there.
+priv fn is_console_key(key: i32) -> bool {
+    if key >= 32 && key < 127 { return key != '`' && key != '~' }
+    if key >= q.K_INS && key <= q.K_KP_DEL { return true }
+    match key {
+        q.K_TAB | q.K_ENTER | q.K_ESCAPE | q.K_BACKSPACE | q.K_UPARROW | q.K_DOWNARROW | q.K_LEFTARROW | q.K_RIGHTARROW
+        | q.K_CTRL | q.K_SHIFT | q.K_MWHEELUP | q.K_MWHEELDOWN => true
+        _ => false
+    }
+}
+/// menubound[]: works in the menus too.
+priv fn is_menu_bound(key: i32) -> bool { key == q.K_ESCAPE || (key >= q.K_F1 && key <= q.K_F12) }
+
+/// Key_Event: a key went down or up (K_ constants of q); a held key comes again with `down`. Bound commands go to `cx.cmd`,
+/// those with a `+` get the number of the key, so that several keys can hold the same button.
+pub fn key_event(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32, down: bool) {
+    if key <= 0 || key >= 256 { return }
+    let k: u64 = key.to_u64()
+    u.con.forced = is_forced(c)
+
+    // Alt+Enter switches between window and full screen.
+    if down && (key == q.K_ENTER || key == q.K_KP_ENTER) && u.con.down[q.K_ALT.to_u64()] {
+        let full: bool = cx.cv.on(.VidFullscreen)
+        cx.cv.set(.VidFullscreen, if full { "0" } else { "1" })
+        return
+    }
+
+    let held: bool = u.con.down[k]
+    if down {
+        if held {
+            if u.dest == .Game && !u.con.forced { return }
+        } else if key >= 200 && u.con.binds[k].is_empty() && u.dest == .Game {
+            cx.print("${q.keynum_to_string(key)} is unbound, hit F4 to set.\n")
+        }
+    } else if !held {
+        return
+    }
+    u.con.down[k] = down
+
+    if !down {
+        // Also in the console and the menus, or a button would stay pressed for ever.
+        let bound: str = u.con.binds[k].clone()
+        if bound.starts_with("+") { cx.cmd.add("-${bound[1..]} $key\n") }
+        return
+    }
+    if asking(u) {
+        if key == q.K_ESCAPE || key == q.K_BBUTTON { answer_ask(mut cx, mut u, false) }
+        if key == q.K_ABUTTON { answer_ask(mut cx, mut u, true) }
+        return
+    }
+    // Escape can never be bound to something else.
+    if key == q.K_ESCAPE {
+        if u.con.down[q.K_SHIFT.to_u64()] {
+            toggle_console(mut cx, mut u, c)
+            return
+        }
+        match u.dest {
+            .Message => end_chat(mut u)
+            .Menu => menu_key(mut cx, mut u, c, key)
+            .Game | .Console => toggle_menu(mut cx, mut u, c)
+        }
+        return
+    }
+    let console_key: bool = is_console_key(key)
+    if c.cls.playing && console_key && u.dest == .Game && key != q.K_TAB {
+        toggle_menu(mut cx, mut u, c)
+        return
+    }
+    let to_binding: bool = match u.dest {
+        .Menu => is_menu_bound(key) && !menu_grabs(u)
+        .Console => !console_key
+        .Game => !u.con.forced || !console_key
+        .Message => false
+    }
+    if to_binding {
+        let bound: str = u.con.binds[k].clone()
+        if bound.starts_with("+") {
+            cx.cmd.add("$bound $key\n")
+        } else if !bound.is_empty() {
+            cx.cmd.add("$bound\n")
+        }
+        return
+    }
+    match u.dest {
+        .Message => chat_key(mut cx, mut u, key)
+        .Menu => menu_key(mut cx, mut u, c, key)
+        .Game | .Console => line_key(mut cx, mut u, key)
+    }
+}
+
+/// Key_ClearStates: lets go of all keys (the window lost the focus).
+pub fn release_keys(mut cx: q.Ctx, mut u: Ui, c: cl.Client) {
+    for i in 1..256 { if is_down(u, i.to_i32()) { key_event(mut cx, mut u, c, i.to_i32(), false) } }
+}
+
+/// Char_Event: a typed character, 32..255 (console, chat, menu fields).
+pub fn char_event(mut cx: q.Ctx, mut u: Ui, ch: i32) {
+    if ch < 32 || ch > 255 || ch == 127 { return }
+    if u.con.down[q.K_CTRL.to_u64()] { return }
+    if asking(u) {
+        if ch == 'y' || ch == 'Y' { answer_ask(mut cx, mut u, true) }
+        if ch == 'n' || ch == 'N' { answer_ask(mut cx, mut u, false) }
+        return
+    }
+    // The font has bronze letters where other fonts have accents.
+    if ch > 126 { return }
+    match u.dest {
+        .Message => chat_char(mut u.con, ch.to_u8())
+        .Menu => menu_char(mut cx, mut u, ch)
+        .Console => line_char(mut u.con, ch.to_u8())
+        .Game => if u.con.forced { line_char(mut u.con, ch.to_u8()) }
+    }
+}
+
+/// Key_Message
+priv fn chat_key(mut cx: q.Ctx, mut u: Ui, key: i32) {
+    match key {
+        q.K_ENTER | q.K_KP_ENTER => {
+            let say: str = if u.con.chat_team { "say_team" } else { "say" }
+            // A quote in the message would end it early and run the rest as a command.
+            let words: str = q.from_bytes(u.con.chat).replace("\"", "'")
+            cx.cmd.add("$say \"$words\"\n")
+            end_chat(mut u)
+        }
+        q.K_BACKSPACE => if u.con.chat.len() > 0 { u.con.chat.truncate(u.con.chat.len() - 1) }
+        118 => if u.con.down[q.K_CTRL.to_u64()] { u.con.paste = true }
+        _ => {}
+    }
+}
+priv fn chat_char(mut k: Console, ch: u8) { if k.chat.len() < MAX_LINE { k.chat.push(ch) } }
+/// Key_EndChat
+priv fn end_chat(mut u: Ui) {
+    u.dest = .Game
+    u.con.chat.clear()
+}
+
+/// Key_Bind_f, Key_Unbind_f, Key_Unbindall_f, Key_Bindlist_f
+priv fn bind_command(mut cx: q.Ctx, mut u: Ui, a: q.Args) -> bool {
+    match std.text.ascii_lower_str(a.at(0)) {
+        "bind" => {
+            if a.len() < 2 {
+                cx.print("bind <key> [command] : attach a command to a key\n")
+                return true
+            }
+            let name: str = a.at(1)
+            let key: i32 = q.string_to_keynum(name)
+            if key < 0 {
+                cx.print("\"$name\" isn't a valid key\n")
+            } else if a.len() == 2 {
+                let now: str = binding(u, key)
+                cx.print(if now.is_empty() { "\"$name\" is not bound\n" } else { "\"$name\" = \"$now\"\n" })
+            } else {
+                // `bind 1 impulse 1` without quotes works as well.
+                let words: str = a.at(2)
+                for i in 3..a.len() { words.push(" ${a.argv[i]}") }
+                set_binding(mut u, key, words)
+            }
+        }
+        "unbind" => {
+            if a.len() != 2 {
+                cx.print("unbind <key> : remove commands from a key\n")
+                return true
+            }
+            let key: i32 = q.string_to_keynum(a.at(1))
+            if key < 0 { cx.print("\"${a.at(1)}\" isn't a valid key\n") } else { set_binding(mut u, key, "") }
+        }
+        "unbindall" => for b in mut u.con.binds { b = "" }
+        "bindlist" => {
+            let count: u64 = 0
+            for i in 0..256 {
+                let bound: str = binding(u, i.to_i32())
+                if bound.is_empty() { continue }
+                cx.print("   ${q.keynum_to_string(i.to_i32())} \"$bound\"\n")
+                count += 1
+            }
+            cx.print("$count bindings\n")
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Key_WriteBindings: "bind" lines for config.cfg.
+pub fn bindings_config(u: Ui) -> str {
+    let out: str = if u.con.unbind_first { "unbindall\n" } else { "" }
+    for i in 0..256 {
+        let bound: str = binding(u, i.to_i32())
+        if !bound.is_empty() { out.push("bind \"${q.keynum_to_string(i.to_i32())}\" \"$bound\"\n") }
+    }
+    out
+}

@@ -1,7 +1,498 @@
-// The functions that programs call (pr_cmds.c).
+// The functions that programs call (pr_cmds.c): dispatch, entities, movement and traces. Prints, texts and messages are in
+// builtins_text.blood, the extensions of DarkPlaces and ZQuake in builtins_ext.blood.
 namespace sv
 
-pub struct Builtins {}
+/// What the builtins remember between calls. `load_progs` starts it afresh for every map.
+pub struct Builtins {
+    /// What the player that monsters look for can see (checkpvs).
+    pub pvs: Vec<u8> = []
+    /// The text of each precached model inside the machine, 0 if it has none yet.
+    pub model_text: Vec<i32> = []
+    /// The programs are those of the 2021 release.
+    pub rerelease: bool = false
+    /// Texts of the 2021 release by their key. They stay when the map changes, until another game is chosen.
+    pub texts: Map<str, str> = Map.new()
+    pub texts_of: str = ""
+    /// When the last warning about a long text was printed (dev_overflows.varstring).
+    pub long_text_time: f64 = 0.0
+}
 
-/// pr_builtins[n]
-pub fn call_builtin(mut cx: q.Ctx, mut sv: Server, n: u32) fails { q.Stop } {}
+/// `(int)f` as the processor does it in C: what does not fit, and NaN, becomes the lowest number.
+@inline
+priv fn int_of(f: f32) -> i32 { if f >= -2147483648.0 && f < 2147483648.0 { f.to_i32() } else { std.i32.MIN } }
+
+/// pr_builtins[n]. A `match`: a call through a table of functions took 17 ns here, this takes 6.
+pub fn call_builtin(mut cx: q.Ctx, mut sv: Server, n: u32) fails { q.Stop } {
+    match n {
+        1 => pf_makevectors(mut sv)
+        2 => pf_setorigin(mut cx, mut sv)?
+        3 => pf_setmodel(mut cx, mut sv)?
+        4 => pf_setsize(mut cx, mut sv)?
+        6 => pf_break(mut cx, mut sv)?
+        7 => sv.vm.set_gf(progs.OFS_RETURN, cx.rng.unit())
+        8 => pf_sound(mut cx, mut sv)?
+        9 => pf_normalize(mut sv)
+        10 => pf_error(mut cx, mut sv)?
+        11 => pf_objerror(mut cx, mut sv)?
+        12 => pf_vlen(mut sv)
+        13 => pf_vectoyaw(mut sv)
+        14 => pf_spawn(mut cx, mut sv)?
+        15 => pf_remove(mut cx, mut sv)?
+        16 => pf_traceline(mut cx, mut sv)?
+        17 => pf_checkclient(mut cx, mut sv)?
+        18 => pf_find(mut cx, mut sv)?
+        19 | 76 => pf_precache_sound(mut cx, mut sv)?
+        20 | 75 => pf_precache_model(mut cx, mut sv)?
+        21 => pf_stuffcmd(mut cx, mut sv)?
+        22 => pf_findradius(mut sv)
+        23 => pf_bprint(mut cx, mut sv)
+        24 => pf_sprint(mut cx, mut sv, q.SVC_PRINT)
+        25 => pf_dprint(mut cx, mut sv)
+        26 => pf_ftos(mut sv)
+        27 => pf_vtos(mut sv)
+        28 => pf_coredump(mut cx, mut sv)
+        29 => sv.vm.trace = true
+        30 => sv.vm.trace = false
+        31 => pf_eprint(mut cx, mut sv)?
+        32 => pf_walkmove(mut cx, mut sv)?
+        34 => pf_droptofloor(mut cx, mut sv)?
+        35 => pf_lightstyle(mut cx, mut sv)
+        36 => pf_rint(mut sv)
+        37 => sv.vm.set_gf(progs.OFS_RETURN, std.f64.floor(sv.vm.gf(progs.OFS_PARM0).to_f64()).to_f32())
+        38 => sv.vm.set_gf(progs.OFS_RETURN, std.f64.ceil(sv.vm.gf(progs.OFS_PARM0).to_f64()).to_f32())
+        40 => pf_checkbottom(mut cx, mut sv)?
+        41 => pf_pointcontents(mut sv)
+        43 => sv.vm.set_gf(progs.OFS_RETURN, std.f32.abs(sv.vm.gf(progs.OFS_PARM0)))
+        44 => pf_aim(mut cx, mut sv)?
+        45 => pf_cvar(mut cx, mut sv)
+        46 => cx.cmd.add(sv.vm.gs(progs.OFS_PARM0))
+        47 => pf_nextent(mut sv)
+        48 => pf_particle(mut sv)
+        49 => change_yaw(mut sv)
+        51 => pf_vectoangles(mut sv)
+        52 | 53 | 54 | 55 | 56 | 57 | 58 | 59 => pf_write(mut cx, mut sv, n)?
+        67 => move_to_goal(mut cx, mut sv, sv.vm.gf(progs.OFS_PARM0))?
+        68 | 77 => sv.vm.set_gi(progs.OFS_RETURN, sv.vm.gi(progs.OFS_PARM0))
+        69 => pf_makestatic(mut cx, mut sv)?
+        70 => pf_changelevel(mut cx, mut sv)
+        72 => pf_cvar_set(mut cx, mut sv)
+        73 => pf_sprint(mut cx, mut sv, q.SVC_CENTERPRINT)
+        74 => pf_ambientsound(mut cx, mut sv)
+        78 => pf_setspawnparms(mut cx, mut sv)?
+        79 => sv.vm.set_gf(progs.OFS_RETURN, 0.0)
+        80 => pf_localsound(mut cx, mut sv)
+        90 | 91 if sv.bi.rerelease => sv.vm.set_gf(progs.OFS_RETURN, 0.0)
+        _ => {
+            if !call_extension(mut cx, mut sv, n)? {
+                if n >= 93 { run_error(mut cx, mut sv, "Bad builtin call number $n")? }
+                run_error(mut cx, mut sv, "unimplemented builtin")?
+            }
+        }
+    }
+}
+
+/// G_EDICT, with the check that C leaves out.
+priv fn ent_arg(mut cx: q.Ctx, mut sv: Server, g: u32) -> u32 fails { q.Stop } {
+    let e: u32 = sv.vm.gu(g)
+    if e >= sv.vm.max_edicts { run_error(mut cx, mut sv, "EDICT_NUM: bad number $e")? }
+    e
+}
+
+/// The client whose entity is in a global, `.None` if it is not a client.
+priv fn client_arg(sv: Server, g: u32) -> Option<u32> {
+    let e: u32 = sv.vm.gu(g)
+    if e < 1 || e > sv.maxclients || e.to_u64() > sv.clients.len() { .None } else { .Some(e - 1) }
+}
+
+priv fn pf_makevectors(mut sv: Server) {
+    let a: q.Axes = q.angle_vectors(sv.vm.gv(progs.OFS_PARM0))
+    sv.vm.set_gv(progs.G_V_FORWARD, a.forward)
+    sv.vm.set_gv(progs.G_V_RIGHT, a.right)
+    sv.vm.set_gv(progs.G_V_UP, a.up)
+}
+
+priv fn pf_setorigin(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    let org: q.Vec3 = sv.vm.gv(progs.OFS_PARM1)
+    sv.vm.set_v(e, progs.E_ORIGIN, org)
+    link_edict(mut cx, mut sv, e, false)?
+}
+
+/// SetMinMaxSize. C never turns the box, whatever the angles are.
+priv fn set_size(mut cx: q.Ctx, mut sv: Server, e: u32, mins: q.Vec3, maxs: q.Vec3) fails { q.Stop } {
+    if mins.x > maxs.x || mins.y > maxs.y || mins.z > maxs.z { run_error(mut cx, mut sv, "backwards mins/maxs")? }
+    sv.vm.set_v(e, progs.E_MINS, mins)
+    sv.vm.set_v(e, progs.E_MAXS, maxs)
+    sv.vm.set_v(e, progs.E_SIZE, maxs.sub(mins))
+    link_edict(mut cx, mut sv, e, false)?
+}
+
+priv fn pf_setsize(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    let mins: q.Vec3 = sv.vm.gv(progs.OFS_PARM1)
+    let maxs: q.Vec3 = sv.vm.gv(progs.OFS_PARM2)
+    set_size(mut cx, mut sv, e, mins, maxs)?
+}
+
+priv fn pf_setmodel(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    let name: str = sv.vm.gs(progs.OFS_PARM1)
+    let found: Option<u64> = .None
+    if name.len() == 0 { found = .Some(0) }
+    else {
+        for i in 0..sv.model_precache.len() {
+            if sv.model_precache[i] == name { found = .Some(i); break }
+        }
+    }
+    let .Some(i) = found else { return run_error(mut cx, mut sv, "no precache: $name")? }
+    let text: i32 = model_text(mut sv, i)
+    sv.vm.set_i(e, progs.E_MODEL, text)
+    sv.vm.set_f(e, progs.E_MODELINDEX, i.to_i32().to_f32())
+    let mins: q.Vec3 = q.Vec3 {}
+    let maxs: q.Vec3 = q.Vec3 {}
+    if i > 0 && i < sv.model_at.len() {
+        let at: u64 = sv.model_at[i].to_u64()
+        // The map itself has no size here: C fills the box for physics (clipmins) only for the other brush models.
+        if at < sv.models.list.len() && name != sv.modelname {
+            mins = sv.models.list[at].mins
+            maxs = sv.models.list[at].maxs
+        }
+    }
+    set_size(mut cx, mut sv, e, mins, maxs)?
+}
+
+/// PR_SetEngineString for a precached name: the text the entity keeps, which outlives the temporary ones.
+priv fn model_text(mut sv: Server, i: u64) -> i32 {
+    if i >= sv.model_precache.len() { return sv.vm.new_text("") }
+    while sv.bi.model_text.len() <= i { sv.bi.model_text.push(0) }
+    if sv.bi.model_text[i] == 0 {
+        let at: i32 = sv.vm.new_text(sv.model_precache[i])
+        sv.bi.model_text[i] = at
+    }
+    sv.bi.model_text[i]
+}
+
+@inline
+priv fn len64(v: q.Vec3) -> f64 {
+    let x: f64 = v.x.to_f64()
+    let y: f64 = v.y.to_f64()
+    let z: f64 = v.z.to_f64()
+    std.f64.sqrt(x * x + y * y + z * z)
+}
+
+priv fn pf_normalize(mut sv: Server) {
+    let v: q.Vec3 = sv.vm.gv(progs.OFS_PARM0)
+    let n: f64 = len64(v)
+    if n == 0.0 {
+        sv.vm.set_gv(progs.OFS_RETURN, q.Vec3 {})
+        return
+    }
+    let k: f64 = 1.0 / n
+    sv.vm.set_gv(progs.OFS_RETURN, q.v3((v.x.to_f64() * k).to_f32(), (v.y.to_f64() * k).to_f32(), (v.z.to_f64() * k).to_f32()))
+}
+
+priv fn pf_vlen(mut sv: Server) {
+    let v: q.Vec3 = sv.vm.gv(progs.OFS_PARM0)
+    sv.vm.set_gf(progs.OFS_RETURN, len64(v).to_f32())
+}
+
+/// `(int)(atan2(y, x) * 180 / M_PI)`, 0 to 359
+priv fn whole_angle(y: f32, x: f32) -> f32 {
+    let turn: f64 = std.f64.atan2(y.to_f64(), x.to_f64()) * 180.0 / std.f64.PI
+    let a: f32 = if std.f64.is_nan(turn) { std.i32.MIN.to_f32() } else { turn.to_i32().to_f32() }
+    if a < 0.0 { a + 360.0 } else { a }
+}
+
+priv fn pf_vectoyaw(mut sv: Server) {
+    let v: q.Vec3 = sv.vm.gv(progs.OFS_PARM0)
+    sv.vm.set_gf(progs.OFS_RETURN, if v.x == 0.0 && v.y == 0.0 { 0.0 } else { whole_angle(v.y, v.x) })
+}
+
+priv fn pf_vectoangles(mut sv: Server) {
+    let v: q.Vec3 = sv.vm.gv(progs.OFS_PARM0)
+    let pitch: f32 = if v.z > 0.0 { 90.0 } else { 270.0 }
+    let yaw: f32 = 0.0
+    if v.x != 0.0 || v.y != 0.0 {
+        yaw = whole_angle(v.y, v.x)
+        let forward: f32 = std.f64.sqrt((v.x * v.x + v.y * v.y).to_f64()).to_f32()
+        pitch = whole_angle(v.z, forward)
+    }
+    sv.vm.set_gv(progs.OFS_RETURN, q.v3(pitch, yaw, 0.0))
+}
+
+priv fn pf_rint(mut sv: Server) {
+    let f: f32 = sv.vm.gf(progs.OFS_PARM0)
+    let fits: bool = f > -2147483648.0 && f < 2147483648.0
+    sv.vm.set_gf(progs.OFS_RETURN, if fits { q.rint(f).to_f32() } else { std.i32.MIN.to_f32() })
+}
+
+priv fn pf_spawn(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = alloc_edict(mut cx, mut sv)?
+    sv.vm.set_gu(progs.OFS_RETURN, e)
+}
+
+priv fn pf_remove(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    free_edict(mut sv, e)
+}
+
+/// IS_NAN for a vector. In C it is true for infinite numbers too.
+priv fn nan3(v: q.Vec3) -> bool { no_number(v.x) || no_number(v.y) || no_number(v.z) }
+
+priv fn set_trace(mut sv: Server, t: Trace) {
+    sv.vm.set_gf(progs.G_TRACE_ALLSOLID, if t.allsolid { 1.0 } else { 0.0 })
+    sv.vm.set_gf(progs.G_TRACE_STARTSOLID, if t.startsolid { 1.0 } else { 0.0 })
+    sv.vm.set_gf(progs.G_TRACE_FRACTION, t.fraction)
+    sv.vm.set_gf(progs.G_TRACE_INWATER, if t.inwater { 1.0 } else { 0.0 })
+    sv.vm.set_gf(progs.G_TRACE_INOPEN, if t.inopen { 1.0 } else { 0.0 })
+    sv.vm.set_gv(progs.G_TRACE_ENDPOS, t.endpos)
+    sv.vm.set_gv(progs.G_TRACE_PLANE_NORMAL, t.normal)
+    sv.vm.set_gf(progs.G_TRACE_PLANE_DIST, t.dist)
+    let hit: u32 = t.ent ?? 0
+    sv.vm.set_gu(progs.G_TRACE_ENT, hit)
+}
+
+priv fn pf_traceline(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let pass: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM3)?
+    let a: q.Vec3 = sv.vm.gv(progs.OFS_PARM0)
+    let b: q.Vec3 = sv.vm.gv(progs.OFS_PARM1)
+    if nan3(a) || nan3(b) {
+        if cx.cv.on(.Developer) { cx.warn("NAN in traceline:\nv1(${vec6(a)}) v2(${vec6(b)})\nentity $pass\n") }
+        if nan3(a) { a = q.Vec3 {} }
+        if nan3(b) { b = q.Vec3 {} }
+        sv.vm.set_gv(progs.OFS_PARM0, a)
+        sv.vm.set_gv(progs.OFS_PARM1, b)
+    }
+    let kind: i32 = sv.vm.gf(progs.OFS_PARM2).to_i32()
+    let t: Trace = move_box(sv, a, q.Vec3 {}, q.Vec3 {}, b, kind, pass)
+    set_trace(mut sv, t)
+}
+
+/// PF_newcheckclient: the next living player, and what is visible from there.
+priv fn new_check_client(mut sv: Server, check: u32) -> u32 {
+    let last: u32 = sv.maxclients
+    let from: u32 = std.num.clamp(check, 1, last)
+    let i: u32 = if from == last { 1 } else { from + 1 }
+    while true {
+        if i == last + 1 { i = 1 }
+        if i == from { break }
+        if !sv.vm.free[i] && sv.vm.f(i, progs.E_HEALTH) > 0.0 && sv.vm.f(i, progs.E_FLAGS).to_i32() & q.FL_NOTARGET == 0 { break }
+        i += 1
+    }
+    let org: q.Vec3 = sv.vm.v(i, progs.E_ORIGIN).add(sv.vm.v(i, progs.E_VIEW_OFS))
+    let w: u32 = sv.world_bsp
+    let leaf: u32 = sv.models.bsps[w].leaf_at(org)
+    sv.models.bsps[w].leaf_pvs(leaf, mut sv.bi.pvs)
+    i
+}
+
+priv fn pf_checkclient(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let me: u32 = ent_arg(mut cx, mut sv, progs.G_SELF)?
+    // Before the first map there is no world to look through.
+    if sv.world_bsp.to_u64() >= sv.models.bsps.len() || sv.maxclients >= sv.vm.max_edicts {
+        sv.vm.set_gu(progs.OFS_RETURN, 0)
+        return
+    }
+    // A new one at most every 0.1 seconds. All monsters of a frame ask about the same.
+    if sv.time - sv.lastchecktime >= 0.1 {
+        let next: u32 = new_check_client(mut sv, sv.lastcheck)
+        sv.lastcheck = next
+        sv.lastchecktime = sv.time
+    }
+    let e: u32 = sv.lastcheck
+    let seen: bool = false
+    if !sv.vm.free[e] && sv.vm.f(e, progs.E_HEALTH) > 0.0 {
+        let view: q.Vec3 = sv.vm.v(me, progs.E_ORIGIN).add(sv.vm.v(me, progs.E_VIEW_OFS))
+        let leaf: u32 = sv.models.bsps[sv.world_bsp].leaf_at(view)
+        if leaf > 0 {
+            let bit: u32 = leaf - 1
+            let at: u64 = (bit >> 3).to_u64()
+            seen = at < sv.bi.pvs.len() && sv.bi.pvs[at] & (1u8 << (bit & 7).to_u8()) != 0
+        }
+    }
+    sv.vm.set_gu(progs.OFS_RETURN, if seen { e } else { 0 })
+}
+
+priv fn pf_findradius(mut sv: Server) {
+    let org: q.Vec3 = sv.vm.gv(progs.OFS_PARM0)
+    let rad: f32 = sv.vm.gf(progs.OFS_PARM1)
+    rad = rad * rad
+    let chain: u32 = 0
+    for e in 1u32..sv.vm.num_edicts {
+        if sv.vm.free[e] || sv.vm.f(e, progs.E_SOLID) == 0.0 { continue }
+        let at: q.Vec3 = sv.vm.v(e, progs.E_ORIGIN)
+        let lo: q.Vec3 = sv.vm.v(e, progs.E_MINS)
+        let hi: q.Vec3 = sv.vm.v(e, progs.E_MAXS)
+        let dx: f32 = off_middle(org.x, at.x, lo.x, hi.x)
+        let sum: f32 = dx * dx
+        if sum > rad { continue }
+        let dy: f32 = off_middle(org.y, at.y, lo.y, hi.y)
+        sum = sum + dy * dy
+        if sum > rad { continue }
+        let dz: f32 = off_middle(org.z, at.z, lo.z, hi.z)
+        sum = sum + dz * dz
+        if sum > rad { continue }
+        sv.vm.set_u(e, progs.E_CHAIN, chain)
+        chain = e
+    }
+    sv.vm.set_gu(progs.OFS_RETURN, chain)
+}
+
+/// `org - (origin + (mins + maxs) * 0.5)`, with the doubles of C.
+@inline
+priv fn off_middle(org: f32, at: f32, lo: f32, hi: f32) -> f32 { (org.to_f64() - (at.to_f64() + (lo + hi).to_f64() * 0.5)).to_f32() }
+
+/// Whether two texts of the machine are the same. An offset outside of it is an empty text.
+priv fn same_text(b: [u8], x: i32, y: i32) -> bool {
+    if x == y { return true }
+    let i: u64 = if x > 0 { x.to_u64() } else { b.len() }
+    let j: u64 = if y > 0 { y.to_u64() } else { b.len() }
+    while true {
+        let c: u8 = if i < b.len() { b[i] } else { 0 }
+        let d: u8 = if j < b.len() { b[j] } else { 0 }
+        if c != d { return false }
+        if c == 0 { return true }
+        i += 1
+        j += 1
+    }
+    false
+}
+
+/// PF_Find. As in C an empty search text finds entities whose field is empty.
+priv fn pf_find(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = sv.vm.gu(progs.OFS_PARM0)
+    let field: u32 = sv.vm.gu(progs.OFS_PARM1)
+    let want: i32 = sv.vm.gi(progs.OFS_PARM2)
+    if field >= sv.vm.stride { run_error(mut cx, mut sv, "PF_Find: bad field")? }
+    let hit: u32 = if e < sv.vm.num_edicts { find_text(sv, e + 1, field, want) } else { 0 }
+    sv.vm.set_gu(progs.OFS_RETURN, hit)
+}
+
+priv fn find_text(sv: Server, from: u32, field: u32, want: i32) -> u32 {
+    for e in from..sv.vm.num_edicts {
+        if !sv.vm.free[e] && same_text(sv.vm.strings, sv.vm.i(e, field), want) { return e }
+    }
+    0
+}
+
+priv fn pf_nextent(mut sv: Server) {
+    let e: u32 = sv.vm.gu(progs.OFS_PARM0)
+    let hit: u32 = 0
+    if e < sv.vm.num_edicts {
+        for i in e + 1..sv.vm.num_edicts {
+            if !sv.vm.free[i] { hit = i; break }
+        }
+    }
+    sv.vm.set_gu(progs.OFS_RETURN, hit)
+}
+
+priv fn pf_walkmove(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = ent_arg(mut cx, mut sv, progs.G_SELF)?
+    let deg: f32 = sv.vm.gf(progs.OFS_PARM0)
+    let dist: f64 = sv.vm.gf(progs.OFS_PARM1).to_f64()
+    if sv.vm.f(e, progs.E_FLAGS).to_i32() & (q.FL_ONGROUND | q.FL_FLY | q.FL_SWIM) == 0 {
+        sv.vm.set_gf(progs.OFS_RETURN, 0.0)
+        return
+    }
+    let yaw: f64 = (deg.to_f64() * std.f64.PI * 2.0 / 360.0).to_f32().to_f64()
+    let step: q.Vec3 = q.v3((std.f64.cos(yaw) * dist).to_f32(), (std.f64.sin(yaw) * dist).to_f32(), 0.0)
+    // Touch functions may run in there, and they change self.
+    let went: bool = movestep(mut cx, mut sv, e, step, true)?
+    sv.vm.set_gf(progs.OFS_RETURN, if went { 1.0 } else { 0.0 })
+    sv.vm.set_gu(progs.G_SELF, e)
+}
+
+priv fn pf_droptofloor(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = ent_arg(mut cx, mut sv, progs.G_SELF)?
+    let from: q.Vec3 = sv.vm.v(e, progs.E_ORIGIN)
+    let end: q.Vec3 = q.v3(from.x, from.y, from.z - 256.0)
+    let t: Trace = move_box(sv, from, sv.vm.v(e, progs.E_MINS), sv.vm.v(e, progs.E_MAXS), end, q.MOVE_NORMAL, e)
+    if t.fraction == 1.0 || t.allsolid {
+        sv.vm.set_gf(progs.OFS_RETURN, 0.0)
+        return
+    }
+    sv.vm.set_v(e, progs.E_ORIGIN, t.endpos)
+    link_edict(mut cx, mut sv, e, false)?
+    let flags: i32 = sv.vm.f(e, progs.E_FLAGS).to_i32() | q.FL_ONGROUND
+    sv.vm.set_f(e, progs.E_FLAGS, flags.to_f32())
+    let ground: u32 = t.ent ?? 0
+    sv.vm.set_u(e, progs.E_GROUNDENTITY, ground)
+    sv.vm.set_gf(progs.OFS_RETURN, 1.0)
+}
+
+priv fn pf_checkbottom(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let e: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    let ok: bool = check_bottom(sv, e)
+    sv.vm.set_gf(progs.OFS_RETURN, if ok { 1.0 } else { 0.0 })
+}
+
+priv fn pf_pointcontents(mut sv: Server) {
+    let what: i32 = point_contents(sv, sv.vm.gv(progs.OFS_PARM0))
+    sv.vm.set_gf(progs.OFS_RETURN, what.to_f32())
+}
+
+/// PF_aim: where a missile of the player `ent` should go so that it hits what the crosshair is close to.
+priv fn pf_aim(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let me: u32 = ent_arg(mut cx, mut sv, progs.OFS_PARM0)?
+    let zero: q.Vec3 = q.Vec3 {}
+    let org: q.Vec3 = sv.vm.v(me, progs.E_ORIGIN)
+    let start: q.Vec3 = q.v3(org.x, org.y, org.z + 20.0)
+    let forward: q.Vec3 = sv.vm.gv(progs.G_V_FORWARD)
+    let teams: bool = cx.cv.on(.Teamplay)
+    let team: f32 = sv.vm.f(me, progs.E_TEAM)
+    let aimed: f32 = q.DAMAGE_AIM.to_f32()
+
+    // Straight ahead first.
+    let t: Trace = move_box(sv, start, zero, zero, start.ma(2048.0, forward), q.MOVE_NORMAL, me)
+    if t.ent is .Some(hit) {
+        if sv.vm.f(hit, progs.E_TAKEDAMAGE) == aimed && (!teams || team <= 0.0 || team != sv.vm.f(hit, progs.E_TEAM)) {
+            sv.vm.set_gv(progs.OFS_RETURN, forward)
+            return
+        }
+    }
+    // Then everything that can be hurt.
+    let best_dist: f32 = cx.cv.f(.SvAim)
+    let best: u32 = 0
+    for e in 1u32..sv.vm.num_edicts {
+        if sv.vm.f(e, progs.E_TAKEDAMAGE) != aimed || e == me { continue }
+        if teams && team > 0.0 && team == sv.vm.f(e, progs.E_TEAM) { continue }
+        let at: q.Vec3 = sv.vm.v(e, progs.E_ORIGIN)
+        let lo: q.Vec3 = sv.vm.v(e, progs.E_MINS)
+        let hi: q.Vec3 = sv.vm.v(e, progs.E_MAXS)
+        let end: q.Vec3 = q.v3(middle(at.x, lo.x, hi.x), middle(at.y, lo.y, hi.y), middle(at.z, lo.z, hi.z))
+        let dir: q.Vec3 = end.sub(start).unit()
+        let dist: f32 = dir.dot(forward)
+        if dist < best_dist { continue }
+        let tr: Trace = move_box(sv, start, zero, zero, end, q.MOVE_NORMAL, me)
+        if tr.ent is .Some(hit) {
+            if hit == e {
+                best_dist = dist
+                best = e
+            }
+        }
+    }
+    if best == 0 {
+        sv.vm.set_gv(progs.OFS_RETURN, forward)
+        return
+    }
+    let dir: q.Vec3 = sv.vm.v(best, progs.E_ORIGIN).sub(org)
+    let end: q.Vec3 = forward.scale(dir.dot(forward))
+    end.z = dir.z
+    sv.vm.set_gv(progs.OFS_RETURN, end.unit())
+}
+
+@inline
+priv fn middle(at: f32, lo: f32, hi: f32) -> f32 { (at.to_f64() + 0.5 * (lo + hi).to_f64()).to_f32() }
+
+priv fn pf_setspawnparms(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let .Some(c) = client_arg(sv, progs.OFS_PARM0) else { return run_error(mut cx, mut sv, "Entity is not a client")? }
+    let parms: [f32; 16] = sv.clients[c].spawn_parms
+    for i in 0u32..16 { sv.vm.set_gf(progs.G_PARM1 + i, parms[i]) }
+}
+
+priv fn pf_changelevel(mut cx: q.Ctx, mut sv: Server) {
+    // One change of map is enough, even if two players touch the exit.
+    if sv.changelevel_issued { return }
+    sv.changelevel_issued = true
+    cx.cmd.add("changelevel ${sv.vm.gs(progs.OFS_PARM0)}\n")
+}

@@ -23,6 +23,7 @@ bool gk_frames_init(void) {
 }
 
 static void drop_swap(void) {
+    gk_show_quit();
     for (uint32_t i = 0; i < g.nswap; i++) {
         if (g.finished[i]) vk.DestroySemaphore(g.dev, g.finished[i], NULL);
         g.finished[i] = VK_NULL_HANDLE;
@@ -68,7 +69,7 @@ static void read_marks(Slot *s) {
     for (uint32_t i = 0; i < s->nmarks; i++) g.ms[i] = (float)((double)((t[i + 1] - t[i]) & mask) * g.lim.timestampPeriod * 1e-6);
 }
 
-static bool begin(VkCommandBuffer c) {
+bool gk_begin(VkCommandBuffer c) {
     VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     return gk_ok(vk.BeginCommandBuffer(c, &bi), "vkBeginCommandBuffer");
 }
@@ -81,7 +82,7 @@ bool gk_open_slot(void) {
     read_marks(s);
     gk_collect(false);
     s->up.at = s->up.spilled = s->scratch.at = s->scratch.spilled = 0;
-    if (!gk_ok(vk.ResetCommandPool(g.dev, s->pool, 0), "vkResetCommandPool") || !begin(s->cmd)) return false;
+    if (!gk_ok(vk.ResetCommandPool(g.dev, s->pool, 0), "vkResetCommandPool") || !gk_begin(s->cmd)) return false;
     s->open = true;
     gk_began(s->cmd);
     return true;
@@ -103,7 +104,7 @@ static bool submit(Slot *s, bool show) {
     if (!end(s->cmd)) return false;
     VkCommandBufferSubmitInfo ci[2] = { { VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = s->cmd },
                                         { VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = s->show } };
-    VkSemaphoreSubmitInfo wait = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = s->acquired, .stageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT };
+    VkSemaphoreSubmitInfo wait = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = s->acquired, .stageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT };
     VkSemaphoreSubmitInfo sig[2] = { { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = g.timeline, .value = g.sent + 1, .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT },
                                      { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = show ? g.finished[g.image] : VK_NULL_HANDLE, .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT } };
     VkSubmitInfo2 si[2] = { { VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = 1, .pCommandBufferInfos = &ci[0] },
@@ -132,8 +133,10 @@ uint32_t qvk_wait_idle(void) {
 /* The window */
 
 static bool pick_format(VkSurfaceFormatKHR *out, uint32_t *hdr) {
+    /* The last two encode by themselves, which gk_show makes good. */
     static const VkFormat sdr[] = { VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_A8B8G8R8_UNORM_PACK32,
-                                    VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2R10G10B10_UNORM_PACK32, VK_FORMAT_R16G16B16A16_UNORM };
+                                    VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2R10G10B10_UNORM_PACK32, VK_FORMAT_R16G16B16A16_UNORM,
+                                    VK_FORMAT_R5G6B5_UNORM_PACK16, VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB };
     VkSurfaceFormatKHR f[128];
     uint32_t n = 128;
     VkResult r = vk.GetPhysicalDeviceSurfaceFormatsKHR(g.phys, g.surface, &n, f);
@@ -152,12 +155,8 @@ static bool pick_format(VkSurfaceFormatKHR *out, uint32_t *hdr) {
     }
     *hdr = 0;
     for (uint32_t k = 0; k < sizeof sdr / sizeof *sdr; k++)
-        for (uint32_t i = 0; i < n; i++) {
-            VkFormatProperties p;
-            if (f[i].format != sdr[k] || f[i].colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) continue;
-            vk.GetPhysicalDeviceFormatProperties(g.phys, sdr[k], &p);
-            if (p.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) { *out = f[i]; return true; }
-        }
+        for (uint32_t i = 0; i < n; i++)
+            if (f[i].format == sdr[k] && f[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) { *out = f[i]; return true; }
     return gk_fail("the window has no picture format this program knows (%u offered)", n) != 0;
 }
 
@@ -209,7 +208,10 @@ bool gk_swap_make(uint32_t w, uint32_t h) {
     VkSurfaceFormatKHR f;
     uint32_t hdr;
     if (!pick_format(&f, &hdr)) return false;
-    if (!(c.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) return gk_fail("the window's images cannot be copied to") != 0;
+    VkFormatProperties fp;
+    vk.GetPhysicalDeviceFormatProperties(g.phys, f.format, &fp);
+    bool srgb = f.format == VK_FORMAT_B8G8R8A8_SRGB || f.format == VK_FORMAT_R8G8B8A8_SRGB;
+    bool draw = srgb || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) || !(c.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT);
     VkPresentModeKHR mode = pick_mode();
     uint32_t n = mode == VK_PRESENT_MODE_MAILBOX_KHR && c.minImageCount < 3 ? 3 : c.minImageCount + 1;
     if (c.maxImageCount && n > c.maxImageCount) n = c.maxImageCount;
@@ -217,7 +219,7 @@ bool gk_swap_make(uint32_t w, uint32_t h) {
     while (alpha < VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR && !(c.supportedCompositeAlpha & alpha)) alpha <<= 1;
     VkSwapchainCreateInfoKHR si = {
         VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g.surface, .minImageCount = n, .imageFormat = f.format, .imageColorSpace = f.colorSpace,
-        .imageExtent = e, .imageArrayLayers = 1, .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT, .preTransform = c.currentTransform, .compositeAlpha = alpha,
+        .imageExtent = e, .imageArrayLayers = 1, .imageUsage = draw ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_TRANSFER_DST_BIT, .preTransform = c.currentTransform, .compositeAlpha = alpha,
         .presentMode = mode, .clipped = VK_TRUE, .oldSwapchain = g.swap };
     VkSwapchainKHR fresh = VK_NULL_HANDLE;
     bool ok = gk_ok(vk.CreateSwapchainKHR(g.dev, &si, NULL, &fresh), "vkCreateSwapchainKHR");
@@ -231,6 +233,7 @@ bool gk_swap_make(uint32_t w, uint32_t h) {
     VkSemaphoreCreateInfo semi = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
     for (; g.nswap < count; g.nswap++)
         if (!gk_ok(vk.CreateSemaphore(g.dev, &semi, NULL, &g.finished[g.nswap]), "vkCreateSemaphore")) return false;
+    if (draw && !gk_show_init(srgb)) return false;
     g.info.swap_w = e.width, g.info.swap_h = e.height, g.info.swap_hdr = hdr;
     return true;
 }
@@ -281,45 +284,6 @@ uint32_t qvk_frame_begin(void) {
     return FRAME_OK;
 }
 
-static void swap_barrier(VkCommandBuffer c, bool before) {
-    VkImageMemoryBarrier2 b = {
-        VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-        .srcAccessMask = before ? 0 : VK_ACCESS_2_TRANSFER_WRITE_BIT,
-        .dstStageMask = before ? VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT : VK_PIPELINE_STAGE_2_NONE, .dstAccessMask = before ? VK_ACCESS_2_TRANSFER_WRITE_BIT : 0,
-        .oldLayout = before ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        .newLayout = before ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = g.swap_img[g.image],
-        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
-    VkMemoryBarrier2 mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
-                            .dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT };
-    VkDependencyInfo di = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = before, .pMemoryBarriers = &mb, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &b };
-    vk.CmdPipelineBarrier2(c, &di);
-}
-
-/* Copies the picture to the window's image. Without a picture the window turns black. */
-static bool record_show(Slot *s, Img *m) {
-    if (!begin(s->show)) return false;
-    swap_barrier(s->show, true);
-    if (m) {
-        int32_t w = (int32_t)(m->d.w >> m->mip), h = (int32_t)(m->d.h >> m->mip);
-        w += !w, h += !h;
-        bool same = (uint32_t)w == g.extent.width && (uint32_t)h == g.extent.height;
-        VkImageBlit b = { { VK_IMAGE_ASPECT_COLOR_BIT, m->mip, 0, 1 }, { { 0, 0, 0 }, { w, h, 1 } }, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-                          { { 0, 0, 0 }, { (int32_t)g.extent.width, (int32_t)g.extent.height, 1 } } };
-        VkImageCopy c = { b.srcSubresource, { 0, 0, 0 }, b.dstSubresource, { 0, 0, 0 }, { g.extent.width, g.extent.height, 1 } };
-        if (same && m->f == g.swap_format)
-            vk.CmdCopyImage(s->show, m->h, VK_IMAGE_LAYOUT_GENERAL, g.swap_img[g.image], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
-        else
-            vk.CmdBlitImage(s->show, m->h, VK_IMAGE_LAYOUT_GENERAL, g.swap_img[g.image], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
-    } else {
-        VkClearColorValue black = { { 0, 0, 0, 1 } };
-        VkImageSubresourceRange r = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-        vk.CmdClearColorImage(s->show, g.swap_img[g.image], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &r);
-    }
-    swap_barrier(s->show, false);
-    return gk_ok(vk.EndCommandBuffer(s->show), "vkEndCommandBuffer");
-}
-
 uint32_t qvk_frame_end(uint32_t img) {
     if (!g.in_frame) { gk_fail("frame_end without frame_begin"); return g.lost ? FRAME_LOST : FRAME_OK; }
     if (g.in_pass) { gk_fail("frame_end inside of a pass"); qvk_pass_end(); }
@@ -328,7 +292,7 @@ uint32_t qvk_frame_end(uint32_t img) {
     Slot *s = &g.slot[g.cur];
     Img *m = img && g.window ? gk_img(img) : NULL;
     if (m && (m->d.format == FMT_D32F || m->d.d > 1 || m->block > 1)) { gk_fail("frame_end: image %u cannot be shown", img); m = NULL; }
-    if (g.window && !record_show(s, m)) return FRAME_LOST;
+    if (g.window && !gk_show(s, m)) return FRAME_LOST;
     s->timed = s->queries != VK_NULL_HANDLE;
     if (!submit(s, g.window)) return FRAME_LOST;
     g.cur = (g.cur + 1) % g.nslots;

@@ -1,0 +1,1 @@
+-map start -skill 0 -protocol 666

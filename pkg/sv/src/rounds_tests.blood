@@ -1,0 +1,277 @@
+// Thousands of single calls of builtins with random parameters, on real maps, against QuakeSpasm: results, trace globals, all fields of
+// all entities, all bytes for clients and the random numbers. The same rounds in C are `rounds` in tools/parity/after_load.patch.
+namespace sv
+
+struct Rounds { rng: q.Rand, h: u64, sent: u64, count: u64 }
+
+fn Rounds.next(mut r: Rounds) -> i32 { r.rng.next() }
+fn Rounds.below(mut r: Rounds, n: i32) -> i32 {
+    let x: i32 = r.rng.next()
+    x % n
+}
+fn Rounds.numf(mut r: Rounds, n: i32) -> f32 {
+    let x: i32 = r.below(n)
+    x.to_f32()
+}
+fn Rounds.spot(mut r: Rounds, k: f32) -> f32 {
+    let x: i32 = r.below(2001)
+    (x - 1000).to_f32() * 0.001 * k
+}
+fn Rounds.spot3(mut r: Rounds, k: f32) -> q.Vec3 {
+    let x: f32 = r.spot(k)
+    let y: f32 = r.spot(k)
+    let z: f32 = r.spot(k)
+    q.v3(x, y, z)
+}
+fn Rounds.pick(mut r: Rounds, sv: Server) -> u32 {
+    let e: u32 = r.next().to_u32() % sv.vm.num_edicts
+    while e == 0 || sv.vm.free[e] { e = (e + 1) % sv.vm.num_edicts }
+    e
+}
+fn Rounds.returned(mut r: Rounds, sv: Server, cells: u32) {
+    for i in 0..cells { r.h = hash_u32(r.h, sv.vm.gu(progs.OFS_RETURN + i)) }
+}
+fn Rounds.drain(mut r: Rounds, mut m: q.Msg) {
+    r.sent = hash_more(r.sent, m.data)
+    r.count += m.len()
+    m.clear()
+}
+
+fn round_call(mut cx: q.Ctx, mut sv: Server, n: u32, argc: u32) fails { q.Stop } {
+    sv.vm.argc = argc
+    call_builtin(mut cx, mut sv, n)?
+}
+fn set_on_ground(mut sv: Server, e: u32) {
+    let f: i32 = sv.vm.f(e, progs.E_FLAGS).to_i32() | q.FL_ONGROUND
+    sv.vm.set_f(e, progs.E_FLAGS, f.to_f32())
+}
+
+fn one_round(mut cx: q.Ctx, mut sv: Server, mut r: Rounds) -> i32 fails { q.Stop } {
+    let op: i32 = r.below(18)
+    let e: u32 = r.pick(sv)
+    let t: u32 = r.pick(sv)
+    let solid: f32 = sv.vm.f(e, progs.E_SOLID)
+    let can_walk: bool = solid == q.SOLID_SLIDEBOX.to_f32() || solid == q.SOLID_BBOX.to_f32()
+    let org: q.Vec3 = sv.vm.v(e, progs.E_ORIGIN)
+    let there: q.Vec3 = sv.vm.v(t, progs.E_ORIGIN)
+    let cells: u32 = 1
+    sv.vm.set_gu(progs.G_SELF, e)
+    sv.vm.set_gv(progs.OFS_RETURN, q.Vec3 {})
+    match op {
+        0 => {
+            let teams: i32 = r.below(2)
+            for row in [("sv_aim", "0.9"), ("teamplay", if teams != 0 { "1" } else { "0" })] {
+                arg_text(mut sv, P0, row.0)
+                arg_text(mut sv, P1, row.1)
+                round_call(mut cx, mut sv, 72, 2)?
+            }
+            let team: f32 = r.numf(3)
+            sv.vm.set_f(e, progs.E_TEAM, team)
+            sv.vm.set_gv(P0, there.sub(org))
+            round_call(mut cx, mut sv, 51, 1)?
+            let a: q.Vec3 = sv.vm.gv(progs.OFS_RETURN)
+            let off: f32 = r.spot(30.0)
+            sv.vm.set_gv(P0, q.v3(-a.x, a.y + off, 0.0))
+            round_call(mut cx, mut sv, 1, 1)?
+            sv.vm.set_gu(P0, e)
+            sv.vm.set_gf(P1, 1000.0)
+            round_call(mut cx, mut sv, 44, 2)?
+            cells = 3
+        }
+        1 => if can_walk {
+            if r.below(4) != 0 { set_on_ground(mut sv, e) }
+            let yaw: f32 = r.spot(360.0)
+            let dist: f32 = r.spot(40.0)
+            sv.vm.set_gf(P0, yaw)
+            sv.vm.set_gf(P1, dist)
+            round_call(mut cx, mut sv, 32, 2)?
+        }
+        2 => if can_walk {
+            let up: f32 = r.spot(100.0)
+            sv.vm.set_f(e, progs.E_ORIGIN + 2, org.z + up)
+            round_call(mut cx, mut sv, 34, 0)?
+        }
+        3 => {
+            sv.vm.set_gu(P0, e)
+            round_call(mut cx, mut sv, 40, 1)?
+        }
+        4 => {
+            let off: q.Vec3 = r.spot3(64.0)
+            sv.vm.set_gv(P0, org.add(off))
+            round_call(mut cx, mut sv, 41, 1)?
+        }
+        5 => {
+            sv.vm.set_gv(P0, org)
+            sv.vm.set_gv(P1, there)
+            let kind: f32 = r.numf(3)
+            sv.vm.set_gf(P2, kind)
+            sv.vm.set_gu(P3, e)
+            round_call(mut cx, mut sv, 16, 4)?
+            for i in 0u32..10 { r.h = hash_u32(r.h, sv.vm.gu(progs.G_TRACE_ALLSOLID + i)) }
+            r.h = hash_u32(r.h, sv.vm.gu(progs.G_TRACE_ENT))
+        }
+        6 => {
+            sv.vm.set_gv(P0, org)
+            let radius: f32 = r.spot(600.0)
+            sv.vm.set_gf(P1, radius)
+            round_call(mut cx, mut sv, 22, 2)?
+        }
+        7 => {
+            let ideal: f32 = r.spot(400.0)
+            let speed: f32 = r.numf(60)
+            sv.vm.set_f(e, progs.E_IDEAL_YAW, ideal)
+            sv.vm.set_f(e, progs.E_YAW_SPEED, speed)
+            round_call(mut cx, mut sv, 49, 0)?
+        }
+        8 => {
+            if can_walk {
+                sv.vm.set_u(e, progs.E_GOALENTITY, t)
+                let angry: i32 = r.below(4)
+                sv.vm.set_u(e, progs.E_ENEMY, if angry != 0 { t } else { 0 })
+                set_on_ground(mut sv, e)
+                let dist: f32 = r.numf(30)
+                sv.vm.set_gf(P0, dist)
+                round_call(mut cx, mut sv, 67, 1)?
+                cells = 0
+            }
+        }
+        9 => if can_walk {
+            let box: [f32; 6] = [0.0; 6]
+            for i in 0u64..6 { box[i] = r.numf(if i < 3 { 32 } else { 64 }) }
+            // `-(rnd () % 32)` is an int in C, so there is no -0.
+            sv.vm.set_gv(P1, q.v3(0.0 - box[0], 0.0 - box[1], 0.0 - box[2]))
+            sv.vm.set_gv(P2, q.v3(box[3], box[4], box[5]))
+            sv.vm.set_gu(P0, e)
+            round_call(mut cx, mut sv, 4, 3)?
+        }
+        10 => if can_walk {
+            let off: q.Vec3 = r.spot3(64.0)
+            sv.vm.set_gv(P1, there.add(off))
+            sv.vm.set_gu(P0, e)
+            round_call(mut cx, mut sv, 2, 2)?
+        }
+        11 => {
+            sv.vm.set_gu(P0, e)
+            let channel: f32 = r.numf(8)
+            sv.vm.set_gf(P1, channel)
+            let s: i32 = r.below(5)
+            arg_text(mut sv, P2, sv.sound_precache[1 + s.to_u64()])
+            let volume: f32 = r.numf(256)
+            let atten: f32 = r.numf(9)
+            sv.vm.set_gf(progs.OFS_PARM3, volume / 255.0)
+            sv.vm.set_gf(progs.OFS_PARM4, atten * 0.5)
+            round_call(mut cx, mut sv, 8, 5)?
+        }
+        12 => {
+            sv.vm.set_gv(P0, org)
+            let dir: q.Vec3 = r.spot3(20.0)
+            sv.vm.set_gv(P1, dir)
+            let color: f32 = r.numf(256)
+            let count: f32 = r.numf(256)
+            sv.vm.set_gf(P2, color)
+            sv.vm.set_gf(P3, count)
+            round_call(mut cx, mut sv, 48, 4)?
+        }
+        13 => {
+            sv.vm.set_gv(P0, org)
+            let s: i32 = r.below(5)
+            arg_text(mut sv, P1, sv.sound_precache[1 + s.to_u64()])
+            let volume: f32 = r.numf(256)
+            let atten: f32 = r.numf(9)
+            sv.vm.set_gf(P2, volume / 255.0)
+            sv.vm.set_gf(P3, atten * 0.5)
+            round_call(mut cx, mut sv, 74, 4)?
+        }
+        14 => {
+            round_call(mut cx, mut sv, 14, 0)?
+            let new: u32 = result_ent(sv)
+            sv.vm.set_gu(P0, new)
+            let m: i32 = r.below(sv.model_precache.len().to_i32() - 1)
+            arg_text(mut sv, P1, sv.model_precache[1 + m.to_u64()])
+            round_call(mut cx, mut sv, 3, 2)?
+            sv.vm.set_gv(P1, sv.vm.v(t, progs.E_ORIGIN))
+            round_call(mut cx, mut sv, 2, 2)?
+            let frame: f32 = r.numf(400)
+            let skin: f32 = r.numf(4)
+            let colormap: f32 = r.numf(3)
+            sv.vm.set_f(new, progs.E_FRAME, frame)
+            sv.vm.set_f(new, progs.E_SKIN, skin)
+            sv.vm.set_f(new, progs.E_COLORMAP, colormap)
+            let angles: q.Vec3 = r.spot3(360.0)
+            sv.vm.set_v(new, progs.E_ANGLES, angles)
+            let fate: i32 = r.below(3)
+            if fate < 2 { round_call(mut cx, mut sv, if fate == 1 { 69 } else { 15 }, 1)? }
+        }
+        15 => {
+            sv.time += 0.07
+            round_call(mut cx, mut sv, 17, 0)?
+        }
+        16 => {
+            sv.vm.set_gu(P0, t)
+            sv.vm.set_gu(P1, progs.E_CLASSNAME)
+            sv.vm.set_gi(P2, sv.vm.i(e, progs.E_CLASSNAME))
+            round_call(mut cx, mut sv, 18, 3)?
+            r.returned(sv, 1)
+            round_call(mut cx, mut sv, 47, 1)?
+        }
+        _ => {
+            let v: q.Vec3 = r.spot3(3000.0)
+            sv.vm.set_gv(P0, v)
+            round_call(mut cx, mut sv, 9, 1)?
+            r.returned(sv, 3)
+            for n in [12u32, 13, 36, 37, 38] {
+                round_call(mut cx, mut sv, n, 1)?
+                r.returned(sv, 1)
+            }
+            round_call(mut cx, mut sv, 7, 0)?
+        }
+    }
+    r.returned(sv, cells)
+    r.drain(mut sv.datagram)
+    r.drain(mut sv.reliable)
+    r.drain(mut sv.clients[0].message)
+    op
+}
+
+/// The lines that the reference program prints with `-rounds count -every step`.
+fn play_rounds(map: str, protocol: i32, count: i32, step: i32) -> Vec<str> needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let cx: q.Ctx = q.Ctx.new()
+    let sv: Server = boot_map(mut cx, map, 1, protocol)?
+    let text: str = sv.models.bsps[sv.world_bsp].entities.clone()
+    load_entities(mut cx, mut sv, text)?
+    enter_player(mut cx, mut sv)?
+    let texts: Vec<bool> = text_cells(sv.vm)
+    let r: Rounds = Rounds { rng: q.Rand { seed: 7 }, h: 0xcbf29ce484222325, sent: 0xcbf29ce484222325, count: 0 }
+    let out: Vec<str> = []
+    for i in 0..count {
+        let op: i32 = one_round(mut cx, mut sv, mut r)?
+        if i % step != step - 1 { continue }
+        let signon: u64 = 0xcbf29ce484222325
+        for m in sv.signon { signon = hash_more(signon, m.data) }
+        let cells: u64 = hash_cells(sv, texts)
+        out.push("round $i op $op edicts ${sv.vm.num_edicts} results ${hex_u64(r.h)} cells ${hex_u64(cells)} sent ${r.count} ${hex_u64(r.sent)} signon ${sv.signon.len()} ${hex_u64(signon)} seed ${hex_u32(cx.rng.seed)}")
+    }
+    out
+}
+
+struct Rounded { map: str, protocol: i32, last: str }
+const ROUNDED: [Rounded; 6] = [
+    Rounded { map: "start", protocol: 666, last: "round 7999 op 6 edicts 235 results d6180285b858398c cells f56ba1aca6b13ae7 sent 16840 b48ef73c36fddb26 signon 1 6fc23d5037d92210 seed fc8a4da0" }
+    Rounded { map: "lq_e1m1", protocol: 15, last: "round 7999 op 13 edicts 578 results c14ef7106bd72b9c cells 38abbc3b23984b74 sent 16961 6c4d8e031fa3d84e signon 1 f330182ccf8a1a3b seed 2114a60a" }
+    Rounded { map: "lq_e1m3", protocol: 999, last: "round 7999 op 4 edicts 353 results 1c6bb35f906904f3 cells 6f85ecfd0e943092 sent 22128 1a1f519f9623e676 signon 1 3da8c119aebc1051 seed 78d96c14" }
+    Rounded { map: "lq_e2m4", protocol: 666, last: "round 7999 op 8 edicts 851 results c60740c35d020f3e cells 998cc593b78e6963 sent 17280 9432723537bc6c3a signon 1 e99edee171784e06 seed 8fbd3fef" }
+    Rounded { map: "lq_e2m5", protocol: 999, last: "round 7999 op 14 edicts 1035 results 9c3230b8ee444126 cells f99d6be18cc2430e sent 21940 b04ab35cf2aa9c9b signon 1 975b46544088278c seed c9314a97" }
+    Rounded { map: "lq_e4m3", protocol: 15, last: "round 7999 op 9 edicts 838 results 4cd67d5e9aa531ea cells 03a9fc34712a5bd6 sent 16456 d73ae06c59df264d signon 1 5e6ac76d2404f11c seed ffcc86b4" }
+]
+
+test "random calls of builtins as in QuakeSpasm" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        for m in ROUNDED {
+            // To look for the first difference: 8000 rounds with a line for each, compared with `-every 1`.
+            let lines: Vec<str> = play_rounds(m.map, m.protocol, 8000, 8000)?
+            if lines.len() != 1 || lines[0] != m.last { wrong.push("${m.map}: $lines") }
+        }
+        assert(wrong == [])
+    }
+}

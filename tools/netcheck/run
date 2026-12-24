@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Check pkg/net against the network code of QuakeSpasm, in both directions, on 127.0.0.1.
+#
+#   tools/netcheck/run PATH/TO/quakespasm/Quake [WORK_FOLDER]
+#
+# Needs gcc. The C sources are copied into the work folder and compiled there with the small
+# quakedef.h of this folder in place of the real one.
+set -euo pipefail
+src=${1:?path to the Quake folder of QuakeSpasm}
+work=${2:-$(mktemp -d /var/tmp/netcheck.XXXXXX)}
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$here/../..
+mkdir -p "$work"
+for f in net_main.c net_dgrm.c net_dgrm.h net_udp.c net_udp.h net_defs.h net_sys.h net.h arch_def.h q_stdinc.h; do
+    cp "$src/$f" "$work/"
+done
+cp "$here/main.c" "$here/quakedef.h" "$work/"
+gcc -O1 -g -fsanitize=address,undefined -w -o "$work/qs" "$work"/{main,net_main,net_dgrm,net_udp}.c
+(cd "$root" && tools/heavy blood build qooked.netpeer.main -o "$work/peer")
+
+pair() {   # NAME, server command, client command
+    local name=$1 server=$2 client=$3 a=0 b=0
+    timeout 30 $server >"$work/server.log" 2>&1 & local pid=$!
+    sleep 0.3
+    timeout 30 $client >"$work/client.log" 2>&1 || b=$?
+    wait $pid || a=$?
+    echo "== $name: server exit code $a, client exit code $b"
+    sed 's/^/   server: /' "$work/server.log"; sed 's/^/   client: /' "$work/client.log"
+    [ "$a$b" = 00 ]
+}
+port=${PORT:-27960}
+pair "Blood server, C client" "$work/peer serve $port" "$work/qs join 127.0.0.1:$port"
+pair "C server, Blood client" "$work/qs serve $((port + 1))" "$work/peer join 127.0.0.1:$((port + 1))"
+pair "Blood server, Blood client" "$work/peer serve $((port + 2))" "$work/peer join localhost:$((port + 2))"
+echo "all good"

@@ -1,0 +1,26 @@
+Credits for the files in this folder
+====================================
+
+progs.dat
+  Built from qc/. LibreQuake's QuakeC, tag v0.09-beta, commit
+  d1515ca9bc01e590f2d54dc496f55c9a4ed72369, folder qcsrc
+  https://github.com/lavenderdotpet/LibreQuake
+  Copyright (C) 1996-1997 Id Software, Inc.; changes by the contributors to
+  LibreQuake. GPL-2.0-or-later. The chainsaw (qc/chainsaw.qc and the places
+  marked QOOKED) is by the contributors to Qooked, GPL-2.0-or-later.
+
+progs/v_saw.mdl, progs/g_saw.mdl, sound/weapons/saw_*.wav
+  Made from nothing by the scripts tools/assets/make_saw.py and
+  tools/assets/make_saw_sounds.py: no pictures, recordings or models of others.
+  By the contributors to Qooked, GPL-2.0-or-later.
+
+gfx/inv_saw.lmp, gfx/inv2_saw.lmp, gfx/inva1_saw.lmp to gfx/inva5_saw.lmp
+  Made by tools/assets/make_saw_icons.py. The saw is by the contributors to
+  Qooked. The frame around it comes from LibreQuake's weapon boxes
+  (INV_SHOTGUN and its relatives in gfx.wad), BSD-3-Clause:
+  Copyright (c) 2019-2023 Contributors to the LibreQuake project.
+
+Used by the scripts, not part of the files: the table of 162 normals of the
+MDL format (tools/assets/anorms.txt, from Quake's anorms.h, GPL-2.0-or-later,
+Copyright (C) 1996-1997 Id Software, Inc.) and the compiler FTEQCC
+(https://github.com/fte-team/fteqw, GPL-2.0-or-later, only a build tool).

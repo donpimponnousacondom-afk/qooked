@@ -1,0 +1,36 @@
+5 god
+10 +forward
+10 +attack
+30 impulse 7
+40 +jump
+60 -jump
+100 +moveright
+110 give r 100
+111 impulse 9
+140 -moveright
+150 +left
+220 -left
+250 +back
+251 -forward
+300 say hello  there 
+310 name "a b"
+320 color 3 4
+330 +forward
+331 -back
+350 noclip
+450 noclip
+470 impulse 6
+500 fly
+560 fly
+570 notarget
+580 kill
+640 +jump
+660 -jump
+700 save x
+730 +moveleft
+760 load x
+900 pause
+920 pause
+930 -moveleft
+940 setpos 0 0 0 10 20 30
+960 restart

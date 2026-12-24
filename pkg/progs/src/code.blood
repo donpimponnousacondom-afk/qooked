@@ -1,6 +1,169 @@
-// What only the interpreter needs. Its layout is this package's business.
+// What only the interpreter needs: decoded statements, the call stack, waiting programs, and the indexes for names.
 namespace progs
 
+pub const OP_DONE: u16 = 0
+pub const OP_MUL_F: u16 = 1
+pub const OP_MUL_V: u16 = 2
+pub const OP_MUL_FV: u16 = 3
+pub const OP_MUL_VF: u16 = 4
+pub const OP_DIV_F: u16 = 5
+pub const OP_ADD_F: u16 = 6
+pub const OP_ADD_V: u16 = 7
+pub const OP_SUB_F: u16 = 8
+pub const OP_SUB_V: u16 = 9
+pub const OP_EQ_F: u16 = 10
+pub const OP_EQ_V: u16 = 11
+pub const OP_EQ_S: u16 = 12
+pub const OP_EQ_E: u16 = 13
+pub const OP_EQ_FNC: u16 = 14
+pub const OP_NE_F: u16 = 15
+pub const OP_NE_V: u16 = 16
+pub const OP_NE_S: u16 = 17
+pub const OP_NE_E: u16 = 18
+pub const OP_NE_FNC: u16 = 19
+pub const OP_LE: u16 = 20
+pub const OP_GE: u16 = 21
+pub const OP_LT: u16 = 22
+pub const OP_GT: u16 = 23
+pub const OP_LOAD_F: u16 = 24
+pub const OP_LOAD_V: u16 = 25
+pub const OP_LOAD_S: u16 = 26
+pub const OP_LOAD_ENT: u16 = 27
+pub const OP_LOAD_FLD: u16 = 28
+pub const OP_LOAD_FNC: u16 = 29
+pub const OP_ADDRESS: u16 = 30
+pub const OP_STORE_F: u16 = 31
+pub const OP_STORE_V: u16 = 32
+pub const OP_STORE_S: u16 = 33
+pub const OP_STORE_ENT: u16 = 34
+pub const OP_STORE_FLD: u16 = 35
+pub const OP_STORE_FNC: u16 = 36
+pub const OP_STOREP_F: u16 = 37
+pub const OP_STOREP_V: u16 = 38
+pub const OP_STOREP_S: u16 = 39
+pub const OP_STOREP_ENT: u16 = 40
+pub const OP_STOREP_FLD: u16 = 41
+pub const OP_STOREP_FNC: u16 = 42
+pub const OP_RETURN: u16 = 43
+pub const OP_NOT_F: u16 = 44
+pub const OP_NOT_V: u16 = 45
+pub const OP_NOT_S: u16 = 46
+pub const OP_NOT_ENT: u16 = 47
+pub const OP_NOT_FNC: u16 = 48
+pub const OP_IF: u16 = 49
+pub const OP_IFNOT: u16 = 50
+pub const OP_CALL0: u16 = 51
+pub const OP_CALL1: u16 = 52
+pub const OP_CALL2: u16 = 53
+pub const OP_CALL3: u16 = 54
+pub const OP_CALL4: u16 = 55
+pub const OP_CALL5: u16 = 56
+pub const OP_CALL6: u16 = 57
+pub const OP_CALL7: u16 = 58
+pub const OP_CALL8: u16 = 59
+pub const OP_STATE: u16 = 60
+pub const OP_GOTO: u16 = 61
+pub const OP_AND: u16 = 62
+pub const OP_OR: u16 = 63
+pub const OP_BITAND: u16 = 64
+pub const OP_BITOR: u16 = 65
+/// Opcodes of the file format end here. What follows exists only in the decoded program.
+pub const NUM_OPS: u16 = 66
+/// Two statements done in one step: see `fuse`.
+const OP_LT_IFNOT: u16 = 66
+const OP_GT_IFNOT: u16 = 67
+const OP_LE_IFNOT: u16 = 68
+const OP_GE_IFNOT: u16 = 69
+const OP_EQ_F_IFNOT: u16 = 70
+const OP_AND_IFNOT: u16 = 71
+const OP_BITAND_IFNOT: u16 = 72
+const OP_LOAD_F_IFNOT: u16 = 73
+const OP_STORE_F_IFNOT: u16 = 74
+const OP_NOT_F_IFNOT: u16 = 75
+const OP_STORE_F_STORE_F: u16 = 76
+const OP_ADD_F_STORE_F: u16 = 77
+const OP_SUB_F_STORE_F: u16 = 78
+const OP_MUL_F_STORE_F: u16 = 79
+const OP_ADDRESS_STOREP_F: u16 = 80
+const OP_ADDRESS_STOREP_V: u16 = 81
+const OP_LOAD_V_LOAD_V: u16 = 82
+/// Any opcode the format does not have; `a` holds its number.
+const OP_BAD: u16 = 83
+/// Stops the inner loop. `Vm.run` puts it into the plain copy of the program to count or trace exactly.
+const OP_BREAK: u16 = 84
+
+const OP_NAMES: [str; 66] = [
+    "DONE", "MUL_F", "MUL_V", "MUL_FV", "MUL_VF", "DIV", "ADD_F", "ADD_V", "SUB_F", "SUB_V", "EQ_F", "EQ_V", "EQ_S", "EQ_E", "EQ_FNC"
+    "NE_F", "NE_V", "NE_S", "NE_E", "NE_FNC", "LE", "GE", "LT", "GT", "INDIRECT", "INDIRECT", "INDIRECT", "INDIRECT", "INDIRECT"
+    "INDIRECT", "ADDRESS", "STORE_F", "STORE_V", "STORE_S", "STORE_ENT", "STORE_FLD", "STORE_FNC", "STOREP_F", "STOREP_V", "STOREP_S"
+    "STOREP_ENT", "STOREP_FLD", "STOREP_FNC", "RETURN", "NOT_F", "NOT_V", "NOT_S", "NOT_ENT", "NOT_FNC", "IF", "IFNOT", "CALL0", "CALL1"
+    "CALL2", "CALL3", "CALL4", "CALL5", "CALL6", "CALL7", "CALL8", "STATE", "GOTO", "AND", "OR", "BITAND", "BITOR"
+]
+
+/// dstatement_t. Operands are cells of the globals, or signed distances of jumps.
+@derive(Copy)
+pub struct Stmt { pub op: u16, pub a: u16, pub b: u16, pub c: u16 }
+
+/// The part of dfunction_t that a call needs. `sizes` holds parm_size, the first parameter in the lowest byte.
+@derive(Copy)
+pub struct FnRec { pub first: i32, pub parm_start: u32, pub locals: u32, pub numparms: u32, pub sizes: u64 }
+
+/// prstack_t: where a caller waits.
+@derive(Copy)
+pub struct Frame { pub s: i32 = 0, pub f: u32 = 0 }
+
+const NOTHING: u32 = 0xffff_ffff
+/// One PR_ExecuteProgram that has not returned.
+@derive(Copy)
+struct Regs {
+    /// The program ends when the depth falls back to this.
+    exit_depth: u32 = NOTHING
+    pc: u32 = 0
+    /// Statements run so far, and how many of them are already in the profile.
+    count: u32 = 0
+    start: u32 = 0
+    /// pr_depth, and the used part of `locals`.
+    depth: u32 = 0
+    used: u32 = 0
+    /// Running function, 0 for none.
+    xf: u32 = 0
+    argc: u32 = 0
+    /// Number of a builtin, a bad opcode, a bad text.
+    arg: u32 = 0
+    /// Why it cannot go on.
+    fault: u32 = 0
+}
+
+const MAX_STACK_DEPTH: u32 = 64
+const LOCALSTACK_SIZE: u32 = 2048
+/// Statements a program may run before PR_ExecuteProgram calls it a runaway loop.
+const RUNAWAY: u32 = 0x1000000
+/// Cells kept for the globals: every operand (16 bits) and the vector that may start there. So no operand needs a check.
+const GLOBAL_CELLS: u64 = 65538
+const TEMP_BUFFERS: u64 = 16
+const TEMP_LENGTH: u64 = 1024
+
 pub struct Code {
-    pub depth: u32 = 0
+    /// The program that runs, and those that wait in a builtin.
+    regs: Regs = Regs {}
+    waiting: Vec<Regs> = []
+    /// So many statements may run before `run` has to count exactly.
+    soft: u32 = 0
+    /// The statements that run, and a plain copy for exact counting and tracing.
+    pub st: Vec<Stmt> = []
+    pub raw: Vec<Stmt> = []
+    pub fns: Vec<FnRec> = []
+    pub prof: Vec<u32> = []
+    pub frames: Vec<Frame> = []
+    pub locals: Vec<u32> = []
+    /// Name to number in `fields`, `defs` and `funcs`; the first one of each name, as C finds it.
+    pub field_at: Map<str, u32> = Map.new()
+    pub global_at: Map<str, u32> = Map.new()
+    pub func_at: Map<str, u32> = Map.new()
+    /// Texts added by the engine. They never change, so equal ones share their place.
+    pub known: Map<str, i32> = Map.new()
+    /// An empty text that is not number 0: `if (s)` finds it true, as in C.
+    pub empty: i32 = 0
+    pub temp_at: u64 = 0
+    pub temp_index: u64 = 0
 }
