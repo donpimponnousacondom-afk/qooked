@@ -149,7 +149,11 @@ void() Saw_Frame =
 		return;
 	}
 
-	self.effects = self.effects | EF_SAW;
+	// The Ring of Shadows hides the saw as well. Its noise stays.
+	if (self.invisible_finished)
+		self.effects = self.effects - (self.effects & EF_SAW);
+	else
+		self.effects = self.effects | EF_SAW;
 
 	if (self.saw_state == SAW_OFF)
 	{
@@ -301,6 +305,12 @@ entity() Saw_FindFallen =
 	return world;
 };
 
+// Also a crucified zombie and Shub-Niggurath, who do not count as monsters.
+float(entity e) Is_Flesh =
+{
+	return (e.flags & (FL_MONSTER | FL_CLIENT)) || e.classname == "monster_zombie" || e.classname == "monster_oldone";
+};
+
 // One bite. Returns TRUE when the chain has something between its teeth.
 float() Saw_Bite =
 {
@@ -353,8 +363,8 @@ float() Saw_Bite =
 		if (trace_fraction == 1)
 			return FALSE;
 
-		// Who has just died stands in the way for a moment longer. That is still meat, and no wall.
-		if (trace_ent.flags & (FL_MONSTER | FL_CLIENT))
+		// Who has just died stands in the way for a moment longer, and a crucified zombie hangs there. That is meat, and no wall.
+		if (Is_Flesh (trace_ent))
 		{
 			Saw_Blood (trace_endpos - v_forward * 4, damage);
 			Saw_Grind ("weapons/saw_flesh.wav", 0.4);
@@ -377,9 +387,17 @@ float() Saw_Bite =
 	}
 
 	if (!(victim.flags & (FL_MONSTER | FL_CLIENT)))
-	{	// a button, a barrel: it can break, but it does not bleed
-		Saw_Sparks (org);
-		Saw_Grind ("weapons/saw_metal.wav", 0.45);
+	{
+		if (Is_Flesh (victim))
+		{	// Shub-Niggurath
+			Saw_Blood (org, damage);
+			Saw_Grind ("weapons/saw_flesh.wav", 0.4);
+		}
+		else
+		{	// a button, a barrel: it can break, but it does not bleed
+			Saw_Sparks (org);
+			Saw_Grind ("weapons/saw_metal.wav", 0.45);
+		}
 		victim.deathtype = "chainsaw";
 		T_Damage (victim, self, self, damage);
 		return TRUE;

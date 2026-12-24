@@ -27,6 +27,15 @@ test "settings that have not been read are not written back" {
         let i: Game = at_console()?
         i.shutdown()
         assert all_written(mut i).contains("config.cfg")
+        // "game a; game b" goes on to b before the settings of a have been read.
+        let k: Game = at_console()?
+        k.mods = ["a", "b"]
+        k.cx.cmd.add("game a; game b\n")
+        let _ = k.frame(1.0 / 72.0)
+        assert k.halted && all_written(mut k).contains("config.cfg")
+        k.change_game(mod_files("a"))
+        let _ = k.frame(1.0 / 72.0)
+        assert k.halted && !all_written(mut k).contains("config.cfg")
         // A loop of aliases that waits is no reason to forget them.
         let j: Game = Game.new(q.Files.new(), [])
         j.cx.cmd.text = "alias again \"wait; again\"; exec config.cfg; again\n"

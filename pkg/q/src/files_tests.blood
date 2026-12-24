@@ -21,3 +21,20 @@ test "command text has an end" {
     b.insert(line)
     assert b.overflow
 }
+
+test "a mission pack is known however its folder is written, and under another game" {
+    let f = Files.new()
+    assert !f.hipnotic && !f.rogue
+    f.enter("id1")
+    assert !f.hipnotic && !f.rogue && f.game == "id1"
+    f.enter("HIPNOTIC")
+    assert f.hipnotic && !f.rogue && f.game == "HIPNOTIC"
+    f.enter("mymod")
+    assert f.hipnotic && f.game == "mymod"
+    let r = Files.new()
+    r.enter("Rogue")
+    assert r.rogue && !r.hipnotic
+    let t = Files.new()
+    t.enter("quoth")
+    assert t.hipnotic && !t.rogue
+}

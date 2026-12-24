@@ -101,9 +101,13 @@ pub fn Game.new(move files: q.Files, args: Vec<str>) -> Game {
     g.sv = sv.Server.new()
     g.cl = cl.Client.new()
     g.ui = ui.Ui.new(mut g.cx)
-    // Settings that other packages ask for by name: .ent files beside maps, and a game that starts without the chainsaw.
+    // Settings that other packages ask for by name: .ent files beside maps, a game that starts without the chainsaw, and how many
+    // entities a map may have.
     g.cx.cv.add("external_ents", "1", true, false)
     g.cx.cv.add("saw_away", "0", false, false)
+    g.cx.cv.add("max_edicts", "8192", false, false)
+    // The programs of the 2021 release ask for these.
+    for name in ["campaign", "horde", "sv_cheats"] { g.cx.cv.add(name, "0", false, false) }
     g.options()
     g.check_registered()
     g.cx.print("\n========= Qooked Initialized =========\n\n")

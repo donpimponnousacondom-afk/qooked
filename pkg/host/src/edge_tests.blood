@@ -5,6 +5,8 @@ test "vid_restart asks the program for the window, and the settings that other p
     provide { std.sys.Host } {
         let g = play("start")?
         assert g.cx.cv.text_of("external_ents") == "1" && g.cx.cv.find("saw_away").is_some()
+        assert g.cx.cv.text_of("max_edicts") == "8192"
+        for name in ["campaign", "horde", "sv_cheats"] { assert g.cx.cv.text_of(name) == "0" }
         let _ = std.mem.take(mut g.wants)
         g.cx.cmd.add("vid_restart\n")
         settle(mut g, 1)
@@ -182,6 +184,7 @@ test "every command that Tab offers exists, and cmdlist and apropos say what it 
         assert said(mut g, "apropos startdemo", 1).contains("command startdemos: ")
         let _ = said(mut g, "alias a echo a; alias b echo b; unaliasall", 1)
         assert g.cx.cmd.aliases.is_empty()
+        assert said(mut g, "port 26005; port 70000; port", 1).contains("Bad value, must be between 1 and 65534\"port\" is \"26005\"")
     }
 }
 
@@ -223,5 +226,54 @@ test "a setting made with seta is there again at the next start" {
         h.cx.cmd.add(file)
         let text: str = frames(mut h, 1, false)
         assert !text.contains("Unknown command") && h.cx.cv.text_of("two") == "2" && h.cx.cv.config().contains("seta two \"2\"\n")
+    }
+}
+
+test "after a change to a broken map the next game starts at the first try" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 60)
+        assert g.cl.cls.signon == 4
+        g.cx.files.add_file("maps/broken.bsp", q.to_bytes("no map at all"))
+        g.cx.cmd.add("changelevel broken\n")
+        settle(mut g, 10)
+        assert !g.sv.active && g.cl.cls.state == .Disconnected
+        for c in g.sv.clients { assert !c.active }
+        g.cx.cmd.add("map start\n")
+        settle(mut g, 60)
+        assert g.sv.active && g.cl.cls.signon == 4 && g.errors == 1
+    }
+}
+
+test "max_edicts is how many entities a map may have" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 30)
+        assert g.sv.active && g.sv.vm.max_edicts == 8192
+        let list: [(str, u32); 4] = [("300", 300), ("9000", 9000), ("0", 8192), ("1", 256)]
+        for (wanted, given) in list {
+            g.cx.cmd.add("max_edicts $wanted; map start\n")
+            settle(mut g, 30)
+            assert g.sv.active && g.sv.vm.max_edicts == given && g.cl.cls.signon == 4
+        }
+    }
+}
+
+test "sv_protocol takes only what the server speaks, and a wrong number from elsewhere ends no game" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 30)
+        g.cx.cmd.add("sv_protocol 667\n")
+        settle(mut g, 1)
+        assert g.log.contains("sv_protocol must be 15 or 666 or 999") && g.cx.cv.i(.SvProtocol) == 999
+        g.cx.cmd.add("SV_Protocol 15\n")
+        settle(mut g, 1)
+        assert g.cx.cv.i(.SvProtocol) == 15
+        g.cx.cmd.add("sv_protocol\n")
+        settle(mut g, 1)
+        assert g.log.contains("\"sv_protocol\" is \"15\"")
+        g.cx.cmd.add("set sv_protocol 667; map start\n")
+        settle(mut g, 60)
+        assert g.sv.active && g.sv.protocol == 999 && g.cl.cls.signon == 4 && g.errors == 0
     }
 }

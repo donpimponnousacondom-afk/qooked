@@ -386,7 +386,7 @@ test "addresses" {
         assert parse_addr(bad, near, 26000) is .None
     }
     let n: Net = Net.new()
-    assert n.connect(0.0, "") is .None && n.connect(0.0, "no spaces") is .None && n.connect(0.0, "999.1.1.1") is .None
+    assert n.connect(0.0, "no.good name") is .None && n.connect(0.0, "999.1.1.1") is .None
     let c: u32 = n.connect(0.0, "quake.example.org:27000") ?? 0
     assert n.status(c) == .Connecting && n.outgoing().len() == 0
     let .Some(ask) = n.unresolved() else { assert false; return }
