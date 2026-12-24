@@ -172,6 +172,7 @@ test "precache only while a map loads" {
         assert(cx.take_out().contains("PF_Precache_*: Precache can only be done in spawn functions\n"))
         sv.vm.set_gv(P1, q.v3(1.0, 0.0, 0.0))
         sv.vm.set_gv(P2, q.v3(0.0, 0.0, 0.0))
+        sv.vm.set_gu(P0, 5)
         assert(call(mut cx, mut sv, 4, 3) == "Program error" && cx.take_out().contains("backwards mins/maxs\n"))
     }
 }
@@ -327,7 +328,7 @@ test "a program that fails leaves a usable machine" {
     }
 }
 
-/// Every hot builtin a few times.
+/// Every hot builtin once.
 @budget(max_heap_allocs: 0, runtime: true)
 priv fn hot(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     for n in [1u32, 7, 9, 12, 13, 16, 17, 18, 22, 36, 41, 47, 51] { call_builtin(mut cx, mut sv, n)? }
@@ -349,7 +350,8 @@ test "hot builtins do not allocate" {
         sv.vm.set_f(1, progs.E_HEALTH, 100.0)
         sv.vm.set_gu(progs.G_SELF, 5)
         arg_text(mut sv, P2, "a class with a rather long name")
-        hot(mut cx, mut sv)?
+        // The first one makes room for the PVS.
+        call_builtin(mut cx, mut sv, 17)?
         for _ in 0..20 {
             sv.time += 0.1
             hot(mut cx, mut sv)?

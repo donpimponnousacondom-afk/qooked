@@ -360,6 +360,77 @@ static void run (const char *map, const char *label)
 	printf ("# moved %d\n", moved);
 }
 
+static void wild (const char *map, const char *label)
+{	// what rarely happens: stuck players, water, every movetype, broken numbers, entities that vanish
+	static const int MT[12] = {MOVETYPE_NONE, MOVETYPE_TOSS, MOVETYPE_FLY, MOVETYPE_NOCLIP, MOVETYPE_BOUNCE, MOVETYPE_WALK, MOVETYPE_WALK, MOVETYPE_WALK, MOVETYPE_WALK, MOVETYPE_WALK, MOVETYPE_WALK, MOVETYPE_WALK};
+	extern cvar_t sv_nostep, sv_freezenonclients;
+	int SV_movestep (edict_t *ent, vec3_t move, qboolean relink);
+	int i, f, j;
+	char name[64];
+	const int count = 120;
+	setup (map, count);
+	begin ();
+	with_gravity = 1;
+	int first = sv.num_edicts - count;
+	for (i = 2; i < sv.num_edicts; i++)
+	{
+		edict_t *e = EDICT_NUM (i);
+		e->v.think = 1; e->v.nextthink = 1.0f + unit () * 4.0f; e->v.avelocity[1] = 90;
+		if (i >= first && i % 11 == 0) e->v.movetype = MOVETYPE_NOCLIP;
+		if (i >= first && i % 13 == 0) e->v.movetype = MOVETYPE_NONE;
+	}
+	for (f = 0; f < 600; f++)
+	{
+		edict_t *p = EDICT_NUM (1);
+		if (f % 15 == 0)
+		{
+			vec3_t o;
+			p->v.movetype = MT[q_rand () % 12];
+			int wet = q_rand () & 1, tries = 0;
+			do open_spot (o); while (wet && SV_PointContents (o) != CONTENTS_WATER && ++tries < 500);
+			if (q_rand () % 3 == 0) o[2] -= 40;	// into the floor
+			VectorCopy (o, p->v.origin);
+			if (q_rand () & 1) open_spot (o);
+			VectorCopy (o, p->v.oldorigin);
+			for (j = 0; j < 3; j++) p->v.velocity[j] = (unit () - 0.5f) * 6000.0f;
+			if (f % 150 == 0) p->v.velocity[0] = NAN;
+			int fl = FL_CLIENT;
+			if (q_rand () & 1) fl |= FL_ONGROUND;
+			if (q_rand () % 4 == 0) fl |= FL_WATERJUMP;
+			p->v.flags = fl;
+			p->v.v_angle[1] = unit () * 360;
+			sv_nostep.value = f % 60 == 45;
+			sv_freezenonclients.value = f % 90 == 75;
+		}
+		edict_t *e = EDICT_NUM (first + q_rand () % count);
+		open_spot (e->v.origin);
+		e->v.flags = (int)e->v.flags & ~FL_ONGROUND;
+		e->v.frame += 1;
+		e->v.nextthink = (float)sv.time + unit () * 0.4f;
+		for (j = 0; j < 3; j++) e->v.velocity[j] = (unit () - 0.5f) * 1000.0f;
+		SV_LinkEdict (e, true);
+		if (f == 300)
+			for (i = first; i < sv.num_edicts; i += 17) { SV_UnlinkEdict (EDICT_NUM (i)); EDICT_NUM (i)->free = true; }
+		SV_Physics ();
+		for (i = first; i < sv.num_edicts; i++)
+		{
+			vec3_t m;
+			e = EDICT_NUM (i);
+			if (e->free || !((int)e->v.flags & FL_MONSTER)) continue;
+			for (j = 0; j < 3; j++) m[j] = (unit () - 0.5f) * 40.0f;
+			m[2] = 0;
+			if ((i + f) % 7 == 0) e->v.flags = (int)e->v.flags | FL_PARTIALGROUND;
+			e->v.enemy = (i + f) % 5 ? EDICT_TO_PROG (p) : 0;
+			h32 (SV_movestep (e, m, 1));
+		}
+		hents ();
+	}
+	sv_nostep.value = sv_freezenonclients.value = 0;
+	hf (sv.time);
+	snprintf (name, sizeof name, "%s wild", label); done (name);
+	printf ("# calls %u sounds %u printed %d\n", calls, sounds, printed);
+}
+
 int main (int argc, char **argv)
 {
 	int i;
@@ -367,6 +438,6 @@ int main (int argc, char **argv)
 	sv_gravity.value = 800;
 	sv_maxvelocity.value = 2000;
 	if (argc > 2 && !strcmp (argv[1], "speed")) { for (i = 2; i < argc; i++) speed (argv[i]); return 0; }
-	for (i = 1; i < argc; i++) { const char *s = strrchr (argv[i], '/'); run (argv[i], s ? s + 1 : argv[i]); }
+	for (i = 1; i < argc; i++) { const char *s = strrchr (argv[i], '/'); run (argv[i], s ? s + 1 : argv[i]); wild (argv[i], s ? s + 1 : argv[i]); }
 	return 0;
 }

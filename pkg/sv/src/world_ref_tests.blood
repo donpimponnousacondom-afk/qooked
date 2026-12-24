@@ -219,11 +219,92 @@ fn ref_walk(map: str) -> u64 needs { std.sys.Fs } fails { q.Stop, std.sys.IoErro
     h.h
 }
 
+/// What rarely happens: stuck players, water, every movetype, broken numbers, entities that vanish.
+fn ref_wild(map: str) -> u64 needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let cx = q.Ctx.new()
+    let count: u32 = 120
+    let sv = ref_world(mut cx, map, count)?
+    let h = Hash {}
+    let nothing = sv.vm.gu(progs.G_STARTFRAME)
+    let first = sv.vm.num_edicts - count
+    for e in 2..sv.vm.num_edicts {
+        sv.vm.set_u(e, progs.E_THINK, nothing)
+        let when: f32 = 1.0 + cx.rng.unit() * 4.0
+        sv.vm.set_f(e, progs.E_NEXTTHINK, when)
+        sv.vm.set_v(e, progs.E_AVELOCITY, q.v3(0.0, 90.0, 0.0))
+        if e >= first && e % 11 == 0 { sv.vm.set_f(e, progs.E_MOVETYPE, q.MOVETYPE_NOCLIP.to_f32()) }
+        if e >= first && e % 13 == 0 { sv.vm.set_f(e, progs.E_MOVETYPE, q.MOVETYPE_NONE.to_f32()) }
+    }
+    for f in 0u32..600 {
+        if f % 15 == 0 { ref_throw_player(mut cx, mut sv, f) }
+        let e = first + cx.rng.next().to_u32() % count
+        let at = open_spot(mut cx, sv)
+        sv.vm.set_v(e, progs.E_ORIGIN, at)
+        clear_flag(mut sv, e, q.FL_ONGROUND)
+        sv.vm.set_f(e, progs.E_FRAME, sv.vm.f(e, progs.E_FRAME) + 1.0)
+        let when: f32 = sv.time.to_f32() + cx.rng.unit() * 0.4
+        sv.vm.set_f(e, progs.E_NEXTTHINK, when)
+        let vel = some_way(mut cx, 1000.0)
+        sv.vm.set_v(e, progs.E_VELOCITY, vel)
+        link_edict(mut cx, mut sv, e, true)?
+        if f == 300 {
+            for i in first..sv.vm.num_edicts {
+                if (i - first) % 17 != 0 { continue }
+                unlink_edict(mut sv, i)
+                sv.vm.free[i] = true
+            }
+        }
+        physics(mut cx, mut sv)?
+        for i in first..sv.vm.num_edicts {
+            if sv.vm.free[i] || ent_flags(sv, i) & q.FL_MONSTER == 0 { continue }
+            let step = some_way(mut cx, 40.0)
+            step.z = 0.0
+            if (i + f) % 7 == 0 { set_flag(mut sv, i, q.FL_PARTIALGROUND) }
+            sv.vm.set_u(i, progs.E_ENEMY, if (i + f) % 5 != 0 { 1 } else { 0 })
+            let ok = movestep(mut cx, mut sv, i, step, true)?
+            h.u(if ok { 1 } else { 0 })
+        }
+        h.ents(sv)
+    }
+    h.f(sv.time.to_f32())
+    h.h
+}
+
+const REF_PLAYER_MOVE: [i32; 5] = [q.MOVETYPE_NONE, q.MOVETYPE_TOSS, q.MOVETYPE_FLY, q.MOVETYPE_NOCLIP, q.MOVETYPE_BOUNCE]
+
+fn ref_throw_player(mut cx: q.Ctx, mut sv: Server, f: u32) {
+    let m = (cx.rng.next() % 12).to_u32()
+    sv.vm.set_f(1, progs.E_MOVETYPE, if m < 5 { REF_PLAYER_MOVE[m].to_f32() } else { q.MOVETYPE_WALK.to_f32() })
+    let wet = cx.rng.next() & 1 != 0
+    let o = open_spot(mut cx, sv)
+    let tries: i32 = 0
+    while wet && point_contents(sv, o) != q.CONTENTS_WATER {
+        tries += 1
+        if tries >= 500 { break }
+        o = open_spot(mut cx, sv)
+    }
+    if cx.rng.next() % 3 == 0 { o.z -= 40.0 }
+    sv.vm.set_v(1, progs.E_ORIGIN, o)
+    if cx.rng.next() & 1 != 0 { o = open_spot(mut cx, sv) }
+    sv.vm.set_v(1, progs.E_OLDORIGIN, o)
+    let vel = some_way(mut cx, 6000.0)
+    if f % 150 == 0 { vel.x = std.f32.from_bits(0x7fc0_0000) }
+    sv.vm.set_v(1, progs.E_VELOCITY, vel)
+    let flags = q.FL_CLIENT
+    if cx.rng.next() & 1 != 0 { flags |= q.FL_ONGROUND }
+    if cx.rng.next() % 4 == 0 { flags |= q.FL_WATERJUMP }
+    sv.vm.set_f(1, progs.E_FLAGS, flags.to_f32())
+    sv.vm.set_v(1, progs.E_V_ANGLE, q.v3(0.0, cx.rng.unit() * 360.0, 0.0))
+    let _ = cx.cv.set_name("sv_nostep", if f % 60 == 45 { "1" } else { "0" })
+    let _ = cx.cv.set_name("sv_freezenonclients", if f % 90 == 75 { "1" } else { "0" })
+}
+
 test "entities link into the same leafs as in C" {
     provide { std.sys.Host } {
         assert ref_linked("start")? == 0x7a09c5f749352479
         assert ref_linked("lq_e1m1")? == 0xd7aaea98a0cb30e0
         assert ref_linked("lq_e1m2")? == 0xcddff2f158258282
+        assert ref_linked("lq_e0m5")? == 0x0bcaa6498f325f62
     }
 }
 
@@ -232,6 +313,7 @@ test "moves hit what they hit in C, bit for bit" {
         assert ref_moves("start")? == 0x83d1be5e695a3da3
         assert ref_moves("lq_e1m1")? == 0xd1446a1ddc31092b
         assert ref_moves("lq_e1m2")? == 0xb6aad5fea66e7ea6
+        assert ref_moves("lq_e0m5")? == 0xbdfee203a79e20c4
     }
 }
 
@@ -240,6 +322,7 @@ test "doors, items, missiles and a player move as in C" {
         assert ref_physics("start")? == 0x6c7f8c04a0c2a09b
         assert ref_physics("lq_e1m1")? == 0x73999711c6b1454e
         assert ref_physics("lq_e1m2")? == 0x5d8b6ecd502c8d85
+        assert ref_physics("lq_e0m5")? == 0xe06e334acdc28c3b
     }
 }
 
@@ -248,5 +331,15 @@ test "monsters walk as in C" {
         assert ref_walk("start")? == 0xa374cf5db0f1e7b1
         assert ref_walk("lq_e1m1")? == 0x7e246020f6e45363
         assert ref_walk("lq_e1m2")? == 0xfac53199b405e0df
+        assert ref_walk("lq_e0m5")? == 0x8b83ab7a059cca1a
+    }
+}
+
+test "stuck players, water, all movetypes, and entities that vanish are as in C" {
+    provide { std.sys.Host } {
+        assert ref_wild("start")? == 0x8c8e0e7673a23dfe
+        assert ref_wild("lq_e1m1")? == 0x1ba868f42bdcbdd8
+        assert ref_wild("lq_e1m2")? == 0xeaf56793b07850c6
+        assert ref_wild("lq_e0m5")? == 0xcc73c492cf67de86
     }
 }
