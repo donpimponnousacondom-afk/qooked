@@ -4,7 +4,7 @@ namespace host
 
 /// Work for the program outside, because this package never touches the operating system.
 pub enum Want {
-    /// Write a file in the folder of the game, `cx.files.save_dir`: config.cfg, a saved game, a demo, console text.
+    /// Write a file in the folder of the game, `cx.files.save_dir`: config.cfg, a saved game, a demo, console text. Answer with `written`.
     Write { path: str, data: Vec<u8> }
     /// The next piece of a demo that is being recorded, in the same folder. An old file goes with the `first` one. The whole demo comes as
     /// a `Write` in the end. If it cannot be written, call `pieces_failed`.
@@ -52,7 +52,7 @@ pub struct Game {
     pub args: Vec<str> = []
     /// Folders beside id1 that hold a game, for `mods` and `game`. The program fills it.
     pub mods: Vec<str> = []
-    /// Saved games that `load` would find, without ".sav". The program fills it, and `save` adds to it.
+    /// Saved games that `load` would find, without ".sav". The program fills it, and `written` adds to it.
     pub saved: Vec<str> = []
     /// Frames that ran the server, and errors that ended a game (Host_Error).
     pub ticks: u64 = 0
@@ -76,6 +76,8 @@ pub struct Game {
     /// The last call of `frame` stopped to wait for a file: serve `wants`, then the next call finishes that frame.
     pub halted: bool = false
     answer: Option<Answer> = .None
+    /// Files of `save` that the program has not answered for yet.
+    saving: Vec<str> = []
     /// A connection over the network that is not open yet, 0 for none.
     dialing: u32 = 0
     /// The last server on another machine, for `reconnect`.

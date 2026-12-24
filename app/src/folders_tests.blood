@@ -60,6 +60,29 @@ test "files: our own over id1, a mod over both, the player's settings last, and 
     }
 }
 
+test "compiled shaders come from our own folder and from no other" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-files")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        make(root, ["b/id1/progs.dat", "b/id1/gfx.wad", "b/id1/shaders/x.spv", "b/mod/progs.dat", "b/mod/shaders/x.spv", "b/mod/Shaders/Y.SPV", "b/mod/shaders/x.norays.spv",
+            "me/id1/shaders/x.spv", "me/mod/shaders/x.spv", "save/shaders/x.spv", "own/progs.dat", "own/shaders/x.spv"])?
+        let s: qooked.gamedir.Setup = qooked.gamedir.Setup { base: "$root/b", own: "$root/own", games: ["mod"], share: "$root/me", save: "$root/save" }
+        let f: q.Files = qooked.gamedir.load(s)?
+        assert f.load_text("shaders/x.spv") == .Some("own/shaders/x.spv") && f.list("", ".spv") == ["shaders/x.spv"]
+        // Somebody else's game program with our renderer: qooked.film --plain
+        s.own = ""
+        f = qooked.gamedir.load(s)?
+        assert f.list("", ".spv") == []
+        qooked.gamedir.add_shaders(mut f, "$root/own")?
+        assert f.load_text("shaders/x.spv") == .Some("own/shaders/x.spv") && f.load_text("progs.dat") == .Some("b/mod/progs.dat")
+        // The game data lie in the folder of our release, beside our own files.
+        make(root, ["release/id1/gfx.wad", "release/qooked.game/progs.dat", "release/qooked.game/shaders/x.spv"])?
+        s = qooked.gamedir.Setup { base: "$root/release", own: "$root/release/qooked.game", games: ["qooked.game"] }
+        assert qooked.gamedir.load(s)?.load_text("shaders/x.spv") == .Some("release/qooked.game/shaders/x.spv")
+    }
+}
+
 test "on Windows: beside the program first, then the player's own folder, and nothing of Linux" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("qooked-folders")?

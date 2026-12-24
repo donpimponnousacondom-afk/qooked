@@ -197,10 +197,21 @@ fn Game.save(mut g: Game, a: q.Args) {
     let path: str = with_ending(a.at(1), ".sav")
     let .Some(text) = sv.save_game(mut g.cx, mut g.sv) else { return }
     g.cx.print("Saving game to $path...\n")
+    g.saving.push(path.clone())
     g.write(path, text)
-    let name: str = path[..path.len() - 4].clone()
-    if !g.saved.contains(name) { g.saved.push(name) }
-    g.cx.print("done.\n")
+}
+/// The answer to `Want.Write`: whether the file is there now. A saved game is done only then, and `load` finds it.
+pub fn Game.written(mut g: Game, path: str, ok: bool) {
+    if ok && path == "condump.txt" { g.cx.print("Dumped console text to condump.txt.\n") }
+    for i in 0..g.saving.len() {
+        if g.saving[i] != path { continue }
+        let _ = g.saving.try_remove(i)
+        if !ok { return }
+        let name: str = path[..path.len() - 4].clone()
+        if !g.saved.contains(name) { g.saved.push(name) }
+        g.cx.print("done.\n")
+        return
+    }
 }
 
 /// Host_Loadgame_f, first half: asks for the file.
@@ -228,11 +239,18 @@ fn Game.load_answer(mut g: Game) fails { q.Stop } {
         g.cx.print("ERROR: couldn't open.\n")
         return
     }
+    let text: str = q.from_bytes(data)
+    // The game goes on when there is nothing to load. What is wrong further down in the file ends it, as in C.
+    if sv.load_refused(g.cx, text) is .Some(why) {
+        g.ui.loading = false
+        g.cx.print("ERROR: $why\n")
+        return
+    }
     g.disconnect()
     g.shutdown_server(false)
     g.begin_loading()
     let before: u32 = g.cx.rng.seed
-    sv.load_game(mut g.cx, mut g.sv, q.from_bytes(data))?
+    sv.load_game(mut g.cx, mut g.sv, text)?
     if g.sv.active { g.trace_spawn(before) }
     if !g.sv.active {
         g.ui.loading = false

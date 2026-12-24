@@ -28,7 +28,6 @@ pub fn load(data: [u8]) -> Vm fails { BadProgs } {
     let fielddefs: Lump = lump(data, 24, 8, "field definitions")?
     let functions: Lump = lump(data, 32, 36, "functions")?
     let strings: Lump = lump(data, 40, 1, "strings")?
-    if strings.at + strings.n >= data.len() { fail BadProgs { why: "progs.dat strings go past end of file" } }
     let globals: Lump = lump(data, 48, 4, "globals")?
     let stride: u32 = std.bytes.load_u32_le(data, 56)
     if globals.n < 92 || globals.n > 65536 { fail BadProgs { why: "progs.dat has ${globals.n} globals" } }

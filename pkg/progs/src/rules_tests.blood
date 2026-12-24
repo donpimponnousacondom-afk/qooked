@@ -289,6 +289,28 @@ test "progs of the 2021 release find their builtins by name" {
 
 priv fn why_not(image: [u8]) -> str { try { let _ = load(image)?; "" } catch { BadProgs { why } => why } }
 
+test "the strings may be the last thing in the file, and end without a zero" {
+    provide { std.sys.Host } {
+        let image: Vec<u8> = std.sys.Fs.read(PROGS)?
+        let whole: Vm = load(image)?
+        let at: u64 = std.bytes.load_u32_le(image, 40).to_u64()
+        let n: u64 = std.bytes.load_u32_le(image, 44).to_u64()
+        // The same strings once more, at the end.
+        let place: u32 = image.len().to_u32()
+        for i in 0..n { let c: u8 = image[at + i]; image.push(c) }
+        for i in 0..4u32 { image[40 + i.to_u64()] = ((place >> (8 * i)) & 255).to_u8() }
+        let vm: Vm = load(image)?
+        assert(vm.strings.view_of()[0..n] == whole.strings.view_of()[0..n] && vm.funcs[5].name == whole.funcs[5].name)
+        image.truncate(image.len() - 1)
+        image[44] = (((n - 1) & 255)).to_u8()
+        image[45] = (((n - 1) >> 8) & 255).to_u8()
+        image[46] = (((n - 1) >> 16) & 255).to_u8()
+        assert(why_not(image) == "")
+        image.truncate(image.len() - 1)
+        assert(why_not(image) == "progs.dat strings go past end of file")
+    }
+}
+
 test "broken files are refused, never trusted" {
     provide { std.sys.Host } {
         let image: Vec<u8> = std.sys.Fs.read(PROGS)?

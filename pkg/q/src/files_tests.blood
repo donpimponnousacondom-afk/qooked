@@ -62,3 +62,42 @@ test "a mission pack is known however its folder is written, and under another g
     t.enter("quoth")
     assert t.hipnotic && !t.rogue
 }
+
+/// A pak file with these names, each file holding its own name.
+priv fn pak(names: [str]) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let dir: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("PACK")
+    let size: u64 = 0
+    for n in names { size += n.len() }
+    b.push_u32_le((12 + size).to_u32())
+    b.push_u32_le((names.len() * 64).to_u32())
+    for n in names {
+        dir.push_str(n)
+        for _ in n.len()..56 { dir.push_byte(0) }
+        dir.push_u32_le(b.len().to_u32())
+        dir.push_u32_le(n.len().to_u32())
+        b.push_str(n)
+    }
+    b.push_bytes(dir.view_of())
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "a broken pack leaves nothing behind" {
+    let f = Files.new()
+    f.add_file("two.cfg", to_bytes("mine"))
+    let bad: Vec<u8> = pak(["one.cfg", "two.cfg", "three.cfg"])
+    // The last file is longer than the pack.
+    bad[bad.len() - 2] = 1
+    assert (try f.add_pack("bad.pak", bad)).is_err()
+    assert !f.has("one.cfg") && f.load_text("two.cfg") == .Some("mine") && f.packs.len() == 1 && f.list("", "") == ["two.cfg"]
+    f.add_pack("good.pak", pak(["one.cfg", "two.cfg"]))?
+    assert f.load_text("one.cfg") == .Some("one.cfg") && f.load_text("two.cfg") == .Some("two.cfg")
+}
+
+test "a pack brings no compiled shaders" {
+    let f = Files.new()
+    f.add_file("shaders/a.comp.spv", to_bytes("ours"))
+    f.add_pack("mod.pak", pak(["shaders/a.comp.spv", "SHADERS\\B.SPV", "maps/a.bsp"]))?
+    assert f.load_text("shaders/a.comp.spv") == .Some("ours") && !f.has("shaders/b.spv") && f.has("maps/a.bsp")
+}

@@ -92,15 +92,16 @@ priv fn add(mut f: q.Files, dir: str, name: str, music: bool) needs { std.sys.Fs
 }
 
 /// Files that the game can read. A folder of Quake often holds other things too, videos for example.
-priv const USEFUL: [str; 21] = [
-    ".bsp", ".lit", ".ent", ".vis", ".mdl", ".spr", ".wav", ".lmp", ".wad", ".dat", ".cfg", ".rc", ".dem", ".loc", ".txt", ".spv", ".raw", ".hdr", ".tga", ".fgd", ".way"
+priv const USEFUL: [str; 20] = [
+    ".bsp", ".lit", ".ent", ".vis", ".mdl", ".spr", ".wav", ".lmp", ".wad", ".dat", ".cfg", ".rc", ".dem", ".loc", ".txt", ".raw", ".hdr", ".tga", ".fgd", ".way"
 ]
 priv fn useful(name: str) -> bool {
     for end in USEFUL { if name.ends_with(end) { return true } }
     false
 }
 
-/// `all`: a folder of our own, where everything has a purpose.
+/// `all`: a folder of our own, where everything has a purpose. Only from there come compiled shaders (.spv): those of strangers must not
+/// reach the driver of the graphics card, which trusts them.
 priv fn add_loose(mut f: q.Files, dir: str, under: str, music: bool, all: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
     let from: str = if under.is_empty() { dir.clone() } else { "$dir/$under" }
     for e in std.sys.Fs.list(from)? {
@@ -120,7 +121,7 @@ priv fn add_loose(mut f: q.Files, dir: str, under: str, music: bool, all: bool) 
 }
 
 /// Only the compiled shaders of a game folder, for running somebody else's game program with our renderer.
-pub fn add_shaders(mut f: q.Files, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } { add_loose(mut f, dir, "shaders", false, false)? }
+pub fn add_shaders(mut f: q.Files, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } { add_loose(mut f, dir, "shaders", false, true)? }
 
 priv fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
@@ -164,7 +165,10 @@ pub fn serve(mut g: host.Game, mut s: Setup) -> Left needs { std.sys.Fs } {
     let wants: Vec<host.Want> = std.mem.take(mut g.wants)
     for w in wants {
         match w {
-            .Write { path, data } => { let _ = write(mut g, path, data) }
+            .Write { path, data } => {
+                let ok: bool = write(mut g, path, data)
+                g.written(path, ok)
+            }
             .Append { path, data, first } => append(mut g, path, data, first)
             .Load { path } => {
                 let data: Option<Vec<u8>> = read_saved(g, s, path)
@@ -200,27 +204,13 @@ priv fn inside(mut g: host.Game, path: str) -> bool {
 }
 /// Writes a file anywhere, for the program itself.
 pub fn write_to(mut g: host.Game, to: str, data: Vec<u8>) -> bool needs { std.sys.Fs } {
-    let ok: bool = try {
-        std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
-        // First beside it: a full disk, a crash or a power cut must not cost an old saved game.
-        std.sys.Fs.write("$to.new", data)?
-        settle("$to.new")
-        std.sys.Fs.rename("$to.new", to)?
-        true
-    } catch { std.sys.IoError { .. } => false }
+    std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".") ?? ()
+    // First beside it: a full disk, a crash or a power cut must not cost an old saved game. The name there belongs to this process alone,
+    // because a second Qooked may save into the same slot. `write_durable` also waits until the file is on the disk, or some file systems
+    // keep the new name after a power cut and lose what is in the file. Where the system cannot wait, it goes without.
+    let ok: bool = (try std.sys.Fs.write_durable(to, data, .Stable)).is_ok() || (try std.sys.Fs.write_atomic(to, data)).is_ok()
     if !ok { g.cx.print("ERROR: couldn't write $to\n") }
     ok
-}
-
-/// Waits until a file is on the disk. Without it some file systems keep the new name after a power cut and lose what is in the file.
-/// Where the system cannot do it, everything goes on without.
-priv fn settle(path: str) needs { std.sys.Fs } {
-    try {
-        let fd: std.os.Fd = std.sys.Fs.open(path, .Append)?
-        let done = try std.sys.Fs.sync(fd, .Stable)
-        std.sys.Fs.close(move fd)?
-        done?
-    } catch { std.sys.IoError { .. } => {} }
 }
 
 /// A file that grows while the game runs.

@@ -47,7 +47,8 @@ priv fn file_key(name: str) -> str {
     if k.contains("\\") { k.replace("\\", "/") } else { k }
 }
 
-/// COM_LoadPackFile. Files of a pack that is added later win over earlier ones.
+/// COM_LoadPackFile. Files of a pack that is added later win over earlier ones. Compiled shaders in it are left out: ours are loose
+/// files, and those of strangers must not reach the driver of the graphics card.
 pub fn Files.add_pack(mut f: Files, name: str, move data: Vec<u8>) fails { BadPack } {
     if data.len() < 12 || data[0] != 'P' || data[1] != 'A' || data[2] != 'C' || data[3] != 'K' {
         fail BadPack { why: "$name is not a pak file" }
@@ -57,14 +58,18 @@ pub fn Files.add_pack(mut f: Files, name: str, move data: Vec<u8>) fails { BadPa
     if dir + bytes > data.len() { fail BadPack { why: "$name is cut off" } }
     let pack: u64 = f.packs.len()
     let count: u64 = bytes / 64
+    // All of it is looked at before anything is added: names of a pack that is refused would lead nowhere.
+    let found: Vec<(str, FileAt)> = Vec.with_capacity(count)
     for i in 0..count {
         let e: u64 = dir + i * 64
         let file: str = fixed_name(data, e, 56)
         let at: u64 = std.bytes.load_u32_le(data, e + 56).to_u64()
         let len: u64 = std.bytes.load_u32_le(data, e + 60).to_u64()
         if at + len > data.len() { fail BadPack { why: "$file in $name is cut off" } }
-        f.index.insert(file_key(file), FileAt { pack, at, len })
+        let key: str = file_key(file)
+        if !key.ends_with(".spv") { found.push((key, FileAt { pack, at, len })) }
     }
+    for e in found { f.index.insert(e.0.clone(), e.1) }
     f.packs.push(Pack { name: name.clone(), data: data, count, layer: f.layer })
 }
 

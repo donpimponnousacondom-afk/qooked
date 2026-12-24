@@ -74,10 +74,8 @@ pub fn command(mut cx: q.Ctx, mut u: Ui, c: cl.Client, a: q.Args) -> bool {
         "toggleconsole" => toggle_console(mut cx, mut u, c)
         "togglemenu" => toggle_menu(mut cx, mut u, c)
         "clear" => con_clear(mut u.con)
-        "condump" => {
-            u.con.files.push(WantFile { name: "condump.txt", data: con_dump(u.con) })
-            cx.print("Dumped console text to condump.txt.\n")
-        }
+        // The host says when it is written.
+        "condump" => u.con.files.push(WantFile { name: "condump.txt", data: con_dump(u.con) })
         "messagemode" | "messagemode2" => if c.cls.state == .Connected && !c.cls.playing {
             u.con.chat_team = name == "messagemode2"
             u.dest = .Message

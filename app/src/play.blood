@@ -208,26 +208,31 @@ fn Desk.recall(mut d: Desk) needs { std.sys.Fs } {
     ui.load_history(mut d.g.ui, old)
 }
 
-/// Saves the settings and closes everything, whatever happened before.
+/// The end, whatever happened before. The graphics card comes last, but before the window goes: after an error its driver may hang.
 fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
-    let report: str = if d.bench.on { d.report() } else { "" }
+    d.keep()
     if d.alive { d.r.close() }
     d.alive = false
+}
+
+/// Writes everything that has to stay, then says goodbye to other machines and on the terminal.
+fn Desk.keep(mut d: Desk) needs { std.sys.Host, plat.Host } {
     d.g.shutdown()
     // A measurement leaves the settings of the player alone.
     if d.bench.on { d.g.wants.clear() }
-    net.farewell(mut d.g.net, mut d.sock, d.g.cx.realtime)
-    d.sock.close()
+    let _ = qooked.gamedir.serve(mut d.g, mut d.setup)
+    let typed: str = ui.history_text(d.g.ui)
+    let to: str = d.history()
+    if typed.len() > 0 { let _ = qooked.gamedir.write_to(mut d.g, to, q.to_bytes(typed)) }
+    let report: str = if d.bench.on { d.report() } else { "" }
     if report.len() > 0 {
         let file: str = if d.bench.all { REPORT } else { "bench.txt" }
         let kept: bool = qooked.gamedir.write(mut d.g, file, std.bytes.of_str(report))
         std.sys.Stdio.write_out("\n$report\n") ?? ()
         if kept { std.sys.Stdio.write_out("This report is also in ${d.g.cx.files.save_dir}/$file\n") ?? () }
     }
-    let typed: str = ui.history_text(d.g.ui)
-    let to: str = d.history()
-    if typed.len() > 0 { let _ = qooked.gamedir.write_to(mut d.g, to, q.to_bytes(typed)) }
-    let _ = qooked.gamedir.serve(mut d.g, mut d.setup)
+    net.farewell(mut d.g.net, mut d.sock, d.g.cx.realtime)
+    d.sock.close()
     d.g.log = d.g.cx.take_out()
     d.say()
 }
@@ -463,16 +468,20 @@ priv fn Desk.picture(mut d: Desk, now: u64, shots: Vec<str>) needs { std.sys.Fs,
     for name in shots { d.shot(name) }
 }
 
+/// The next name for a picture in this folder. Empty when all numbers are taken.
+fn free_name(dir: str) -> str needs { std.sys.Fs } {
+    for n in 10000u32..20000 {
+        let digits: str = "$n"
+        let name: str = "qooked${digits[1..]}.png"
+        if !(std.sys.Fs.exists("$dir/$name") ?? false) { return name }
+    }
+    ""
+}
+
 /// SCR_ScreenShot_f
 priv fn Desk.shot(mut d: Desk, name: str) needs { std.sys.Fs, gpu.Vk } {
-    let file: str = name.clone()
-    let n: u64 = 0
-    while file.is_empty() {
-        let digits: str = "${10000 + n}"
-        let next: str = "qooked${digits[1..]}.png"
-        if !(std.sys.Fs.exists("${d.g.cx.files.save_dir}/$next") ?? false) || n > 8999 { file = next }
-        n += 1
-    }
+    let file: str = if name.is_empty() { free_name(d.g.cx.files.save_dir) } else { name.clone() }
+    if file.is_empty() { d.g.cx.print("No picture: ${d.g.cx.files.save_dir} has qooked0000.png to qooked9999.png already\n"); return }
     try {
         let (w, h, px) = d.r.picture()?
         // If it fails the console says why.

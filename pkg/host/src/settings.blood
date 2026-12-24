@@ -33,9 +33,15 @@ fn Game.exec(mut g: Game, a: q.Args) {
         text = g.cx.files.load_text(name)
     }
     if text.is_none() && name == "default.cfg" { text = .Some(DEFAULT_CFG) }
-    if q.same_nocase(name, "config.cfg") { g.settled = true }
-    let .Some(found) = text else { g.cx.print("couldn't exec $name\n"); return }
+    let own: bool = q.same_nocase(name, "config.cfg")
+    let .Some(found) = text else {
+        if own { g.settled = true }
+        g.cx.print("couldn't exec $name\n")
+        return
+    }
     g.cx.print("execing $name\n")
+    // A `wait` in it leaves the rest for a later frame, so only a command behind its last line knows that all of it was read.
+    if own { found.push("\nsettings_read\n") }
     g.cx.cmd.insert(found)
 }
 

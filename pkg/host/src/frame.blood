@@ -24,7 +24,7 @@ pub fn Game.frame(mut g: Game, dt: f64) -> bool {
         .Err(why) => g.stop(why)
     }
     if g.halted { return true }
-    // Config files may say `wait`; then their rest runs later.
+    // Also a game whose quake.rc does not ask for config.cfg has its settings now. After a `wait` the rest of the files is still to come.
     if g.dedicated || g.cx.cmd.text.is_empty() { g.settled = true }
     g.show()
     g.cx.framecount += 1

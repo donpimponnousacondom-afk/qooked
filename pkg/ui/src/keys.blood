@@ -136,8 +136,7 @@ priv fn chat_key(mut cx: q.Ctx, mut u: Ui, key: i32) {
         q.K_ENTER | q.K_KP_ENTER => {
             let say: str = if u.con.chat_team { "say_team" } else { "say" }
             // A quote in the message would end it early and run the rest as a command.
-            let words: str = q.from_bytes(u.con.chat).replace("\"", "'")
-            cx.cmd.add("$say \"$words\"\n")
+            cx.cmd.add("$say ${q.quoted(q.from_bytes(u.con.chat))}\n")
             end_chat(mut u)
         }
         q.K_BACKSPACE => if u.con.chat.len() > 0 { u.con.chat.truncate(u.con.chat.len() - 1) }
@@ -203,7 +202,7 @@ pub fn bindings_config(u: Ui) -> str {
     let out: str = if u.con.unbind_first { "unbindall\n" } else { "" }
     for i in 0..256 {
         let bound: str = binding(u, i.to_i32())
-        if !bound.is_empty() { out.push("bind \"${q.keynum_to_string(i.to_i32())}\" \"$bound\"\n") }
+        if !bound.is_empty() { out.push("bind \"${q.keynum_to_string(i.to_i32())}\" ${q.quoted(bound)}\n") }
     }
     out
 }

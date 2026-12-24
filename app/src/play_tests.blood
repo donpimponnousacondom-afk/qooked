@@ -85,6 +85,26 @@ test "without a graphics card nothing of the player is overwritten, and the cons
     }
 }
 
+test "settings, saved games and typed lines are on the disk before the graphics card is asked to stop" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-keep")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        let f: q.Files = q.Files.new()
+        f.save_dir = "$root/id1"
+        f.add_file("quake.rc", std.bytes.of_str("sensitivity 7\n"))
+        // The renderer runs, and whoever touched it here would need gpu.Vk.
+        let d: Desk = Desk { g: host.Game.new(move f, []), o: qooked.Options {}, setup: qooked.gamedir.Setup { save: "$root/id1", share: root.clone() }, alive: true }
+        ui.load_history(mut d.g.ui, "map start\n")
+        provide { Script([], plat.HostInfo {}, plat.PadState {}) } {
+            let _ = d.g.frame(0.1)
+            d.keep()
+        }
+        assert d.alive && d.g.quit && q.from_bytes(std.sys.Fs.read("$root/id1/config.cfg")?).contains("sensitivity \"7\"")
+        assert std.sys.Fs.read("$root/history.txt")? == q.to_bytes("map start\n")
+    }
+}
+
 /// A frame of the window that has this size and mode now.
 fn Desk.sees(mut d: Desk, move events: Vec<plat.HostEvent>, i: plat.HostInfo) needs { std.sys.Host, gpu.Vk, render.Pod } fails { Broken } {
     provide { Script(move events, i, plat.PadState {}) } {
@@ -212,4 +232,22 @@ test "the window opens as config.cfg says, then autoexec.cfg, then the command l
     f.add_file("autoexec.cfg", std.bytes.of_str("seta vid_width \"1920\"; set VID_HEIGHT 1080\nSETA vid_fullscreen 1\nset vid_width\nseta\n"))
     let other: qooked.Ready = qooked.Ready { o: qooked.options([])?, setup: qooked.gamedir.Setup {}, files: move f }
     assert first_mode(other) == Mode { w: 1920, h: 1080, full: true }
+}
+
+test "pictures get the next free number, and none is overwritten when there is none" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-shots")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir: str = t.path()
+        assert free_name("$dir/none") == "qooked0000.png" && free_name(dir) == "qooked0000.png"
+        for n in 10000u32..20000 {
+            let digits: str = "$n"
+            std.sys.Fs.write("$dir/qooked${digits[1..]}.png", [])?
+        }
+        assert free_name(dir) == ""
+        std.sys.Fs.remove("$dir/qooked9999.png")?
+        assert free_name(dir) == "qooked9999.png"
+        std.sys.Fs.remove("$dir/qooked0012.png")?
+        assert free_name(dir) == "qooked0012.png"
+    }
 }
