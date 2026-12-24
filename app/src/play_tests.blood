@@ -68,6 +68,7 @@ test "without focus no key stays down" {
 fn Desk.sees(mut d: Desk, move events: Vec<plat.HostEvent>, i: plat.HostInfo) needs { std.sys.Host, gpu.Vk, render.Pod } fails { Broken } {
     provide { Script(move events, i) } {
         d.take_input()
+        d.fit()
         d.window(false)?
     }
 }

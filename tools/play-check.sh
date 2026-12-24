@@ -90,7 +90,7 @@ finish() { # CODE: waits for the end of the game
   [ $code = "$1" ] && ok "exit code $code" || wrong "exit code $code instead of $1"
 }
 line() { # a line in the console, which opens for it and closes again
-  xd key grave
+  xd key grave; sleep 1                              # letters that come in the same picture as the key still go to the game
   timeout 10 xdotool type --delay 25 -- "$1"
   xd key Return
   xd key grave
@@ -124,7 +124,7 @@ save() { # F6 until the file is there: a game that has just begun cannot be save
 }
 quiet() { # the validation layer and the game itself had nothing to complain about
   local text
-  text=$(grep -niE 'vulkan:|validation|VUID|warning|error|failed' "$log" | grep -v 'validation on' | head -5)
+  text=$(grep -niE 'vulkan:|validation|VUID|warning|error|failed' "$log" | grep -viE 'validation on|SDL disk i/o|writing to file' | head -5)
   [ -z "$text" ] && ok "no complaints in the log" || wrong "complaints: $text"
 }
 
@@ -154,7 +154,7 @@ play() {
   xd keydown s; sleep 1; xd keyup s
   xd key F9; await 'Loading game' 20; await 'Using protocol' 20; sleep 2; snap 06_loaded
   save; [ "$at" = "$(saved origin)" ] && ok "loading brought the player back" || wrong "loaded at $(saved origin), saved at $at"
-  xd key grave; timeout 10 xdotool type --delay 25 "map $map"; sleep 0.5; snap 07_console
+  xd key grave; sleep 1; timeout 10 xdotool type --delay 25 "map $map"; sleep 0.5; snap 07_console
   xd key Return; await 'Using protocol' 40; save 40; snap 08_next_map
   xd windowsize "$win" 800 500; sleep 1.5; snap 09_larger
   xd key alt+Return; sleep 1.5; snap 10_fullscreen

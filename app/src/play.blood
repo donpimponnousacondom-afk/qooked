@@ -140,6 +140,7 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
         d.last = now
         d.take_input()
         if d.input.quit { return }
+        d.fit()
         d.speaker.before(mut d.g, qooked.pace.step(past))
         net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
         let _ = d.g.frame(qooked.pace.step(past))
@@ -282,6 +283,16 @@ priv fn latin(s: str) -> str {
 
 // The window ------------------------------------------------------------------------------------------------------------------------
 
+/// The game lays out its picture for the size that the window has now. Before its frame: scene and status bar have to agree.
+fn Desk.fit(mut d: Desk) needs { plat.Host } {
+    let i: plat.HostInfo = plat.Host.info()
+    if i.px_w == 0 || i.px_h == 0 || (i.px_w == d.w && i.px_h == d.h) { return }
+    d.w = i.px_w
+    d.h = i.px_h
+    d.g.resize(d.w.to_f32(), d.h.to_f32())
+    d.g.cx.dprint("Window ${d.w} x ${d.h}\n")
+}
+
 /// Mouse and keyboard as the game needs them now, and the size and mode of the window.
 fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
     let i: plat.HostInfo = plat.Host.info()
@@ -319,12 +330,6 @@ fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.
     }
 
     i = plat.Host.info()
-    if i.px_w > 0 && i.px_h > 0 && (i.px_w != d.w || i.px_h != d.h) {
-        d.w = i.px_w
-        d.h = i.px_h
-        d.g.resize(d.w.to_f32(), d.h.to_f32())
-        d.g.cx.dprint("Window ${d.w} x ${d.h}\n")
-    }
     let hdr: bool = wants_hdr(d.g.cx.cv, i)
     if hdr != d.hdr { d.restart_renderer()? }
     else if d.g.cx.cv.i(.VidVsync) != d.vsync && !d.bench.on {
