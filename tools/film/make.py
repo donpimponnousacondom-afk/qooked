@@ -350,14 +350,17 @@ class Film:
                 d["script"] = next(s for s in self.shots if s.name == d["script"][6:]).lines("script")
             s = Shot({"from": d["picture"], **d}, self.fps, self.d.get("settings", []))
             cmd = s.files(out / "scripts")
-            for x in self.d.get("settings", []) + ["r_quality 4", "r_renderscale 1", "r_autoquality 0", "r_motionblur 0"] + self.o.set:
+            # The camera stands still, so what the renderer leaves out in one picture it draws in the next.
+            scale = max(self.o.scale, 0.67)
+            for x in self.d.get("settings", []) + [f"r_quality {self.o.quality}", f"r_renderscale {scale:g}", "r_autoquality 0", "r_motionblur 0"] + self.o.set:
                 cmd += ["--set", x]
             size = self.o.size if self.o.size != "1280x720" else "1920x1080"
-            cmd += ["--fps", self.fps, "--size", size, "--from", d["picture"], "--to", d["picture"] + 1, "--warm", 32, "--quiet", "--out", out / d["name"]]
+            cmd += ["--fps", self.fps, "--size", size, "--from", d["picture"], "--to", d["picture"] + 1, "--warm", self.o.warm, "--quiet", "--out", out / d["name"]]
+            t = time.time()
             run(CALM + cmd + ([] if d.get("ui") else ["--no-ui"]))
             (out / d["name"] / "00000.png").rename(out / f"{d['name']}.png")
             (out / d["name"]).rmdir()
-            print(out / f"{d['name']}.png", flush=True)
+            print(out / f"{d['name']}.png", f"{time.time() - t:.0f} s", flush=True)
 
 
 def main():
