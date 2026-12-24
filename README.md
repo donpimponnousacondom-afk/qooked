@@ -64,7 +64,7 @@ These are the keys that LibreQuake sets. The original has keys of its own: Ctrl 
 - a graphics card with a driver for Vulkan 1.3
 - for the full picture: ray queries, which NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer cards have ([list of cards](docs/hardware.md))
 
-The first time you play, Qooked measures for some seconds and picks a quality that your card can keep up with. At 1920 x 1080 an NVIDIA L4, a card for servers, needs 5 milliseconds for a picture with the quality "high" and 9 with "ultra" ([more numbers](docs/hardware.md#measured-on-a-real-card)). We aim at 60 frames per second on a GeForce RTX 3060 or Radeon RX 6700 XT; nobody has measured those yet. Windows is on the [roadmap](docs/roadmap.md).
+The first time you play, Qooked measures for some seconds and picks a quality that your card can keep up with. At 1920 x 1080 an NVIDIA L4, a small card for servers, needs 5 milliseconds for a picture with the quality "high" and 7 to 10 with "ultra" ([more numbers](docs/hardware.md#measured-on-a-real-card)). We aim at 60 frames per second on a GeForce RTX 3060 or Radeon RX 6700 XT; nobody has measured those yet. Windows is on the [roadmap](docs/roadmap.md).
 
 ## How close it is to the original
 
@@ -114,7 +114,7 @@ build/qooked
 
 Version 0.1 is young. AI agents wrote it in one day, on 24 December 2026, and nobody has played it for long. The whole game is there. What we know to be missing or untested:
 
-- **One real graphics card has drawn it so far,** an NVIDIA L4 in a computer without a screen. Nobody has played it on one, and AMD and Intel are untested: all other pictures came from Mesa's lavapipe, a Vulkan driver for the CPU. If your card shows something odd, please [tell us](https://github.com/donpimponnousacondom-afk/qooked/issues).
+- **Two real graphics cards have drawn it so far,** an NVIDIA L4 and an RTX PRO 6000, both made for servers and without a screen. Nobody has played it on a real card yet, and AMD and Intel are untested. We wrote it with Mesa's lavapipe, a Vulkan driver for the CPU. If your card shows something odd, please [tell us](https://github.com/donpimponnousacondom-afk/qooked/issues).
 - HDR output, gamepads and Wayland have only been tried with stand-ins, network games only inside one computer, and nobody has listened to the sound with ears.
 - We only have free data. The original Quake and its mission packs should work, but we could not try them.
 - No QuakeWorld, no replacement textures, no music as mp3 or flac.

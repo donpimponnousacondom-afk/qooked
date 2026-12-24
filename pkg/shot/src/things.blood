@@ -120,7 +120,8 @@ fn map_things(b: model.Bsp) -> Vec<Thing> {
         if e.contains("alpha") && num_at(e, "alpha") > 0.0 { t.alpha = num_at(e, "alpha") }
         let m: str = text_at(e, "model")
         if m.starts_with("*") {
-            if class.starts_with("trigger_") || class == "func_episodegate" { continue }
+            // The game gives none of these a model that the player sees.
+            if class.starts_with("trigger_") || class.starts_with("info_") || class == "func_episodegate" { continue }
             let n: u64 = q.atoi(m[1..m.len()]).to_u64()
             if n >= b.submodels.len() { continue }
             t.model = m

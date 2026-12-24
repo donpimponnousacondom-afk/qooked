@@ -10,7 +10,7 @@
 
 It needs build/film (tools/heavy blood build qooked.film.main --release -o build/film), ffmpeg, numpy, scipy and Pillow.
 """
-import argparse, hashlib, json, os, pathlib, shutil, subprocess, sys, threading, time
+import argparse, concurrent.futures, hashlib, json, os, pathlib, shutil, subprocess, sys, threading, time
 import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -286,6 +286,7 @@ class Film:
         cmd += ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-threads", "8", str(silent)]
         enc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
         look = letters.Letters(self)
+        pool, waiting = concurrent.futures.ThreadPoolExecutor(4), []
         t = time.time()
         k = 0
         readers = [self.frames(s) for s in self.shots]
@@ -301,8 +302,13 @@ class Film:
                     x = (over + 1) / (nxt.lead + 1)
                     x = x * x * (3 - 2 * x)
                     pic = letters.mix(pic, next(readers[i + 1]), x)
-                enc.stdin.write(look.picture(s, k, j, pic).tobytes())
+                waiting.append(pool.submit(look.finish, k, pic, look.prepare(k)))
+                if len(waiting) == 12:
+                    enc.stdin.write(waiting.pop(0).result().tobytes())
                 k += 1
+        for w in waiting:
+            enc.stdin.write(w.result().tobytes())
+        pool.shutdown()
         enc.stdin.close()
         if enc.wait() != 0:
             raise SystemExit("ffmpeg could not write the film")

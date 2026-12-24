@@ -223,13 +223,22 @@ class Letters:
         return i.iron
 
     def picture(self, shot, k, j, pic):
+        return self.finish(k, pic, self.prepare(k))
+
+    def prepare(self, k):
+        """What must be read in the order of the film: the pictures that fill the name."""
+        t = (k + 0.5) / self.film.fps
+        return {i.d["fill"]: self.texture(i.d["fill"], k) for i in self.items if "fill" in i.d and i.a <= t < i.b and t >= i.d["ignite"]}
+
+    def finish(self, k, pic, fills):
+        """Picture k of the film with its letters. Several of these may run at the same time."""
         t = (k + 0.5) / self.film.fps
         now = [i for i in self.items if i.a <= t < i.b]
         if not now:
             return pic
         x = light(pic)
         for i in now:
-            x = getattr(self, i.kind)(i, t, k, x)
+            x = getattr(self, i.kind)(i, t, k, x, *((fills,) if i.kind == "name" else ()))
         out = shown(x, k)
         # The bars above and below a wide picture stay black, whatever glows.
         bar = (self.h - getattr(self.film, "high", self.h)) // 2
@@ -277,7 +286,7 @@ class Letters:
         glow = self.up(i.near) * 0.5 + self.up(i.far) * 1.3 + self.up(i.wide) * 1.2
         return soft(x + EMBER * glow[..., None] * (0.10 + 1.1 * heat) * a)
 
-    def name(self, i, t, k, x):
+    def name(self, i, t, k, x, fills):
         """QOOKED: embers at first, white-hot at the moment `ignite`, then full of lava."""
         dt = t - i.d["ignite"]
         grow = 1 + 0.05 * smooth(0, 1, (t - i.a) / (i.b - i.a)) * i.d.get("grow", 1)
@@ -297,7 +306,7 @@ class Letters:
         breathe = 1 + 0.10 * float(self.wobble[(k * 2) % 4000])
         dim = i.d.get("dim", 0.5) * smooth(0, 0.5, dt)
         x = x * (0.65 + 0.35 * (1 - smooth(0, 0.3, dt)) if dim == 0 else 1 - dim)
-        fill = np.full_like(x, 0.25) * EMBER if "fill" not in i.d else self.texture(i.d["fill"], k)
+        fill = np.full_like(x, 0.25) * EMBER if "fill" not in i.d else fills[i.d["fill"]]
         # Never darker than glowing iron: the name must be read over everything.
         lava = np.maximum(fill, EMBER * 0.30) * 0.75 + self.molten(i) * (0.55 + 0.06 * breathe)
         face = lava * (1 - heat) + HOT * heat

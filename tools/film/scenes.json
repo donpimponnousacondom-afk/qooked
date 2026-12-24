@@ -78,7 +78,7 @@
     {"kind": "name", "from": 12.55, "to": 18.5, "ignite": 13.625, "size": 132, "y": 0.45, "fill": "end", "dim": 0.62},
     {"kind": "flash", "from": 18.5, "to": 18.9, "much": 0.3},
     {"kind": "flash", "from": 36.5, "to": 37.0, "much": 0.5},
-    {"kind": "word", "text": "RAY TRACING", "from": 36.5, "to": 39.125, "size": 118, "y": 0.5, "track": 0.07},
+    {"kind": "word", "text": "RAY TRACING", "from": 36.5, "to": 39.125, "size": 104, "y": 0.70, "track": 0.07},
     {"kind": "word", "text": "HDR", "from": 39.5, "to": 41.0, "size": 170, "y": 0.5, "track": 0.10},
     {"kind": "word", "text": "CHAINSAW", "from": 42.5, "to": 43.625, "size": 130, "y": 0.40, "track": 0.07},
     {"kind": "dark", "from": 48.5, "to": 58.0, "in": 0.01, "much": 0.45},
