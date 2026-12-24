@@ -116,13 +116,13 @@ test "scene: maps leave nothing behind" {
 
 test "scene: a map without light data is bright, with rays and without" {
     provide { gpu.Vk, Pod, std.sys.Host } {
-        let s: GeoStage = geo_open(["lq_e1m1"], [])?
-        let d: Vec<u8> = std.sys.Fs.read("data/maps/lq_e1m1.bsp")?
+        let s: GeoStage = geo_open(["start"], [])?
+        let d: Vec<u8> = std.sys.Fs.read("data/maps/start.bsp")?
         d.put_u32_le(8 + 8 * 8, 0)
         s.cx.files.add_file("maps/unlit.bsp", move d)
         for level in ["0", "1"] {
             let _ = s.cx.cv.set_name("r_quality", level)
-            let px: Vec<u8> = geo_draw(mut s, "unlit", q.v3(177.0, -471.0, 217.0), q.v3(26.0, 269.0, 0.0), [], "0")?
+            let px: Vec<u8> = geo_draw(mut s, "unlit", q.v3(-1152.0, -672.0, 54.0), q.v3(0.0, 0.0, 0.0), [], "0")?
             let sum: u64 = 0
             for x in px { sum += x.to_u64() }
             std.sys.Stdio.eprintln("r_quality $level: ${sum / px.len()} on average, ${over_limit(px, 40)} of ${px.len()} pixels are no black")

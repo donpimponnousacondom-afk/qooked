@@ -246,7 +246,7 @@ test "when there is hardly room for the work, materials are made in small groups
         let sh: Shaders = Shaders {}
         let m: Materials = mat_open(mut cx, mut sh)?
         m.quality = 1
-        let b: model.Bsp = mat_map("lq_e1m1")?
+        let b: model.Bsp = mat_map("start")?
         let count: u64 = 0
         for t in b.textures { if t.pixels.len() > 0 { count += 1 } }
         assert gpu.Vk.wait_idle() == 0
