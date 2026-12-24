@@ -83,8 +83,8 @@ pub fn sbar_init(mut cx: q.Ctx, mut u: Ui) {
     s.scorebar = pic(mut cx, mut u, "scorebar")
     s.disc = pic(mut cx, mut u, "disc")
     // C asks the command line which game it is. The pictures tell it as well.
-    s.hipnotic = cx.files.is_hipnotic() || quiet_pic(mut cx, mut u, "inv_laser").is_some()
-    s.rogue = cx.files.is_rogue() || quiet_pic(mut cx, mut u, "r_invbar1").is_some()
+    s.hipnotic = cx.files.hipnotic || quiet_pic(mut cx, mut u, "inv_laser").is_some()
+    s.rogue = cx.files.rogue || quiet_pic(mut cx, mut u, "r_invbar1").is_some()
     if s.hipnotic {
         for state in STATES { for w in HIP_WEAPONS { s.hip_weapons.push(pic(mut cx, mut u, "$state$w")) } }
         s.hip_items = pics(mut cx, mut u, ["sb_wsuit", "sb_eshld"])

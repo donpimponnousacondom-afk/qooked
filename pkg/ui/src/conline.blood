@@ -150,12 +150,20 @@ pub fn history_text(u: Ui) -> str {
 }
 pub fn load_history(mut u: Ui, s: str) { for l in s.lines() { remember(mut u.con, l) } }
 
+/// Another game starts with a new interface, but with the same console: its text and the lines that were typed stay.
+pub fn keep_console(mut u: Ui, old: Ui) {
+    u.con.history = old.con.history.clone()
+    u.con.hist = u.con.history.len()
+    put(mut u.con, old.con.raw, 0.0)
+}
+
 /// Con_TabComplete: the first Tab completes as far as all matches agree and lists them, the next ones go through the list,
 /// with Shift backwards.
 priv fn complete(mut cx: q.Ctx, mut u: Ui) {
     let line: str = q.from_bytes(u.con.line.view_of()[0..u.con.pos])
     if line.is_empty() { return }
-    let first: bool = u.con.tab.is_empty()
+    // With the cursor in front of the word that was completed it is about another word.
+    let first: bool = u.con.tab.is_empty() || u.con.pos < u.con.tab_from
     if first { u.con.tab_from = word_start(u.con.line, u.con.pos) }
     let from: u64 = u.con.tab_from
     let word: str = q.from_bytes(u.con.line.view_of()[from..u.con.pos])
@@ -252,6 +260,10 @@ priv fn find_matches(cx: q.Ctx, u: Ui, command: str, typed: str) -> Vec<Match> {
             }
         }
         "playdemo" | "timedemo" | "record" => for f in cx.files.list("", ".dem") { add_match(mut out, partial, f[0..f.len() - 4].clone(), "") }
+        "game" => {
+            add_match(mut out, partial, "id1", "")
+            for m in u.mods { add_match(mut out, partial, m, "") }
+        }
         "exec" => for f in cx.files.list("", ".cfg") { add_match(mut out, partial, f, "") }
         "load" | "save" => {
             for f in cx.files.list("", ".sav") { add_match(mut out, partial, f[0..f.len() - 4].clone(), "") }

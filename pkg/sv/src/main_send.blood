@@ -407,8 +407,8 @@ fn write_clientdata(mut cx: q.Ctx, mut sv: Server, e: u32, mut m: q.Msg) fails {
     m.byte(rockets)
     m.byte(cells)
     let weapon: i32 = sv.vm.f(e, progs.E_WEAPON).to_i32()
-    // In a mission pack `weapon` holds one bit of 32 (!standard_quake).
-    m.byte(if cx.files.mission != "" { lowest_bit(weapon) } else { weapon })
+    // In the mission packs `weapon` holds one bit of 32 (!standard_quake).
+    m.byte(if cx.files.hipnotic || cx.files.rogue { lowest_bit(weapon) } else { weapon })
     if bits & q.SU_WEAPON2 != 0 { m.byte(gun >> 8) }
     if bits & q.SU_ARMOR2 != 0 { m.byte(armor.to_i32() >> 8) }
     if bits & q.SU_AMMO2 != 0 { m.byte(ammo >> 8) }

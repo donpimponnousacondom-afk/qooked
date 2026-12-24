@@ -91,6 +91,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "version" => g.cx.print("Qooked, a port of Quake 1.09 to Blood\n")
         "quit" => g.ask_quit()?
         "writeconfig" => {
+            if a.len() < 2 && g.dedicated { g.cx.print("writeconfig <filename> : a server has no settings of a player\n"); return true }
             let path: str = if a.len() > 1 { with_extension(a.at(1), ".cfg") } else { "config.cfg" }
             if good_path(path) { g.write(path, g.config()) }
         }
@@ -106,7 +107,9 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
             if a.len() == 2 { g.changelevel(a.at(1))? } else { g.cx.print("changelevel <levelname> : continue game on a new level\n") }
         }
         "restart" => g.restart()?
-        "reconnect" => g.reconnect()
+        "reconnect" => g.join_again()?
+        // Private: what the server sends before a new map.
+        "reconnect_now" => g.reconnect()
         "connect" => if g.dedicated { g.cx.print("A dedicated server cannot join a game\n") } else { g.connect(a.at(1))? }
         "disconnect" => {
             g.disconnect()
@@ -122,7 +125,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
             if maps.len() == 0 { g.cx.print("no maps\n") } else {
                 let pick: u64 = g.cx.rng.next().to_u64() % maps.len()
                 g.cx.print("Starting map ${maps[pick]}...\n")
-                g.cx.cmd.add("map ${maps[pick]}\n")
+                g.cx.cmd.add("map \"${maps[pick]}\"\n")
             }
         }
         "mods" => g.list_mods()
@@ -204,6 +207,7 @@ priv fn Game.demo_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         g.cl.cls.demonum = next
     }
     let done: bool = cl.demo_command(mut g.cx, mut g.cl, a)?
+    g.write_recordings()
     if done && g.cl.cls.playing && (name == "playdemo" || name == "timedemo") {
         if g.ui.dest == .Console { g.ui.dest = .Game }
     }
@@ -315,16 +319,37 @@ priv fn Game.game(mut g: Game, a: q.Args) {
     if a.len() < 2 { g.cx.print("\"game\" is \"${g.cx.files.game}\"\n"); return }
     let name: str = a.at(1)
     if !good_path(name) || name.contains("/") { g.cx.print("gamedir should be a single directory name, not a path\n"); return }
-    if q.same_nocase(name, g.cx.files.game) { g.cx.print("\"game\" is already \"$name\"\n"); return }
-    let known: bool = q.same_nocase(name, "id1")
-    for m in g.mods { if q.same_nocase(m, name) { known = true; name = m.clone() } }
-    if !known { g.cx.print("No such game directory \"$name\"\n"); return }
-    // A demo that is being recorded belongs into the folder of this game.
-    if g.cl.cls.recording { let _ = cl.demo_command(mut g.cx, mut g.cl, q.tokenize("stop")) ?? false }
-    g.keep_recording()
-    if g.settled { g.write("config.cfg", g.config()) }
+    let pack: str = a.at(2)
+    if pack.len() > 0 {
+        if pack != "-hipnotic" && pack != "-rogue" && pack != "-quoth" { g.cx.print("invalid mission pack argument to \"game\"\n"); return }
+        if q.same_nocase(name, "id1") { g.cx.print("no mission pack arguments to id1 game\n"); return }
+        pack = pack[1..].clone()
+        if q.same_nocase(name, pack) { pack = "" }
+    }
+    // The same game with a mission pack under it is another one.
+    let same_pack: bool = if pack == "rogue" { g.cx.files.rogue } else if pack.len() > 0 { g.cx.files.hipnotic } else { !g.over_a_pack() }
+    if q.same_nocase(name, g.cx.files.game) && same_pack { g.cx.print("\"game\" is already \"$name\"\n"); return }
+    if !g.has_folder(mut name) || (pack.len() > 0 && !g.has_folder(mut pack)) { return }
+    // What belongs to this game goes into its folder, before the folder changes.
+    cl.end_recording(mut g.cx, mut g.cl)
+    g.write_recordings()
+    g.save_settings()
     g.asked = true
-    g.wants.push(Want.Game { name })
+    g.wants.push(Want.Game { name, pack })
+}
+
+/// Whether the game lies over a mission pack and is none itself.
+priv fn Game.over_a_pack(g: Game) -> bool {
+    for p in ["hipnotic", "quoth", "rogue"] { if q.same_nocase(g.cx.files.game, p) { return false } }
+    g.cx.files.hipnotic || g.cx.files.rogue
+}
+
+/// Whether there is a folder of a game with this name, which then gets the capitals of the folder.
+priv fn Game.has_folder(mut g: Game, mut name: str) -> bool {
+    if q.same_nocase(name, "id1") { return true }
+    for m in g.mods { if q.same_nocase(m, name) { name = m.clone(); return true } }
+    g.cx.print("No such game directory \"$name\"\n")
+    false
 }
 
 priv fn Game.list_mods(mut g: Game) {

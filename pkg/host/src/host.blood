@@ -6,6 +6,9 @@ namespace host
 pub enum Want {
     /// Write a file in the folder of the game, `cx.files.save_dir`: config.cfg, a saved game, a demo, console text.
     Write { path: str, data: Vec<u8> }
+    /// The next piece of a demo that is being recorded, in the same folder. An old file goes with the `first` one. The whole demo comes as
+    /// a `Write` in the end. If it cannot be written, call `pieces_failed`.
+    Append { path: str, data: Vec<u8>, first: bool }
     /// Host_Loadgame_f: read this file from the same folder and answer with `loaded`. Commands wait until then.
     Load { path: str }
     /// The menu lists saved games: read s0.sav to s19.sav and answer with `saves`.
@@ -14,8 +17,9 @@ pub enum Want {
     Shot { path: str }
     /// VID_Restart: give the window the size and mode of the vid_ settings.
     Video
-    /// COM_Game_f: read the files of this game (id1 stays beneath) and answer with `change_game`.
-    Game { name: str }
+    /// COM_Game_f: read the files of this game and answer with `change_game`. id1 stays beneath, and so does the mission pack `pack` if
+    /// it is not empty.
+    Game { name: str, pack: str }
 }
 
 /// The answer to `Want.Load`.
@@ -72,6 +76,10 @@ pub struct Game {
     answer: Option<Answer> = .None
     /// A connection over the network that is not open yet, 0 for none.
     dialing: u32 = 0
+    /// The last server on another machine, for `reconnect`.
+    last_server: str = ""
+    /// The game appeared in this frame (the last signon).
+    arrived: bool = false
     /// Every connection that a client of our server has.
     guests: Vec<u32> = []
     searching: bool = false
@@ -160,10 +168,12 @@ pub fn Game.shutdown(mut g: Game) {
     if g.quit { return }
     g.disconnect()
     g.shutdown_server(false)
-    g.keep_recording()
-    if !g.dedicated && g.settled { g.write("config.cfg", g.config()) }
+    g.save_settings()
     g.quit = true
 }
+
+/// Host_WriteConfiguration. A server on a terminal has not read config.cfg, so it does not write it either.
+fn Game.save_settings(mut g: Game) { if g.settled && !g.dedicated { g.write("config.cfg", g.config()) } }
 
 fn Game.write(mut g: Game, path: str, text: str) { g.write_bytes(path, q.to_bytes(text)) }
 /// Settings and demos can be used again at once (exec, playdemo), so they join the files of the game too.
@@ -172,12 +182,15 @@ fn Game.write_bytes(mut g: Game, path: str, move data: Vec<u8>) {
     g.wants.push(Want.Write { path: path.clone(), data: data })
 }
 
-/// A demo whose recording has ended goes into the folder of the game.
-fn Game.keep_recording(mut g: Game) {
-    let .Some(rec) = cl.take_recording(mut g.cl) else { return }
-    let (name, data): (str, Vec<u8>) = rec
-    g.write_bytes(name, move data)
+/// Every recording that has ended becomes a file at once, so that the next command can play it.
+fn Game.write_recordings(mut g: Game) {
+    while cl.take_recording(mut g.cl) is .Some(rec) {
+        let (name, data): (str, Vec<u8>) = rec
+        g.write_bytes(name, move data)
+    }
 }
+/// `Want.Append` cannot be done, for example because the disk is full. The recording goes on and is written when it ends.
+pub fn Game.pieces_failed(mut g: Game) { cl.keep_pieces(mut g.cl) }
 
 /// The answer to `Want.Load`: the file, or `.None` if it cannot be read.
 pub fn Game.loaded(mut g: Game, path: str, move data: Option<Vec<u8>>) {
@@ -204,10 +217,8 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     g.asked = false
     g.settled = false
     g.cx.files = move files
-    // The end of the old game is still to be heard: its music and its sounds stop.
-    let last: Vec<q.SndCmd> = std.mem.take(mut g.cl.sounds)
+    g.mixer.forget_files()
     g.cl = cl.Client.new()
-    g.cl.sounds = last
     let seats: u32 = g.sv.maxclients
     g.sv = sv.Server.new()
     g.sv.maxclients = seats
@@ -216,12 +227,10 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     g.cx.cv.serial += 1
     g.check_registered()
     if seats > 1 { g.cx.cv.set(.Deathmatch, "1") }
-    let w: f32 = g.ui.w
-    let h: f32 = g.ui.h
-    let lines: str = ui.history_text(g.ui)
-    g.ui = ui.Ui.new(mut g.cx)
-    ui.load_history(mut g.ui, lines)
-    ui.resize(mut g.cx, mut g.ui, w, h)
+    let fresh: ui.Ui = ui.Ui.new(mut g.cx)
+    let old: ui.Ui = std.mem.replace(mut g.ui, move fresh)
+    ui.keep_console(mut g.ui, old)
+    ui.resize(mut g.cx, mut g.ui, old.w, old.h)
     g.cx.print("\"game\" is now \"${g.cx.files.game}\"\n")
     // After what was typed behind `game`, as in C: "game mod; map start" starts the map.
     g.cx.cmd.add(if g.dedicated { "exec autoexec.cfg\n" } else { "exec quake.rc\n" })
@@ -230,7 +239,10 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
 // Input. The program calls these before `frame`.
 
 /// Key_Event
-pub fn Game.key(mut g: Game, key: i32, down: bool) { ui.key_event(mut g.cx, mut g.ui, g.cl, key, down) }
+pub fn Game.key(mut g: Game, key: i32, down: bool) {
+    if key == q.K_TAB && down { g.ui.mods = g.mods.clone() }
+    ui.key_event(mut g.cx, mut g.ui, g.cl, key, down)
+}
 /// Char_Event
 pub fn Game.char(mut g: Game, ch: i32) { ui.char_event(mut g.cx, mut g.ui, ch) }
 /// Mouse movement in counts. It does nothing while a menu or the console is open.

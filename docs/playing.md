@@ -194,9 +194,9 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_light_scale` | 1 | strength of the lamps |
 | `r_lampcolor` | 1 | torches shine orange, neon tubes bluish; 0 leaves them white as in 1996. Counts from the next map on |
 | `r_wateralpha` | 1 | how solid water and slime look: from 0 to 0.99 you choose, 1 leaves it to the map. In a map that was not made for clear water they are always solid |
+| `r_slimealpha` | 0 | the same for slime alone; 0 and 1 are like water |
 | `r_waterwarp` | 1 | the picture sways under water |
-| `r_skyfog` | 0.5 | how much of the map's fog lies over the sky |
-| `r_particles`, `r_particle_scale` | 1 | sparks, smoke and blood, and their size |
+| `r_particles`, `r_particle_scale` | 1 | sparks, smoke and blood, and how many of them |
 | `r_decals` | 1 | burns, bullet holes and blood on the walls |
 | `r_lerpmodels`, `r_lerpmove` | 1 | monsters move smoothly; 0 is jerky as in 1996 |
 | `r_dynamic` | 1 | explosions and muzzle flashes light the room |
@@ -209,10 +209,9 @@ These have a name, and some have a row in the menu, but they change nothing yet:
 
 | Setting | Default | |
 |---|---|---|
-| `r_detail` | 1 | fine structure on walls when you stand close |
 | `r_classic` | 0 | big pixels and flat light, as in 1996. For now it only turns off the switches above |
-| `r_emissive_scale` | 1 | strength of what glows by itself |
-| `r_slimealpha`, `r_lavaalpha`, `r_telealpha` | 0 | how solid slime, lava and teleporters look |
+| `r_lavaalpha`, `r_telealpha` | 0 | how solid lava and teleporters look |
+| `r_skyfog` | 0.5 | how much of the map's fog lies over the sky |
 
 ### Window and HDR
 
@@ -337,7 +336,7 @@ QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's 
 ./qooked -dedicated 8 +map lqdm1
 ```
 
-It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. Without `+map` it takes the map `start`. For a game against the monsters:
+It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. If you start it with `nohup`, it goes on when its terminal is closed. If the port is in use, it says so and ends. Without `+map` it takes the map `start`. For a game against the monsters:
 
 ```sh
 ./qooked -dedicated 4 +deathmatch 0 +coop 1 +skill 2 +map start
@@ -348,7 +347,7 @@ It reads `autoexec.cfg`, too, but not `config.cfg`: what you have set for yourse
 ## Saved games, demos and pictures
 
 - `save name` and `load name`, the menu with its 20 places, or F6 and F9. QuakeSpasm can read the files, and the other way around, as long as both have the same game data.
-- `record name` writes everything from now on into `name.dem`, `record name lq_e1m1` starts that map first, `stop` ends it. `playdemo name` plays it, `timedemo name` plays it as fast as possible and tells the frame rate. Demos of Quake and QuakeSpasm work.
+- `record name` writes everything from now on into `name.dem`, piece by piece while you play, `record name lq_e1m1` starts that map first, `stop` ends it. `playdemo name` plays it, `timedemo name` plays it as fast as possible and tells the frame rate. Demos of Quake and QuakeSpasm work.
 - `screenshot` or F12 writes a PNG file.
 
 All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its name beside that:
@@ -356,7 +355,7 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 | File | |
 |---|---|
 | `config.cfg`, `autoexec.cfg` | settings and keys, and your own additions |
-| `NAME.sav`, `NAME.dem` | saved games and demos |
+| `NAME.sav`, `NAME.dem` | saved games, and demos, which grow while they are recorded |
 | `qooked0000.png` and so on | pictures of the screen |
 | `qconsole.log` | the text of the console, if you started with `-condebug` |
 | `bench.txt`, `measure/` | the last report of `--bench`, and what `--measure` found |
@@ -379,7 +378,9 @@ game mymod
 game id1          // back
 ```
 
-A mod begins with your settings of `id1` and keeps its own from then on. Qooked reads the files of a game when it starts, or when `game` changes to it. What you put into the folder later is there the next time.
+A mod that builds on a mission pack needs both: `./qooked -game hipnotic -game mymod`, or `game mymod -hipnotic` in the console, also with `-rogue` and `-quoth`.
+
+What you put into your own folder for `id1`, maps for example, is there in every mod too. A mod begins with your settings of `id1` and keeps its own from then on. Qooked reads the files of a game when it starts, or when `game` changes to it. What you put into the folder later is there the next time.
 
 Mods for QuakeSpasm that need its extensions should work: more entities, big maps (BSP2, 2PSB), coloured light (`.lit`), fog and skies, transparent things, the builtins that QuakeSpasm has. A mod with its own `progs.dat` has no chainsaw. Music as `.mp3`, `.flac` or `.opus`, replacement textures and maps of Half-Life or Quake 64 do not work.
 

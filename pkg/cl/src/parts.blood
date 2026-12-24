@@ -283,8 +283,8 @@ pub fn rocket_trail(mut cx: q.Ctx, mut c: Client, start: q.Vec3, end: q.Vec3, ki
         }
         let ok: bool = c.v.parts.add(p)
         if !ok { return }
-        // C moves by one unit for each particle, not by the step.
-        at = at.add(dir)
+        // C moves by one unit for each particle, not by the step. More than one particle for each unit must not run ahead of the rocket.
+        at = at.ma(std.f32.min(step, 1.0), dir)
     }
 }
 

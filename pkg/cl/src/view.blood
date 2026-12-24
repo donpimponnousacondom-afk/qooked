@@ -215,7 +215,8 @@ priv fn update_blend(cx: q.Ctx, mut c: Client, contents: i32, mut out: q.Scene) 
     }
     out.hurt = 0.0
     let kick: f32 = cx.cv.f(.VKicktime)
-    if c.v.dmg_time > 0.0 && kick > 0.0 { out.hurt = c.v.dmg_hurt * std.f32.min(c.v.dmg_time / kick, 1.0) }
+    // `view_roll` counts the time down, but not in an intermission.
+    if c.v.dmg_time > 0.0 && kick > 0.0 && c.st.intermission == 0 { out.hurt = c.v.dmg_hurt * std.f32.min(c.v.dmg_time / kick, 1.0) }
 }
 
 /// V_AddIdle: the slow sway of a drunk or of the intermission camera.
@@ -252,7 +253,7 @@ priv fn gun_angle(cx: q.Ctx, mut c: Client) {
 /// V_CalcIntermissionRefdef
 priv fn intermission_view(cx: q.Ctx, mut c: Client) {
     let e: Ent = view_ent(c)
-    c.v.org = e.origin
+    c.v.org = finite_or(e.origin, c.v.org)
     c.v.angles = finite_or(idle(cx, c.st.time, 1.0, e.angles), e.angles)
 }
 
@@ -290,6 +291,7 @@ priv fn bound_view(org: q.Vec3, at: q.Vec3) -> q.Vec3 {
 priv fn player_view(mut cx: q.Ctx, mut c: Client) {
     drift_pitch(mut cx, mut c)
     let e: Ent = view_ent(c)
+    e.origin = finite_or(e.origin, q.Vec3 {})
     // The body faces where the player looks. Entity pitch is the other way round.
     let body: q.Vec3 = q.v3(-1.0 * c.st.viewangles.x, c.st.viewangles.y, e.angles.z)
     // It keeps these angles: `damage` measures the next hit against them, before the server's next angles arrive.
@@ -307,7 +309,8 @@ priv fn player_view(mut cx: q.Ctx, mut c: Client) {
     if c.st.maxclients <= 1 {
         c.v.org = c.v.org.ma(cx.cv.f(.ScrOfsx), axes.forward).ma(cx.cv.f(.ScrOfsy), axes.right).ma(cx.cv.f(.ScrOfsz), axes.up)
     }
-    c.v.org = bound_view(c.v.org, e.origin)
+    // `scr_ofsx 1e99` is no place either.
+    c.v.org = bound_view(finite_or(c.v.org, e.origin), e.origin)
 
     c.v.gun_angles = c.st.viewangles
     gun_angle(cx, mut c)

@@ -156,7 +156,7 @@ fn parse_clientdata(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) {
     for i in 0..4 { counts[i] = r.byte() }
     let active: i32 = r.byte()
     // The mission packs send the number of the bit.
-    if !standard_quake(cx) { active = (1u32 << (active & 31).to_u32()).to_i32() }
+    if cx.files.hipnotic || cx.files.rogue { active = (1u32 << (active & 31).to_u32()).to_i32() }
 
     if bits & q.SU_WEAPON2 != 0 { let high: i32 = r.byte(); weapon = weapon | (high << 8) }
     if bits & q.SU_ARMOR2 != 0 { let high: i32 = r.byte(); armor = armor | (high << 8) }
@@ -178,6 +178,3 @@ fn parse_clientdata(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) {
     // The view puts the model into `viewent` later.
     if c.viewent.model != precached(c, weapon) { c.viewent.lerpflags = c.viewent.lerpflags | LERP_RESETANIM }
 }
-
-/// False for the mission packs and Quoth, which number their weapons in another way.
-fn standard_quake(cx: q.Ctx) -> bool { cx.files.mission == "" }

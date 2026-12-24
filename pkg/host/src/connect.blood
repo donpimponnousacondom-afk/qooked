@@ -16,6 +16,7 @@ priv fn Game.leave(mut g: Game) {
         g.dialing = 0
     }
     cl.disconnect(mut g.cx, mut g.cl)
+    g.write_recordings()
     g.flush_client()
     if g.cl.cls.conn != 0 { g.net.close(g.cx.realtime, g.cl.cls.conn) }
     g.cl.cls.conn = 0
@@ -23,6 +24,14 @@ priv fn Game.leave(mut g: Game) {
     g.cl.cls.signon = 0
     g.cl.cls.inbox.clear()
     g.cl.cls.can_send = true
+    // Nothing is on its way any more. Whoever leaves to go somewhere else puts the picture up again.
+    g.ui.loading = false
+}
+
+/// SCR_BeginLoadingPlaque
+priv fn Game.begin_loading(mut g: Game) {
+    g.ui.loading = true
+    ui.clear_notify(mut g.ui.con)
 }
 
 /// Host_ShutdownServer
@@ -63,17 +72,24 @@ fn Game.established(mut g: Game, conn: u32) {
 /// Host_Reconnect_f: waits for a new signon.
 fn Game.reconnect(mut g: Game) {
     if g.cl.cls.playing { return }
-    // SCR_BeginLoadingPlaque: nothing of the old map sounds on.
+    // Nothing of the old map sounds on.
     g.cl.sounds.push(q.SndCmd.StopAll)
-    if g.cl.cls.state == .Disconnected { g.cx.print("There is no server to come back to\n"); return }
-    g.ui.loading = true
+    g.begin_loading()
     g.cl.cls.signon = 0
+}
+/// `reconnect` typed by hand goes to the last server again. In C it waits for a signon that nobody sends.
+fn Game.join_again(mut g: Game) fails { q.Stop } {
+    if g.cl.cls.playing { return }
+    if g.last_server.is_empty() { g.cx.print("reconnect : there was no server on another machine yet\n"); return }
+    let host: str = g.last_server.clone()
+    g.connect(host)?
 }
 
 /// Host_Connect_f
 fn Game.connect(mut g: Game, host: str) fails { q.Stop } {
     g.cl.cls.demonum = -1
     if g.cl.cls.playing { g.disconnect() }
+    if host != "local" { g.last_server = host.clone() }
     g.establish(host)?
     g.reconnect()
 }
@@ -103,7 +119,7 @@ fn Game.start_map(mut g: Game, map: str) fails { q.Stop } {
     g.disconnect()
     g.shutdown_server(false)
     g.ui.dest = .Game
-    g.ui.loading = true
+    g.begin_loading()
     g.sv.serverflags = 0
     let name: str = if map.ends_with(".bsp") { map[..map.len() - 4].clone() } else { map.clone() }
     if !g.cx.files.has("maps/$name.bsp") {
@@ -203,7 +219,7 @@ fn Game.load_answer(mut g: Game) fails { q.Stop } {
     }
     g.disconnect()
     g.shutdown_server(false)
-    g.ui.loading = true
+    g.begin_loading()
     let before: u32 = g.cx.rng.seed
     sv.load_game(mut g.cx, mut g.sv, q.from_bytes(data))?
     if g.sv.active { g.trace_spawn(before) }
