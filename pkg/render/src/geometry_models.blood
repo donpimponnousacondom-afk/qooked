@@ -1,0 +1,196 @@
+// Monsters, weapons, torches: alias models with their poses, blended on the GPU, and a ray structure for each that moves.
+// Part of the scene job. After GL_MakeAliasModelDisplayLists, R_SetupAliasFrame and R_DrawAliasModel in the C source.
+namespace render
+
+/// A model that has to be posed in this frame.
+@derive(Copy)
+pub struct PoseJob { pub alias: u32, pub first_vert: u32, pub pose_a: u32, pub pose_b: u32, pub lerp: f32, pub slot: u32 }
+
+/// A ray structure of a moving model. It is kept while the pose stays the same, and handed on when its owner is gone.
+@derive(Copy)
+pub struct Slot {
+    pub blas: u32 = 0
+    pub alias: u32 = 0
+    /// What it shows. `built` false: nothing yet.
+    pub built: bool = false
+    pub pose_a: u32 = 0
+    pub pose_b: u32 = 0
+    pub lerp: f32 = 0.0
+    /// The last frame that used it.
+    pub used: u32 = 0
+    /// Moved so many times since it was built from scratch.
+    pub moves: u32 = 0
+}
+
+/// Things that hold a light: rays for shadows pass through them, or a torch would darken its own room.
+priv fn is_lamp(name: str) -> bool {
+    let n: str = std.text.ascii_lower_str(std.path.file_name(name) ?? name)
+    for k in ["flame", "torch", "candle", "s_light", "lantern", "brazier"] { if n.starts_with(k) { return true } }
+    false
+}
+
+/// Puts corners, triangles and poses of a model on the GPU. A corner on the seam of the skin becomes two.
+pub fn Geometry.add_alias(mut g: Geometry, a: model.Alias) -> AliasMesh needs { gpu.Vk } fails { RenderError } {
+    let nv: u64 = a.numverts.to_u64()
+    // Number of the cut corner for front and back of the skin.
+    let of: Vec<u32> = Vec.with_capacity(nv * 2)
+    for _i in 0..nv * 2 { of.push(NONE) }
+    let corners: Vec<u32> = []
+    let index: Vec<u32> = Vec.with_capacity(a.tris.len() * 3)
+    let w: f32 = std.num.max(a.skin_w, 1).to_f32()
+    let h: f32 = std.num.max(a.skin_h, 1).to_f32()
+    for i in 0..a.tris.len() {
+        let t: [u32; 3] = a.tris[i]
+        // Triangles of the file run clockwise.
+        for k in [0u64, 2, 1] {
+            let v: u64 = t[k].to_u64()
+            let back: bool = !a.tri_front[i] && a.onseam[v]
+            let key: u64 = v * 2 + (if back { 1 } else { 0 })
+            if of[key] == NONE {
+                of[key] = (corners.len() / 3).to_u32()
+                let s: f32 = a.st[v][0].to_f32() + (if back { (a.skin_w / 2).to_f32() } else { 0.0 })
+                corners.push(t[k])
+                corners.push(((s + 0.5) / w).to_bits())
+                corners.push(((a.st[v][1].to_f32() + 0.5) / h).to_bits())
+            }
+            index.push(of[key])
+        }
+    }
+    let poses: Vec<u32> = Vec.with_capacity(a.poses.len())
+    for p in a.poses { poses.push(p.x.to_u32() | p.y.to_u32() << 8 | p.z.to_u32() << 16 | p.normal.to_u32() << 24) }
+    let n: u64 = corners.len() / 3
+    let c0: u64 = g.corners.take(n)?
+    let i0: u64 = g.indices.take(index.len())?
+    let p0: u64 = g.poses.take(poses.len())?
+    let _ = gpu.Vk.buf_put_u32(g.corners.buf, c0 * 12, corners)
+    let _ = gpu.Vk.buf_put_u32(g.indices.buf, i0 * 4, index)
+    let _ = gpu.Vk.buf_put_u32(g.poses.buf, p0 * 4, poses)
+    AliasMesh {
+        ready: true, first_corner: c0.to_u32(), corners: n.to_u32(), first_index: i0.to_u32(), indices: index.len().to_u32()
+        first_pose: p0.to_u32(), pose_verts: a.numverts, poses: a.numposes, mins: a.mins, maxs: a.maxs, scale: a.scale, org: a.scale_origin
+        lamp: is_lamp(a.name), holey: a.flags & model.MF_HOLEY != 0
+    }
+}
+
+/// A monster, an item, or the gun in the hands.
+pub fn Geometry.add_model(mut g: Geometry, mut cx: q.Ctx, models: model.Models, e: q.DrawEnt, alias: u32, gun: bool, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+    while g.alias.len() < models.alias.len() { g.alias.push(AliasMesh {}) }
+    if !g.alias[alias].ready {
+        let made: AliasMesh = g.add_alias(models.alias[alias])?
+        g.alias[alias] = made
+    }
+    let m: AliasMesh = g.alias[alias]
+    if m.indices == 0 || m.poses == 0 { return }
+    let team: Option<[u32; 2]> = if e.team { .Some([e.top, e.bottom]) } else { .None }
+    let at: u32 = g.insts.len().to_u32()
+    let i: Inst = Inst { xform: place(e.org, e.angles, e.scale, false), flags: INST_MODEL, first_vert: g.dyn_used, alpha: e.alpha, glow: e.glow, id: e.id }
+    i.part = [m.first_index; 4]
+    i.material = mats.skin(mut cx, models.alias[alias], e.skin, sc.time, team)
+    if gun { i.flags = i.flags | INST_GUN }
+    if m.lamp { i.flags = i.flags | INST_NOSHADOW }
+    if m.holey { i.flags = i.flags | INST_FENCE }
+    if models.world is .Some(w) {
+        if models.bsp_of(w) is .Some(b) { i.light = light_of(models.bsps[b].light_at(e.org, sc.styles)) }
+    }
+    let slot: u32 = NONE
+    if !gun && g.tracing { slot = g.find_slot(e, alias, m)? }
+    g.remember(mut i, e, slot)
+    g.insts.push(i)
+    let (mins, maxs) = moved_box(i.xform, m.mins, m.maxs)
+    if gun || g.cam.sees(mins, maxs) { g.solid.push(DrawCall { inst: at, first: m.first_index, count: m.indices }) }
+
+    let a: u32 = if e.pose_a < m.poses { e.pose_a } else { 0 }
+    let b: u32 = if e.pose_b < m.poses { e.pose_b } else { 0 }
+    g.jobs.push(PoseJob { alias, first_vert: g.dyn_used, pose_a: a, pose_b: b, lerp: if a == b { 0.0 } else { std.f32.clamp(e.lerp, 0.0, 1.0) }, slot })
+    g.dyn_used += m.corners
+    if slot != NONE {
+        // What one can hardly see throws no shadow.
+        let mask: u32 = if m.lamp || e.alpha < 0.5 { MASK_LAMPS } else { MASK_MODELS }
+        g.add_top(i, at, g.slots[slot].blas, 0, mask)
+    }
+}
+
+/// The ray structure of an entity: the one it had in the last frame, or one that nobody uses, or a new one.
+priv fn Geometry.find_slot(mut g: Geometry, e: q.DrawEnt, alias: u32, m: AliasMesh) -> u32 needs { gpu.Vk } fails { RenderError } {
+    if g.past.lookup(e.id) is .Some(p) {
+        if p.slot != NONE {
+            if g.slots[p.slot].alias == alias && g.slots[p.slot].used != g.count {
+                g.slots[p.slot].used = g.count
+                return p.slot
+            }
+        }
+    }
+    for i in 0..g.slots.len() {
+        if g.slots[i].alias == alias && g.slots[i].blas != 0 && g.slots[i].used + 1 < g.count {
+            g.slots[i].used = g.count
+            return i.to_u32()
+        }
+    }
+    let geom: gpu.Geom = gpu.Geom { stride: 32, vertices: m.corners, triangles: m.indices / 3, is_opaque: if m.holey { 0 } else { 1 } }
+    let blas: u32 = gpu.Vk.blas_new([geom], gpu.BLAS_FAST_BUILD | gpu.BLAS_UPDATABLE)
+    if blas == 0 { fail RenderError { why: "no ray structure for a model: ${gpu.error_text()}" } }
+    let made: Slot = Slot { blas, alias, used: g.count }
+    for i in 0..g.slots.len() {
+        if g.slots[i].blas == 0 {
+            g.slots[i] = made
+            return i.to_u32()
+        }
+    }
+    g.slots.push(made)
+    (g.slots.len() - 1).to_u32()
+}
+
+/// Blends all poses of this frame and brings the ray structures up to date.
+pub fn Geometry.run_poses(mut g: Geometry) needs { gpu.Vk } fails { RenderError } {
+    if g.dyn_used == 0 { return }
+    let now: u64 = (g.count & 1).to_u64()
+    g.dyn_verts[now].used = 0
+    let _ = g.dyn_verts[now].take(g.dyn_used.to_u64())?
+    let to: u64 = g.dyn_verts[now].addr()
+    let corners: u64 = g.corners.addr()
+    let poses: u64 = g.poses.addr()
+    let normals: u64 = gpu.Vk.buf_addr(g.normals)
+    for j in g.jobs {
+        let m: AliasMesh = g.alias[j.alias]
+        let c: u64 = corners + m.first_corner.to_u64() * 12
+        let v: u64 = to + j.first_vert.to_u64() * 32
+        let nums: [u32; 18] = [
+            gpu.lo(c), gpu.hi(c), gpu.lo(poses), gpu.hi(poses), gpu.lo(normals), gpu.hi(normals), gpu.lo(v), gpu.hi(v)
+            m.first_pose + j.pose_a * m.pose_verts, m.first_pose + j.pose_b * m.pose_verts, m.corners, bits(j.lerp)
+            bits(m.scale.x), bits(m.scale.y), bits(m.scale.z), bits(m.org.x), bits(m.org.y), bits(m.org.z)
+        ]
+        gpu.Vk.dispatch(g.pose_pipe, (m.corners + 63) / 64, 1, 1, nums)
+    }
+    gpu.Vk.barrier()
+    if !g.tracing { return }
+    let indices: u64 = g.indices.addr()
+    for j in g.jobs {
+        if j.slot == NONE { continue }
+        let s: Slot = g.slots[j.slot]
+        if s.built && s.pose_a == j.pose_a && s.pose_b == j.pose_b && s.lerp == j.lerp { continue }
+        let m: AliasMesh = g.alias[j.alias]
+        let geom: gpu.Geom = gpu.Geom {
+            vertex_addr: to + j.first_vert.to_u64() * 32, index_addr: indices + m.first_index.to_u64() * 4, stride: 32
+            vertices: m.corners, triangles: m.indices / 3, is_opaque: if m.holey { 0 } else { 1 }
+        }
+        // Moving the corners is cheaper than building, but the boxes grow with every step away from the first pose.
+        let update: bool = s.built && s.moves < 6 && (s.pose_a == j.pose_a || s.pose_b == j.pose_a)
+        if gpu.Vk.blas_build(s.blas, [geom], if update { 1 } else { 0 }) != 0 { fail RenderError { why: gpu.error_text() } }
+        s.moves = if update { s.moves + 1 } else { 0 }
+        s.built = true
+        s.pose_a = j.pose_a
+        s.pose_b = j.pose_b
+        s.lerp = j.lerp
+        g.slots[j.slot] = s
+    }
+}
+
+/// Frees ray structures that nobody has used for ten seconds or so.
+pub fn Geometry.sweep_slots(mut g: Geometry) needs { gpu.Vk } {
+    for i in 0..g.slots.len() {
+        if g.slots[i].blas != 0 && g.slots[i].used + 600 < g.count {
+            gpu.Vk.blas_free(g.slots[i].blas)
+            g.slots[i] = Slot {}
+        }
+    }
+}

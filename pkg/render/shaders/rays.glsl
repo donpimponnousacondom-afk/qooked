@@ -24,6 +24,7 @@ struct HitInfo {
 };
 
 uint hit_material(Inst i, uint face) {
+  if ((i.flags & INST_MODEL) == 0 && uint64_t(F.tex_now) == 0) return 0;
   return (i.flags & INST_MODEL) != 0 ? i.material : F.tex_now.at[2 * F.faces.at[face].tex + i.frame];
 }
 
@@ -65,6 +66,7 @@ bool hit_is_solid(uint inst, uint part, uint prim, vec2 bary) {
   uvec3 c = hit_corners(i, part, prim);
   Verts vs = (i.flags & INST_MODEL) != 0 ? F.dyn_verts : F.verts;
   vec2 uv = vs.at[c.x].uv * (1.0 - bary.x - bary.y) + vs.at[c.y].uv * bary.x + vs.at[c.z].uv * bary.y;
+  if (uint64_t(F.materials) == 0) return true;
   Material m = F.materials.at[hit_material(i, vs.at[c.x].face)];
   return textureLod(S2D(m.albedo, NEAREST_REPEAT), uv, 0.0).a > 0.5;
 }
@@ -139,6 +141,11 @@ vec3 lightmap(uint face, vec3 local) {
   return to_linear(sum * (255.0 / 128.0));
 }
 
+// Light of the map on what a ray hit. Faces without a light map of their own (ammo boxes) and models take what lies below them.
+vec3 surface_light(Inst i, HitInfo s) {
+  return s.face == NONE || F.faces.at[s.face].light == NONE ? i.light : lightmap(s.face, s.local);
+}
+
 // The sky as light. `rough` 0 is sharp.
 vec3 sky_light(vec3 dir, float rough) {
   if (F.img.env == 0) return F.sky_average;
@@ -151,8 +158,10 @@ vec3 hit_light(Hit h, vec3 org, vec3 dir, float lod) {
   if (!h.hit || h.part == PART_SKY) return sky_light(dir, 0.0);
   HitInfo s = hit_info(h, org, dir);
   Inst i = F.insts.at[h.inst];
-  Surf m = material_sample_lod(F.materials.at[s.material], s.uv, lod);
-  vec3 e = s.face == NONE ? i.light : lightmap(s.face, s.local);
+  Surf m;
+  if (uint64_t(F.materials) != 0) m = material_sample_lod(F.materials.at[s.material], s.uv, lod);
+  else { m.albedo = vec3(0.2); m.glow = vec3(0); }
+  vec3 e = surface_light(i, s);
   e += moving_lights(s.pos, s.n);
   return m.glow + m.albedo * (e + i.glow);
 }

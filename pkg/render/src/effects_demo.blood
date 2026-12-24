@@ -1,0 +1,203 @@
+// Effects at fixed times without a game, for pictures and tests: `qooked.shot --fx NAME`. The particles move by the rules of
+// r_part.c with steps of 1/60 s and their own random numbers, so the same name and time always give the same picture.
+namespace render
+
+/// What a scene shows of a demo: append it to the lists of a q.Scene.
+pub struct FxDemo {
+    pub parts: Vec<q.Particle> = []
+    pub ents: Vec<q.DrawEnt> = []
+    pub lights: Vec<q.DynLight> = []
+}
+
+pub const FX_DEMOS: [str; 10] = ["explosion", "blood", "sparks", "lightning", "trail", "teleport", "tar", "muzzle", "marks", "fight"]
+
+@derive(Copy, Eq)
+priv enum Law { Still, Falls, Slow, Fire, Explode, Explode2, Blob, Blob2 }
+
+@derive(Copy)
+priv struct DemoPart { pub p: q.Particle, pub law: Law, pub born: f32, pub die: f32, pub ramp: f32 = 0.0 }
+
+priv const RAMP1: [u32; 8] = [0x6f, 0x6d, 0x6b, 0x69, 0x67, 0x65, 0x63, 0x61]
+priv const RAMP2: [u32; 8] = [0x6f, 0x6e, 0x6d, 0x6c, 0x6b, 0x6a, 0x68, 0x66]
+priv const RAMP3: [u32; 6] = [0x6d, 0x6b, 6, 5, 4, 3]
+
+priv struct Stage {
+    pub list: Vec<DemoPart> = []
+    pub rng: q.Rand = q.Rand { seed: 7 }
+    pub time: f32 = 0.0
+}
+
+priv fn Stage.jitter(mut s: Stage, r: f32) -> q.Vec3 {
+    let x: f32 = s.rng.both()
+    let y: f32 = s.rng.both()
+    let z: f32 = s.rng.both()
+    q.v3(x * r, y * r, z * r)
+}
+
+priv fn Stage.add(mut s: Stage, org: q.Vec3, vel: q.Vec3, color: u32, kind: q.PartKind, law: Law, lasts: f32) {
+    let hi: i32 = s.rng.next()
+    let lo: i32 = s.rng.next()
+    let seed: u32 = (hi * 32768 + lo).to_u32()
+    s.list.push(DemoPart { p: q.Particle { org, vel, color, kind, seed }, law, born: s.time, die: s.time + lasts })
+}
+
+/// CL_RunParticles
+priv fn Stage.step(mut s: Stage, dt: f32) {
+    s.time += dt
+    for d in mut s.list {
+        if s.time < d.born || s.time > d.die { continue }
+        d.p.org = d.p.org.ma(dt, d.p.vel)
+        let grav: f32 = dt * 800.0 * 0.05
+        match d.law {
+            .Still => {}
+            .Falls => { d.p.vel.z -= grav * 8.0 }
+            .Slow => { d.p.vel.z -= grav }
+            .Fire => {
+                d.ramp += dt * 5.0
+                if d.ramp >= 6.0 { d.die = 0.0 } else { d.p.color = RAMP3[d.ramp.to_u64()] }
+                d.p.vel.z += grav
+            }
+            .Explode => {
+                d.ramp += dt * 10.0
+                if d.ramp >= 8.0 { d.die = 0.0 } else { d.p.color = RAMP1[d.ramp.to_u64()] }
+                d.p.vel = d.p.vel.ma(dt * 4.0, d.p.vel)
+                d.p.vel.z -= grav
+            }
+            .Explode2 => {
+                d.ramp += dt * 15.0
+                if d.ramp >= 8.0 { d.die = 0.0 } else { d.p.color = RAMP2[d.ramp.to_u64()] }
+                d.p.vel = d.p.vel.ma(dt * 0.0 - dt, d.p.vel)
+                d.p.vel.z -= grav
+            }
+            .Blob => {
+                d.p.vel = d.p.vel.ma(dt * 4.0, d.p.vel)
+                d.p.vel.z -= grav
+            }
+            .Blob2 => {
+                d.p.vel.x -= d.p.vel.x * dt * 4.0
+                d.p.vel.y -= d.p.vel.y * dt * 4.0
+                d.p.vel.z -= grav
+            }
+        }
+    }
+}
+
+/// R_ParticleExplosion
+priv fn Stage.explode(mut s: Stage, org: q.Vec3) {
+    for i in 0..1024 {
+        let at: q.Vec3 = org.add(s.jitter(16.0))
+        let vel: q.Vec3 = s.jitter(256.0)
+        s.add(at, vel, RAMP1[0], .Fire, if i % 2 == 1 { Law.Explode } else { Law.Explode2 }, 5.0)
+    }
+}
+
+/// R_RunParticleEffect
+priv fn Stage.burst(mut s: Stage, org: q.Vec3, dir: q.Vec3, color: u32, count: u32, kind: q.PartKind) {
+    for _ in 0..count {
+        let lasts: f32 = 0.1 * (s.rng.next() % 5).to_f32()
+        let shade: u32 = (s.rng.next() & 7).to_u32()
+        let at: q.Vec3 = org.add(s.jitter(8.0))
+        s.add(at, dir.scale(15.0).add(s.jitter(20.0)), (color & 0xffff_fff8) + shade, kind, .Slow, lasts + 0.1)
+    }
+}
+
+/// R_TeleportSplash
+priv fn Stage.teleport(mut s: Stage, org: q.Vec3) {
+    for i in 0..16 {
+        for j in 0..16 {
+            for k in 0..14 {
+                if (i + j + k) % 1 != 0 { continue }
+                let rx: f32 = (s.rng.next() & 3).to_f32()
+                let ry: f32 = (s.rng.next() & 3).to_f32()
+                let rz: f32 = (s.rng.next() & 3).to_f32()
+                if (i & 1) + (j & 1) + (k & 1) > 0 { continue }
+                let x: f32 = i.to_f32() * 2.0 - 16.0
+                let y: f32 = j.to_f32() * 2.0 - 16.0
+                let z: f32 = k.to_f32() * 4.0 - 24.0
+                let dir: q.Vec3 = q.v3(y * 8.0, x * 8.0, z * 8.0).unit()
+                let speed: f32 = 50.0 + (s.rng.next() & 63).to_f32()
+                let lasts: f32 = 0.2 + (s.rng.next() & 7).to_f32() * 0.02
+                s.add(org.add(q.v3(x + rx, y + ry, z + rz)), dir.scale(speed), 7 + (s.rng.next() & 7).to_u32(), .Magic, .Slow, lasts)
+            }
+        }
+    }
+}
+
+/// R_RocketTrail
+priv fn Stage.trail(mut s: Stage, from: q.Vec3, to: q.Vec3, kind: u32) {
+    let way: q.Vec3 = to.sub(from)
+    let len: f32 = way.normalize()
+    let at: f32 = 0.0
+    let n: u32 = 0
+    while at < len {
+        let org: q.Vec3 = from.ma(at, way)
+        if kind < 2 {
+            let ramp: u32 = (s.rng.next() & 3).to_u32() + (if kind == 1 { 2 } else { 0 })
+            let j: q.Vec3 = s.jitter(3.0)
+            s.add(org.add(j), q.Vec3 {}, RAMP3[ramp.to_u64()], if kind == 1 { q.PartKind.Smoke } else { q.PartKind.Fire }, .Fire, 2.0)
+            s.list[s.list.len() - 1].ramp = ramp.to_f32()
+            // The renderer's own share: smoke behind the flame.
+            if kind == 0 && n % 2 == 0 { s.add(org.add(j), q.v3(0.0, 0.0, 6.0), 4, .Smoke, .Still, 0.9) }
+        } else if kind == 2 {
+            let shade: u32 = 67 + (s.rng.next() & 3).to_u32()
+            s.add(org.add(s.jitter(3.0)), q.Vec3 {}, shade, .Blood, .Slow, 2.0)
+        } else {
+            let side: f32 = if n % 2 == 0 { 30.0 } else { 0.0 - 30.0 }
+            s.add(org, q.v3(way.y * side, 0.0 - way.x * side, 0.0), (if kind == 3 { 52 } else { 230 }) + (n & 4), .Trail, .Still, 0.5)
+        }
+        at += 3.0
+        n += 1
+    }
+}
+
+/// The demo `name` after `time` seconds, around `org`. `dir` is the way things fly (away from the eye or across the picture).
+/// Loads the models it needs into the table.
+pub fn effects_demo(mut cx: q.Ctx, mut models: model.Models, name: str, time: f32, org: q.Vec3, dir: q.Vec3) -> FxDemo {
+    let out: FxDemo = FxDemo {}
+    let s: Stage = Stage {}
+    let side: q.Vec3 = q.v3(0.0 - dir.y, dir.x, 0.0)
+    let whole: bool = name == "fight"
+    let steps: u32 = (time * 60.0 + 0.5).to_u32()
+    let boom: q.Vec3 = if whole { org.ma(120.0, side) } else { org }
+    if name == "explosion" || whole {
+        s.explode(boom)
+        if time < 0.6 {
+            let m: u32 = models.load(mut cx, "progs/s_explod.spr")
+            out.ents.push(q.DrawEnt { id: 40, model: m, org: boom, pose_a: (time * 10.0).to_u32(), pose_b: (time * 10.0).to_u32() })
+        }
+        if time < 0.5 { out.lights.push(q.DynLight { id: 40, org: boom, radius: 350.0 - 300.0 * time, color: q.v3(1.0, 0.62, 0.3) }) }
+    }
+    if name == "teleport" { s.teleport(org) }
+    for i in 0..=steps {
+        if name == "blood" || whole {
+            let at: q.Vec3 = if whole { org.ma(0.0 - 60.0, side) } else { org }
+            if i % 12 == 0 && i < 40 { s.burst(at, dir.scale(0.0 - 4.0).add(q.v3(0.0, 0.0, 2.0)), 73, 40, .Blood) }
+        }
+        if name == "sparks" || whole {
+            if i % 6 == 0 && i < 40 {
+                let at: q.Vec3 = org.ma((i % 24).to_f32() - 12.0, side).add(q.v3(0.0, 0.0, (i % 18).to_f32() - 9.0))
+                s.burst(at, dir.scale(0.0 - 2.0), 0, 20, .Dot)
+                s.burst(at, dir.scale(0.0 - 8.0).add(q.v3(0.0, 0.0, 2.0)), 0x6f, 10, .Spark)
+            }
+        }
+        if name == "trail" {
+            let a: f32 = i.to_f32() * 10.0 - 200.0
+            s.trail(org.ma(a, side), org.ma(a + 10.0, side), 0)
+            s.trail(org.ma(a * 0.6, side).add(q.v3(0.0, 0.0, 40.0)), org.ma(a * 0.6 + 6.0, side).add(q.v3(0.0, 0.0, 40.0)), 1)
+            s.trail(org.ma(a * 0.6, side).add(q.v3(0.0, 0.0, 0.0 - 30.0)), org.ma(a * 0.6 + 6.0, side).add(q.v3(0.0, 0.0, 0.0 - 30.0)), 5)
+        }
+        if i < steps { s.step(1.0 / 60.0) }
+    }
+    for d in s.list {
+        if d.die <= s.time { continue }
+        let p: q.Particle = d.p
+        p.life = match d.law {
+            .Explode => 1.0 - d.ramp / 8.0
+            .Explode2 => 1.0 - d.ramp / 8.0
+            .Fire => 1.0 - d.ramp / 6.0
+            _ => (d.die - s.time) / (d.die - d.born)
+        }
+        out.parts.push(p)
+    }
+    out
+}
