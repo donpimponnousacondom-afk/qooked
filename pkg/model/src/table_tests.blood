@@ -280,11 +280,38 @@ test "a map without its textures or with a .lit of another map" {
 
 test "a circle of nodes is refused" {
     let ring: Vec<ClipNode> = [ClipNode { plane: 0, children: [1, -1] }, ClipNode { plane: 0, children: [-2, 0] }]
-    assert((try check_tree(ring, "x")).is_err())
+    assert((try check_tree(ring, "x", 1000)).is_err())
     let chain: Vec<ClipNode> = []
     for i in 1i32..5000 { chain.push(ClipNode { plane: 0, children: [i, -1] }) }
     chain.push(ClipNode { plane: 0, children: [-1, -1] })
-    assert((try check_tree(chain, "x")).is_err())
+    assert((try check_tree(chain, "x", 5000)).is_err())
     chain[2000].children[0] = -2
-    assert((try check_tree(chain, "x")).is_ok())
+    assert((try check_tree(chain, "x", 5000)).is_ok())
+}
+
+test "a tree whose nodes share their children is refused before anybody walks through it" {
+    let wide: Vec<ClipNode> = []
+    for i in 1i32..60 { wide.push(ClipNode { plane: 0, children: [i, i] }) }
+    wide.push(ClipNode { plane: 0, children: [-1, -1] })
+    assert((try check_tree(wide, "x", wide.len())).is_err() && (try check_tree(wide, "x", 1 << 20)).is_err())
+    // A little sharing is no harm where it is allowed.
+    let few: Vec<ClipNode> = [ClipNode { plane: 0, children: [1, 2] }, ClipNode { plane: 0, children: [2, -1] }, ClipNode { plane: 0, children: [-1, -2] }]
+    assert((try check_tree(few, "x", 3)).is_err() && (try check_tree(few, "x", 100)).is_ok())
+}
+
+test "many entries for one texture cannot fill the memory" {
+    let one: Vec<u8> = lump_of(["wall"])
+    let d: Vec<u8> = []
+    let count: u64 = 20000
+    d.push_u32_le(count.to_u32())
+    for _ in 0..count { d.push_u32_le((4 + count * 4).to_u32()) }
+    let wide: u64 = d.len()
+    d.push_bytes(one.view_of()[8..])
+    // 512 x 512 pixels, and all of them are there.
+    d.put_u32_le(wide + 16, 512)
+    d.put_u32_le(wide + 20, 512)
+    d.resize_u8(d.len() + 512 * 512, 7)
+    let log: Vec<str> = []
+    let b: Bsp = Bsp { name: "t", version: 29 }
+    assert((try load_textures(mut b, q.Files.new(), d, mut log)).is_err())
 }
