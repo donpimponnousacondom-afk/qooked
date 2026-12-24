@@ -30,6 +30,9 @@ pub struct Main {
     fat: Vec<u8> = []
 }
 
+/// Sys_Printf: for the terminal of a dedicated server. A player at this machine sees it only with `developer 1`.
+fn sys_print(mut cx: q.Ctx, sv: Server, text: str) { if sv.main.dedicated { cx.print(text) } else { cx.dprint(text) } }
+
 /// SV_Init: call once.
 pub fn Server.new() -> Server { Server {} }
 
@@ -261,7 +264,7 @@ pub fn connect_client(mut cx: q.Ctx, mut sv: Server, conn: u32, address: str, lo
         c += 1
     }
     if c >= sv.maxclients || !sv.active { return .None }
-    cx.dprint("Client $address connected\n")
+    sys_print(mut cx, sv, "Client $address connected\n")
 
     let parms: [f32; 16] = sv.clients[c].spawn_parms
     let fresh = Client { active: true, conn, address: address.clone(), local, edict: c + 1 }
@@ -314,7 +317,7 @@ pub fn drop_client(mut cx: q.Ctx, mut sv: Server, c: u32, crash: bool) fails { q
                 fail e
             }
         }
-        cx.dprint("Client ${sv.clients[c].name} removed\n")
+        sys_print(mut cx, sv, "Client ${sv.clients[c].name} removed\n")
     } else {
         sv.clients[c].outbox = []
     }

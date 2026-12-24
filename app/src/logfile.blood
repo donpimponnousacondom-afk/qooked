@@ -1,0 +1,23 @@
+// The console text as a file (-condebug, Con_DebugLog of console.c).
+namespace qooked.logfile
+
+pub struct Log { path: str = "" }
+
+/// Starts qconsole.log anew. Without `on` nothing is written.
+pub fn open(on: bool, dir: str) -> Log needs { std.sys.Fs } {
+    if !on { return Log {} }
+    let path: str = "$dir/qconsole.log"
+    std.sys.Fs.make_dir_all(dir) ?? ()
+    std.sys.Fs.write(path, []) ?? ()
+    Log { path }
+}
+
+/// Written at once, so that a crash loses nothing.
+pub fn Log.add(l: Log, text: str) needs { std.sys.Fs } {
+    if l.path.is_empty() { return }
+    let _ = try {
+        let fd: std.os.Fd = std.sys.Fs.open(l.path, .Append)?
+        std.sys.Fs.write_all(fd, std.bytes.of_str(text)) catch { _ => () }
+        std.sys.Fs.close(move fd)?
+    }
+}
