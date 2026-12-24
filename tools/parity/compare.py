@@ -95,18 +95,28 @@ def traces(a, b, only, skip, more):
     return 0
 
 
+# The port does not write these lines of the view. The hashes of the trace cover them, all but the static entities.
+ONLY_C = re.compile(r"(static|style|dlight)\d+|blend|items|intermission|onground|inwater")
+
+
 def detail(path):
     """{(section, key): value}; particles have no order, so they are sorted."""
     out, section, count = {}, "", {}
     for x in lines(path):
         if x.startswith("== "):
             section = " ".join(x.split(" ")[1:3])
-            out[(section, "header")] = x
+            out[(section, "header")] = x.split(" visible ")[0]  # only C counts the entities, both list them
         elif x.startswith(("datagram ", "reliable ")):
-            out[(section, x[:8])] = x[9:]
+            if x[9:]:  # C writes a line without a message, too
+                out[(section, x[:8])] = x[9:]
         elif " = " in x:
             key, value = x.split(" = ", 1)
             if key == "particle":
+                # As in the hash: C has two types that fall alike, the port one. And only fire and explosions (3 to 5) use the ramp, in the
+                # others C leaves the number of an older particle.
+                value = re.sub(r" type 2$", " type 1", value)
+                if value[-1] not in "345":
+                    value = re.sub(r" ramp \w+", "", value)
                 out.setdefault((section, key), []).append(value)
             else:
                 out[(section, key)] = value
@@ -133,6 +143,8 @@ def details(a, b, eps, more):
     if not a or not b:
         print("a file is empty")
         return 2
+    if not any(ONLY_C.fullmatch(k[1]) for k in b):
+        a = {k: v for k, v in a.items() if not ONLY_C.fullmatch(k[1])}
     keys = list(a) + [k for k in b if k not in a]
     shown = 0
     for k in keys:
