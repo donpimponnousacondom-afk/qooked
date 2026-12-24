@@ -211,9 +211,7 @@ priv fn Game.show(mut g: Game) {
     if g.sv.active == false { g.cx.cv.notices.clear() }
     if cl.take_recording(mut g.cl) is .Some(rec) {
         let (name, data): (str, Vec<u8>) = rec
-        // It can be played at once.
-        g.cx.files.add_file(name, data.clone())
-        g.wants.push(Want.Write { path: name, data })
+        g.write_bytes(name, move data)
     }
     let text: str = g.cx.take_out()
     if text.len() > 0 {
