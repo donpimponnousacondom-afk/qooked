@@ -1,11 +1,50 @@
 # Credits
 
-What Qooked takes from others, with source and licence. The files in `assets/qooked` have a list of their own: [assets/qooked/CREDITS](assets/qooked/CREDITS).
+Qooked stands on other people's work. This page names it, with its licence. Files that contain or follow the work of others say so at the top as well.
 
-## Photographed skies
+Qooked itself is free software under the GNU General Public License, version 2 or (at your option) any later version ([LICENSE](LICENSE)). Its own code comes from the contributors to this repository. Most of it was written by Claude, an AI made by Anthropic; the commits say so.
 
-`tools/get-skies.sh` fetches them; they are not part of this repository. All are from [Poly Haven](https://polyhaven.com), licence
-[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+## The game
+
+| What | By | Licence |
+|---|---|---|
+| [Quake](https://github.com/id-Software/Quake), the source code of 1996 and 1997 | id Software: copyright (C) 1996-1997 Id Software, Inc. | GPL-2.0-or-later |
+| [QuakeSpasm](https://github.com/sezero/quakespasm), the C program that Qooked is ported from and compared with (version of 22 December 2026, commit `45ceb518`) | copyright (C) 1996-2001 Id Software, Inc., 2002-2009 John Fitzgibbons and others, 2007-2008 Kristian Duske, 2010-2026 QuakeSpasm developers, O. Sezer and others | GPL-2.0-or-later |
+| [vkQuake](https://github.com/Novum/vkQuake): how to run the picture faster than the server | Axel Gneiting and others | GPL-2.0-or-later |
+| [LibreQuake](https://github.com/lavenderdotpet/LibreQuake): the free game data that we play and test with (v0.09-beta), its QuakeC in the folder `qc`, the frames of the chainsaw's icons, the letters of the menu's title | contributors to LibreQuake, with parts of [Freedoom](https://github.com/freedoom/freedoom) | art, sound and maps BSD-3-Clause; QuakeC, `progs.dat` and `pop.lmp` GPL-2.0-or-later |
+
+The chainsaw, its model, sounds, icons and QuakeC, was made from nothing for Qooked. It uses no picture, recording or model of anybody else, nothing from DOOM either. [assets/qooked/CREDITS](assets/qooked/CREDITS) has the details for every file there.
+
+Quake is a trademark of its owner. This project has no connection to id Software, ZeniMax or Microsoft, and contains no data of the original game.
+
+## The picture
+
+| What | By | Licence |
+|---|---|---|
+| [Quake II RTX](https://github.com/NVIDIA/Q2RTX): light formulas | copyright (C) 2018 Christoph Schied, 2019 NVIDIA Corporation | GPL-2.0-or-later (as its renderer's files say) |
+| [Hexenlicht](https://github.com/zerga/hexenlicht): the strength of moving lights, fitting lamps to light maps | its authors | GPL-2.0-or-later |
+| [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR): the sharpening filter RCAS | Advanced Micro Devices, Inc. | MIT |
+| [Baking Lab](https://github.com/TheRealMJP/BakingLab): tone curve 4 (ACES), fitted by Stephen Hill | MJP and David Neubelt | MIT |
+| [Minimal AgX](https://web.archive.org/web/2024/https://iolite-engine.com/blog_posts/minimal_agx_implementation): tone curve 3, after [AgX](https://github.com/sobotka/AgX) by Troy Sobotka | Benjamin Wrensch | MIT |
+
+Ideas came from these papers and talks:
+
+- Brian Karis, "Real Shading in Unreal Engine 4" (2013) and "High Quality Temporal Supersampling" (2014); Dimitar Lazarov, "Getting More Physical in Call of Duty: Black Ops II" (2013)
+- Sébastien Lagarde and Charles de Rousiers, "Moving Frostbite to Physically Based Rendering" (2014)
+- Eric Heitz, "Sampling the GGX Distribution of Visible Normals" (2018); Jaroslav Křivánek and Mark Colbert, "GPU-Based Importance Sampling", GPU Gems 3 (2007)
+- Christoph Schied and others, "Spatiotemporal Variance-Guided Filtering" (2017)
+- Jorge Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare" (2014) and "Filmic SMAA" (2016); Jimenez and others, "Practical Realtime Strategies for Accurate Indirect Occlusion" (2016)
+- Morgan McGuire and others, "A Reconstruction Filter for Plausible Motion Blur" (2012)
+- Marco Salvi, "An Excursion in Temporal Supersampling" (2016); Lei Yang and others, "A Survey of Temporal Antialiasing Techniques" (2020)
+- Timothy Lottes, "FXAA" (2009); John Hable's film curve of Uncharted 2 (2010)
+- Robert Ulichney, "The void-and-cluster method for dither array generation" (1993)
+- Tom Duff and others, "Building an Orthonormal Basis, Revisited" (2017)
+- L. G. Henyey and J. L. Greenstein, "Diffuse radiation in the galaxy" (1941), for light in mist
+- Greg Ward, "Real Pixels", Graphics Gems II (1991), and the notes of Radiance on its file format `.hdr`
+
+### Photographed skies
+
+They come from [Poly Haven](https://polyhaven.com) and are in the downloads, but not in this repository; `tools/get-skies.sh` fetches them. Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 | Name in the game | Panorama | By |
 |---|---|---|
@@ -14,20 +53,54 @@ What Qooked takes from others, with source and licence. The files in `assets/qoo
 | storm | [Overcast Soil (Pure Sky)](https://polyhaven.com/a/overcast_soil_puresky) | Sergej Majboroda; sky edits by Jarod Guest |
 | dusk | [Belfast Sunset (Pure Sky)](https://polyhaven.com/a/belfast_sunset_puresky) | Dimitrios Savva (photography), Greg Zaal (processing); sky edits by Jarod Guest |
 
-## Methods in the sky and the fog
-
-No code was copied for these.
-
-- Sky light blurred for each roughness: Brian Karis, "Real Shading in Unreal Engine 4", 2013; Jaroslav Křivánek and Mark Colbert, "GPU-Based Importance Sampling", GPU Gems 3, chapter 20
-- `.hdr` files: Greg Ward, "Real Pixels", Graphics Gems II, and the file format notes of Radiance
-- Sunlight in mist: L. G. Henyey and J. L. Greenstein, "Diffuse radiation in the galaxy", 1941
-
 ## The trailer
 
-`tools/film` makes it out of pictures and sounds of our own engine.
+`tools/film` makes it out of pictures and sounds of our own engine. Maps, monsters, sounds and the music (`track02`) are LibreQuake's: BSD-3-Clause, copyright (c) 2019-2023 contributors to the LibreQuake project. Its credits name Futuretime23, Markie Music and John S. Weekley (PRIMEVAL) as musicians, but not who made which track. The letters are [Cantarell](https://gitlab.gnome.org/GNOME/cantarell-fonts), SIL Open Font License 1.1; the font is not part of this repository.
 
-- Maps, monsters, sounds and music (`track02`): [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), BSD 3-clause licence, copyright
-  2019-2023 contributors to the LibreQuake project. Its credits name Futuretime23, Markie Music and John S. Weekley (PRIMEVAL) as
-  musicians, but not who made which track.
-- Letters: [Cantarell](https://gitlab.gnome.org/GNOME/cantarell-fonts), SIL Open Font License 1.1. The font is not part of this
-  repository. The name QOOKED is drawn by our own program.
+## In the program
+
+| What | Licence |
+|---|---|
+| [Blood](https://github.com/anomalyco/blood), the language with its standard library, copyright (c) 2026 Anomaly | MIT, with parts by others |
+| [SDL 3](https://github.com/libsdl-org/SDL): window, input, sound card, copyright (C) 1997-2026 Sam Lantinga and others | zlib, with parts by others |
+
+The folder `licenses` of every download holds their full texts. The decoder for music was written from the [Vorbis I specification](https://xiph.org/vorbis/doc/Vorbis_I_spec.html) of the Xiph.Org Foundation.
+
+## Tools
+
+They help to build and test Qooked and are not part of it.
+
+| What | Used for | Licence |
+|---|---|---|
+| [FTEQCC](https://github.com/fte-team/fteqw) | compiles the QuakeC | GPL-2.0-or-later |
+| [glslang](https://github.com/KhronosGroup/glslang), [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools), [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers), [validation layer](https://github.com/KhronosGroup/Vulkan-ValidationLayers) by Khronos and LunarG | shaders, checks of Vulkan | BSD-3-Clause and others, Apache-2.0 |
+| [Mesa](https://mesa3d.org) with lavapipe | draws the test pictures on the CPU | MIT |
+| [actionlint](https://github.com/rhysd/actionlint), [ShellCheck](https://github.com/koalaman/shellcheck) | check workflows and scripts | MIT, GPL-3.0 |
+
+Created in [T3 Code](https://t3.codes).
+
+## Notices
+
+The parts under the MIT licence named in "The picture" come with these notices:
+
+    Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+    Copyright (c) 2016 MJP
+    Copyright (c) 2024 Missing Deadlines (Benjamin Wrensch)
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
