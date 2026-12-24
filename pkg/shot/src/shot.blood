@@ -20,6 +20,7 @@ struct ShotOptions {
     script: str = ""
     pics: Vec<u64> = []
     warm: u64 = 12
+    light: str = ""
     data: str = "data"
     gun: str = ""
     move_by: q.Vec3 = q.Vec3 {}
@@ -53,6 +54,7 @@ shot --map lq_e1m1 --at "x y z" --angles "pitch yaw roll" --size 640x360 --frame
   --fx-time T               its age in the last frame, 0.2
   --no-ents                 only the map
   --dump FILE               view depth of each pixel as numbers of 32 bits, for comparisons
+  --light-out FILE          the light before exposure and tone curve: four half floats for each pixel of the window
   --also "lq_e1m2 start"    load these maps first, one after the other, and tell what stays in memory
 
 A running game, with everything that moves, instead of a map in which time stands still:
@@ -139,6 +141,8 @@ priv fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
             o.warm = std.num.max(1, q.atoi(v).to_u64())
         } else if a == "--dump" {
             o.dump = v
+        } else if a == "--light-out" {
+            o.light = v
         } else if a == "--also" {
             o.also = v.trim().split(" ")
         } else if a == "--data" {
@@ -251,6 +255,7 @@ priv fn shot_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     let ms: u64 = (std.sys.Clock.now() - start) / 1_000_000 / o.frames.to_u64()
     if o.speeds { print_speeds() }
     if o.dump.len() > 0 { dump_depth(r, o.dump)? }
+    if o.light.len() > 0 { dump_light(r, o.light)? }
     save_picture(mut r, o.out)?
     let notes: str = cx.take_out()
     std.sys.Stdio.eprintln("$notes${o.out}: ${o.w} x ${o.h}, ${o.frames} frames, $ms ms each, ${sc.ents.len()} things")
@@ -329,6 +334,13 @@ priv fn dump_depth(r: render.Renderer, file: str) needs { gpu.Vk, std.sys.Fs } f
     let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n * 4)
     for v in z { b.push_u32_le(v.to_bits()) }
     std.sys.Fs.write(file, std.bytes.Bytes.into_vec(move b)) catch { _ => fail ShotError { why: "cannot write $file" } }
+}
+
+/// The finished light, to work on the way from light to a picture without drawing the scene again.
+priv fn dump_light(r: render.Renderer, file: str) needs { gpu.Vk, std.sys.Fs } fails { ShotError } {
+    let raw: Vec<u8> = Vec.filled(r.fr.d.out_size[0].to_u64() * r.fr.d.out_size[1].to_u64() * 8, 0)
+    if gpu.Vk.img_get_u8(r.fr.d.img.history, 0, 0, mut raw) != 0 { fail ShotError { why: gpu.error_text() } }
+    std.sys.Fs.write(file, raw) catch { _ => fail ShotError { why: "cannot write $file" } }
 }
 
 fn print_speeds() needs { gpu.Vk, std.sys.Stdio } {

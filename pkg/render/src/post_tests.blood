@@ -4,7 +4,7 @@ namespace render
 /// A stage without a renderer: the device, the shaders from assets/, a frame whose images the test fills itself.
 struct PostStage { cx: q.Ctx, sh: Shaders, fr: Frame, buf: u32 }
 
-fn stage_new(w: u32, h: u32, ow: u32, oh: u32) -> PostStage needs { gpu.Vk, Pod, std.sys.Fs } {
+fn post_stage_new(w: u32, h: u32, ow: u32, oh: u32) -> PostStage needs { gpu.Vk, Pod, std.sys.Fs } {
     let info: gpu.Info = gpu.Info {}
     gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer")
     let bad: u32 = gpu.Vk.init(gpu.Config { width: ow, height: oh, validate: 1 }, mut info)
@@ -29,7 +29,7 @@ fn stage_new(w: u32, h: u32, ow: u32, oh: u32) -> PostStage needs { gpu.Vk, Pod,
 }
 
 /// Ends, and fails if the validation layer said anything.
-fn stage_end() needs { gpu.Vk } {
+fn post_stage_end() needs { gpu.Vk } {
     gpu.Vk.quit()
     let s: gpu.Stats = gpu.Stats {}
     gpu.Vk.stats(mut s)
@@ -39,13 +39,13 @@ fn stage_end() needs { gpu.Vk } {
     assert s.validation == 0 && s.errors == 0
 }
 
-fn save(name: str, p: (u32, u32, Vec<u8>)) needs { std.sys.Fs } {
+fn post_save(name: str, p: (u32, u32, Vec<u8>)) needs { std.sys.Fs } {
     let _ = try std.sys.Fs.make_dir_all("out")
     let _ = try std.sys.Fs.write("out/$name.png", png(p.0, p.1, p.2))
 }
 
 /// A picture of colours that a function gives for each pixel.
-fn ramp(w: u32, h: u32) -> Vec<f32> {
+fn post_ramp(w: u32, h: u32) -> Vec<f32> {
     let out: Vec<f32> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
     for y in 0..h {
         for x in 0..w {
@@ -61,7 +61,7 @@ fn ramp(w: u32, h: u32) -> Vec<f32> {
 }
 
 /// Quiet settings for tests with numbers: only the way through the passes, no taste.
-fn plain(mut cx: q.Ctx) {
+fn post_plain(mut cx: q.Ctx) {
     for name in ["r_bloom", "r_motionblur", "r_sharpen", "r_grain", "r_vignette", "r_aberration", "r_autoexposure", "r_tonemap"] { let _ = cx.cv.set_name(name, "0") }
 }
 
@@ -77,10 +77,10 @@ fn post_halton(at: u32, base: u32) -> f32 {
     r
 }
 
-struct Act { frames: u32 = 32, disc: f32 = 0.0, pan: f32 = 0.0 }
+struct PostAct { frames: u32 = 32, disc: f32 = 0.0, pan: f32 = 0.0 }
 
 /// Plays the made-up scene of post_stage.comp for some frames and leaves the last one in the images.
-fn play(mut s: PostStage, mut p: Post, a: Act, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
+fn post_play(mut s: PostStage, mut p: Post, a: PostAct, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
     let pipe: u32 = s.sh.compute(s.cx, "post_stage.comp")?
     let w: u32 = s.fr.d.size[0]
     let h: u32 = s.fr.d.size[1]
@@ -118,21 +118,21 @@ fn post_light_of(img: u32, w: u32, h: u32) -> Vec<f32> needs { gpu.Vk } {
 }
 
 /// Light as a PNG of plain display values, to compare by eye and in Python.
-fn save_light(name: str, w: u32, h: u32, l: [f32]) needs { std.sys.Fs } {
+fn post_save_light(name: str, w: u32, h: u32, l: [f32]) needs { std.sys.Fs } {
     let px: Vec<u8> = Vec.with_capacity(l.len())
-    for v in l { px.push((shown(v) * 255.0 + 0.5).to_u8()) }
-    save(name, (w, h, px))
+    for v in l { px.push((post_shown(v) * 255.0 + 0.5).to_u8()) }
+    post_save(name, (w, h, px))
 }
 
-fn shown(l: f32) -> f32 { std.f32.pow(std.f32.clamp(l, 0.0, 1.0), 1.0 / 2.2) }
+fn post_shown(l: f32) -> f32 { std.f32.pow(std.f32.clamp(l, 0.0, 1.0), 1.0 / 2.2) }
 
 /// Mean difference of two pictures as one sees them (display values 0..1), and the mean of their signed difference.
-fn differ(a: [f32], b: [f32]) -> (f32, f32) {
+fn post_differ(a: [f32], b: [f32]) -> (f32, f32) {
     let sum: f64 = 0.0
     let sign: f64 = 0.0
     for i in 0..a.len() {
         if i % 4 != 3 {
-            let d: f64 = (shown(a[i]) - shown(b[i])).to_f64()
+            let d: f64 = (post_shown(a[i]) - post_shown(b[i])).to_f64()
             sum += std.f64.abs(d)
             sign += d
         }
@@ -142,7 +142,7 @@ fn differ(a: [f32], b: [f32]) -> (f32, f32) {
 }
 
 /// The scene at the time of the last frame, with 64 samples per pixel.
-fn truth(mut s: PostStage, a: Act) -> Vec<f32> needs { gpu.Vk, Pod } fails { RenderError } {
+fn post_truth(mut s: PostStage, a: PostAct) -> Vec<f32> needs { gpu.Vk, Pod } fails { RenderError } {
     let pipe: u32 = s.sh.compute(s.cx, "post_stage.comp")?
     let w: u32 = s.fr.d.out_size[0]
     let h: u32 = s.fr.d.out_size[1]
@@ -156,24 +156,24 @@ fn truth(mut s: PostStage, a: Act) -> Vec<f32> needs { gpu.Vk, Pod } fails { Ren
 test "a still picture comes close to 64 samples per pixel" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         for scale in [100u32, 77, 60] {
-            let s: PostStage = stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
+            let s: PostStage = post_stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
             let p: Post = Post.new(mut s.cx, mut s.sh)?
-            plain(mut s.cx)
+            post_plain(mut s.cx)
             p.resize(mut s.cx, mut s.fr)?
-            let a: Act = Act { frames: 64 }
-            play(mut s, mut p, a, q.Scene {})?
-            let want: Vec<f32> = truth(mut s, a)?
+            let a: PostAct = PostAct { frames: 64 }
+            post_play(mut s, mut p, a, q.Scene {})?
+            let want: Vec<f32> = post_truth(mut s, a)?
             let got: Vec<f32> = post_light_of(s.fr.d.img.history, 640, 360)
-            let d: (f32, f32) = differ(got, want)
+            let d: (f32, f32) = post_differ(got, want)
             dbg((scale, d.0, d.1))
-            save_light("still_light_$scale", 640, 360, got)
-            save_light("truth", 640, 360, want)
-            save("still_$scale", p.picture(s.fr)?)
-            play(mut s, mut p, Act { frames: 1 }, q.Scene {})?
-            let one: (f32, f32) = differ(post_light_of(s.fr.d.img.history, 640, 360), want)
+            post_save_light("still_light_$scale", 640, 360, got)
+            post_save_light("truth", 640, 360, want)
+            post_save("still_$scale", p.picture(s.fr)?)
+            post_play(mut s, mut p, PostAct { frames: 1 }, q.Scene {})?
+            let one: (f32, f32) = post_differ(post_light_of(s.fr.d.img.history, 640, 360), want)
             dbg((scale, one.0, one.1))
-            save("one_$scale", p.picture(s.fr)?)
-            stage_end()
+            post_save("one_$scale", p.picture(s.fr)?)
+            post_stage_end()
         }
     }
 }
@@ -181,59 +181,59 @@ test "a still picture comes close to 64 samples per pixel" {
 test "things that move" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         for scale in [100u32, 60] {
-            let s: PostStage = stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
+            let s: PostStage = post_stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
             let p: Post = Post.new(mut s.cx, mut s.sh)?
             p.resize(mut s.cx, mut s.fr)?
-            plain(mut s.cx)
-            let a: Act = Act { frames: 30, disc: 9.3 }
-            play(mut s, mut p, a, q.Scene {})?
-            let d: (f32, f32) = differ(post_light_of(s.fr.d.img.history, 640, 360), truth(mut s, a)?)
+            post_plain(mut s.cx)
+            let a: PostAct = PostAct { frames: 30, disc: 9.3 }
+            post_play(mut s, mut p, a, q.Scene {})?
+            let d: (f32, f32) = post_differ(post_light_of(s.fr.d.img.history, 640, 360), post_truth(mut s, a)?)
             dbg((scale, "disc", d.0, d.1))
-            save("disc_$scale", p.picture(s.fr)?)
-            let b: Act = Act { frames: 30, pan: 3.7 }
-            play(mut s, mut p, b, q.Scene {})?
-            let e: (f32, f32) = differ(post_light_of(s.fr.d.img.history, 640, 360), truth(mut s, b)?)
+            post_save("disc_$scale", p.picture(s.fr)?)
+            let b: PostAct = PostAct { frames: 30, pan: 3.7 }
+            post_play(mut s, mut p, b, q.Scene {})?
+            let e: (f32, f32) = post_differ(post_light_of(s.fr.d.img.history, 640, 360), post_truth(mut s, b)?)
             dbg((scale, "pan", e.0, e.1))
-            save("pan_$scale", p.picture(s.fr)?)
-            stage_end()
+            post_save("pan_$scale", p.picture(s.fr)?)
+            post_stage_end()
         }
     }
 }
 
 test "the whole way with everything on" {
     provide { gpu.Vk, Pod, std.sys.Host } {
-        let s: PostStage = stage_new(640, 360, 640, 360)
+        let s: PostStage = post_stage_new(640, 360, 640, 360)
         let p: Post = Post.new(mut s.cx, mut s.sh)?
         p.resize(mut s.cx, mut s.fr)?
-        play(mut s, mut p, Act { frames: 30, disc: 9.3 }, q.Scene {})?
-        save("all_disc", p.picture(s.fr)?)
-        play(mut s, mut p, Act { frames: 30, pan: 9.3 }, q.Scene {})?
-        save("all_pan", p.picture(s.fr)?)
-        play(mut s, mut p, Act { frames: 8 }, q.Scene { blend: [1.0, 0.0, 0.0, 0.4], hurt: 0.8 })?
-        save("all_hurt", p.picture(s.fr)?)
-        play(mut s, mut p, Act { frames: 8 }, q.Scene { contents: q.CONTENTS_WATER, blend: [0.51, 0.31, 0.2, 0.5] })?
-        save("all_water", p.picture(s.fr)?)
+        post_play(mut s, mut p, PostAct { frames: 30, disc: 9.3 }, q.Scene {})?
+        post_save("all_disc", p.picture(s.fr)?)
+        post_play(mut s, mut p, PostAct { frames: 30, pan: 9.3 }, q.Scene {})?
+        post_save("all_pan", p.picture(s.fr)?)
+        post_play(mut s, mut p, PostAct { frames: 8 }, q.Scene { blend: [1.0, 0.0, 0.0, 0.4], hurt: 0.8 })?
+        post_save("all_hurt", p.picture(s.fr)?)
+        post_play(mut s, mut p, PostAct { frames: 8 }, q.Scene { contents: q.CONTENTS_WATER, blend: [0.51, 0.31, 0.2, 0.5] })?
+        post_save("all_water", p.picture(s.fr)?)
         let _ = s.cx.cv.set_name("r_taa", "0")
-        play(mut s, mut p, Act { frames: 2 }, q.Scene {})?
-        save("all_fxaa", p.picture(s.fr)?)
-        stage_end()
+        post_play(mut s, mut p, PostAct { frames: 2 }, q.Scene {})?
+        post_save("all_fxaa", p.picture(s.fr)?)
+        post_stage_end()
     }
 }
 
 test "light becomes a picture" {
     provide { gpu.Vk, Pod, std.sys.Host } {
-        let s: PostStage = stage_new(320, 180, 320, 180)
+        let s: PostStage = post_stage_new(320, 180, 320, 180)
         let p: Post = Post.new(mut s.cx, mut s.sh)?
         p.resize(mut s.cx, mut s.fr)?
         let _ = put_frame(s.buf, 0, s.fr.d)
         let _ = s.cx.cv.set_name("r_autoexposure", "0")
-        assert gpu.Vk.img_put_f32(s.fr.d.img.hdr, 0, 0, ramp(320, 180)) == 0
+        assert gpu.Vk.img_put_f32(s.fr.d.img.hdr, 0, 0, post_ramp(320, 180)) == 0
         for kind in 0..5u32 {
             s.cx.cv.set_f(.RTonemap, kind.to_f32())
             p.run(mut s.cx, mut s.fr, q.Scene {})?
-            save("ramp_$kind", p.picture(s.fr)?)
+            post_save("ramp_$kind", p.picture(s.fr)?)
         }
-        stage_end()
+        post_stage_end()
     }
 }
 
@@ -251,6 +251,204 @@ test "a PNG file holds the pixels" {
             let ref: u8 = if raw[y * 16] == 2 { got[(y - 1) * 15 + i] } else if i >= 3 { got[y * 15 + i - 3] } else { 0 }
             got.push(raw[y * 16 + 1 + i].wrapping_add(ref))
             assert got[y * 15 + i] == px[(y * 5 + i / 3) * 4 + i % 3]
+        }
+    }
+}
+
+test "the 2D layer is exact" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: PostStage = post_stage_new(64, 32, 64, 32)
+        s.cx.files.add_file("gfx/palette.lmp", std.sys.Fs.read("data/gfx/palette.lmp")?)
+        let pal: Vec<u8> = std.sys.Fs.read("data/gfx/palette.lmp")?
+        let o: Overlay = Overlay.new(mut s.cx, mut s.sh)?
+        let _ = put_frame(s.buf, 0, s.fr.d)
+        for screen in 0..3u32 {
+            s.fr.screen = screen
+            let p: Post = Post.new(mut s.cx, mut s.sh)?
+            p.resize(mut s.cx, mut s.fr)?
+            gpu.Vk.img_clear(s.fr.d.img.result, [0.0, 0.0, 0.0, 1.0])
+            // 2 x 2 texels, one of them see-through, six times as large; then a white rectangle at half opacity.
+            let pics: Vec<q.Pic> = [q.Pic { name: "a", w: 2, h: 2, pixels: [15, 79, 255, 208] }]
+            let quads: Vec<q.Quad> = [
+                q.Quad { x: 4.0, y: 4.0, w: 12.0, h: 12.0, pic: 0 }, q.Quad { x: 20.0, y: 4.0, w: 10.0, h: 10.0, color: 0xffff_ffff },
+                q.Quad { x: 20.0, y: 4.0, w: 5.0, h: 10.0, color: 0x8000_0000 }, q.Quad { x: 40.0, y: 4.0, w: 5.0, h: 10.0, pic: 7 },
+            ]
+            o.draw(mut s.cx, s.fr, quads, pics)?
+            let pic: (u32, u32, Vec<u8>) = p.picture(s.fr)?
+            let want: Vec<(u64, u64, u64)> = [(4, 4, 15), (9, 9, 15), (10, 4, 79), (15, 9, 79), (10, 10, 208), (15, 15, 208)]
+            for t in want {
+                for c in 0u64..3 {
+                    let got: i32 = pic.2[(t.1 * 64 + t.0) * 4 + c].to_i32()
+                    // PQ has only ten bits for all light up to 10000 nits.
+                    assert std.i32.abs(got - pal[t.2 * 3 + c].to_i32()) <= (if screen == 2 { 2 } else { 1 })
+                }
+            }
+            for x in [3u64, 16, 42] { assert pic.2[(12 * 64 + x) * 4] == 0 }
+            assert pic.2[(12 * 64 + 5) * 4] == 0
+            assert pic.2[(5 * 64 + 28) * 4] >= 254
+            assert std.i32.abs(pic.2[(5 * 64 + 22) * 4].to_i32() - 127) <= 2
+        }
+        post_stage_end()
+    }
+}
+
+/// One frame of light that does not change across the picture.
+fn post_flat(mut s: PostStage, mut p: Post, light: [f32; 3]) needs { gpu.Vk, Pod } fails { RenderError } {
+    gpu.Vk.img_clear(s.fr.d.img.hdr, [light[0], light[1], light[2], 0.0])
+    s.fr.cut = true
+    p.run(mut s.cx, mut s.fr, q.Scene {})?
+}
+
+test "a constant picture stays constant through every pass" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: PostStage = post_stage_new(96, 54, 160, 90)
+        let p: Post = Post.new(mut s.cx, mut s.sh)?
+        p.resize(mut s.cx, mut s.fr)?
+        s.fr.d.jitter = [0.31, -0.22]
+        let _ = put_frame(s.buf, 0, s.fr.d)
+        post_plain(mut s.cx)
+        s.cx.cv.set_f(.RBloom, 1.0)
+        s.cx.cv.set_f(.RSharpen, 1.0)
+        for taa in 0..2u32 {
+            s.cx.cv.set_f(.RTaa, taa.to_f32())
+            for l in [0.004f32, 0.2, 3.0] {
+                post_flat(mut s, mut p, [l, l * 0.5, l * 0.25])?
+                for img in [s.fr.d.img.history, p.img.down[0], p.img.up[0], p.img.toned] {
+                    let w: u32 = if img == s.fr.d.img.history || img == p.img.toned { 160 } else { 80 }
+                    let px: Vec<f32> = post_light_of(img, w, w * 9 / 16)
+                    for i in 0..px.len() {
+                        if i % 4 != 3 { assert std.f32.abs(px[i] - px[i % 4]) <= 0.004 * px[i % 4] + 1e-5 }
+                    }
+                }
+                let got: Vec<f32> = post_light_of(s.fr.d.img.history, 160, 90)
+                assert std.f32.abs(got[0] - l) < l * 0.004 && std.f32.abs(got[2] - l * 0.25) < l * 0.004
+            }
+        }
+        post_stage_end()
+    }
+}
+
+test "bloom moves light and makes none" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: PostStage = post_stage_new(256, 256, 256, 256)
+        let p: Post = Post.new(mut s.cx, mut s.sh)?
+        p.resize(mut s.cx, mut s.fr)?
+        let _ = put_frame(s.buf, 0, s.fr.d)
+        // A soft lamp of brightness 4 in the middle. What goes into the pyramid must come out of it.
+        let px: Vec<f32> = []
+        let into: f64 = 0.0
+        for y in 0..256u32 {
+            for x in 0..256u32 {
+                let dx: f32 = x.to_f32() - 127.5
+                let dy: f32 = y.to_f32() - 127.5
+                let l: f32 = 4.0 * std.f32.exp((0.0 - dx * dx - dy * dy) / 400.0)
+                for _c in 0..3 { px.push(l) }
+                px.push(0.0)
+                into += (l * l / (l + 0.8)).to_f64()
+            }
+        }
+        assert gpu.Vk.img_put_f32(s.fr.d.img.hdr, 0, 0, px) == 0
+        s.cx.cv.set_f(.RTaa, 0.0)
+        s.cx.cv.set_f(.RAutoexposure, 0.0)
+        s.cx.cv.set_f(.RBloom, 1.0)
+        p.run(mut s.cx, mut s.fr, q.Scene {})?
+        let out: f64 = 0.0
+        let up: Vec<f32> = post_light_of(p.img.up[0], 128, 128)
+        for i in 0..128u64 * 128 { out += up[i * 4].to_f64() * 4.0 }
+        dbg((into, out))
+        assert out > into * 0.93 && out < into * 1.03
+        post_stage_end()
+    }
+}
+
+test "every curve climbs, and HDR carries the right numbers" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: PostStage = post_stage_new(256, 16, 256, 16)
+        let p: Post = Post.new(mut s.cx, mut s.sh)?
+        post_plain(mut s.cx)
+        s.cx.cv.set_f(.RTaa, 0.0)
+        let _ = put_frame(s.buf, 0, s.fr.d)
+        let px: Vec<f32> = []
+        for _y in 0..16 {
+            for x in 0..256u32 {
+                for _c in 0..3 { px.push(std.f32.pow(2.0, x.to_f32() / 16.0 - 11.0)) }
+                px.push(0.0)
+            }
+        }
+        for screen in 0..3u32 {
+            s.fr.screen = screen
+            p.resize(mut s.cx, mut s.fr)?
+            assert gpu.Vk.img_put_f32(s.fr.d.img.hdr, 0, 0, px) == 0
+            for kind in 0..5u32 {
+                s.cx.cv.set_f(.RTonemap, kind.to_f32())
+                p.run(mut s.cx, mut s.fr, q.Scene {})?
+                let got: Vec<f32> = post_light_of(p.img.toned, 256, 16)
+                for x in 1..256u64 { assert got[x * 4 + 1] >= got[x * 4 - 3] - 1e-4 }
+                // Dark stays dark and paper stays near paper. HDR has room above it, up to 1000 of 203 nits.
+                assert got[1] < 0.06
+                let top: f32 = got[255 * 4 + 1]
+                assert if screen == 0 { top > 0.93 && top <= 1.03 } else { top > 1.5 && top <= 2.12 }
+            }
+        }
+        // Without a curve and at 100 nits for white: 100 nits are 0.50808 in PQ, 203 are 0.58069, 1000 are 0.75183. In scRGB 80 nits are 1.
+        s.cx.cv.set_f(.RTonemap, 0.0)
+        s.cx.cv.set_f(.RSdrWhite, 100.0)
+        s.fr.screen = 2
+        p.resize(mut s.cx, mut s.fr)?
+        let want: [f32; 4] = [0.06234, 0.50808, 0.58069, 0.75183]
+        let light: [f32; 4] = [0.001, 1.0, 2.03, 10.0]
+        for i in 0u64..4 {
+            // The grading warms lights a little: only green is left alone, and grey is what BT.2020 keeps.
+            s.cx.cv.set_f(.RSaturation, 1.0)
+            post_flat(mut s, mut p, [light[i], light[i], light[i]])?
+            let raw: Vec<u32> = Vec.filled(256 * 16, 0)
+            assert gpu.Vk.img_get_u32(s.fr.d.img.result, 0, 0, mut raw) == 0
+            let sum: f64 = 0.0
+            for v in raw { sum += (v >> 10 & 1023).to_f64() }
+            let mean: f32 = (sum / 4096.0 / 1023.0).to_f32()
+            dbg((want[i], mean))
+            assert std.f32.abs(mean - want[i]) < 0.004
+        }
+        s.fr.screen = 1
+        p.resize(mut s.cx, mut s.fr)?
+        post_flat(mut s, mut p, [2.0, 2.0, 2.0])?
+        assert std.f32.abs(post_light_of(s.fr.d.img.result, 256, 16)[1] - 2.5) < 0.02
+        post_stage_end()
+    }
+}
+
+/// Not a test of the passes but a bench for people: takes light that `shot --light-out` saved as out/v_N.f16 (480 x 270) and
+/// makes pictures of it with the settings in out/look.txt, a line for each: NAME CVAR VALUE CVAR VALUE ...
+test "looks for saved light" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        if std.sys.Fs.exists("out/look.txt")? {
+            let s: PostStage = post_stage_new(480, 270, 480, 270)
+            let p: Post = Post.new(mut s.cx, mut s.sh)?
+            p.resize(mut s.cx, mut s.fr)?
+            let _ = put_frame(s.buf, 0, s.fr.d)
+            for line in std.sys.Fs.read_text("out/look.txt")?.trim().lines() {
+                let w: Vec<str> = line.trim().split(" ")
+                s.cx.cv = q.Cvars.new()
+                let _ = s.cx.cv.set_name("r_taa", "0")
+                let i: u64 = 1
+                while i + 1 < w.len() {
+                    assert s.cx.cv.set_name(w[i], w[i + 1])
+                    i += 2
+                }
+                for v in 0..6u32 {
+                    let file: str = "out/v_$v.f16"
+                    if std.sys.Fs.exists(file)? {
+                        assert gpu.Vk.img_put_u8(s.fr.d.img.hdr, 0, 0, std.sys.Fs.read(file)?) == 0
+                        s.fr.cut = true
+                        p.run(mut s.cx, mut s.fr, q.Scene {})?
+                        post_save("${w[0]}_$v", p.picture(s.fr)?)
+                        let state: [f32; 4] = [0.0; 4]
+                        assert gpu.Vk.buf_get_f32(p.state, 0, mut state) == 0
+                        dbg("${w[0]} $v: exposure ${state[0]} level ${state[1]} peak ${state[3]}")
+                    }
+                }
+            }
+            post_stage_end()
         }
     }
 }
