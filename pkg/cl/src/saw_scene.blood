@@ -92,13 +92,13 @@ priv fn hold_saw(mut c: Client, mut d: q.DrawEnt) {
     out.left = mapped[1]
     out.up = mapped[2]
     out.speed = c.st.velocity
-    if out.bites { meet(mut out) }
+    if out.bites { meet(mut out, c.v.org) }
     out.wet = contents_at(c, out.place(0.0, 0.0, 0.0)) <= q.CONTENTS_WATER && c.eye_contents <= q.CONTENTS_WATER
     c.v.saw.all[0].now = out
 }
 
 /// The server says where its line hit. What one sees is the bar: there the work is done.
-priv fn meet(mut s: q.Saw) {
+priv fn meet(mut s: q.Saw, eye: q.Vec3) {
     let long: f32 = std.f32.max(s.ahead.dot(s.ahead), 0.01)
     let way: q.Vec3 = s.wall.sub(s.root)
     let along: f32 = way.dot(s.ahead) / long
@@ -106,8 +106,14 @@ priv fn meet(mut s: q.Saw) {
         let slant: f32 = s.ahead.dot(s.normal)
         along = if slant < -0.15 { way.dot(s.normal) / slant } else { q.SAW_BAR }
     }
-    s.at = s.root.ma(std.f32.clamp(along, 11.0, q.SAW_BAR - 1.0), s.ahead)
-    if s.stuff != .Flesh { s.wall = s.at.ma(s.wall.sub(s.at).dot(s.normal), s.normal) }
+    // Near a wall most of the bar is in it. The work is still done with its front half.
+    s.at = s.root.ma(std.f32.clamp(along, 19.0, q.SAW_BAR - 1.0), s.ahead)
+    if s.stuff == .Flesh { return }
+    // What is behind the surface would not be seen: to the place of the wall that hides it.
+    let deep: f32 = s.wall.sub(s.at).dot(s.normal)
+    let high: f32 = eye.sub(s.at).dot(s.normal)
+    if deep > 0.0 && high > deep + 0.5 { s.at = s.at.ma(std.f32.min(deep / high, 0.4), eye.sub(s.at)) }
+    s.wall = s.at.ma(s.wall.sub(s.at).dot(s.normal), s.normal)
 }
 
 /// The angles (as entities have them: positive pitch is up) of three directions at right angles: ahead, left, up.
