@@ -310,6 +310,7 @@ static void fuzz (int rounds)
 	for (volatile int r = 0; r < rounds; r++)
 	{
 		volatile int bad = 0;
+		pr_argc = 0;
 		random_program ();
 		if (setjmp (host_jmp)) bad = 1;
 		else PR_ExecuteProgram (1);
