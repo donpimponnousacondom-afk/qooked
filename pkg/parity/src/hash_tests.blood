@@ -1,0 +1,244 @@
+// The golden files hold both the hashes and, for some frames, the values behind them. These tests build the state again from the values
+// and must arrive at the hashes that the C program wrote.
+namespace parity
+
+const PLAYS: str = "tools/parity/golden/plays"
+
+priv fn word(b: [u8], at: u64) -> u32 { std.bytes.load_u32_le(b, at) }
+priv fn hex(s: str) -> u32 { (std.num.parse_u64_radix(s, 16) ?? 0xdead).to_u32() }
+priv fn hexf(s: str) -> f32 { std.f32.from_bits(hex(s)) }
+
+/// The definitions of progs.dat, with all values zero.
+priv fn machine(data: [u8]) -> progs.Vm {
+    let vm = progs.Vm {}
+    let texts = word(data, 40).to_u64()
+    vm.strings.push_bytes(data[texts..texts + word(data, 44).to_u64()])
+    vm.globals = Vec.filled(word(data, 52).to_u64(), 0)
+    vm.stride = word(data, 56)
+    vm.defs = defs(data, 16, vm.strings)
+    vm.fields = defs(data, 24, vm.strings)
+    let at = word(data, 32).to_u64()
+    for i in 0..word(data, 36).to_u64() {
+        vm.funcs.push(progs.Func {
+            first: 0, parm_start: 0, locals: 0, name: q.cstr(vm.strings, word(data, at + i * 36 + 16).to_u64()), file: "", numparms: 0,
+            parm_size: [0; 8],
+        })
+    }
+    vm
+}
+priv fn defs(data: [u8], head: u64, texts: [u8]) -> Vec<progs.Def> {
+    let out: Vec<progs.Def> = []
+    let at = word(data, head).to_u64()
+    for i in 0..word(data, head + 4).to_u64() {
+        let d = word(data, at + i * 8)
+        out.push(progs.Def { kind: d & 0x7fff, save: d & 0x8000 != 0, ofs: d >> 16, name: q.cstr(texts, word(data, at + i * 8 + 4).to_u64()) })
+    }
+    out
+}
+
+priv fn unquoted(s: str) -> str {
+    let b: [u8] = s
+    let out: Vec<u8> = []
+    let i: u64 = 1
+    while i + 1 < b.len() {
+        if b[i] != '\\' { out.push(b[i]); i += 1; continue }
+        if b[i + 1] == 'x' {
+            out.push(hex(s[i + 2..i + 4]).to_u8())
+            i += 4
+            continue
+        }
+        out.push(if b[i + 1] == 'n' { '\n' } else { b[i + 1] })
+        i += 2
+    }
+    q.from_bytes(out)
+}
+
+/// Puts "name = value" into the globals or into an entity.
+priv fn put(mut vm: progs.Vm, owner: str, name: str, value: str) needs { std.test.Asserts } {
+    let global = owner.starts_with("g")
+    let number = std.num.parse_u64(owner[1..]) ?? 0
+    let base: u64 = if global { 0 } else { number * vm.stride.to_u64() }
+    let list = if global { vm.defs.clone() } else { vm.fields.clone() }
+    let found = list.filter { d => d.name == name && (!global || d.ofs.to_u64() == number) }
+    std.test.assert_msg(!found.is_empty(), "no definition $name")
+    let v = value.split(" ")
+    let cells: Vec<u32> = []
+    if found[0].kind == progs.EV_STRING { cells.push(vm.new_text(unquoted(value)).to_u32()) }
+    else if found[0].kind == progs.EV_ENTITY { cells.push(hex_or_number(v[1])) }
+    else if found[0].kind == progs.EV_FUNCTION {
+        for i in 0..vm.funcs.len() { if vm.funcs[i].name == v[1] { cells.push(i.to_u32()); break } }
+    } else if found[0].kind == progs.EV_FIELD { cells.push(hex_or_number(v[1])) }
+    else { for x in v { cells.push(hex(x)) } }
+    for i in 0..cells.len() {
+        let at = base + found[0].ofs.to_u64() + i
+        if global { vm.globals[at] = cells[i] } else { vm.cells[at] = cells[i] }
+    }
+}
+priv fn hex_or_number(s: str) -> u32 { (std.num.parse_i64(s) ?? 0).to_u32() }
+
+/// The lines of one part of a detail file, without its head.
+priv fn section(lines: Vec<str>, head: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let inside = false
+    for l in lines {
+        if l.starts_with("== ") { inside = l.starts_with("== $head ") } else if inside { out.push(l.clone()) }
+    }
+    out
+}
+
+priv fn line_of(trace: Vec<str>, head: str) -> str {
+    for l in trace { if l.starts_with("$head ") { return l.clone() } }
+    ""
+}
+
+priv fn check_server(play: str, frame: u64) needs { std.sys.Fs, std.test.Asserts } fails { BadGolden } {
+    let vm = machine(read("data/progs.dat")?)
+    let detail = section(read_lines("$PLAYS/$play/detail.txt.gz")?, "server $frame")
+    let golden = line_of(read_lines("$PLAYS/$play/trace.txt.gz")?, "S $frame")
+    let w = golden.split(" ")
+    std.test.assert_msg(w.len() == 10, "no line for $play $frame")
+    let edicts = (std.num.parse_u64(w[3]) ?? 0).to_u32()
+    vm.num_edicts = edicts
+    vm.max_edicts = edicts
+    vm.cells = Vec.filled(edicts.to_u64() * vm.stride.to_u64(), 0)
+    vm.free = Vec.filled(edicts.to_u64(), true)
+    let datagram: Vec<u8> = []
+    let reliable: Vec<u8> = []
+    for l in detail {
+        if l.starts_with("datagram ") { datagram = std.text.from_hex(l[9..]) ?? []; continue }
+        if l.starts_with("reliable ") { reliable = std.text.from_hex(l[9..]) ?? []; continue }
+        let dot = l.find(".") ?? 0
+        let eq = l.find(" = ") ?? 0
+        std.test.assert_msg(dot > 0 && eq > dot, "cannot read $l")
+        let owner: str = l[0..dot].clone()
+        if owner.starts_with("e") { vm.free[std.num.parse_u64(owner[1..]) ?? 0] = false }
+        put(mut vm, owner, l[dot + 1..eq].clone(), l[eq + 3..].clone())
+    }
+    let k = Kinds.of(vm)
+    let time = std.f64.from_bits(std.num.parse_u64_radix(w[2], 16) ?? 0)
+    let state = server_state(frame, vm, k, time)
+    let mine = server_line(state, datagram, reliable, hex(w[8]), hex(w[9]))
+    std.test.assert_msg(mine == golden, "\n$mine\n$golden")
+    // and the text form of the same state
+    let text = detail_server(frame, vm, k, time)
+    text.push(detail_sent(datagram, reliable))
+    let lines = text.lines()
+    std.test.assert_msg(lines.len() == detail.len() + 1, "${lines.len()} lines, ${detail.len() + 1} in C")
+    for i in 0..detail.len() { std.test.assert_msg(lines[i + 1] == detail[i], "\n${lines[i + 1]}\n${detail[i]}") }
+}
+
+test "server state hashes as in C" {
+    provide { std.sys.Host } {
+        try {
+            check_server("walk", 100)?
+            check_server("fight", 1100)?
+            check_server("bsp2", 1200)?
+            check_server("swim", 2400)?
+        } catch { BadGolden { why } => std.test.assert_msg(false, why) }
+    }
+}
+
+priv fn vec_at(w: Vec<str>, i: u64) -> q.Vec3 { q.v3(hexf(w[i]), hexf(w[i + 1]), hexf(w[i + 2])) }
+priv fn num(s: str) -> i32 { (std.num.parse_i64(s) ?? 99999).to_i32() }
+
+priv fn check_client(play: str, frame: u64) needs { std.sys.Fs, std.test.Asserts } fails { BadGolden } {
+    let all = read_lines("$PLAYS/$play/detail.txt.gz")?
+    let golden = line_of(read_lines("$PLAYS/$play/trace.txt.gz")?, "C $frame")
+    let g = golden.split(" ")
+    std.test.assert_msg(g.len() == 18, "no line for $play $frame")
+    let c = ClientFrame {
+        frame, time: std.f64.from_bits(std.num.parse_u64_radix(g[2], 16) ?? 0), signon: num(g[3]), vieworg: q.v3(0.0, 0.0, 0.0),
+        viewangles: q.v3(0.0, 0.0, 0.0), styles: Vec.filled(64, 256), stats: Vec.filled(32, 0), seed: hex(g[17]),
+    }
+    for l in section(all, "client $frame") {
+        let w = l.split(" ")
+        c.visible.entity(w[2], num(w[4]), num(w[6]), num(w[8]).to_u8(), vec_at(w, 10), vec_at(w, 14))
+    }
+    for l in section(all, "view $frame") {
+        let w = l.split(" ")
+        if w[0] == "vieworg" { c.vieworg = vec_at(w, 2) }
+        else if w[0] == "viewangles" { c.viewangles = vec_at(w, 2) }
+        else if w[0] == "blend" { c.blend = [hexf(w[2]), hexf(w[3]), hexf(w[4]), hexf(w[5])] }
+        else if w[0] == "gun0" { c.gun = w[2].clone(); c.gun_frame = num(w[4]) }
+        else if w[0].starts_with("static") { c.statics += 1 }
+        else if w[0].starts_with("stat") { c.stats[std.num.parse_u64(w[0][4..]) ?? 99] = num(w[2]) }
+        else if w[0].starts_with("style") { c.styles[std.num.parse_u64(w[0][5..]) ?? 99] = num(w[2]) }
+        else if w[0] == "items" { c.items = num(w[2]) }
+        else if w[0] == "intermission" { c.intermission = num(w[2]) }
+        else if w[0] == "onground" { c.onground = w[2] == "1" }
+        else if w[0] == "inwater" { c.inwater = w[2] == "1" }
+        else if w[0].starts_with("dlight") {
+            c.dlights.light(num(w[3]), vec_at(w, 5), hexf(w[9]), hexf(w[11]), hexf(w[13]), hexf(w[15]), vec_at(w, 17))
+        } else if w[0] == "particle" {
+            c.particles.particle(vec_at(w, 2), hexf(w[6]), vec_at(w, 8), hexf(w[12]), hexf(w[14]), num(w[16]))
+        } else { std.test.assert_msg(false, "cannot read $l") }
+    }
+    let mine = c.line()
+    std.test.assert_msg(mine == golden, "\n$mine\n$golden")
+}
+
+test "client frames hash as in C" {
+    provide { std.sys.Host } {
+        try {
+            check_client("fight", 1100)?
+            check_client("bsp2", 1200)?
+            check_client("saveload", 500)?
+            check_client("swim", 1000)?
+            check_client("walk", 1305)?
+        } catch { BadGolden { why } => std.test.assert_msg(false, why) }
+    }
+}
+
+test "lines for maps and sounds" {
+    assert(map_line(0, "start", 56, 0x41c67ea6, 7) == "M 0 start 56 41c67ea6 00000007")
+    let n = sound_line(1, "static", "ambience/hum1.wav", 0, 0, 127.0, 192.0, q.v3(16.0, 0.0 - 468.0, 0.0))
+    std.test.assert_msg(n == "N 1 static ambience/hum1.wav 0 0 42fe0000 43400000 41800000 c3ea0000 00000000", n)
+    assert(sum([]) == "0:cbf29ce484222325")
+}
+
+test "the first difference is found" {
+    let gold: Vec<str> = ["M 0 a", "S 0 1", "N 0 x", "S 1 2", "S 2 3"]
+    assert(first_difference(["M 0 a", "S 0 1", "S 1 2"], gold, "MS").is_none())
+    assert(first_difference(["M 0 a", "S 0 1", "S 1 9"], gold, "MS").unwrap_or("").contains("after 2 equal"))
+    assert(first_difference(["S 0 1", "S 1 2", "S 2 3", "S 3 4"], gold, "S").is_some())
+    assert(first_difference([], gold, "MS").is_some())
+}
+
+test "scripts and messages are read, broken files refused" {
+    provide { std.sys.Host } {
+        try {
+            let s = read_script("tools/parity/scripts/saveload.txt")?
+            assert(s[0].frame == 10 && s[0].text == "impulse 9")
+            let m = read_messages("$PLAYS/walk/clc.txt.gz")?
+            assert(m[0].reliable && m[0].frame == 0 && m[0].data.len() == 1 && m.len() > 2000)
+        } catch { BadGolden { why } => std.test.assert_msg(false, why) }
+        let missing = try { read("tools/parity/golden/nothing.gz")?.len() } catch { BadGolden { .. } => 77 }
+        assert(missing == 77)
+    }
+}
+
+test "call lines are written as in C" {
+    provide { std.sys.Host } {
+        try {
+            let n: u64 = 0
+            for l in read_lines("$PLAYS/fight/calls.txt.gz")? {
+                let w = l.split(" ")
+                let frame = std.num.parse_u64(w[1]) ?? 0
+                if w[0] == "X" {
+                    let mine = call_line(frame, w[2], num(w[3]).to_u32(), num(w[4]).to_u32(), hexf(w[5]), hex(w[6]))
+                    std.test.assert_msg(mine == l, "\n$mine\n$l")
+                } else if w[0] == "V" {
+                    let f = num(w[23])
+                    let r = Move {
+                        fraction: hexf(w[16]), endpos: vec_at(w, 17), normal: vec_at(w, 20), allsolid: f & 1 != 0, startsolid: f & 2 != 0,
+                        inopen: f & 4 != 0, inwater: f & 8 != 0, entity: num(w[24]),
+                    }
+                    let mine = move_line(frame, vec_at(w, 2), vec_at(w, 5), vec_at(w, 8), vec_at(w, 11), num(w[14]), num(w[15]), r)
+                    std.test.assert_msg(mine == l, "\n$mine\n$l")
+                }
+                n += 1
+            }
+            assert(n > 1000)
+        } catch { BadGolden { why } => std.test.assert_msg(false, why) }
+    }
+}
