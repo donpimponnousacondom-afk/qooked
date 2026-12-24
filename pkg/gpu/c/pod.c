@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* memory.c */
 uint32_t qvk_buf_put_u8(uint32_t h, uint64_t at, const uint8_t *p, size_t n);
 uint32_t qvk_buf_get_u8(uint32_t h, uint64_t at, uint8_t *p, size_t n);
 
