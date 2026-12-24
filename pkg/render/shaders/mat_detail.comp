@@ -1,0 +1,123 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Detail that no 64 texel picture holds: tiling close-up relief, one picture for each kind of surface, made once at start.
+// xy = normal (128 = flat), z = change of roughness (0.5 = none), w = change of brightness (0.5 = none).
+#include "mat_work.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+// push.job: which kind. push.to[0]: the image.
+
+vec2 rnd2(ivec2 c, int period, uint seed) {
+  c = ((c % period) + period) % period;
+  uvec2 u = uvec2(c) + uvec2(seed * 131u, seed * 977u + 17u);
+  return vec2(hash12(u), hash12(u + uvec2(7919u, 104729u)));
+}
+// Value noise that repeats after `period` cells.
+float noise(vec2 p, int period, uint seed) {
+  ivec2 i = ivec2(floor(p)); vec2 f = p - floor(p);
+  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float a = rnd2(i, period, seed).x, b = rnd2(i + ivec2(1, 0), period, seed).x;
+  float c = rnd2(i + ivec2(0, 1), period, seed).x, d = rnd2(i + ivec2(1, 1), period, seed).x;
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float fbm(vec2 uv, int cells, int octaves, uint seed) {
+  float sum = 0.0, w = 0.5, all = 0.0;
+  for (int o = 0; o < octaves; o++) { sum += w * noise(uv * float(cells), cells, seed + uint(o)); all += w; w *= 0.55; cells *= 2; }
+  return sum / all;
+}
+// Distance to the nearest and second nearest of points strewn over cells.
+vec2 cells(vec2 uv, int n, uint seed) {
+  vec2 p = uv * float(n); ivec2 i = ivec2(floor(p));
+  vec2 best = vec2(9.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec2 c = i + ivec2(x, y);
+    vec2 d = vec2(c) + rnd2(c, n, seed) - p;
+    float l = dot(d, d);
+    if (l < best.x) best = vec2(l, best.x); else if (l < best.y) best.y = l;
+  }
+  return sqrt(best);
+}
+// Fine scratches: thin lines in a few directions that fit the tile.
+float scratches(vec2 uv, uint seed) {
+  const ivec2 dirs[6] = ivec2[](ivec2(1, 7), ivec2(5, -2), ivec2(3, 4), ivec2(-1, 6), ivec2(6, 1), ivec2(4, -5));
+  float cut = 0.0;
+  for (int k = 0; k < 6; k++) {
+    float v = dot(uv, vec2(dirs[k])) * 5.0;   // whole numbers: repeats at the border
+    float along = dot(uv, vec2(-dirs[k].y, dirs[k].x));
+    float lane = floor(v), r = rnd2(ivec2(int(lane), k), 5 * 32, seed + 40u).x;
+    lane = mod(lane, 5.0);
+    float width = 0.015 + 0.02 * rnd2(ivec2(int(lane), k), 5, seed + 9u).y;
+    float here = abs(fract(v) - 0.2 - 0.6 * rnd2(ivec2(int(lane), k), 5, seed).x);
+    float part = smoothstep(0.55, 0.75, noise(uv * 8.0 + float(k) * 3.0, 8, seed + uint(k) + 20u));
+    cut = max(cut, (1.0 - smoothstep(width * 0.3, width, here)) * part);
+  }
+  return cut;
+}
+
+// Height in 0..1, change of roughness, change of brightness.
+vec3 relief(vec2 uv, uint kind) {
+  if (kind == 0u) {   // stone: fine grain with small pits
+    float a = fbm(uv, 24, 4, 1u);
+    float pit = smoothstep(0.30, 0.08, cells(uv + 0.02 * vec2(fbm(uv, 16, 2, 5u)), 30, 2u).x) * smoothstep(0.45, 0.62, noise(uv * 9.0, 9, 3u));
+    return vec3(a * 0.75 - pit * 0.5 + 0.12 * noise(uv * 170.0, 170, 4u), pit * 0.3 + (a - 0.5) * 0.4, (a - 0.5) * 0.6 - pit * 0.5);
+  }
+  if (kind == 1u) {   // brick, plaster, concrete: sandy
+    float a = fbm(uv, 48, 3, 11u), b = noise(uv * 128.0, 128, 12u);
+    float pit = smoothstep(0.22, 0.05, cells(uv, 22, 13u).x) * step(0.45, noise(uv * 11.0, 11, 14u));
+    return vec3(a * 0.45 + b * 0.35 - pit * 0.6, (b - 0.5) * 0.25 + pit * 0.2, (a - 0.5) * 0.4 - pit * 0.35);
+  }
+  if (kind == 2u) {   // metal: nearly flat, worn, with scratches
+    float a = fbm(uv, 7, 4, 21u), s = scratches(uv, 22u), grit = noise(uv * 200.0, 200, 23u);
+    float dent = smoothstep(0.35, 0.0, cells(uv, 7, 24u).x) * 0.10;
+    return vec3(0.5 + a * 0.16 - s * 0.16 - dent + grit * 0.035, (a - 0.5) * 0.9 - s * 0.25 + (grit - 0.5) * 0.12, s * 0.25 + (a - 0.5) * 0.25);
+  }
+  if (kind == 3u) {   // rust and flaking paint
+    float a = fbm(uv, 14, 5, 31u), c = smoothstep(0.45, 0.6, a), b = noise(uv * 110.0, 110, 32u);
+    return vec3(c * 0.35 + a * 0.35 + b * 0.18, (0.5 - c) * 0.4 + (b - 0.5) * 0.2, (c - 0.5) * 0.3 + (b - 0.5) * 0.2);
+  }
+  if (kind == 4u) {   // wood: fibres along t
+    vec2 q = vec2(uv.x + 0.012 * (fbm(uv, 4, 2, 41u) - 0.5), uv.y);
+    float a = 0.0, w = 0.5; int n = 24;
+    for (int o = 0; o < 4; o++) {
+      // Cells that are long along t: columns repeat after n, rows after n / 12.
+      vec2 g = vec2(q.x * float(n), q.y * float(max(n / 12, 1)));
+      ivec2 i = ivec2(floor(g)); vec2 f = smoothstep(0.0, 1.0, g - floor(g));
+      int px = n, py = max(n / 12, 1); uint sd = 42u + uint(o);
+      #define R(dx, dy) hash12(uvec2(uint((i.x + dx + px) % px), uint((i.y + dy + py) % py) + sd * 577u))
+      a += w * mix(mix(R(0, 0), R(1, 0), f.x), mix(R(0, 1), R(1, 1), f.x), f.y);
+      #undef R
+      w *= 0.6; n *= 2;
+    }
+    a /= 1.088;
+    float crack = smoothstep(0.36, 0.28, a);
+    return vec3(a * 0.8 - crack * 0.4, (0.5 - a) * 0.4 + crack * 0.2, (a - 0.5) * 0.7 - crack * 0.3);
+  }
+  if (kind == 5u) {   // cloth: threads over and under
+    vec2 g = uv * 64.0, f = fract(g); bool over = ((int(floor(g.x)) + int(floor(g.y))) & 1) == 0;
+    float thread = over ? sin(f.x * 3.14159) * (0.6 + 0.4 * sin(f.y * 3.14159)) : sin(f.y * 3.14159) * (0.6 + 0.4 * sin(f.x * 3.14159));
+    float a = fbm(uv, 40, 2, 51u);
+    return vec3(thread * 0.6 + a * 0.3, (a - 0.5) * 0.15, (thread - 0.6) * 0.35 + (a - 0.5) * 0.3);
+  }
+  if (kind == 6u) {   // skin, flesh, leather: small cells with folds between them
+    vec2 w = uv + 0.03 * (vec2(fbm(uv, 6, 2, 61u), fbm(uv, 6, 2, 62u)) - 0.5);
+    vec2 d = cells(w, 26, 63u); float fold = smoothstep(0.0, 0.28, d.y - d.x), a = fbm(uv, 32, 3, 64u);
+    vec2 e = cells(w, 60, 65u); float pore = smoothstep(0.0, 0.3, e.y - e.x);
+    return vec3(fold * 0.45 + pore * 0.15 + a * 0.25, (0.7 - fold) * 0.35 + (a - 0.5) * 0.4, (fold - 0.8) * 0.4 + (a - 0.5) * 0.25);
+  }
+  // 7: dirt, sand, gravel, moss
+  vec2 d = cells(uv, 34, 71u), e = cells(uv, 80, 72u);
+  float stones = sqrt(max(1.0 - d.x * d.x * 2.2, 0.0)) * step(0.5, noise(uv * 34.0 + 0.5, 34, 73u)), a = fbm(uv, 30, 4, 74u);
+  return vec3(stones * 0.35 + (1.0 - e.x) * 0.25 + a * 0.4, (a - 0.5) * 0.2, (a - 0.5) * 0.7 + (stones - 0.3) * 0.15);
+}
+
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(w_img[push.to[0]]);
+  if (any(greaterThanEqual(p, size))) return;
+  float px = 1.0 / float(size.x);
+  vec2 uv = (vec2(p) + 0.5) * px;
+  vec3 m = relief(uv, push.job);
+  float l = relief(uv - vec2(px, 0.0), push.job).x, r = relief(uv + vec2(px, 0.0), push.job).x;
+  float u = relief(uv - vec2(0.0, px), push.job).x, d = relief(uv + vec2(0.0, px), push.job).x;
+  vec2 g = vec2(r - l, d - u) * 0.5 * float(size.x) / 90.0;
+  vec2 n = -g / sqrt(1.0 + dot(g, g));
+  imageStore(w_img[push.to[0]], p, vec4(pack_xy(n), clamp(0.5 + 0.5 * m.y, 0.0, 1.0), clamp(0.5 + 0.5 * m.z, 0.0, 1.0)));
+}
