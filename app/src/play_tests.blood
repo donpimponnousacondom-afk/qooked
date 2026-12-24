@@ -209,7 +209,7 @@ test "the window opens as config.cfg says, then autoexec.cfg, then the command l
     let own: qooked.Ready = qooked.Ready { o: qooked.options(["+vid_width", "1100"])?, setup: qooked.gamedir.Setup {}, files: f.clone() }
     assert first_mode(own) == Mode { w: 1100, h: 700, full: true }
     // As other engines write it.
-    f.add_file("autoexec.cfg", std.bytes.of_str("seta vid_width \"1920\"\nset VID_HEIGHT 1080\nSETA vid_fullscreen 1\nset vid_width\nseta\n"))
+    f.add_file("autoexec.cfg", std.bytes.of_str("seta vid_width \"1920\"; set VID_HEIGHT 1080\nSETA vid_fullscreen 1\nset vid_width\nseta\n"))
     let other: qooked.Ready = qooked.Ready { o: qooked.options([])?, setup: qooked.gamedir.Setup {}, files: move f }
     assert first_mode(other) == Mode { w: 1920, h: 1080, full: true }
 }
