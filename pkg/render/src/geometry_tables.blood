@@ -58,6 +58,9 @@ pub struct AliasMesh {
     pub poses: u32 = 0
     pub mins: q.Vec3 = q.Vec3 {}
     pub maxs: q.Vec3 = q.Vec3 {}
+    /// Packed corner to model space.
+    pub scale: q.Vec3 = q.Vec3 {}
+    pub org: q.Vec3 = q.Vec3 {}
     /// It holds a light: a torch, a flame, a globe.
     pub lamp: bool = false
     pub holey: bool = false
@@ -65,7 +68,7 @@ pub struct AliasMesh {
 
 /// What the last frame knows of a thing: where it was and where its corners were.
 @derive(Copy)
-pub struct Past { pub xform: [f32; 12], pub first_vert: u32 = 0, pub model: u32 = 0 }
+pub struct Past { pub xform: [f32; 12], pub first_vert: u32 = 0, pub model: u32 = 0, pub slot: u32 = NONE }
 
 /// One call of draw: a part of a thing.
 @derive(Copy)

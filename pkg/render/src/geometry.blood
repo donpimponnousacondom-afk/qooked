@@ -12,6 +12,21 @@ pub struct Geometry {
     pub indices: Table = Table {}
     pub faces: Table = Table { stride: 80 }
     pub lightmaps: Table = Table {}
+    /// Alias models: cut corners (number, s, t), packed poses, the table of normals, and the posed corners of two frames in turn.
+    pub corners: Table = Table { stride: 12 }
+    pub poses: Table = Table {}
+    pub normals: u32 = 0
+    pub dyn_verts: [Table; 2] = [Table { stride: 32 }; 2]
+    pub dyn_used: u32 = 0
+    /// Numbered like `Models.alias`.
+    pub alias: Vec<AliasMesh> = []
+    pub jobs: Vec<PoseJob> = []
+    pub slots: Vec<Slot> = []
+    /// Counts the frames that were drawn.
+    pub count: u32 = 0
+    /// Rays are wanted in this frame.
+    pub tracing: bool = false
+    pub pose_pipe: u32 = 0
     pub inst_buf: Table = Table { stride: 156 }
     pub frame_buf: u32 = 0
     pub tlas: u32 = 0
@@ -49,6 +64,9 @@ pub fn Geometry.new(mut cx: q.Ctx, mut sh: Shaders) -> Geometry needs { gpu.Vk, 
     d.colors = 4
     g.front_pipe = sh.raster(cx, d, "gbuffer.vert", "front.frag")?
     g.debug_pipe = sh.compute(cx, "debug_view.comp")?
+    g.pose_pipe = sh.compute(cx, "pose.comp")?
+    g.normals = gpu.Vk.buf_new(486 * 4, gpu.GPU)
+    let _ = gpu.Vk.buf_put_f32(g.normals, 0, ANORMS)
     g.frame_buf = gpu.Vk.buf_new(FRAME_STEP * 3, gpu.UPLOAD)
     if g.frame_buf == 0 { fail RenderError { why: gpu.error_text() } }
     g
@@ -157,6 +175,10 @@ pub fn Geometry.load_map(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: 
     g.faces.used = 0
     g.lightmaps.used = 0
     g.past.clear()
+    // The table of indices holds those of the models too.
+    g.corners.used = 0
+    g.poses.used = 0
+    g.alias.clear()
     let .Some(at) = models.bsp_of(world) else { fail RenderError { why: "the world is no map" } }
     g.need_bsp(mut cx, models, at, mut mats)?
     g.clear = clear_water(models.bsps[at])
@@ -180,10 +202,17 @@ pub fn Geometry.update(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: mo
     g.front.clear()
     g.tops.clear()
     g.now.clear()
+    g.jobs.clear()
+    g.dyn_used = 0
+    g.count += 1
+    g.tracing = fr.rays
     if sc.world is .Some(w) { g.add_ent(mut cx, fr, models, q.DrawEnt { id: NONE, model: w }, sc, mut mats)? }
     if cx.cv.on(.RDrawentities) {
         for i in 0..sc.ents.len() { g.add_ent(mut cx, fr, models, sc.ents[i], sc, mut mats)? }
     }
+    if sc.gun is .Some(e) { if cx.cv.on(.RDrawviewmodel) { g.add_gun(mut cx, models, e, sc, mut mats)? } }
+    g.run_poses()?
+    if g.count % 256 == 0 { g.sweep_slots() }
     g.inst_buf.used = 0
     let _ = g.inst_buf.take(g.insts.len())?
     let _ = put_insts(g.inst_buf.buf, 0, g.insts)
@@ -200,6 +229,9 @@ pub fn Geometry.update(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: mo
         if gpu.Vk.tlas_build(g.tlas, g.tops) != 0 { fail RenderError { why: gpu.error_text() } }
         fr.d.tlas = g.tlas
     }
+    let now: u64 = (g.count & 1).to_u64()
+    fr.d.dyn_verts = g.dyn_verts[now].addr()
+    fr.d.prev_dyn_verts = g.dyn_verts[1 - now].addr()
     fr.d.verts = g.verts.addr()
     fr.d.indices = g.indices.addr()
     fr.d.faces = g.faces.addr()
@@ -214,8 +246,13 @@ pub fn Geometry.add_ent(mut g: Geometry, mut cx: q.Ctx, fr: Frame, models: model
             g.need_bsp(mut cx, models, bsp, mut mats)?
             g.add_brush(models, e, bsp, sub, sc)
         }
+        .Alias { at } => g.add_model(mut cx, models, e, at, false, sc, mut mats)?
         _ => {}
     }
+}
+priv fn Geometry.add_gun(mut g: Geometry, mut cx: q.Ctx, models: model.Models, e: q.DrawEnt, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+    if e.model.to_u64() >= models.list.len() || e.alpha <= 0.0 { return }
+    if models.list[e.model].what is .Alias { at } { g.add_model(mut cx, models, e, at, true, sc, mut mats)? }
 }
 
 /// A map, a door, an ammo box.
@@ -223,7 +260,7 @@ pub fn Geometry.add_brush(mut g: Geometry, models: model.Models, e: q.DrawEnt, b
     let s: SubMesh = g.bsps[bsp].subs[sub]
     let at: u32 = g.insts.len().to_u32()
     let i: Inst = Inst { xform: place(e.org, e.angles, 1.0, true), part: s.first, frame: if e.frame != 0 { 1 } else { 0 }, alpha: e.alpha, glow: e.glow, id: e.id }
-    g.remember(mut i, e)
+    g.remember(mut i, e, NONE)
     if sub == 0 && e.id != NONE && models.world is .Some(w) {
         let light: q.Vec3 = models.bsps[models.bsp_of(w) ?? 0].light_at(e.org.add(s.mins.add(s.maxs).scale(0.5)), sc.styles)
         i.light = light_of(light)
@@ -252,7 +289,7 @@ pub fn Geometry.add_brush(mut g: Geometry, models: model.Models, e: q.DrawEnt, b
 pub fn light_of(c: q.Vec3) -> q.Vec3 { q.v3(linear(c.x / 128.0), linear(c.y / 128.0), linear(c.z / 128.0)) }
 
 /// Looks up where a thing was in the last frame and notes where it is now.
-pub fn Geometry.remember(mut g: Geometry, mut i: Inst, e: q.DrawEnt) {
+pub fn Geometry.remember(mut g: Geometry, mut i: Inst, e: q.DrawEnt, slot: u32) {
     i.prev_xform = i.xform
     i.prev_vert = i.first_vert
     let found: bool = false
@@ -264,7 +301,7 @@ pub fn Geometry.remember(mut g: Geometry, mut i: Inst, e: q.DrawEnt) {
         }
     }
     if !found { i.flags = i.flags | INST_JUMPED }
-    g.now.insert(e.id, Past { xform: i.xform, first_vert: i.first_vert, model: e.model })
+    g.now.insert(e.id, Past { xform: i.xform, first_vert: i.first_vert, model: e.model, slot })
 }
 
 /// An entry of the ray structure. `part`: PART_* of the first triangles in the structure below it.
