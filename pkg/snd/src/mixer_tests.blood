@@ -186,6 +186,25 @@ test "ever new names of sounds do not fill the memory" {
     assert m.sfx.len() == MOST_NAMES
     assert known.is_some() && m.precache(mut cx, "a.wav") == known
     assert start(mut m, mut cx, 5, 1, "a.wav") == 4 && start(mut m, mut cx, 6, 1, "newer.wav") == 9999
+    // When that game is over, the next one has sounds again.
+    m.forget_names()
+    assert m.sfx.is_empty() && m.active() == 0
+    m.frame(mut cx, [], Listener { ent: 1, ambient: [255, 255, 0, 0] }, 0.01)
+    assert start(mut m, mut cx, 5, 1, "a.wav") == 4 && start(mut m, mut cx, 6, 1, "b.wav") == 5
+    let few: u64 = m.sfx.len()
+    m.forget_names()
+    assert m.sfx.len() == few
+}
+
+test "a name of a sound that is too long gets no place in the table" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    let few: u64 = m.sfx.len()
+    let long: str = "x"
+    while long.len() < 60000 { long.push(long.clone()) }
+    cx.cmd.text = ""
+    assert m.command(mut cx, q.tokenize("play $long")) && m.precache(mut cx, long).is_none() && m.sfx.len() == few
+    assert m.precache(mut cx, "${long[0..59]}.wav").is_some() && m.precache(mut cx, "${long[0..60]}.wav").is_none()
 }
 
 test "static sounds loop and equal ones share a channel" {

@@ -2,7 +2,8 @@
 
 It has run on two real cards so far, both NVIDIA cards for servers, rented for the test, on Linux and without a screen: an L4 (72 W, driver 620.73.04) and an RTX PRO 6000
 (Blackwell, the generation of the GeForce RTX 50 series). On the L4 all six test views at all five levels of `r_quality` came out equal to those of lavapipe, Mesa's
-Vulkan on the processor, which it was written with; nothing hung, and on both cards the validation layer had nothing to say at levels 0, 2 and 4. **AMD and Intel cards,
+Vulkan on the processor, which it was written with; nothing hung, and on both cards the validation layer had nothing to say at levels 0, 2 and 4. On the L4 it also watched
+from inside the shaders (GPU-assisted validation) for the 701 frames of a demo at level 3 and a fight at level 4, and found nothing. **AMD and Intel cards,
 cards for players, Windows, and a real screen are still untested.** For AMD the shaders were compiled with Mesa's driver without a card behind it. The rest of what
 follows is what the program asks for, compared with what drivers offer according to their source code and the Vulkan specification. If it does not start or looks wrong on
 your card, please report the text it prints; on Windows `measure.bat` in the game's folder writes a report by itself.
@@ -108,6 +109,9 @@ Of the 2.87 ms of start at level 4, bounces and mirrors take 1.25, direct light 
 cards there are: a GeForce RTX 5070 Ti, for example, has a bit more than a third of its computing units. Nobody has measured a card for players yet, so this is no promise for one.
 
 The program needs 3.6 s from its start to the first picture on the RTX PRO 6000 and 3.3 s on the L4; maps load in 0.1 to 0.7 s.
+
+How calm the picture is: with the world standing still, 1920 x 1080 and level 3 on the L4, a pixel changes from one picture to the next by 1.5 to 1.7 of 255 on average, film
+grain and the noise of the rays together, and 1 to 10 of 10,000 pixels change by more than 8 (six views).
 
 All these numbers come from `shot`, which draws single views without a window. The game itself has run on the L4 once, with `--measure` in a window of 1920 x 1080 on Xvfb, a screen that exists
 only in memory. All five levels ran to the end and the pictures were right, but it showed only 12 to 13 of them a second, at every level. The main thread was busy 75 to 84 ms for each picture. Without a

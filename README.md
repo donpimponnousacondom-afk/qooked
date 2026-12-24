@@ -56,12 +56,12 @@ These are the keys that LibreQuake sets. The original has keys of its own: Ctrl 
 - **A chainsaw.** You have it from the start, next to the axe. [This page](docs/chainsaw.md) tells what it can do.
 - **Rooms you can hear.** Halls echo, tunnels boom, and under water everything sounds dull.
 - **Network games** for up to 16 players, together or against each other, also with QuakeSpasm at the other end, and a server that needs no window.
-- **Almost all of it is Blood:** more than 50,000 lines. C appears in two places, where the program talks to SDL and to Vulkan. [What the port says about the language](docs/blood.md) is a result of its own.
+- **Almost all of it is Blood:** about 60,000 lines, a third of them tests. C appears in two places, where the program talks to SDL and to Vulkan. [What the port says about the language](docs/blood.md) is a result of its own.
 
 ## What your computer needs
 
 - a 64-bit PC with Linux and glibc 2.31 or newer: Debian 11, Ubuntu 20.04, Fedora 32 or anything later
-- a graphics card with a driver for Vulkan 1.3
+- a graphics card that knows Vulkan 1.3, with a driver from 2023 or later
 - for the full picture: ray queries, which NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer cards have ([list of cards](docs/hardware.md))
 
 The first time you play, Qooked measures for some seconds and picks a quality that your card can keep up with. At 1920 x 1080 an NVIDIA L4, a small card for servers, draws single views in 5 milliseconds with the quality "high" and in 7 to 10 with "ultra" ([more numbers](docs/hardware.md#measured-on-a-real-card)). How fast the game is on a desktop, nobody has measured yet. We aim at 60 frames per second on a GeForce RTX 3060 or Radeon RX 6700 XT. Windows is on the [roadmap](docs/roadmap.md).

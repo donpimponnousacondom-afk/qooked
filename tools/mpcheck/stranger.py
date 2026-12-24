@@ -100,14 +100,14 @@ def serverinfo(models=(b"maps/start.bsp", b"progs/player.mdl"), sounds=(b"weapon
 
 
 def join(line):
-    """The whole way into the game. The map is one of the player's own."""
-    ok = line.reliable(serverinfo() + b"\x05\x01\x00" + bytes([SIGNONNUM, 1]))
-    for n, words in ((2, b"prespawn"), (3, b"spawn"), (4, b"begin")):
+    """The whole way into the game. The map is one of the player's own. Like FTE, QSS and vkQuake it sends none before its question is answered."""
+    ok = line.reliable(text(STUFFTEXT, b"cmd pext\n"))
+    for words, then in ((b"pext", serverinfo() + b"\x05\x01\x00" + bytes([SIGNONNUM, 1])), (b"prespawn", bytes([SIGNONNUM, 2])),
+                        (b"spawn", bytes([SIGNONNUM, 3])), (b"begin", b"")):
         until = time.monotonic() + 3
         while ok and words not in line.said and time.monotonic() < until:
             line.hear(0.02)
-        if n < 4:
-            ok = ok and line.reliable(bytes([SIGNONNUM, n]))
+        ok = ok and words in line.said and (not then or line.reliable(then))
     return ok
 
 
@@ -160,6 +160,8 @@ def serve(port, seconds, kind, folder):
                 line.loose(text(STUFFTEXT, b"play " + b" ".join(b"%d" % (number * 5000 + i) for i in range(500))))
             elif what == 2:
                 line.loose(text(STUFFTEXT, b"echo " + b"y" * 50000))
+            elif what == 4:
+                line.loose(text(STUFFTEXT, b"play %d" % number + b"l" * 60000))
             elif what == 3:
                 line.loose(text(CENTERPRINT, b"z" * 50000))
             elif time.monotonic() - since > 5:

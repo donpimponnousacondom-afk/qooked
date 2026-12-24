@@ -34,7 +34,7 @@ fn fog_error(mut cx: q.Ctx, mut f: Fog, density: f32, thick: f32, contents: i32)
                 let v: f32 = ((y.to_f32() + 0.5) / 27.0 - 1.0) * 0.5625
                 let d: f32 = w * w * 4096.0 * std.f32.sqrt(1.0 + u * u + v * v)
                 let e: f32 = d * density / 64.0
-                let murk: f32 = if contents == q.CONTENTS_WATER { 0.0012 } else { 0.0 }
+                let murk: f32 = if contents == q.CONTENTS_WATER { 0.0010 } else { 0.0 }
                 let haze: f32 = if cx.cv.on(.RFog) { HAZE * thick * 900.0 * (1.0 - std.f32.exp(0.0 - d / 900.0)) } else { 0.0 }
                 let want: f32 = std.f32.exp(0.0 - e * e - haze - d * murk)
                 let i: u64 = ((z.to_u64() * dim[1].to_u64() + y.to_u64()) * dim[0].to_u64() + x.to_u64()) * 4
