@@ -6,3 +6,4 @@
 
 # Game data for tests: a link or a folder with the unpacked LibreQuake files
 /data
+__pycache__/

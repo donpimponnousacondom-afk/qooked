@@ -213,15 +213,15 @@ def engine(m, detail):
         # exhaust stack: out of the cylinder, back and up, flared, glowing inside
         p0 = base + axis * 2.9 + V(-1.4, 1.0 * side, 0)
         path = [p0, p0 + V(-1.5, 0.9 * side, -0.1), p0 + V(-3.0, 1.2 * side, 0.3), p0 + V(-4.4, 1.2 * side + 0.5, 1.4), p0 + V(-5.3, 1.2 * side + 1.8, 3.0)]
-        r = [0.74, 0.74, 0.76, 0.82, 1.02]
+        r = [0.74, 0.74, 0.76, 0.82, 0.98]
         if not detail:
             path, r = path[::2], r[::2]
-        m.tube(path, r, "pipe", 7 if detail else 5, share="pipe", density=1.7)
+        m.tube(path, r, "pipe", 8 if detail else 5, share="pipe", density=1.7)
         t = unit(path[-1] - path[-2])
         p = path[-1] - t * 0.35
         u = unit(np.cross(t, V(0, 1, 0))); w = np.cross(t, u)
-        k = 7 if detail else 5
-        m.cap([p + 0.93 * (np.cos(a) * u + np.sin(a) * w) for a in np.arange(k) * 2 * np.pi / k], "glow", t, share="glow", density=1.6)
+        k = 8 if detail else 5
+        m.cap([p + 0.90 * (np.cos(a) * u + np.sin(a) * w) for a in np.arange(k) * 2 * np.pi / k], "glow", t, share="glow", density=1.6)
     # carburettor and fuel tank between and behind the cylinders
     m.tube([V(-7.3, 0, 3.0), V(-7.3, 0, 5.3)], [1.25, 1.05], "bronze", 6, ends=(False, "iron"), density=0.9, smooth=False)
     m.tube([V(-8.0, 0, 3.4), V(-9.0, 0, 4.0), V(-11.4, 0, 3.6), V(-12.2, 0, 2.6)], [1.1, 1.7, 1.6, 0.8], "tank", 8 if detail else 6, flat=0.8,
