@@ -42,6 +42,45 @@ test "a saved game loads whatever kind of game was played since" {
     }
 }
 
+test "a file that is no saved game, or one of a map that is not there, leaves the running game alone" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 30)
+        let _ = std.mem.take(mut g.wants)
+        g.cx.cmd.add("save x\n")
+        settle(mut g, 1)
+        let good: str = ""
+        for w in g.wants { if w is .Write { path, data } { if path == "x.sav" { good = q.from_bytes(data) } } }
+        assert good.starts_with("5\n") && good.contains("\nstart\n")
+        for row in [
+            ("", "This is not a saved game")
+            ("PACK", "This is not a saved game")
+            (good.replace("5\n", "4\n"), "Savegame is version 4, not 5")
+            (good[0..70].clone(), "no number for a spawn parameter")
+            (good.replace("\nstart\n", "\n../start\n"), "no map")
+            (good.replace("\nstart\n", "\nnowhere\n"), "Couldn't load map nowhere")
+            (good.replace("\nstart\n", "\nstart\nlong ago\n"), "no number for the time")
+        ] {
+            let time: f64 = g.sv.time
+            // As the menu does it
+            g.ui.loading = true
+            g.cx.cmd.add("load x\n")
+            settle(mut g, 1)
+            assert g.halted
+            g.loaded("x.sav", .Some(q.to_bytes(row.0)))
+            settle(mut g, 1)
+            assert g.log.contains(row.1)
+            settle(mut g, 10)
+            assert g.errors == 0 && g.sv.active && g.cl.cls.signon == 4 && g.sv.time > time && !g.ui.loading
+        }
+        g.cx.cmd.add("load x\n")
+        settle(mut g, 1)
+        g.loaded("x.sav", .Some(q.to_bytes(good)))
+        settle(mut g, 20)
+        assert g.errors == 0 && g.cl.cls.signon == 4 && g.sv.name == "start"
+    }
+}
+
 test "wild settings and tiny windows leave a view and a console" {
     provide { std.sys.Host } {
         let g: Game = play("start")?

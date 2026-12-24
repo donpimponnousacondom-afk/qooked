@@ -104,14 +104,10 @@ pub fn save_comment(text: str) -> Option<str> {
     .Some(q.from_bytes(b.view_of()[0..n]))
 }
 
-/// Starts the saved map and puts everything back. The host connects the local client afterwards; the world waits for it. A running
-/// game ends first. A broken file ends the game with a reason, never with a trap.
-pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
-    if cx.cv.on(.Nomonsters) {
-        cx.warn("\"nomonsters\" disabled automatically.\n")
-        cx.cv.set(.Nomonsters, "0")
-    }
-    let p = q.Parser.new(text)
+/// The first lines of a saved game: what has to be known before the map starts.
+struct SaveHead { parms: [f32; 16], skill: i32, map: str, time: f32 }
+
+priv fn read_head(cx: q.Ctx, mut p: q.Parser) -> SaveHead fails { q.Stop } {
     let first: str = next_word(mut p)
     if !is_number(first) { fail q.Stop.Error("This is not a saved game") }
     let version: i32 = q.atoi(first)
@@ -125,6 +121,29 @@ pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
     if map == "" || map.contains("..") { fail q.Stop.Error("Savegame is broken: no map") }
     let time: f32 = next_number(mut p, "the time")?.to_f32()
     if !(time >= 0.0 && time < 1.0e9) { fail q.Stop.Error("Savegame is broken: impossible time") }
+    if !cx.files.has("maps/$map.bsp") { fail q.Stop.Error("Couldn't load map $map") }
+    SaveHead { parms, skill, map, time }
+}
+
+/// Why this text cannot be loaded, as far as its first lines tell; `.None` if they are good. For the host, before it ends the game that
+/// runs.
+pub fn load_refused(cx: q.Ctx, text: str) -> Option<str> {
+    let p = q.Parser.new(text)
+    match try read_head(cx, mut p) {
+        .Err(q.Stop.Error(why)) => .Some(why)
+        _ => .None
+    }
+}
+
+/// Starts the saved map and puts everything back. The host connects the local client afterwards; the world waits for it. A running
+/// game ends first. A broken file ends the game with a reason, never with a trap.
+pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
+    if cx.cv.on(.Nomonsters) {
+        cx.warn("\"nomonsters\" disabled automatically.\n")
+        cx.cv.set(.Nomonsters, "0")
+    }
+    let p = q.Parser.new(text)
+    let SaveHead { parms, skill, map, time } = read_head(cx, mut p)?
 
     shutdown(mut cx, mut sv, false)
     cx.cv.set_f(.Skill, skill.to_f32())
