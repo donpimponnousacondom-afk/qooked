@@ -38,7 +38,7 @@ your card, please report the text it prints; on Windows `measure.bat` in the gam
 | Vulkan version | 1.3 | all of the table above | checked, message |
 | Buffer addresses, scalar layout, timeline semaphores, dynamic rendering, synchronization2, 64-bit integers | yes | all | checked, message |
 | Images in one table, bound late, index differs from pixel to pixel | 8192 sampled and 8192 writable | the specification asks for 500000 where descriptor indexing is offered | checked, message |
-| Writing images without a format in the shader | yes | all | checked, message |
+| Writing images without a format in the shader, also small formats like R16F and RG11B10F | yes | all | checked, message |
 | Reading them the same way | no longer | missing on Intel before Arc (Linux: Mesa's `anv`; Windows: seen on UHD 750) | not used: shaders read through samplers |
 | Push constants | 128 bytes | the least the specification allows; RADV, `anv` and NVIDIA have 256 | - |
 | Rays: acceleration structures and ray queries | no | see above | light maps |

@@ -17,17 +17,20 @@ progs/v_saw.mdl, progs/g_saw.mdl, sound/weapons/saw_*.wav
 gfx/inv_saw.lmp, gfx/inv2_saw.lmp, gfx/inva1_saw.lmp to gfx/inva5_saw.lmp
   Made by tools/assets/make_saw_icons.py. The saw is by the contributors to
   Qooked. The frame around it comes from LibreQuake's weapon boxes
-  (INV_SHOTGUN and its relatives in gfx.wad), BSD-3-Clause:
-  Copyright (c) 2019-2023 Contributors to the LibreQuake project.
+  (INV_SHOTGUN and its relatives in gfx.wad), BSD-3-Clause, see below.
 
 gfx/ttl_main.lmp
   The title of the main menu, set by tools/assets/make_title.py in letters of
-  LibreQuake's title pictures (gfx/ttl_main.lmp, gfx/p_load.lmp), BSD-3-Clause:
-  Copyright (c) 2019-2023 Contributors to the LibreQuake project.
+  LibreQuake's title pictures (gfx/ttl_main.lmp, gfx/p_load.lmp), BSD-3-Clause,
+  see below.
 
 gfx/blue_noise.raw
   Made by tools/noise/blue_noise.py. By the contributors to Qooked,
   GPL-2.0-or-later.
+
+gfx/env/*.hdr (in downloads, or after tools/get-skies.sh)
+  Photographs of skies from Poly Haven, https://polyhaven.com, CC0 1.0.
+  CREDITS.md in the main folder names who made them.
 
 shaders/ (in downloads, or after tools/shaders.sh)
   Compiled from pkg/render/shaders. By the contributors to Qooked,
@@ -60,6 +63,34 @@ shaders/ (in downloads, or after tools/shaders.sh)
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
+
+The licence of the parts from LibreQuake (gfx/inv*_saw.lmp, gfx/ttl_main.lmp):
+
+    Copyright (c) 2019-2023 Contributors to the LibreQuake project.
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+      * Redistributions of source code must retain the above copyright notice,
+        this list of conditions and the following disclaimer.
+      * Redistributions in binary form must reproduce the above copyright notice,
+        this list of conditions and the following disclaimer in the documentation
+        and/or other materials provided with the distribution.
+      * Neither the name of the LibreQuake project nor the names of its
+        contributors may be used to endorse or promote products derived from this
+        software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE
+    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+    OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Used by the scripts, not part of the files: the table of 162 normals of the
 MDL format (tools/assets/anorms.txt, from Quake's anorms.h, GPL-2.0-or-later,
