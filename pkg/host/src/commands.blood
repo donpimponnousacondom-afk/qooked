@@ -16,7 +16,7 @@ pub const COMMANDS: [str; 73] = [
 /// Cbuf_Execute: until the buffer is empty, a `wait` was read, or a saved game has to be fetched.
 fn Game.run_commands(mut g: Game) fails { q.Stop } {
     if g.answer.is_some() { g.load_answer()? }
-    let apart: bool = g.cx.cv.f(.HostMaxfps) > 72.0 && !g.cl.cls.timedemo
+    let apart: bool = g.cx.cv.f(.HostMaxfps) > 72.0 && !g.cl.cls.timedemo && !g.exact
     // With many pictures for each server frame, `wait` lasts until the next one of those.
     if apart && g.cx.cmd.wait && (g.sv.active || g.cl.cls.state == .Connected) { return }
     g.cx.cmd.wait = false
@@ -154,7 +154,8 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "maxplayers" => g.maxplayers(a)
         "listen" => {
             if a.len() == 2 { g.net.listen(q.atoi(a.at(1)) != 0, g.sv.maxclients, g.cx.cv.text(.Hostname)) }
-            else { g.cx.print("\"listen\" is \"${if g.net.is_listening() { 1 } else { 0 }}\"\n") }
+            else if g.net.is_listening() { g.cx.print("\"listen\" is \"1\"\n") }
+            else { g.cx.print("\"listen\" is \"0\"\n") }
         }
         "port" => {
             if a.len() == 2 { g.net.set_port(q.atoi(a.at(1)).to_u16()) } else { g.cx.print("\"port\" is \"${g.net.port()}\"\n") }

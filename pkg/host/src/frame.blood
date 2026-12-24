@@ -11,7 +11,6 @@ pub fn Game.frame(mut g: Game, dt: f64) -> bool {
     // Keeps the random numbers dependent on time.
     let _ = g.cx.rng.next()
     if !g.filter_time(dt) { return false }
-    g.sounds.clear()
     g.log.clear()
     let done = try g.step()
     match done {
@@ -25,6 +24,12 @@ pub fn Game.frame(mut g: Game, dt: f64) -> bool {
 
 /// Host_FilterTime
 priv fn Game.filter_time(mut g: Game, dt: f64) -> bool {
+    if g.exact {
+        g.oldrealtime = g.cx.realtime
+        g.cx.realtime += dt
+        g.cx.frametime = dt
+        return true
+    }
     g.cx.realtime += dt.to_f32().to_f64()
     let fps: f32 = std.num.clamp(g.cx.cv.f(.HostMaxfps), 10.0f32, 1000.0f32)
     if !g.cl.cls.timedemo && g.cx.realtime - g.oldrealtime < 1.0 / fps.to_f64() { return false }
@@ -45,7 +50,7 @@ priv fn Game.step(mut g: Game) fails { q.Stop } {
     g.dial()?
     g.net.tick(g.cx.realtime)
 
-    if g.cx.cv.f(.HostMaxfps) <= 72.0 || g.cl.cls.timedemo {
+    if g.cx.cv.f(.HostMaxfps) <= 72.0 || g.cl.cls.timedemo || g.exact {
         // One server frame for each picture, exactly as in C.
         g.accum = 0.0
         if g.sv.active {
@@ -200,7 +205,9 @@ priv fn Game.show(mut g: Game) {
         g.scene.gun = .None
     }
     ui.draw(mut g.cx, mut g.ui, g.cl, mut g.quads)
-    g.sounds.append(std.mem.take(mut g.cl.sounds))
+    let cmds: Vec<q.SndCmd> = std.mem.take(mut g.cl.sounds)
+    g.sounds = move cmds
+    g.listen()
     if g.ui.wants_saves { g.ui.wants_saves = false; g.wants.push(Want.Saves) }
     if g.ui.wants_shot { g.ui.wants_shot = false; g.wants.push(Want.Shot { path: "" }) }
     if g.ui.wants_servers { g.ui.wants_servers = false; g.net.search(g.cx.realtime); g.searching = true }
@@ -209,6 +216,27 @@ priv fn Game.show(mut g: Game) {
         for s in g.net.found() { g.ui.servers.push([s.name.clone(), s.map.clone(), "${s.users}/${s.max_users}", s.address.clone()]) }
         g.searching = g.net.searching(g.cx.realtime)
     }
+}
+
+/// S_Update
+priv fn Game.listen(mut g: Game) {
+    if !g.audible { return }
+    let ear: snd.Listener = snd.Listener {}
+    if g.cl.cls.signon >= 4 {
+        ear.org = g.cl.eye
+        ear.forward = g.cl.eye_axes.forward
+        ear.right = g.cl.eye_axes.right
+        ear.up = g.cl.eye_axes.up
+        ear.moving = true
+        if g.cl.st.worldmodel is .Some(m) && g.cl.models.bsp_of(m) is .Some(b) {
+            let leaf: u32 = g.cl.models.bsps[b].leaf_at(g.cl.eye)
+            ear.ambient = g.cl.models.bsps[b].leafs[leaf].ambient
+        }
+        ear.ent = g.cl.st.viewentity
+        ear.underwater = g.cl.eye_contents <= q.CONTENTS_WATER && g.cl.eye_contents >= q.CONTENTS_LAVA
+    }
+    let cmds: Vec<q.SndCmd> = g.sounds.clone()
+    g.mixer.frame(mut g.cx, cmds, ear, g.cx.frametime)
 }
 
 priv fn Game.count_fps(mut g: Game) {

@@ -1,0 +1,108 @@
+// The game without window, sound card and graphics card, for tests and for comparing with the C reference (docs/parity.md):
+//
+//   headless [-basedir DIR] [-game NAME] [--map x] [--demo x] [--frames n] [--dt s] [--seed n] [--script file] [--trace file]
+//            [--detail a-b,c] [--detailout file] [--save-dir DIR] [--parity] [--quiet] [--sound] [+command ...]
+//
+// A script has lines "frame command". --parity starts as the C reference does: no config files, protocol 666, skill 1.
+namespace qooked.headless
+
+priv struct Line { frame: u64, text: str }
+
+pub struct Options {
+    args: Vec<str>
+}
+/// The word after `name`, or `otherwise`.
+fn Options.get(o: Options, name: str, otherwise: str) -> str {
+    for i in 0..o.args.len() { if o.args[i] == name && i + 1 < o.args.len() { return o.args[i + 1].clone() } }
+    otherwise.clone()
+}
+fn Options.has(o: Options, name: str) -> bool { o.args.contains(name) }
+
+priv fn seconds(s: str) -> f64 {
+    let at: u64 = s.find("/") ?? return q.atof(s)
+    q.atof(s[..at]) / q.atof(s[at + 1..])
+}
+
+priv fn read_script(text: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for l in text.lines() {
+        let line: str = l.trim().clone()
+        if line.is_empty() || line.byte(0) < '0' || line.byte(0) > '9' { continue }
+        let at: u64 = line.find(" ") ?? continue
+        out.push(Line { frame: q.atoi(line[..at]).to_u64(), text: line[at + 1..].trim().clone() })
+    }
+    out
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let code: u8 = try { run(std.os.args())? } catch {
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("headless: cannot read or write $path ($kind)"); 2 }
+            q.BadPack { why } => { std.sys.Stdio.eprintln("headless: $why"); 2 }
+        }
+        code
+    }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, q.BadPack } {
+    let o: Options = Options { args: args.clone() }
+    let base: str = o.get("-basedir", "/var/tmp/qooked-dev/data/librequake/full")
+    let games: Vec<str> = []
+    for i in 0..args.len() { if args[i] == "-game" && i + 1 < args.len() { games.push(args[i + 1].clone()) } }
+    let files: q.Files = qooked.gamedir.load(base, games, o.get("--save-dir", ""), o.has("--sound"))?
+    let g: host.Game = host.Game.new(files, args)
+    g.mods = qooked.gamedir.games(base)
+    g.exact = true
+    g.audible = o.has("--sound")
+    let dt: f64 = seconds(o.get("--dt", "1/72"))
+    let frames: u64 = q.atoi(o.get("--frames", "200")).to_u64()
+    let script: Vec<Line> = if o.has("--script") { read_script(q.from_bytes(std.sys.Fs.read(o.get("--script", ""))?)) } else { [] }
+    if o.has("--parity") {
+        g.cx.cmd.text = ""
+        g.ui.dest = .Game
+        g.cl.cls.demonum = -1
+        g.cx.cmd.add("sv_protocol ${o.get("--protocol", "666")}\nskill ${o.get("--skill", "1")}\n")
+    } else if o.has("--map") || o.has("--demo") {
+        // Settings as in the real program, but no demo loop.
+        g.cx.cv.set(.ClStartdemos, "0")
+    }
+    if o.has("--cvars") { g.cx.cmd.add("${o.get("--cvars", "")}\n") }
+    if o.has("--map") { g.cx.cmd.add("map ${o.get("--map", "")}\n") }
+    if o.has("--demo") { g.cx.cmd.add("playdemo ${o.get("--demo", "")}\n") }
+    g.cx.rng.seed = q.atoi(o.get("--seed", "1")).to_u32()
+    let quiet: bool = o.has("--quiet")
+    let next: u64 = 0
+    let frame: u64 = 0
+    let played: bool = false
+    let begun: u64 = std.sys.Clock.now()
+    let mix: Vec<f32> = Vec.filled(1600, 0.0)
+    while frame < frames && !g.quit {
+        while next < script.len() && script[next].frame <= frame {
+            g.cx.cmd.add("${script[next].text}\n")
+            next += 1
+        }
+        let _ = g.frame(dt)
+        if g.audible { g.mixer.mix(mut mix) }
+        if !quiet && g.log.len() > 0 { std.sys.Stdio.write_out(plain(g.log))? }
+        let _ = qooked.gamedir.serve(mut g, base, g.audible)
+        if g.cl.cls.playing { played = true }
+        frame += 1
+        if o.has("--demo") && played && !g.cl.cls.playing { break }
+    }
+    let ms: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e6
+    let where: q.Vec3 = g.cl.eye
+    std.sys.Stdio.write_out("frames $frame ticks ${g.ticks} map ${g.sv.name} time ${g.sv.time} edicts ${g.sv.vm.num_edicts} signon ${g.cl.cls.signon} entities ${g.scene.ents.len()} eye ${where.x} ${where.y} ${where.z} errors ${g.errors} ms ${ms.to_i64()}\n")?
+    g.shutdown()
+    let _ = qooked.gamedir.serve(mut g, base, g.audible)
+    if g.errors > 0 { 1 } else { 0 }
+}
+
+/// Console text for a terminal: the bronze letters become plain ones.
+priv fn plain(s: str) -> str {
+    let out: Vec<u8> = []
+    for c in q.to_bytes(s) {
+        let b: u8 = c & 127
+        out.push(if b < 32 && b != '\n' { '#' } else { b })
+    }
+    q.from_bytes(out)
+}

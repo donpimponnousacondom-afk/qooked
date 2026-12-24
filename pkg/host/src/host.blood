@@ -30,6 +30,11 @@ pub struct Game {
     pub quads: Vec<q.Quad> = []
     /// What the mixer should do because of this frame, in order.
     pub sounds: Vec<q.SndCmd> = []
+    /// Plays `sounds` if `audible` is set; the program takes the samples with `mixer.mix`.
+    pub mixer: snd.Mixer = snd.Mixer.new(48000)
+    pub audible: bool = false
+    /// Every call of `frame` runs one frame of exactly the given length, with the server in step: for tests and tools.
+    pub exact: bool = false
     /// Requests of this frame. The program empties the list.
     pub wants: Vec<Want> = []
     /// Console text of this frame, for a terminal or a log file.
@@ -140,6 +145,7 @@ pub fn Game.saves(mut g: Game, texts: Vec<Option<str>>) {
 pub fn Game.change_game(mut g: Game, move files: q.Files) {
     g.disconnect()
     g.shutdown_server(true)
+    g.asked = false
     g.cx.files = move files
     g.cl = cl.Client.new()
     g.sv = sv.Server.new()
@@ -170,3 +176,5 @@ pub fn Game.sticks(mut g: Game, move_x: f32, move_y: f32, look_x: f32, look_y: f
 pub fn Game.resize(mut g: Game, w: f32, h: f32) { ui.resize(mut g.cx, mut g.ui, w, h) }
 /// The window lost the focus: nothing stays pressed.
 pub fn Game.release(mut g: Game) { cl.release_buttons(mut g.cl) }
+/// The answer to `Want.Game` when its files cannot be read: everything stays as it is.
+pub fn Game.game_failed(mut g: Game) { g.asked = false }
