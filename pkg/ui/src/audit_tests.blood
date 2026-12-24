@@ -149,6 +149,11 @@ test "the bar of Scourge of Armagon" {
         assert placed(cx, u, c, b, "sb_key1") == .Some((209.0, 3.0))
         assert placed(cx, u, c, b, "sb_key2") == .Some((209.0, 12.0))
         assert placed(cx, u, c, b, "gfx/inv_saw.lmp") is .None
+        // The numbers in the corners have room for them too.
+        cx.cv.set(.ScrHudstyle, "1")
+        let corners = bar(mut cx, mut u, c)
+        for name in ["inv_laser", "inv_mjolnir", "sb_wsuit", "sb_eshld", "sb_key1"] { assert placed(cx, u, c, corners, name) is .Some(_) }
+        cx.cv.set(.ScrHudstyle, "0")
         // The proximity gun alone, with the grenade launcher, and each of them in hand.
         c.st.items = q.HIT_PROXIMITY_GUN
         assert placed(cx, u, c, bar(mut cx, mut u, c), "inv_prox") == .Some((96.0, -16.0))
@@ -182,7 +187,11 @@ test "the bar of Dissolution of Eternity" {
         assert placed(cx, u, c, b, "r_shield1") == .Some((288.0, -16.0))
         assert placed(cx, u, c, b, "r_agrav1") == .Some((304.0, -16.0))
         cx.cv.set(.ScrHudstyle, "1")
-        assert placed(cx, u, c, bar(mut cx, mut u, c), "gfx/inv_saw.lmp") is .None
+        c.st.items |= q.IT_SUPER_NAILGUN
+        c.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] = q.RIT_LAVA_SUPER_NAILGUN
+        let corners = bar(mut cx, mut u, c)
+        assert placed(cx, u, c, corners, "gfx/inv_saw.lmp") is .None && placed(cx, u, c, corners, "inv_snailgun") is .None
+        for name in ["r_shield1", "r_agrav1", "r_superlava"] { assert placed(cx, u, c, corners, name) is .Some(_) }
         cx.cv.set(.ScrHudstyle, "0")
         let guns: [str; 5] = ["r_lava", "r_superlava", "r_gren", "r_multirock", "r_plasma"]
         for i in 0..5u64 {
