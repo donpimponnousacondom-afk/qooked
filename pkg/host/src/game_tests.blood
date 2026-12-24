@@ -36,6 +36,20 @@ test "settings that have not been read are not written back" {
         k.change_game(mod_files("a"))
         let _ = k.frame(1.0 / 72.0)
         assert k.halted && !all_written(mut k).contains("config.cfg")
+        // A config.cfg goes on to a, and its rest says nothing about the settings of a.
+        for mine in ["game a", "game a\nfov 100\n"] {
+            let files: q.Files = q.Files.new()
+            files.add_file("quake.rc", q.to_bytes("exec config.cfg\nwait\n"))
+            files.add_file("config.cfg", q.to_bytes(mine))
+            let m: Game = Game.new(files, [])
+            m.mods = ["a"]
+            let _ = m.frame(1.0 / 72.0)
+            assert m.halted
+            m.change_game(mod_files("a"))
+            let _ = m.frame(1.0 / 72.0)
+            m.shutdown()
+            assert !all_written(mut m).contains("config.cfg")
+        }
         // A loop of aliases that waits is no reason to forget them.
         let j: Game = Game.new(q.Files.new(), [])
         j.cx.cmd.text = "alias again \"wait; again\"; exec config.cfg; again\n"
