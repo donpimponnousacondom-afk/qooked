@@ -113,6 +113,7 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
         r.sky.update(mut cx, mut r.fr, sc)?
         gpu.Vk.mark(3)
         r.geo.draw(r.fr)
+        r.fx.draw_marks(r.fr)?
         gpu.Vk.mark(4)
         r.direct.run(mut cx, r.fr)?
         gpu.Vk.mark(5)

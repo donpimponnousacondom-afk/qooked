@@ -84,9 +84,11 @@ pub fn Cloud.particle(mut c: Cloud, origin: q.Vec3, colour: f32, velocity: q.Vec
     let h = hash_vec(FNV_START, origin)
     h = hash_f32(h, colour)
     h = hash_vec(h, velocity)
-    h = hash_f32(h, ramp)
+    // Only fire (3) and explosions (4, 5) use the ramp. In C the others keep what the last particle in their place left.
+    if kind >= 3 && kind <= 5 { h = hash_f32(h, ramp) }
     h = hash_f32(h, die)
-    h = hash_i32(h, kind)
+    // pt_slowgrav moves like pt_grav
+    h = hash_i32(h, if kind == 2 { 1 } else { kind })
     c.count += 1
     c.hash = c.hash + h
 }
