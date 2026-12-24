@@ -23,7 +23,8 @@ priv fn cues_of(text: str) -> Vec<Cue> {
 
 /// Plays `o.map` (or the demo in --demo) and draws the frames in --pics, by default only the last one.
 fn shot_play(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
-    let base: str = if o.data == "data" { "/var/tmp/qooked-dev/data/librequake/full" } else { o.data.clone() }
+    // `data` is a link to the loose files, and the pak files are in the folder beside them (tools/get-data.sh --dev).
+    let base: str = if o.data == "data" { "data/../full" } else { o.data.clone() }
     let files: q.Files = q.Files.new()
     for n in ["pak0.pak", "pak1.pak"] {
         let path: str = "$base/id1/$n"
