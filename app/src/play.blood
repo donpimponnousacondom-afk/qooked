@@ -137,9 +137,6 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
     d.w = i.px_w
     d.h = i.px_h
     d.g.resize(d.w.to_f32(), d.h.to_f32())
-    // Before anything can fail, because `end` writes the file again.
-    let old: str = q.from_bytes(std.sys.Fs.read(d.history()) ?? [])
-    ui.load_history(mut d.g.ui, old)
     d.g.cx.print("Window ${i.px_w} x ${i.px_h}, ${plat.Host.drivers()}\n")
     for dir in [d.setup.base.clone(), d.setup.share.clone()] {
         let n: u32 = if dir.is_empty() { 0 } else { plat.Host.pad_mappings("$dir/gamecontrollerdb.txt") }
