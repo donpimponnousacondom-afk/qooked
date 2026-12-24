@@ -16,12 +16,22 @@ pub fn tint_of_class(name: str) -> q.Vec3 {
     even(q.v3(1.0, 0.95, 0.88))
 }
 
-/// A face whose texture has pixels that glow, with their average colour.
-priv struct GlowFace { face: u64, n: q.Vec3, lo: q.Vec3, hi: q.Vec3, tint: q.Vec3 }
+/// A face whose texture is a lamp, with the colour of the pixels that glow and how far a lamp beside it goes to that colour.
+priv struct GlowFace { face: u64, n: q.Vec3, lo: q.Vec3, hi: q.Vec3, tint: q.Vec3, share: f32 }
 
-/// Average colour of the pixels that glow (the palette's last 32) for each texture, if they are more than a speck.
-priv fn glow_colors(b: model.Bsp, pal: [u8]) -> Vec<Option<q.Vec3>> {
-    let out: Vec<Option<q.Vec3>> = []
+/// How much of a texture's colour the lamp beside it takes, by the part of the texture that glows. What its author called a light counts,
+/// and what glows on a third of its area. Panels with a few lit buttons, switches and numbers do not: they would paint a brown room blue.
+pub fn glow_share(name: str, part: f32) -> f32 {
+    let n: str = name.lower()
+    if n.contains("btn") || n.contains("but") || n.contains("num") || n.contains("key") { return 0.0 }
+    if part > 0.33 { return 0.4 }
+    if part > 0.01 && (n.contains("light") || n.contains("lit") || n.contains("neon")) { return 0.3 }
+    0.0
+}
+
+/// Average colour of the pixels that glow (the palette's last 32) for each texture that is a lamp, and its share.
+priv fn glow_colors(b: model.Bsp, pal: [u8]) -> Vec<Option<(q.Vec3, f32)>> {
+    let out: Vec<Option<(q.Vec3, f32)>> = []
     for t in b.textures {
         let n: u64 = t.w.to_u64() * t.h.to_u64()
         let sum: q.Vec3 = q.Vec3 {}
@@ -34,20 +44,21 @@ priv fn glow_colors(b: model.Bsp, pal: [u8]) -> Vec<Option<q.Vec3>> {
                 count += 1
             }
         }
-        out.push(if count * 100 > n && lum(sum) > 0.0 { .Some(even(sum)) } else { .None })
+        let share: f32 = if count == 0 { 0.0 } else { glow_share(t.name, count.to_f32() / n.to_f32()) }
+        out.push(if share > 0.0 && lum(sum) > 0.0 { .Some((even(sum), share)) } else { .None })
     }
     out
 }
 
-/// Plain lamps in front of a glowing texture stand for it: they go half way to its colour.
+/// Plain lamps in front of a glowing texture stand for it: they go a part of the way to its colour.
 pub fn tint_by_textures(b: model.Bsp, pal: [u8], mut lamps: Vec<Lamp>) {
-    let glow: Vec<Option<q.Vec3>> = glow_colors(b, pal)
+    let glow: Vec<Option<(q.Vec3, f32)>> = glow_colors(b, pal)
     let faces: Vec<GlowFace> = []
     for i in 0..b.faces.len() {
         let f: model.Face = b.faces[i]
-        let .Some(tint) = glow[b.texinfo[f.texinfo].tex] else { continue }
+        let .Some(look) = glow[b.texinfo[f.texinfo].tex] else { continue }
         let n: q.Vec3 = b.planes[f.plane].normal
-        let g: GlowFace = GlowFace { face: i, n: if f.back { n.neg() } else { n }, lo: b.face_verts[f.firstvert], hi: b.face_verts[f.firstvert], tint }
+        let g: GlowFace = GlowFace { face: i, n: if f.back { n.neg() } else { n }, lo: b.face_verts[f.firstvert], hi: b.face_verts[f.firstvert], tint: look.0, share: look.1 }
         for k in 1..f.numverts {
             g.lo = g.lo.min(b.face_verts[f.firstvert + k])
             g.hi = g.hi.max(b.face_verts[f.firstvert + k])
@@ -64,7 +75,7 @@ pub fn tint_by_textures(b: model.Bsp, pal: [u8], mut lamps: Vec<Lamp>) {
             // The lamp is on the side that glows.
             if d2 >= best || d.dot(g.n) > 1.0 { continue }
             best = d2
-            lamps[i].tint = even(q.v3(1.0, 1.0, 1.0).lerp(g.tint, 0.5))
+            lamps[i].tint = even(q.v3(1.0, 1.0, 1.0).lerp(g.tint, g.share))
         }
     }
 }

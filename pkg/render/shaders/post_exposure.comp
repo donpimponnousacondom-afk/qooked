@@ -32,8 +32,8 @@ void main() {
     pc.st.focus = mix(z, pc.st.focus, exp(-pc.dt * 6.0));
   }
   pc.st.peak = top;
-  // Quake is dark on purpose, so the eye only goes a sixth of the way: half a stop down at most, a quarter up.
-  // -5.3: typical for the six views of docs/rendering.md.
-  float stops = clamp((-5.3 - pc.st.level) / 6.0, -0.5, 0.25);
+  // Quake is dark on purpose, so between -6.3 (a dim hall) and -4.5 (a lit base) the picture stays as the mapper lit it. Only what is
+  // darker is opened, a crypt at -10 by a whole stop: one has to see the floor. Daylight is taken back by half a stop at most.
+  float stops = clamp((-6.3 - pc.st.level) / 3.5, 0.0, 1.0) + clamp((-4.5 - pc.st.level) / 5.0, -0.5, 0.0);
   pc.st.exposure = exp2(stops * pc.on);
 }
