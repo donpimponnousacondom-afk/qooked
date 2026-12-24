@@ -142,8 +142,9 @@ priv fn base_folder(o: Film) -> str needs { std.sys.Fs, std.sys.Env } {
 priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, gpu.Vk, render.Pod } fails { FilmError, render.RenderError, std.sys.IoError, q.BadPack } {
     let base: str = base_folder(o)
     let games: Vec<str> = if o.game.is_empty() { [] } else { [o.game.clone()] }
-    let files: q.Files = qooked.gamedir.load(base, games, "", true)?
-    if !o.plain { qooked.gamedir.add(mut files, "assets/qooked", false)? } else { qooked.gamedir.add_shaders(mut files, "assets/qooked")? }
+    let own: str = if o.plain { "" } else { "assets/qooked" }
+    let files: q.Files = qooked.gamedir.load(qooked.gamedir.Setup { base, own, games, music: true })?
+    if o.plain { qooked.gamedir.add_shaders(mut files, "assets/qooked")? }
     // Nothing is saved: a film leaves no config behind.
     files.save_dir = o.out.clone()
     let g: host.Game = host.Game.new(files, [])
