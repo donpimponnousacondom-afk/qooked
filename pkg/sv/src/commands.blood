@@ -176,8 +176,10 @@ fn rename(mut cx: q.Ctx, mut sv: Server, c: u32, a: q.Args) {
     sv.reliable.byte(c.to_i32())
     sv.reliable.string(name)
 }
+/// Fifteen letters. A line break in a name would let its owner write whole lines to the consoles of others; C allows it.
 fn cut_name(s: str) -> str {
     let b: Vec<u8> = q.to_bytes(s)
+    for i in 0..b.len() { if b[i] == '\n' || b[i] == '\r' { b[i] = ' ' } }
     q.from_bytes(b.view_of()[0..std.num.min(b.len(), 15)])
 }
 /// The string_t of a client's name.
