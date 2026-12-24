@@ -222,6 +222,8 @@ priv fn Game.dial(mut g: Game) fails { q.Stop } {
             let why: str = g.net.why(g.dialing)
             g.net.close(g.cx.realtime, g.dialing)
             g.dialing = 0
+            // The page of the menu that wanted this connection comes back and says why.
+            let _ = ui.menu_error(mut g.ui, why)
             fail .Error("connect failed: $why")
         }
     }
@@ -232,6 +234,10 @@ priv fn Game.show(mut g: Game) {
     g.count_fps()
     let news: str = g.net.take_text()
     g.cx.print(news)
+    if g.listing && !g.net.searching(g.cx.realtime) {
+        g.listing = false
+        g.cx.print(g.net.found_text())
+    }
     if g.sv.active == false { g.cx.cv.notices.clear() }
     if cl.take_recording(mut g.cl) is .Some(rec) {
         let (name, data): (str, Vec<u8>) = rec
@@ -269,6 +275,19 @@ priv fn Game.show(mut g: Game) {
     }
 }
 
+/// The engine of a chainsaw goes with the player who holds it, and ends when he has left. C leaves a sound where it began, which
+/// nobody notices because no player of Quake has a sound that repeats.
+priv fn Game.carry_loops(mut g: Game) {
+    for i in 0..g.mixer.chans.len() {
+        let c: snd.Channel = g.mixer.chans[i]
+        if c.sfx < 0 || c.ent < 1 || c.ent > g.cl.st.maxclients || c.ent.to_u64() >= g.cl.ents.len() { continue }
+        if g.mixer.sfx[c.sfx.to_u64()].loopstart < 0 { continue }
+        let e: u64 = c.ent.to_u64()
+        if g.cl.st.scores[e - 1].name.is_empty() { g.sounds.push(q.SndCmd.Stop { ent: c.ent, channel: c.channel }) }
+        if g.cl.ents[e].msgtime == g.cl.st.mtime[0] { g.mixer.chans[i].org = g.cl.ents[e].origin }
+    }
+}
+
 /// S_Update
 priv fn Game.listen(mut g: Game) {
     if !g.audible { return }
@@ -286,8 +305,10 @@ priv fn Game.listen(mut g: Game) {
         }
         ear.underwater = g.cl.eye_contents <= q.CONTENTS_WATER && g.cl.eye_contents >= q.CONTENTS_LAVA
     }
+    if g.cl.cls.signon >= 4 { g.carry_loops() }
     let cmds: Vec<q.SndCmd> = g.sounds.clone()
-    g.mixer.frame(mut g.cx, cmds, ear, g.cx.frametime)
+    let still: bool = g.sv.active && (g.sv.paused || (g.sv.maxclients == 1 && g.ui.dest != .Game))
+    g.mixer.frame(mut g.cx, cmds, ear, g.cx.frametime, still)
 }
 
 priv fn Game.count_fps(mut g: Game) {
