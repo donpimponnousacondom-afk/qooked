@@ -32,7 +32,7 @@ The first is done. The trigger goes, flames spit from the pipes, and the other o
 364 cl_yawspeed 160
 390 cl_yawspeed 90
 394 cl_yawspeed 35
-402 -left
+420 -left
 
 At him, and on into the machine behind him.
 388 +attack
@@ -40,10 +40,15 @@ At him, and on into the machine behind him.
 402 +forward
 455 cl_pitchspeed 16
 455 +lookup
-470 cl_yawspeed 14
-470 +left
+456 cl_yawspeed 30
+456 +right
+466 cl_yawspeed 42
+486 cl_yawspeed 24
+492 -right
+500 cl_yawspeed 20
+500 +left
 520 -lookup
-600 -left
+610 -left
 636 -forward
 
 Enough. He steps back, flames from the pipes, and the cut glows in the metal.
