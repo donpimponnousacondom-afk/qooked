@@ -1,0 +1,44 @@
+# For one test only, this file goes away again: do the commands of the readme and of docs/development.md work on a bare system?
+name: Readme, once
+on:
+  push:
+    branches: [project/ci]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  type:
+    name: ${{ matrix.text }} on ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:24.04"]
+        text: [README.md, docs/development.md]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: A person with sudo
+        run: |
+          apt-get -q update
+          apt-get -qy install sudo
+          useradd -m -s /bin/bash player
+          echo 'player ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/player
+      - name: Take the commands out of the text
+        env: { TEXT: "${{ matrix.text }}", BRANCH: "${{ github.ref_name }}" }
+        run: |
+          awk '/^## (Build it|Set up a computer)/ { on = 1 } on && /^```sh/ { f = 1; next } f && /^```/ { exit } f' "$TEXT" |
+            sed -E -e 's/^sudo apt install/& -y/' -e "s|^(git clone )(.*)|\1-b $BRANCH \2|" -e 's|^build/qooked$||' > /home/player/steps.sh
+          grep -q 'blood build qooked.main' /home/player/steps.sh || echo 'blood build qooked.main --release -o build/qooked' >> /home/player/steps.sh
+          cat >> /home/player/steps.sh <<'E'
+          build/qooked --version
+          { sleep 5; echo status; sleep 1; echo quit; } | build/qooked -dedicated 2 +map lq_e1m1
+          if [ -e data ]; then tools/ci/tests.sh base; fi
+          E
+          cat /home/player/steps.sh
+      - name: Type them
+        run: cd /home/player && time sudo -u player -H bash -ex steps.sh
