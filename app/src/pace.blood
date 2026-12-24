@@ -1,0 +1,54 @@
+// When the next frame is due and how much sound to have in stock: plain arithmetic, so that tests need no clock and no sound card.
+namespace qooked.pace
+
+const SECOND: u64 = 1_000_000_000
+
+/// Spaces frames evenly. All times in nanoseconds.
+@derive(Copy)
+pub struct Pace { due: u64 = 0 }
+
+/// How long to wait before the next frame. A frame that comes a little late does not push back those after it, so the average is
+/// exact; after a long pause nothing is caught up.
+pub fn Pace.wait(mut p: Pace, now: u64, interval: u64) -> u64 {
+    let due: u64 = p.due + interval
+    if due <= now {
+        p.due = if now - due >= interval { now } else { due }
+        return 0
+    }
+    // The rate has just gone up, or this is the first frame.
+    if due > now + interval { due = now + interval }
+    p.due = due
+    due - now
+}
+
+/// The time between two frames for host_maxfps.
+pub fn interval(fps: f32) -> u64 { (SECOND.to_f64() / std.f32.clamp(fps, 10.0, 1000.0).to_f64()).to_u64() }
+
+/// The length of a frame for the game, in seconds. After a pause (a debugger, a laptop that slept) the game goes on where it was.
+pub fn step(past: u64) -> f64 { std.num.min(past, SECOND).to_f64() / SECOND.to_f64() }
+
+/// How much sound should wait for the card.
+@derive(Copy)
+pub struct Stock {
+    pub hz: u32 = 48000
+    /// The longest frame of late, in seconds. It sinks slowly.
+    slowest: f64 = 0.0
+}
+
+/// Samples per side to mix now when `queued` still wait and the last frame took `past` seconds: about 50 ms, and more where frames
+/// take longer than 25 ms, so that it lasts until the next one.
+pub fn Stock.missing(mut s: Stock, queued: u64, past: f64) -> u64 {
+    s.slowest = std.num.max(std.num.min(past, 0.25), s.slowest * 0.98)
+    let want: u64 = (std.num.max(0.05, s.slowest * 1.4 + 0.015) * s.hz.to_f64()).to_u64()
+    if queued >= want { 0 } else { want - queued }
+}
+
+/// Goes over from the sound in `old` to that in `new` (both left and right in turns) within `n` samples per side.
+pub fn cross_fade(old: [f32], mut new: [f32], n: u64) {
+    let len: u64 = std.num.min(std.num.min(old.len(), new.len()) / 2, n)
+    for i in 0..len {
+        let k: f32 = (i.to_f32() + 0.5) / len.to_f32()
+        new[i * 2] = old[i * 2] * (1.0 - k) + new[i * 2] * k
+        new[i * 2 + 1] = old[i * 2 + 1] * (1.0 - k) + new[i * 2 + 1] * k
+    }
+}

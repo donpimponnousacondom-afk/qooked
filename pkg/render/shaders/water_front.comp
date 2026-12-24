@@ -291,6 +291,15 @@ vec2 shimmer(ivec2 px, vec2 uv, float viewz) {
   return solid_z(to, flags) < z * 0.75 || (flags & GB_GUN) != 0 ? uv : clamp(to, vec2(0.001), vec2(0.999));
 }
 
+// A fence of light: the lines of its texture shine, a wave of brightness runs up through them, the rest is nearly air.
+vec4 light_fence(Front s, Around r, vec3 behind) {
+  vec3 color = to_linear(s.color.rgb);
+  float line = smoothstep(0.6, 1.5, luminance(color) / max(luminance(r.average), 1e-3));
+  float run = 0.75 + 0.25 * sin(s.p.z * 0.09 - F.time * 5.0) + 0.5 * pow(0.5 + 0.5 * sin(s.p.z * 0.021 - F.time * 2.1), 12.0);
+  float edge = 1.0 + 0.35 * exp(-r.shore / 3.0);
+  return vec4(behind * (1.0 - 0.35 * s.color.a) + color * (0.12 + 2.2 * line) * run * edge * (0.4 + s.color.a), 0.3);
+}
+
 void main() {
   ivec2 px = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(px, ivec2(F.size)))) return;
@@ -312,13 +321,15 @@ void main() {
     s.ng = oct_decode(FETCH(F.img.fr_normal, px).zw);
     if (dot(s.ng, s.v) < 0.0) s.ng = -s.ng;
     s.color = FETCH(F.img.fr_color, px);
+    float own = s.color.a;
     if (s.kind == KIND_WATER) s.color.a *= pc.water_alpha;
     if (s.kind == KIND_SLIME) s.color.a *= pc.slime_alpha;
     s.viewz = front;
     s.pixel = front * 2.0 * F.tan_y / float(F.size.y);
     s.uv = uv;
     Around r = around(px, s.p, s.ng, to_linear(s.color.rgb));
-    if (s.kind == KIND_TELEPORT || (s.kind == KIND_WATER && r.open < 0.0)) c = vec4(portal(s.p, s.ng, s.v, r.average, F.time, r.shore, s.pixel), 0.5);
+    if (s.kind == KIND_WATER && r.open < -1.5) { s.color.a = own; c = light_fence(s, r, c.rgb); }
+    else if (s.kind == KIND_TELEPORT || (s.kind == KIND_WATER && r.open < 0.0)) c = vec4(portal(s.p, s.ng, s.v, r.average, F.time, r.shore, s.pixel), 0.5);
     else if (s.kind == KIND_WATER || s.kind == KIND_SLIME) c = water(s, r);
     else c = glass(s, r, c.rgb);
     viewz = front;

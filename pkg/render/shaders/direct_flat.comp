@@ -1,0 +1,95 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Without rays. The light maps already light everything (gbuffer.glsl puts them into gb_glow), with shadows but flat. This adds what they
+// lack: light on the relief, taken from where the lamps stand; the shine of the lamps, as far as the light map confirms that they get
+// here; moving lights; and short shadows found by a walk through the depth picture.
+//   direct_diff  what is to be added to the light map; less than 0 where the relief turns away or a thing stands in the light
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint contact;)
+#include "view.glsl"
+#include "brdf.glsl"
+#include "noise.glsl"
+#include "lights.glsl"
+#include "direct.glsl"
+
+const float WALK = 28.0;     // units
+const int STEPS = 10;
+
+// 0..1: does the way towards a lamp stay in front of what the picture shows? Things are taken to be about 12 units thick.
+float open_way(Pixel p, vec3 L, float d, float dice) {
+  float far = min(WALK, d - 1.0), from = 0.3 + 0.003 * p.viewz;
+  if (pc.contact == 0 || (p.flags & GB_GUN) != 0 || far <= from) return 1.0;
+  vec3 start = p.pos + p.ng * (0.15 + 0.002 * p.viewz);
+  for (int i = 0; i < STEPS; i++) {
+    float t = (float(i) + dice) / float(STEPS);
+    vec3 at = project(start + L * (from + (far - from) * t * t));
+    if (at.z < 1.0 || any(lessThan(at.xy, vec2(0))) || any(greaterThanEqual(at.xy, vec2(1)))) break;
+    float behind = at.z - FETCH(F.img.gb_viewz, ivec2(at.xy * vec2(F.size))).r;
+    if (behind > 0.2 + 0.004 * at.z && behind < 12.0) return smoothstep(0.5, 1.0, t);
+  }
+  return 1.0;
+}
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(F.size)))) return;
+  Pixel p = read_pixel(px);
+  if (p.sky) {
+    imageStore(img2d[F.img.direct_diff], px, vec4(0));
+    imageStore(img2d[F.img.direct_spec], px, vec4(0));
+    return;
+  }
+  bool model = (p.flags & (GB_MODEL | GB_GUN)) != 0;
+  vec3 f0 = specular_color(p);
+  float dice = blue(px, 1u).x;
+
+  vec3 on_relief = vec3(0), on_face = vec3(0), shine = vec3(0);
+  vec3 best_light = vec3(0), best_shine = vec3(0), best_L = vec3(0, 0, 1);
+  float best = 0.0, best_d = 0.0;
+  uvec2 list = light_list(p.pos, p.ng);
+  for (uint i = 0; i < list.y + (F.sun != NONE ? 1 : 0); i++) {
+    Light l = F.lights.at[i < list.y ? F.light_items.at[list.x + i] : F.sun];
+    vec3 L, diff, spec;
+    float d;
+    vec3 e = light_arrives(l, p.pos, L, d);
+    // The light map of a model is that of the floor below it.
+    on_face += e * lamp_angle(l, model ? max(L.z, 0.35) : dot(p.ng, L));
+    lamp_on(l, p, f0, diff, spec, L, d);
+    on_relief += diff;
+    shine += spec;
+    float w = luminance(diff) + luminance(spec);
+    if (w > best) { best = w; best_L = L; best_d = d; best_light = diff; best_shine = spec; }
+  }
+  // The light map's light, from what is left of it in the picture. Where the surface glows by itself nobody can tell.
+  vec3 mapped = (p.flags & GB_GLOWS) != 0 ? on_face : FETCH(F.img.gb_glow, px).rgb / max(p.albedo, vec3(0.004));
+  mapped = min(mapped, vec3(8));
+  float got = luminance(mapped), sum = luminance(on_face);
+  float confirmed = sum > 1e-6 ? min(1.0, got / sum) : 0.0;
+  // A quarter comes from all sides and does not know about relief.
+  float lift = sum > 1e-6 ? (luminance(on_relief) + 0.25 * sum) / (1.25 * sum) : 1.0;
+  lift = clamp(lift, 0.35, 1.8);
+  if ((p.flags & GB_GLOWS) != 0) lift = 1.0;
+
+  float way = best > 0.0 && confirmed > 0.02 ? open_way(p, best_L, best_d, dice) : 1.0;
+  vec3 diff = mapped * (lift - 1.0) - min(best_light * confirmed, mapped * lift * 0.8) * (1.0 - way);
+  vec3 spec = (shine - best_shine * (1.0 - way)) * confirmed;
+
+  // Moving lights are in no light map.
+  best = 0.0; best_light = best_shine = vec3(0);
+  for (uint i = F.map_lights; i < F.num_lights; i++) {
+    vec3 a, b, L;
+    float d;
+    lamp_on(F.lights.at[i], p, f0, a, b, L, d);
+    diff += a; spec += b;
+    float w = luminance(a) + luminance(b);
+    if (w > best) { best = w; best_L = L; best_d = d; best_light = a; best_shine = b; }
+  }
+  if (best > 0.0) {
+    way = open_way(p, best_L, best_d, dice);
+    diff -= best_light * (1.0 - way);
+    spec -= best_shine * (1.0 - way);
+  }
+  imageStore(img2d[F.img.direct_diff], px, vec4(diff, 0));
+  imageStore(img2d[F.img.direct_spec], px, vec4(max(spec, vec3(0)), 1));
+}

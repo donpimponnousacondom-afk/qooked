@@ -1,0 +1,18 @@
+namespace qooked
+
+test "the command line" {
+    let o: Options = options(["-game", "ad", "-width", "800", "-window", "-nosound", "-gpu", "2", "+map", "start", "+cl_minpitch", "-70", "-condebug"])?
+    assert o.games == ["ad"] && o.width == 800 && o.full == 0 && !o.sound && o.gpu == 2 && o.condebug && !o.bench
+    o = options(["-dedicated", "4", "+map", "e1m1"])?
+    assert o.dedicated
+    o = options(["--bench", "demo1", "demo2", "-fullscreen"])?
+    assert o.bench && o.demos == ["demo1", "demo2"] && o.full == 1
+    for wrong in ["-width", "-width wide", "-game +map", "--bnech", "-height 0", "-dedicated --bench"] {
+        assert (try options(wrong.split(" "))).is_err()
+    }
+}
+
+test "text for the terminal has no letters that only Quake knows" {
+    assert plain("\u{1d}\u{1e}\u{1f}\n") == "---\n"
+    assert plain(q.from_bytes([200, 233, 236, 236])) == "Hill"
+}

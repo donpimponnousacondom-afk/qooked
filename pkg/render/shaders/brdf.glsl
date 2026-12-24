@@ -9,7 +9,8 @@ float v_smith(float nov, float nol, float a) {
   float gl = nov * sqrt((nol - a2 * nol) * nol + a2);
   return 0.5 / max(gv + gl, 1e-6);
 }
-vec3 f_schlick(vec3 f0, float voh) { float f = pow(1.0 - clamp(voh, 0.0, 1.0), 5.0); return f0 + (max(vec3(50.0 * f0.g), f0) - f0) * f * step(1e-5, f0.g); }
+// Seen from the side everything mirrors, except what hardly mirrors at all (Lagarde and de Rousiers 2014).
+vec3 f_schlick(vec3 f0, float voh) { return f0 + (max(vec3(min(50.0 * f0.g, 1.0)), f0) - f0) * pow(1.0 - clamp(voh, 0.0, 1.0), 5.0); }
 // What a surface makes of evenly spread light from its mirror direction (Karis 2013, fit by Lazarov): f0 * x + y.
 vec2 env_brdf(float rough, float nov) {
   const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
@@ -17,6 +18,23 @@ vec2 env_brdf(float rough, float nov) {
   vec4 r = rough * c0 + c1;
   float a004 = min(r.x * r.x, exp2(-9.28 * nov)) * r.x + r.y;
   return vec2(-1.04, 1.04) * a004 + r.zw;
+}
+// The same for f_schlick() above, whose edge shine fades with f0, and right for rough surfaces seen at a flat angle too: there env_brdf()
+// gives a third of the truth, and for dark stone several times too much. Fitted to sums over sample_vndf(), 9 % off on average.
+// Columns: powers of the roughness, rows: powers of sqrt(nov).
+vec3 env_share(vec3 f0, float rough, float nov) {
+  const mat4 X = mat4(-0.7461, 4.7121, -3.8287, 0.792,
+                      6.2944, -30.381, 45.7097, -20.9834,
+                      -7.6117, 50.372, -92.2436, 47.8993,
+                      3.0661, -25.7425, 50.8221, -27.8477);
+  const mat4 Y = mat4(2.0749, -6.1622, 5.9769, -1.8856,
+                      -7.2027, 26.8363, -32.6249, 12.9969,
+                      8.839, -38.3569, 52.0054, -22.5165,
+                      -3.6606, 17.607, -25.3718, 11.4452);
+  float s = sqrt(clamp(nov, 0.0, 1.0));
+  vec4 t = vec4(1.0, s, s * s, s * s * s), r = vec4(1.0, rough, rough * rough, rough * rough * rough);
+  vec3 edge = max(vec3(min(50.0 * f0.g, 1.0)), f0);
+  return f0 * max(dot(t, X * r), 0.0) + edge * max(dot(t, Y * r), 0.0);
 }
 // A microfacet normal as seen from v (Heitz 2018). v and the result in the space of the surface (z = normal).
 vec3 sample_vndf(vec3 v, float a, vec2 u) {

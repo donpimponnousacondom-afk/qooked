@@ -48,17 +48,22 @@ float bounce_ratio(vec3 light, vec3 dir, vec3 n, vec3 ng) {
 }
 vec3 bounce_on(vec3 light, vec3 dir, vec3 n, vec3 ng) { return light * bounce_ratio(light, dir, n, ng); }
 
-// What a rough surface mirrors in direction r, as far as the bounced light knows it.
-vec3 bounce_shine(vec3 light, vec3 dir, vec3 r) {
+// What a surface of this roughness mirrors in direction r, as far as the bounced light knows it. The part of the light that has a direction is
+// taken as a lobe cos^k around it, as wide as the mean direction is short; the surface's own lobe widens it further.
+vec3 bounce_shine(vec3 light, vec3 dir, vec3 r, vec3 ng, float rough) {
   float lum = luminance(light), len = length(dir);
   if (lum <= 1e-7 || len <= 1e-7) return light;
-  float sharp = clamp((len / lum - 0.6667) * 3.0, 0.0, 1.0);
-  return light * mix(1.0, sq(max(0.0, 0.5 + 0.5 * dot(dir / len, r))) * 1.7, sharp);
+  float mean = clamp(len / lum, 0.0, 0.96), sharp = clamp((mean - 0.6667) * 3.0, 0.0, 1.0);
+  float k = max((2.0 * mean - 1.0) / (1.0 - mean), 1.0);
+  float a2 = max(sq(rough * rough), 1e-3), own = max((2.0 / a2 - 2.0) * 0.25, 0.3);
+  k = k * own / (k + own);
+  vec3 b = dir / len;
+  return light * (1.0 - sharp + sharp * (k + 1.0) * 0.5 / max(dot(b, ng), 0.25) * pow(max(dot(b, r), 0.0), k));
 }
 
 // Rounds to what a half float can hold, up or down by chance. Cards may cut the rest off instead, and a mean over time that loses half a step
 // in every frame ends up several percent too dark. Seed rnd() before.
-vec4 to_half(vec4 v) { return uintBitsToFloat((floatBitsToUint(v) + (uint(rnd() * 8192.0) & 0x1fffu)) & 0xffffe000u); }
+vec4 to_half(vec4 v) { return uintBitsToFloat((floatBitsToUint(sane(v)) + (uint(rnd() * 8192.0) & 0x1fffu)) & 0xffffe000u); }
 
 // Eight points in a disc, spread evenly (Vogel), to be turned by a random angle.
 vec2 disc8(int i, float turn) {

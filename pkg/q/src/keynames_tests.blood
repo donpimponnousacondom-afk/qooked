@@ -2,7 +2,7 @@ namespace q
 
 test "every key name leads to its number and back" {
     let names = KEY_NAMES
-    assert names.len() == 104
+    assert names.len() == 105
     for n in names {
         assert string_to_keynum(n.name) == n.key
         // A few names stand for printable characters, which print as themselves.

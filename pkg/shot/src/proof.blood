@@ -1,0 +1,290 @@
+// proof: is the direct light right? Loads a view once, sums it up with one ray to every lamp, and measures the picked ray and the
+// denoiser against that. blood build proof.main -o build/proof, then build/proof with the options of shot (--frames: how many go into
+// the truth). balance.main below compares with the light map. --move and --turn: the camera ends at --at, as in shot. The sheet in --out shows the images that the numbers are about.
+namespace shot
+
+struct Proof { cx: q.Ctx, models: model.Models, sc: q.Scene, r: render.Renderer, o: ShotOptions, bsp: u32, gun: u32, ents: Vec<q.DrawEnt> }
+
+/// Diffuse light and shine of each pixel, three numbers each.
+struct Lit { diff: Vec<f32>, spec: Vec<f32> }
+
+priv fn Proof.draw(mut l: Proof, back: f32, cut: bool, time: f64) needs { gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    let v: q.View = q.View { org: l.o.at.ma(0.0 - back, l.o.move_by), angles: l.o.angles.ma(0.0 - back, l.o.turn_by), fov_x: l.o.fov, w: l.o.w.to_f32(), h: l.o.h.to_f32() }
+    let half: f32 = std.f32.tan(l.o.fov * 0.5 * 0.017453292)
+    v.fov_y = std.f32.atan(half * l.o.h.to_f32() / l.o.w.to_f32()) * 2.0 / 0.017453292
+    l.sc.view = v
+    l.sc.cut = cut
+    l.sc.time = time
+    l.sc.styles = q_styles(time)
+    for e in mut l.sc.ents { animate_thing(l.models, mut e, time) }
+    if l.o.gun.len() > 0 {
+        l.sc.gun = .Some(q.DrawEnt { id: 300000, model: l.gun, org: q.v3(v.org.x, v.org.y, v.org.z + 2.0), angles: q.v3(0.0 - v.angles.x, v.angles.y, v.angles.z) })
+    }
+    let st: u32 = l.r.frame(mut l.cx, l.models, l.sc, [], [], l.o.w, l.o.h)?
+    if st != gpu.FRAME_OK { fail ShotError { why: "state $st" } }
+}
+
+priv fn Proof.read(l: Proof, img: u32) -> Vec<f32> needs { gpu.Vk } fails { ShotError } {
+    let n: u64 = l.r.fr.d.size[0].to_u64() * l.r.fr.d.size[1].to_u64()
+    let all: Vec<f32> = Vec.filled(n * 4, 0.0)
+    if gpu.Vk.img_get_f32(img, 0, 0, mut all) != 0 { fail ShotError { why: gpu.error_text() } }
+    let out: Vec<f32> = Vec.with_capacity(n * 3)
+    for i in 0..n { for k in 0..3u64 { out.push(all[i * 4 + k]) } }
+    out
+}
+priv fn Proof.lit(l: Proof) -> Lit needs { gpu.Vk } fails { ShotError } {
+    Lit { diff: l.read(l.r.fr.d.img.direct_diff)?, spec: l.read(l.r.fr.d.img.direct_spec)? }
+}
+
+/// 24 frames in which everything but the eye moves and ends where the truth was taken: lamps flicker, flashes fly, monsters run.
+priv fn Proof.stir(mut l: Proof) needs { gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    for n in 0..24u32 {
+        let back: f32 = (23 - n).to_f32()
+        for i in 0..l.ents.len() {
+            if l.models.list[l.ents[i].model].what is .Alias { at: _ } { l.sc.ents[i].org = l.ents[i].org.ma(back, q.v3(3.0, 2.0, 0.0)) }
+        }
+        for i in 0..l.o.lights.len() { l.sc.lights[i].org = l.o.lights[i].org.ma(back, q.v3(-4.0, 3.0, 1.0)) }
+        l.draw(0.0, n == 0, l.o.time - (back * l.o.dt).to_f64())?
+    }
+}
+
+/// The mean of `n` frames that stand still.
+priv fn Proof.mean(mut l: Proof, mode: u32, n: u32) -> Lit needs { gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    l.r.direct.test_mode = mode
+    let size: u64 = l.o.w.to_u64() * l.o.h.to_u64() * 3
+    let sum: Lit = Lit { diff: Vec.filled(size, 0.0), spec: Vec.filled(size, 0.0) }
+    let part: f32 = 1.0 / n.to_f32()
+    for _i in 0..n {
+        l.draw(0.0, false, l.o.time)?
+        let x: Lit = l.lit()?
+        for k in 0..size {
+            sum.diff[k] += x.diff[k] * part
+            sum.spec[k] += x.spec[k] * part
+        }
+    }
+    sum
+}
+
+/// In percent of the mean of `b`: the mean of `a`, the mean difference of pixels, the mean difference of blocks of 8 x 8 pixels (leaves
+/// out noise, keeps what is wrong), and the difference that one pixel in 1000 exceeds.
+priv fn off_by(a: Vec<f32>, b: Vec<f32>, w: u64, h: u64) -> str {
+    let sa: f64 = 0.0
+    let sb: f64 = 0.0
+    let pixels: f64 = 0.0
+    let worst: Vec<f32> = []
+    for i in 0..a.len() / 3 {
+        let d: f32 = 0.0
+        for k in 0..3u64 {
+            sa += a[i * 3 + k].to_f64()
+            sb += b[i * 3 + k].to_f64()
+            d += std.f32.abs(a[i * 3 + k] - b[i * 3 + k])
+        }
+        pixels += d.to_f64()
+        worst.push(d)
+    }
+    let blocks: f64 = 0.0
+    for by in 0..h / 8 {
+        for bx in 0..w / 8 {
+            for k in 0..3u64 {
+                let d: f64 = 0.0
+                for y in 0..8u64 {
+                    for x in 0..8u64 {
+                        let i: u64 = ((by * 8 + y) * w + bx * 8 + x) * 3 + k
+                        d += (a[i] - b[i]).to_f64()
+                    }
+                }
+                blocks += std.f64.abs(d)
+            }
+        }
+    }
+    worst.sort_by { x, y => if x > y { .Less } else if x < y { .Greater } else { .Equal } }
+    let m: f64 = std.f64.max(sb, 1e-9) * 0.01
+    let top: f64 = worst[worst.len() / 1000].to_f64() * worst.len().to_f64()
+    "mean ${tenth(sa / m)} pixels ${tenth(pixels / m)} blocks ${tenth(blocks / m)} worst ${tenth(top / m)}"
+}
+priv fn tenth(f: f64) -> str { "${(f * 10.0 + 0.5).to_i64().to_f64() / 10.0}" }
+
+/// Puts light into column x, row y of a sheet.
+priv fn put_light(mut sheet: Vec<u8>, cols: u64, x: u64, y: u64, w: u64, h: u64, light: Vec<f32>, gain: f32) {
+    for j in 0..h {
+        for i in 0..w {
+            let to: u64 = ((y * h + j) * cols * w + x * w + i) * 4
+            for k in 0..3u64 { sheet[to + k] = (std.f32.pow(std.f32.clamp(light[(j * w + i) * 3 + k] * gain, 0.0, 1.0), 0.45454547) * 255.0).to_u8() }
+            sheet[to + 3] = 255
+        }
+    }
+}
+
+priv fn open_proof(o: ShotOptions, sets: Vec<str>) -> Proof needs { std.sys.Fs, gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    let cx: q.Ctx = q.Ctx.new()
+    shot_files(mut cx, o)?
+    for s in sets {
+        let w: Vec<str> = s.split(" ")
+        let _ = cx.cv.set_name(w[0], w[1])
+    }
+    for s in o.sets {
+        let w: Vec<str> = s.trim().split(" ")
+        if w.len() < 2 || !cx.cv.set_name(w[0], w[1]) { fail ShotError { why: "bad setting $s" } }
+    }
+    let models: model.Models = model.Models {}
+    let .Some(world) = models.load_world(mut cx, "maps/${o.map}.bsp") else { fail ShotError { why: "no map ${o.map}" } }
+    let sc: q.Scene = q.Scene { world: .Some(world), map_serial: 1, dt: o.dt, time: o.time }
+    let bsp: u32 = models.bsp_of(world) ?? 0
+    let things: Vec<Thing> = map_things(models.bsps[bsp])
+    if o.ents { place_things(mut cx, mut models, bsp, things, mut sc) }
+    world_settings(models.bsps[bsp].entities, mut sc)
+    sc.lights = o.lights.clone()
+    sc.contents = contents_at(models.bsps[bsp], o.at)
+    for e in mut sc.ents { animate_thing(models, mut e, sc.time) }
+    let gun: u32 = if o.gun.len() > 0 { models.load(mut cx, o.gun) } else { 0 }
+    let r: render.Renderer = render.Renderer.new(mut cx, render.Config { width: o.w, height: o.h, validate: 0 })?
+    let l: Proof = Proof { cx: cx, models: models, sc: sc, r: r, o: o.clone(), bsp, gun, ents: [] }
+    l.ents = l.sc.ents.clone()
+    l
+}
+
+priv fn proof_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    // Only what direct light needs, and no jitter: pixels are to stay the same.
+    let l: Proof = open_proof(o, ["r_quality 2", "r_renderscale 1", "r_taa 0", "r_gi 0", "r_reflections 0", "r_fog 0", "r_bloom 0"])?
+    let w: u64 = o.w.to_u64()
+    let h: u64 = o.h.to_u64()
+
+    let t0: u64 = std.sys.Clock.now()
+    l.r.direct.rest = false
+    l.r.direct.test_mode = 1
+    l.draw(0.0, true, o.time)?
+    let t1: u64 = std.sys.Clock.now()
+    let truth: Lit = l.mean(1, o.frames)?
+    let t2: u64 = std.sys.Clock.now()
+    let noisy: Lit = l.mean(2, o.frames * 4)?
+    let t3: u64 = std.sys.Clock.now()
+
+    let names: Vec<str> = ["one ray, mean of ${o.frames * 4}"]
+    let all: Vec<Lit> = [noisy]
+    l.draw(0.0, false, o.time)?
+    all.push(l.lit()?)
+    names.push("one ray, 1 frame")
+    l.r.direct.test_mode = 0
+    let still: Lit = Lit { diff: [], spec: [] }
+    for n in 0..32u32 {
+        l.draw(0.0, n == 0, o.time)?
+        if n == 0 || n == 7 || n == 31 {
+            all.push(l.lit()?)
+            names.push("denoised, ${n + 1} frames")
+        }
+    }
+    still = l.mean(0, o.frames)?
+    all.push(still)
+    names.push("denoised, mean of ${o.frames}")
+    l.stir()?
+    all.push(l.lit()?)
+    names.push("denoised, things move and lamps flicker")
+    if l.o.move_by.dot(l.o.move_by) + l.o.turn_by.dot(l.o.turn_by) == 0.0 { l.o.turn_by = q.v3(0.0, 0.75, 0.0) }
+    for n in 0..24u32 { l.draw((23 - n).to_f32(), n == 0, o.time)? }
+    all.push(l.lit()?)
+    names.push("denoised, moving")
+
+    let text: str = "${o.out}: percent of the truth (load ${(t1 - t0) / 1000000} ms, truth ${(t2 - t1) / 1000000 / o.frames.to_u64()} ms a frame, one ray ${(t3 - t2) / 4000000 / o.frames.to_u64()} ms)\n"
+    all.push(truth)
+    let aim: Lit = Lit { diff: all[all.len() - 1].diff.clone(), spec: all[all.len() - 1].spec.clone() }
+    for i in 0..names.len() {
+        text.push("  ${names[i]}\n    light ${off_by(all[i].diff, aim.diff, w, h)}\n    shine ${off_by(all[i].spec, aim.spec, w, h)}\n")
+    }
+    let cols: u64 = all.len()
+    let sheet: Vec<u8> = Vec.filled(cols * w * h * 8, 0)
+    let sum: (f64, f64) = (0.0, 0.0)
+    for i in 0..aim.diff.len() {
+        sum.0 += aim.diff[i].to_f64()
+        sum.1 += aim.spec[i].to_f64()
+    }
+    let part: f64 = 0.2 * aim.diff.len().to_f64()
+    for i in 0..cols {
+        put_light(mut sheet, cols, i, 0, w, h, all[i].diff, (part / std.f64.max(sum.0, 1e-6)).to_f32())
+        put_light(mut sheet, cols, i, 1, w, h, all[i].spec, (part / std.f64.max(sum.1, 1e-6)).to_f32())
+    }
+    std.sys.Fs.make_dir_all(std.path.parent(o.out) ?? ".") catch { _ => {} }
+    std.sys.Fs.write(o.out, render.png((cols * w).to_u32(), (h * 2).to_u32(), sheet)) catch { _ => fail ShotError { why: "cannot write ${o.out}" } }
+    l.r.close()
+    std.sys.Stdio.eprintln(text)
+}
+
+/// Direct light, bounced light and the light map of a view, mean luminance where the light map knows something (128 in it: 1), and a sheet
+/// of the picture, the three, and the shine. blood build balance.main -o build/balance; the options are those of shot.
+priv fn balance_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
+    let l: Proof = open_proof(o, ["r_quality 2", "r_renderscale 1"])?
+    for n in 0..o.frames { l.draw((o.frames - 1 - n).to_f32(), n == 0, o.time)? }
+    let lit: Lit = l.lit()?
+    let around: Vec<f32> = l.read(l.r.fr.d.img.indirect_diff)?
+    let (_w, _h, pic) = l.r.picture()?
+    l.cx.cv.set(.RDebug, "11")
+    l.draw(0.0, false, o.time)?
+    let (_w2, _h2, map) = l.r.picture()?
+    let w: u64 = o.w.to_u64()
+    let h: u64 = o.h.to_u64()
+    let mapped: Vec<f32> = Vec.with_capacity(w * h * 3)
+    for i in 0..w * h { for k in 0..3u64 { mapped.push(std.f32.pow(map[i * 4 + k].to_f32() / 255.0, 2.2)) } }
+    let sum: [f64; 3] = [0.0; 3]
+    let n: f64 = 0.0
+    for i in 0..w * h {
+        let m: f32 = light_of(mapped, i)
+        // The picture of the light map ends at 1, so nothing else may count for more.
+        if m <= 0.0 { continue }
+        let a: f32 = light_of(lit.diff, i)
+        let b: f32 = light_of(around, i)
+        let cut: f32 = std.f32.min(1.0, 1.0 / std.f32.max(a + b, 0.0001))
+        sum[0] += (a * cut).to_f64()
+        sum[1] += (b * cut).to_f64()
+        sum[2] += m.to_f64()
+        n += 0.01
+    }
+    let stops: f64 = std.f64.log2(std.f64.max(sum[0] + sum[1], 0.0001) / std.f64.max(sum[2], 0.0001))
+    std.sys.Stdio.eprintln("${o.out}: direct ${tenth(sum[0] / n)} bounced ${tenth(sum[1] / n)} light map ${tenth(sum[2] / n)} stops ${(stops * 100.0).to_i64().to_f64() / 100.0}")
+    let sheet: Vec<u8> = Vec.filled(w * h * 20, 0)
+    let shown: Vec<f32> = Vec.with_capacity(w * h * 3)
+    for i in 0..w * h { for k in 0..3u64 { shown.push(std.f32.pow(pic[i * 4 + k].to_f32() / 255.0, 2.2)) } }
+    put_light(mut sheet, 5, 0, 0, w, h, shown, 1.0)
+    put_light(mut sheet, 5, 1, 0, w, h, lit.diff, 1.0)
+    put_light(mut sheet, 5, 2, 0, w, h, around, 1.0)
+    put_light(mut sheet, 5, 3, 0, w, h, mapped, 1.0)
+    put_light(mut sheet, 5, 4, 0, w, h, lit.spec, 4.0)
+    std.sys.Fs.make_dir_all(std.path.parent(o.out) ?? ".") catch { _ => {} }
+    std.sys.Fs.write(o.out, render.png((5 * w).to_u32(), h.to_u32(), sheet)) catch { _ => fail ShotError { why: "cannot write ${o.out}" } }
+    l.r.close()
+}
+priv fn light_of(v: Vec<f32>, i: u64) -> f32 { 0.2126 * v[i * 3] + 0.7152 * v[i * 3 + 1] + 0.0722 * v[i * 3 + 2] }
+
+pub fn balance.main() -> u8 {
+    provide { std.sys.Host, gpu.Vk, render.Pod } {
+        try {
+            balance_run(shot_options(std.os.args())?)?
+            0
+        } catch {
+            ShotError { why } => {
+                std.sys.Stdio.eprintln("balance: $why")
+                1
+            }
+            render.RenderError { why } => {
+                std.sys.Stdio.eprintln("balance: $why")
+                1
+            }
+        }
+    }
+}
+
+pub fn proof.main() -> u8 {
+    provide { std.sys.Host, gpu.Vk, render.Pod } {
+        try {
+            proof_run(shot_options(std.os.args())?)?
+            0
+        } catch {
+            ShotError { why } => {
+                std.sys.Stdio.eprintln("proof: $why")
+                1
+            }
+            render.RenderError { why } => {
+                std.sys.Stdio.eprintln("proof: $why")
+                1
+            }
+        }
+    }
+}

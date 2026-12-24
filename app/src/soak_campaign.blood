@@ -1,0 +1,363 @@
+// Plays LibreQuake from the first map to the last as a player does: skill, episodes, exits, intermissions, runes, the end. The
+// player is put next to things and then walks, shoots and presses on his own, so that triggers, doors and counters really run.
+namespace qooked.soak
+
+/// What happened on one map.
+pub struct Visit {
+    pub map: str
+    pub exit: str = "-"
+    pub how: str = "-"
+    pub next: str = "-"
+    pub secrets: str = ""
+    pub monsters: str = ""
+    pub seconds: f64 = 0.0
+    pub text: str = ""
+    pub note: str = ""
+}
+pub fn Visit.line(v: Visit) -> str {
+    let head: str = v.text[0..v.text.floor_char_boundary(std.num.min(v.text.len(), 40))].clone()
+    let mark: str = if head.is_empty() { "" } else { "\"${head.replace("\n", " ")}...\"" }
+    "| ${v.map} | ${v.exit} | ${v.how} | ${v.next} | ${v.secrets} | ${v.monsters} | ${v.seconds.to_i64()} s | $mark ${v.note} |"
+}
+
+fn Rig.class(r: Rig, e: u32) -> str { r.g.sv.vm.s(e, progs.E_CLASSNAME) }
+fn Rig.exists(r: Rig, e: u32, class: str) -> bool { e < r.g.sv.vm.num_edicts && !r.g.sv.vm.free[e] && r.class(e) == class }
+fn Rig.all(r: Rig, class: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for e in 1..r.g.sv.vm.num_edicts { if r.exists(e, class) { out.push(e) } }
+    out
+}
+fn Rig.lo(r: Rig, e: u32) -> q.Vec3 { r.g.sv.vm.v(e, progs.E_ABSMIN) }
+fn Rig.hi(r: Rig, e: u32) -> q.Vec3 { r.g.sv.vm.v(e, progs.E_ABSMAX) }
+fn Rig.middle(r: Rig, e: u32) -> q.Vec3 { r.lo(e).add(r.hi(e)).scale(0.5) }
+fn Rig.here(r: Rig) -> q.Vec3 { r.g.sv.vm.v(ME, progs.E_ORIGIN) }
+fn Rig.playing(r: Rig) -> bool { r.g.sv.active && r.g.cl.cls.signon == 4 }
+
+/// Waits until the player stands in the map.
+fn Rig.arrive(mut r: Rig, map: str) -> bool needs { std.sys.Stdio } {
+    for _ in 0..600 {
+        r.steps(1)
+        if r.playing() && r.g.sv.name == map && r.g.ui.dest == .Game && !r.g.ui.loading { return true }
+    }
+    false
+}
+
+fn Rig.look_at(mut r: Rig, at: q.Vec3) {
+    let d: q.Vec3 = at.sub(r.here().add(q.v3(0.0, 0.0, 22.0)))
+    let flat: f32 = std.f32.sqrt(d.x * d.x + d.y * d.y)
+    let deg: f64 = 57.29577951308232
+    let yaw: f64 = std.f64.atan2(d.y.to_f64(), d.x.to_f64()) * deg
+    let pitch: f64 = std.f64.atan2(0.0 - d.z.to_f64(), flat.to_f64()) * deg
+    r.g.cx.cmd.add("viewangles $pitch $yaw 0\n")
+}
+
+/// Whether nothing stands between two points, apart from entity `e`.
+fn Rig.sees(r: Rig, from: q.Vec3, to: q.Vec3, e: u32) -> bool {
+    let t: sv.Trace = sv.move_box(r.g.sv, from, q.Vec3 {}, q.Vec3 {}, to, 0, ME)
+    t.fraction == 1.0 || (t.ent is .Some(x) && x == e)
+}
+
+/// A place `near` to `far` units away from the box of `e` from which one can walk or shoot at it.
+fn Rig.stand_near(mut r: Rig, e: u32, near: f32, far: f32) -> bool needs { std.sys.Stdio } {
+    let mid: q.Vec3 = r.middle(e)
+    let half: q.Vec3 = r.hi(e).sub(r.lo(e)).scale(0.5)
+    for i in 0..160 {
+        let a: f32 = r.between(0.0, 6.2831853)
+        let d: f32 = r.between(near, far)
+        let x: f32 = std.f32.cos(a)
+        let y: f32 = std.f32.sin(a)
+        let at: q.Vec3 = mid.add(q.v3(x * (half.x + 20.0 + d), y * (half.y + 20.0 + d), 0.0))
+        // Low first, because most things stand on a floor.
+        at.z = if i % 2 == 0 { mid.z - half.z + 25.0 + r.between(0.0, 8.0) } else { mid.z + r.between(-half.z, half.z + 40.0) }
+        if !r.fits(at) || !r.sees(at.add(q.v3(0.0, 0.0, 16.0)), mid, e) { continue }
+        r.put(at)
+        r.steps(2)
+        return true
+    }
+    false
+}
+
+/// Walks into it. False if that did not work within 1.5 seconds.
+fn Rig.walk_into(mut r: Rig, e: u32) -> bool needs { std.sys.Stdio } {
+    let mid: q.Vec3 = r.middle(e)
+    r.say("+forward")
+    let hit: bool = false
+    for _ in 0..110 {
+        if !r.playing() || r.g.cl.st.intermission != 0 { hit = true; break }
+        r.look_at(q.v3(mid.x, mid.y, r.here().z + 22.0))
+        r.steps(1)
+        if !r.playing() || r.touching(e) { hit = true; break }
+    }
+    r.say("-forward")
+    r.steps(2)
+    hit
+}
+fn Rig.touching(r: Rig, e: u32) -> bool {
+    let a: q.Vec3 = r.lo(ME)
+    let b: q.Vec3 = r.hi(ME)
+    let c: q.Vec3 = r.lo(e)
+    let d: q.Vec3 = r.hi(e)
+    a.x <= d.x && b.x >= c.x && a.y <= d.y && b.y >= c.y && a.z <= d.z && b.z >= c.z
+}
+
+/// Keeps a row of the table and shows it at once, because a whole game takes minutes.
+fn note(mut rows: Vec<Visit>, v: Visit) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(v.line())
+    rows.push(v.clone())
+}
+
+/// Goes there and touches it: on foot if possible, else through the walls.
+fn Rig.touch(mut r: Rig, e: u32) -> str needs { std.sys.Stdio } {
+    if r.stand_near(e, 8.0, 70.0) && r.walk_into(e) { return "walked" }
+    if !r.playing() { return "walked" }
+    let m: q.Vec3 = r.middle(e)
+    r.say("setpos ${m.x} ${m.y} ${m.z}")
+    r.steps(4)
+    if r.playing() { r.say("noclip 0"); r.steps(1) }
+    "flew"
+}
+
+/// Shoots at it until it is gone or dead. A zombie needs a rocket.
+fn Rig.shoot(mut r: Rig, e: u32) needs { std.sys.Stdio } {
+    let zombie: bool = r.class(e) == "monster_zombie"
+    for _ in 0..4 {
+        if !r.stand_near(e, 40.0, 200.0) { return }
+        r.say("give r 100")
+        r.say("give c 200")
+        r.say("impulse 255")
+        r.say("impulse ${if zombie { 7u32 } else { 8u32 }}")
+        r.say("+attack")
+        for _ in 0..90 {
+            if !r.playing() || r.g.sv.vm.free[e] || r.g.sv.vm.f(e, progs.E_HEALTH) <= 0.0 || r.g.sv.vm.f(e, progs.E_TAKEDAMAGE) == 0.0 { break }
+            r.look_at(r.middle(e))
+            r.steps(1)
+        }
+        r.say("-attack")
+        r.steps(3)
+        if !r.playing() || r.g.sv.vm.free[e] || r.g.sv.vm.f(e, progs.E_HEALTH) <= 0.0 || r.g.sv.vm.f(e, progs.E_TAKEDAMAGE) == 0.0 { return }
+    }
+}
+
+/// Everything on the map once: monsters, buttons, triggers, things to pick up. Leaves the exits, the skill and what kills.
+fn Rig.tour(mut r: Rig) needs { std.sys.Stdio } {
+    r.say("god")
+    r.say("impulse 9")
+    r.steps(10)
+    let map: str = r.g.sv.name.clone()
+    let done: std.Set<u32> = std.Set.new()
+    for round in 0..3 {
+        let e: u32 = 2
+        while e < r.g.sv.vm.num_edicts {
+            let at: u32 = e
+            e += 1
+            if !r.playing() || r.g.sv.name != map || r.g.cl.st.intermission != 0 { return }
+            if r.g.sv.vm.free[at] || r.faults.len() > 5 { continue }
+            let class: str = r.class(at)
+            let hurt: bool = r.g.sv.vm.f(at, progs.E_TAKEDAMAGE) != 0.0 && r.g.sv.vm.f(at, progs.E_HEALTH) > 0.0
+            let solid: i32 = r.g.sv.vm.f(at, progs.E_SOLID).to_i32()
+            if hurt && class != "monster_oldone" && class != "monster_boss" { r.shoot(at); continue }
+            if class == "trigger_changelevel" || class == "trigger_setskill" || class == "trigger_hurt" || class == "trigger_teleport" { continue }
+            let button: bool = class == "func_button" || class.starts_with("trigger_") || class.starts_with("item_") || class.starts_with("weapon_") || class == "door"
+            if !button || r.g.sv.vm.u(at, progs.E_TOUCH) == 0 || solid == q.SOLID_NOT { continue }
+            if round > 0 && done.contains(at) && class != "func_button" { continue }
+            let _ = done.insert(at)
+            let _ = r.touch(at)
+        }
+        r.steps(200)
+    }
+}
+
+/// Steps on a button in the floor.
+fn Rig.press(mut r: Rig, target: str) needs { std.sys.Stdio } {
+    for e in r.all("func_button") {
+        if !r.playing() || r.g.sv.vm.s(e, progs.E_TARGET) != target { continue }
+        let m: q.Vec3 = r.middle(e)
+        for _ in 0..90 { if r.playing() { r.put(q.v3(m.x, m.y, r.hi(e).z + 26.0)); r.steps(4) } }
+    }
+}
+
+/// Chthon: both pillars down, then the lightning, as often as it takes.
+fn Rig.fight_boss(mut r: Rig) -> str needs { std.sys.Stdio } {
+    for round in 0..12 {
+        for name in ["pillar1", "pillar2", "shock"] {
+            let left: Vec<u32> = r.all("monster_boss")
+            if left.len() == 0 || r.g.sv.vm.f(left[0], progs.E_HEALTH) <= 0.0 { return "boss dead after $round rounds" }
+            r.press(name)
+        }
+        r.steps(400)
+    }
+    "BOSS ALIVE"
+}
+
+/// Whether the text of the end of an episode is on the screen.
+fn Rig.finale(r: Rig) -> bool { r.g.cl.st.intermission == 2 }
+
+/// From the moment the exit was touched to the next map: camera, scores, text.
+fn Rig.leave(mut r: Rig, from: str, to: str, mut v: Visit) -> bool needs { std.sys.Stdio } {
+    let before: str = r.carried.clone()
+    let waited: u64 = 0
+    while waited < 3000 {
+        waited += 1
+        if r.g.sv.active && r.g.sv.name != from && r.playing() { break }
+        if !r.g.sv.active && r.g.cl.cls.state == .Disconnected { v.next = "ERROR ${r.why}"; return false }
+        let how: i32 = r.g.cl.st.intermission
+        if how == 1 {
+            // The camera must stand on a spot of the map, not where the player was.
+            let near: f32 = 1.0e9
+            for c in ["info_intermission", "info_player_start", "testplayerstart"] {
+                for e in r.all(c) { near = std.f32.min(near, r.g.sv.vm.v(e, progs.E_ORIGIN).sub(r.g.scene.view.org).length()) }
+            }
+            if waited > 60 && r.g.sv.name == from && near > 24.0 { v.note = "CAMERA $near units off"; }
+        }
+        if how == 2 && r.g.cl.st.center.len() > 0 { v.text = r.g.cl.st.center.clone() }
+        if how != 0 && waited % 200 == 199 { r.say("+jump"); r.steps(3); r.say("-jump") }
+        r.steps(1)
+    }
+    v.next = r.g.sv.name.clone()
+    // Weapons and ammunition come along, except to the start: who has a rune begins every episode with nothing.
+    let now: str = r.pockets()
+    // On the way out a box or a shot may have changed the numbers in the last moment.
+    if to != "start" && v.how != "on the way" && now != before { r.fault("carried $before out of $from and $now into ${r.g.sv.name}") }
+    if to == "start" && r.g.sv.vm.gf(progs.G_SERVERFLAGS) != 0.0 && now != FRESH { r.fault("came to the start with $now") }
+    if r.g.sv.name != to { r.fault("exit of $from leads to ${r.g.sv.name}, the map says $to") }
+    r.g.sv.name == to
+}
+
+fn Rig.count(r: Rig, mut v: Visit) {
+    v.secrets = "${r.tally[0]}/${r.tally[1]}"
+    v.monsters = "${r.tally[2]}/${r.tally[3]}"
+}
+
+/// Everything about one map, then out through the exit to `to`.
+pub fn Rig.visit(mut r: Rig, map: str, to: str) -> Visit needs { std.sys.Stdio } {
+    let v = Visit { map: map.clone(), exit: to.clone() }
+    let from: f64 = r.played
+    if map != "start" { r.tour() }
+    // The way through the map may lead into the exit.
+    if !r.playing() || r.g.sv.name != map || r.g.cl.st.intermission != 0 {
+        v.how = "on the way"
+        r.count(mut v)
+        if !r.leave(map, to, mut v) && v.next == "-" { v.note = "LOST during the tour: ${r.why}" }
+        v.seconds = r.played - from
+        return v
+    }
+    if r.all("monster_boss").len() > 0 { v.note = r.fight_boss() }
+    r.count(mut v)
+    let field: u32 = r.g.sv.vm.field("map") ?? 0
+    let left: bool = false
+    for e in r.all("trigger_changelevel") {
+        if r.g.sv.vm.s(e, field) != to { continue }
+        v.how = r.touch(e)
+        let gone: bool = false
+        for _ in 0..30 { if !r.playing() || r.g.sv.name != map || r.g.cl.st.intermission != 0 { gone = true; break }; r.steps(1) }
+        if gone { left = r.leave(map, to, mut v); break }
+    }
+    if !left && v.next == "-" { r.fault("no way from $map to $to") }
+    v.seconds = r.played - from
+    v
+}
+
+priv const EPISODES: [[str; 10]; 5] = [
+    ["lq_e0m1", "lq_e0m2", "lq_e0m3", "lq_e0m4", "lq_e0m5", "lq_e0m6", "lq_e0m7", "", "", ""],
+    ["lq_e1m1", "lq_e1m2", "lq_e1m3", "lq_e1m4", "lq_e1m5", "lq_e1m6", "lq_e1m7", "", "", ""],
+    ["lq_e2m1", "lq_e2m2", "lq_e2m3", "lq_e2m4", "lq_e2m5", "lq_e2m6", "", "", "", ""],
+    ["lq_e3m1", "lq_e3m2", "lq_e3m3", "lq_e3m4", "lq_e3m5", "lq_e3m6", "", "", "", ""],
+    ["lq_e4m1", "lq_e4m2", "lq_e4m3", "lq_e4m4", "lq_e4m5", "lq_e4m6", "lq_e4m7", "", "", ""],
+]
+/// Secret exits and maps that no exit leads to: from, to.
+priv const ASIDE: [[str; 2]; 7] = [
+    ["lq_e0m5", "lq_e0m8"], ["lq_e0m8", "lq_e0m6"], ["lq_e1m4", "lq_e1m8"], ["lq_e1m8", "lq_e1m5"], ["lq_e2m7", "lq_e2m6"], ["lq_e3m7", "lq_e3m3"], ["lq_e4m8", "lq_e4m7"],
+]
+
+/// Shotgun, axe and saw, and nothing to shoot but shells.
+priv const FRESH: str = "4225 0 0 0"
+
+/// What a player carries, for comparing both sides of a change of map.
+fn Rig.pockets(r: Rig) -> str {
+    let vm: view progs.Vm = r.g.sv.vm
+    "${vm.f(ME, progs.E_ITEMS).to_i32() & 4351} ${vm.f(ME, progs.E_AMMO_NAILS).to_i32()} ${vm.f(ME, progs.E_AMMO_ROCKETS).to_i32()} ${vm.f(ME, progs.E_AMMO_CELLS).to_i32()}"
+}
+
+/// The spawnflags of all things of this class that are solid, or 1 for a solid one without.
+fn Rig.walls(r: Rig, class: str) -> i32 {
+    let out: i32 = 0
+    for e in r.all(class) {
+        if r.g.sv.vm.f(e, progs.E_SOLID).to_i32() == q.SOLID_BSP { out = out | std.num.max(r.g.sv.vm.f(e, progs.E_SPAWNFLAGS).to_i32(), 1) }
+    }
+    out
+}
+
+/// The whole game on one skill: a table row for each map.
+pub fn campaign(mut r: Rig, skill: i32) -> Vec<Visit> needs { std.sys.Stdio } {
+    let rows: Vec<Visit> = []
+    r.steps(1)
+    r.say("skill ${if skill == 1 { 0u32 } else { 1u32 }}")
+    r.say("map start")
+    if !r.arrive("start") { r.fault("start does not start"); return rows }
+    // The player chooses by walking through one of the four halls.
+    for e in r.all("trigger_setskill") { if r.g.sv.vm.s(e, progs.E_MESSAGE) == "$skill" { let _ = r.touch(e); break } }
+    r.steps(10)
+    if r.g.cx.cv.i(.Skill) != skill { r.fault("the hall of skill $skill chose ${r.g.cx.cv.i(.Skill)}") }
+    let runes: i32 = 0
+    for ep in 0..5u64 {
+        let here: str = "start"
+        let i: u64 = 0
+        while true {
+            let to: str = if i < 10 && EPISODES[ep][i] != "" { EPISODES[ep][i].clone() } else { "start" }
+            let v: Visit = r.visit(here, to)
+            let worked: bool = v.next == to
+            note(mut rows, v)
+            if !worked {
+                // The report has the reason; the rest of the game goes on.
+                r.say("map $to")
+            }
+            if !r.arrive(to) { r.fault("$to does not start"); return rows }
+            if r.g.sv.skill != skill { r.fault("skill ${r.g.sv.skill} on $to") }
+            if to == "start" { break }
+            here = to
+            i += 1
+        }
+        if ep > 0 { runes = runes | (1i32 << (ep.to_i32() - 1)) }
+        let flags: i32 = r.g.sv.vm.gf(progs.G_SERVERFLAGS).to_i32()
+        if flags != runes { r.fault("runes $flags after episode $ep, expected $runes") }
+        // A gate is a wall when it is shut. Those of the episodes shut behind the player, the last one opens with all runes.
+        let shut: i32 = r.walls("func_episodegate")
+        let last: bool = r.walls("func_bossgate") == 0
+        if shut != runes || last != (runes == 15) { r.fault("runes $runes, but episodes $shut are shut and the last gate is ${if last { "open" } else { "shut" }}") }
+        std.sys.Stdio.eprintln("skill $skill: episode $ep done, runes $flags, episodes shut $shut, last gate open $last")
+    }
+    note(mut rows, r.visit("start", "lq_end"))
+    if r.arrive("lq_end") { note(mut rows, r.the_end()) } else { r.fault("lq_end does not start") }
+    r.say("map start")
+    if !r.arrive("start") { r.fault("no way back from the end") }
+    if r.g.sv.serverflags != 0 { r.fault("a new game begins with runes") }
+    for pair in ASIDE {
+        r.say("map ${pair[0]}")
+        if !r.arrive(pair[0]) { r.fault("${pair[0]} does not start"); continue }
+        note(mut rows, r.visit(pair[0], pair[1]))
+        let _ = r.arrive(pair[1])
+    }
+    rows
+}
+
+/// Shub-Niggurath: through the teleporter while its other end is inside of her.
+fn Rig.the_end(mut r: Rig) -> Visit needs { std.sys.Stdio } {
+    let v = Visit { map: "lq_end", exit: "finale" }
+    let from: f64 = r.played
+    r.say("god")
+    r.steps(600)
+    for e in r.all("trigger_teleport") { v.how = r.touch(e) }
+    for _ in 0..3000 {
+        r.steps(1)
+        if r.finale() && r.g.cl.st.center.len() > 0 { v.text = r.g.cl.st.center.clone() }
+    }
+    v.monsters = "${r.g.cl.st.stats[14]}/${r.g.cl.st.stats[12]}"
+    v.secrets = "0/0"
+    v.next = if r.finale() && v.text.len() > 0 { "finale" } else { "NOTHING" }
+    if v.next == "NOTHING" { r.fault("no finale") }
+    // The end never lets the player go: nothing happens however often he presses.
+    r.say("+jump"); r.steps(5); r.say("-jump"); r.steps(300)
+    if !r.playing() || r.g.sv.name != "lq_end" { r.fault("the end went away") }
+    v.seconds = r.played - from
+    v
+}

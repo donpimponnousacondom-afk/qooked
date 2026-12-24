@@ -41,15 +41,16 @@ stamp() { # FILE
 compile() { # FILE OUT [DEFINES...]
   local f=$1 to=$2
   shift 2
-  "$tools/bin/glslang" "${flags[@]}" "$@" -I"$src" -I"$(dirname "$f")" "$f" -o "$out/.tmp.spv" &&
-    "$tools/bin/spirv-val" --target-env vulkan1.3 --scalar-block-layout "$out/.tmp.spv" && mv "$out/.tmp.spv" "$to"
+  "$tools/bin/glslang" "${flags[@]}" "$@" -I"$src" -I"$(dirname "$f")" "$f" -o "$tmp" &&
+    "$tools/bin/spirv-val" --target-env vulkan1.3 --scalar-block-layout "$tmp" && mv "$tmp" "$to"
 }
 
 flags=(-V --target-env vulkan1.3 --target-env spirv1.6 --quiet)
 sums=$out/sources.sha256   # shader, hash of its sources
 touch "$sums"
+tmp=$out/.tmp.$$.spv   # its own name for every run: two at once must not mix their results
 new=$(mktemp "$out/.sums.XXXXXX")
-trap 'rm -f "$new" "$out"/.tmp.spv' EXIT
+trap 'rm -f "$new" "$tmp"' EXIT
 bad=0 made=0 all=0
 while IFS= read -r -d '' f; do
   rel=${f#"$src"/}

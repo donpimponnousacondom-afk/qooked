@@ -143,7 +143,9 @@ def metal(p, edge, base, rust=0.5, seed=0, bright=(150, 146, 138)):
     return mix(c, bright, np.clip(edge * step(0.28, 0.6, n2 + 0.25 * fine) * 1.1, 0, 0.9))
 
 
-def paint(m, scale, size, own_ao=True, pictures=4):
+def paint(m, scale, size, bloody=(0.0, 1.0)):
+    """One picture for each amount of blood."""
+    pictures = len(bloody)
     W, H = size
     tris, uv, owner = faces(m)
     pos = np.concatenate([p.grid.reshape(-1, 3) for p in m.patches])
@@ -197,7 +199,9 @@ def paint(m, scale, size, own_ao=True, pictures=4):
         if not q.any():
             continue
         for k in range(pictures):
-            c, g = material(patch, p_[q], n_[q], uv_[q], ao[q], edge[q], k / pictures)
+            c, g = material(patch, p_[q], n_[q], uv_[q], ao[q], edge[q], 0.0, bloody[k])
+            if bloody[k] > 0:
+                c, g = splash(patch, p_[q], c, g, bloody[k])
             rgb[k, q] = c
             if g is not None:
                 glow[k, q] = g
@@ -253,8 +257,26 @@ BLOOD = (74, 6, 4)
 _plate = rune_plate(sm.BAR_L + 1 + sm.NOSE - 0.1, 2 * sm.BAR_H - 0.2)
 
 
-def material(patch, p, n, uv, ao, edge, phase):
-    """Colour 0..255 without light, and the glow 0..1 or None."""
+def splash(patch, p, c, g, much):
+    """Blood that the work throws back: a closed coat on the bar, thinner towards the engine, drops and runs on hands and tank."""
+    if patch.mat in ("glow", "rope"):
+        return c, g
+    near = {"bar": 0.70, "chain": 0.62, "tooth": 0.75}.get(patch.mat)
+    if near is None:
+        near = np.clip(0.42 + 0.030 * p[:, 0], 0.10, 0.50)
+        if patch.bone != "saw":
+            near = np.full(len(p), 0.36)
+    coat = 0.62 * noise(p * np.array([0.8, 1, 0.5]), 0.75, 51) + 0.38 * noise(p, 2.1, 52)
+    drop = noise(p * np.array([1.0, 1, 0.6]), 2.6, 53, 2)
+    wet = np.maximum(step(0.0, 0.05, coat - (1 - near * much) + 0.12), step(0.80 - 0.25 * near * much, 0.84 - 0.25 * near * much, drop))
+    thick = step(0.02, 0.22, coat - (1 - near * much) + 0.12)
+    colour = np.asarray((104, 7, 5), "f4") * (1 - 0.45 * thick)[:, None]
+    return mix(c, colour, wet * 0.93), None if g is None else g * (1 - 0.55 * wet)
+
+
+def material(patch, p, n, uv, ao, edge, phase, much=0.0):
+    """Colour 0..255 without light, and the glow 0..1 or None. much: how bloody it is, 0..1. Clean means old, dry stains."""
+    dry = 0.09 * (1 - much)
     m, u, v = patch.mat, uv[:, 0], uv[:, 1]
     fine = noise(p, 5.0, 77, 3)
     if m == "bar":
@@ -275,9 +297,9 @@ def material(patch, p, n, uv, ao, edge, phase):
                 r = np.hypot(x - bx, z - bz)
                 c = mix(c, (214, 170, 92), step(0.34, 0.24, r)); c = mix(c, (30, 18, 8), step(0.12, 0.0, np.abs(r - 0.38)) * 0.8)
         drip = noise(p * np.array([1.0, 1, 0.45]), 0.9, 21)
-        wet = step(0.50, 0.58, drip + 0.16 * step(15, 27, x) + 0.17 * step(2.2, 3.7, np.abs(z)) - 0.17)
+        wet = step(0.50, 0.58, drip + 0.16 * step(15, 27, x) + 0.17 * step(2.2, 3.7, np.abs(z)) - 0.17 - dry)
         c = mix(c, np.asarray(BLOOD) * (0.8 + 0.7 * fine)[:, None], wet * 0.88)
-        pulse = 0.72 + 0.28 * np.cos(2 * np.pi * (phase - x / 24.0))
+        pulse = 0.92                                                                            # shaders/saw.glsl makes them beat
         g = np.where(core > 0.5, (0.45 + 0.55 * core) * pulse * (0.75 + 0.4 * fine) * (1 - 0.7 * wet), 0)
         return c, np.clip(g, 0, 1)
     if m == "chain":
@@ -289,12 +311,12 @@ def material(patch, p, n, uv, ao, edge, phase):
         c = mix(c, (10, 9, 8), step(0.13, 0.03, np.abs(plate - 0.5 * link + 0.10)))
         c = mix(c, (170, 164, 150), step(0.17, 0.10, np.abs(np.hypot((a - 0.3) * link, 0) - 0)) * 0.8 * (np.abs(n[:, 1]) > 0.5))
         c = mix(c, (150, 146, 138), step(0.5, 0.2, np.abs(a - 0.55)) * 0.35)
-        wet = step(0.5, 0.62, noise(p, 0.8, 31))
+        wet = step(0.5, 0.62, noise(p, 0.8, 31) - dry)
         return mix(c, BLOOD, wet * 0.6), None
     if m == "tooth":
         c = metal(p, edge, (150, 146, 138), 0.15, 8, (232, 228, 214))
         c = mix(c, (226, 222, 208), step(0.55, 0.05, v))
-        return mix(c, np.asarray(BLOOD) * 1.25, step(0.5, 0.56, noise(p, 1.3, 14)) * step(0.05, 0.5, v) * 0.85), None
+        return mix(c, np.asarray(BLOOD) * 1.25, step(0.5, 0.56, noise(p, 1.3, 14) - dry) * step(0.05, 0.5, v) * 0.85), None
     if m == "iron":
         c = metal(p, edge, (46, 44, 43), 0.55, 2)
         if abs(p[:, 0]).max() > 5 and len(p) > 400:
@@ -368,7 +390,7 @@ def material(patch, p, n, uv, ao, edge, phase):
     if m == "plate":
         c = metal(p, edge, (92, 88, 82), 0.35, 27, (196, 190, 178))
         c = mix(c, (10, 8, 7), step(0.05, 0.01, np.abs((v * 3.0) % 1.0 - 0.5) * 0.5) * 0.9)
-        return mix(c, np.asarray(BLOOD), step(0.60, 0.68, noise(p, 0.9, 28)) * 0.7), None
+        return mix(c, np.asarray(BLOOD), step(0.60, 0.68, noise(p, 0.9, 28) - dry) * 0.7), None
     if m == "cuff":
         c = metal(p, edge, (84, 80, 75), 0.45, 29, (196, 190, 178))
         hem = np.exp(-((v - 0.80) / 0.018) ** 2) + np.exp(-((v - 0.16) / 0.018) ** 2)
@@ -379,7 +401,7 @@ def material(patch, p, n, uv, ao, edge, phase):
         c = mix(c, (232, 196, 120), step(0.2, 0.12, rv)); c = mix(c, (20, 12, 6), step(0.07, 0, np.abs(rv - 0.27)) * 0.8)
         ridge = np.abs((u * 3) % 1 - 0.5)
         c = mix(c, (176, 170, 158), step(0.05, 0.02, ridge) * (v > 0.2) * (v < 0.76) * 0.5)
-        wet = step(0.52, 0.62, noise(p * np.array([1, 1, 0.6]), 0.55, 33))
+        wet = step(0.52, 0.62, noise(p * np.array([1, 1, 0.6]), 0.55, 33) - dry)
         return mix(c, np.asarray(BLOOD) * (0.7 + 0.7 * fine)[:, None], wet * 0.8), None
     if m == "sleeve":                                                                            # mail
         a, b = u * 13, v * patch.size[1] * 1.6

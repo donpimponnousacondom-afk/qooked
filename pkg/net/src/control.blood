@@ -31,6 +31,8 @@ priv fn Net.welcome(mut n: Net, to: Addr) {
 
 /// _Datagram_CheckNewConnections.
 priv fn Net.serve(mut n: Net, now: f64, from: Addr, mut r: q.MsgReader) {
+    // Without a map nobody takes the connection, so there is nothing to say yet.
+    if n.map.is_empty() { return }
     let command: i32 = r.byte()
     if command == REQ_SERVER_INFO {
         if r.string() != "QUAKE" { return }
@@ -92,12 +94,24 @@ priv fn Net.serve_connect(mut n: Net, now: f64, from: Addr, version: i32) {
             open += 1
         }
     }
-    if open >= n.max_players { n.reject(from, "Server is full.\n"); return }
+    if open >= n.max_players {
+        // Somebody who asked for a place and never came must not keep it from others. The next request gets it.
+        if n.no_show(now) is .Some(i) { n.lose(i, "No Response") } else { n.reject(from, "Server is full.\n") }
+        return
+    }
 
     let id: u32 = n.new_id()
     n.conns.push(Conn { id, server: true, via: VIA_SERVER, addr: from, address: from.text(), connect_time: now, last_message: now })
     n.fresh.push(id)
     n.welcome(from)
+}
+
+/// A connection that has not said a word in five seconds. Clients acknowledge the first message of the server at once.
+priv fn Net.no_show(n: Net, now: f64) -> Option<u64> {
+    for i in 0..n.conns.len() {
+        if n.conns[i].server && !n.conns[i].local && n.conns[i].status == .Open && !n.conns[i].heard && now - n.conns[i].last_message > 5.0 { return .Some(i) }
+    }
+    .None
 }
 
 /// Sends CCREQ_CONNECT.

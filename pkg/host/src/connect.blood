@@ -41,7 +41,10 @@ fn Game.shutdown_server(mut g: Game, crash: bool) {
 priv fn Game.establish(mut g: Game, host: str) fails { q.Stop } {
     if g.cl.cls.playing { return }
     g.disconnect()
-    let .Some(conn) = g.net.connect(g.cx.realtime, host) else { fail .Error("CL_Connect: connect failed") }
+    let .Some(conn) = g.net.connect(g.cx.realtime, host) else {
+        let _ = ui.menu_error(mut g.ui, "Could not resolve $host")
+        fail .Error("CL_Connect: connect failed")
+    }
     if g.net.status(conn) == .Open { g.established(conn) } else {
         g.dialing = conn
         g.cl.cls.state = .Connecting
@@ -57,6 +60,8 @@ fn Game.established(mut g: Game, conn: u32) {
 /// Host_Reconnect_f: waits for a new signon.
 fn Game.reconnect(mut g: Game) {
     if g.cl.cls.playing { return }
+    // SCR_BeginLoadingPlaque: nothing of the old map sounds on.
+    g.cl.sounds.push(q.SndCmd.StopAll)
     g.ui.loading = true
     g.cl.cls.signon = 0
 }
@@ -109,6 +114,7 @@ fn Game.start_map(mut g: Game, map: str) fails { q.Stop } {
         g.ui.dest = .Console
         return
     }
+    if g.dedicated { return }
     g.connect("local")?
 }
 
@@ -118,7 +124,11 @@ fn Game.changelevel(mut g: Game, map: str) fails { q.Stop } {
         g.cx.print("Only the server may changelevel\n")
         return
     }
-    if !g.cx.files.has("maps/$map.bsp") { fail .Error("cannot find map maps/$map.bsp") }
+    if !g.cx.files.has("maps/$map.bsp") {
+        // C ends the game, and a dedicated server with it. A slip of the finger should not throw everybody out.
+        if g.dedicated { g.cx.print("cannot find map maps/$map.bsp\n"); return }
+        fail .Error("cannot find map maps/$map.bsp")
+    }
     g.ui.dest = .Game
     sv.save_spawnparms(mut g.cx, mut g.sv)?
     g.spawn(map)?
@@ -195,6 +205,7 @@ fn Game.load_answer(mut g: Game) fails { q.Stop } {
     }
     g.after_spawn()
     g.ui.dest = .Game
+    if g.dedicated { return }
     g.establish("local")?
     g.reconnect()
 }

@@ -10,6 +10,16 @@ struct Seen {
   bool sky;
 };
 
+// Quake's pictures are painted dark: their stone sends back two to five hundredths of the light, real stone a fifth. Bounced light would be
+// next to nothing. So for light that bounces (not for what a mirror shows) a texture may count as bright as real stone, in its own hue and with its own
+// light and dark places. r_bounce_scale: 0 as painted, 1 a mean of 0.18. Bright textures stay as they are.
+float bounce_lift = 0.0;
+vec3 bounce_albedo(vec3 albedo, uint material, vec2 uv) {
+  if (bounce_lift <= 0.0) return albedo;
+  float mean = luminance(to_linear(textureLod(S2D(F.materials.at[material].albedo, LINEAR_REPEAT), uv, 12.0).rgb));
+  return min(albedo * pow(clamp(0.18 / max(mean, 1e-3), 1.0, 12.0), bounce_lift), max(albedo, vec3(0.7)));
+}
+
 // lightmap() of rays.glsl for this frame's and the last frame's styles at once.
 vec3 lightmap_change(uint face, vec3 local, out vec3 before) {
   Face f = F.faces.at[face];
@@ -34,6 +44,20 @@ vec3 lightmap_change(uint face, vec3 local, out vec3 before) {
   return to_linear(now * (255.0 / 128.0));
 }
 
+// moving_lights() of lights.glsl for this frame and the last one: Light.pad holds the old brightness over the new one.
+vec3 moving_change(vec3 p, vec3 n, out vec3 before) {
+  vec3 now = vec3(0), L;
+  float d;
+  before = vec3(0);
+  for (uint i = F.map_lights; i < F.num_lights; i++) {
+    Light l = F.lights.at[i];
+    vec3 e = light_arrives(l, p, L, d) * max(0.0, dot(n, L));
+    now += e;
+    before += e * clamp(l.pad, 0.0, 4.0);
+  }
+  return now;
+}
+
 // Blur of a texture that a ray sees which left a surface of roughness `rough` t units ago.
 float mirror_lod(float rough, float t) { return clamp(log2(1.0 + rough * rough * t * 0.5), 0.0, 6.0); }
 
@@ -48,7 +72,10 @@ bool land(vec3 org, vec3 dir, uint mask, float rough, inout vec3 left, inout flo
     m = material_sample_lod(F.materials.at[at.material], at.uv, mirror_lod(rough, t + h.t));
     t += h.t;
     bool clear = (at.kind == KIND_WATER || at.kind == KIND_SLIME) && at.face != NONE && F.faces.at[at.face].light == NONE;
-    if (!clear || i == 2) return true;
+    if (!clear || i == 2) {
+      m.albedo = bounce_albedo(m.albedo, at.material, at.uv);
+      return true;
+    }
     left *= mix(vec3(0.75), m.albedo, 0.3);
     org += dir * (h.t + 0.1);
   }
@@ -69,16 +96,17 @@ Seen see(vec3 org, vec3 dir, uint mask, float rough, float sky_rough) {
     s.t = 1e4;
     return s;
   }
-  if (at.face == NONE) e = old = inst.light;
+  if (at.face == NONE || F.faces.at[at.face].light == NONE) e = old = inst.light;
   else e = lightmap_change(at.face, at.local, old);
-  vec3 both = moving_lights(at.pos, at.n) + inst.glow;
-  s.light = left * (m.glow + m.albedo * (e + both));
-  s.before = left * (m.glow + m.albedo * (old + both));
+  vec3 was, moving = moving_change(at.pos, at.n, was);
+  s.light = left * (m.glow + m.albedo * (e + moving + inst.glow));
+  s.before = left * (m.glow + m.albedo * (old + was + inst.glow));
   return s;
 }
 
 #define MASK_BOUNCE (MASK_WORLD | MASK_MODELS | MASK_LIQUID | MASK_SKY)   // no flames: their light comes from their lamp
-#define MASK_MIRROR (MASK_SEEN | MASK_SKY)                                // everything but the gun
+// Mirrors show everything but the gun; flames only where one can make out their shape, for direct light brings the shine of their lamp.
+uint mirror_mask(float rough) { return MASK_BOUNCE | (rough < 0.25 ? MASK_LAMPS : 0u); }
 
 // One mirror ray from a surface: n with relief, ng of the face, v towards the eye, u random. Returns the direction, `pdf` is that of the
 // microfacet normal's direction (for reuse by neighbours).
@@ -101,7 +129,7 @@ vec3 mirror_dir(vec3 n, vec3 ng, vec3 v, float rough, vec2 u, out float pdf) {
 vec4 mirror_ray(vec3 p, vec3 n, vec3 ng, vec3 v, float rough, vec2 u) {
   float pdf;
   vec3 d = mirror_dir(n, ng, v, rough, u, pdf);
-  Seen s = see(ray_start(p, ng, F.eye), d, MASK_MIRROR, rough, 0.0);
+  Seen s = see(ray_start(p, ng, F.eye), d, mirror_mask(rough), rough, 0.0);
   return vec4(s.light, s.t);
 }
 #endif

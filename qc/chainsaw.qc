@@ -13,8 +13,10 @@ View model progs/v_saw.mdl, frames (the groups play on the client):
 .float	saw_state;		// what the engine does now
 .float	saw_until;		// when the sound of that state has to be renewed
 .float	saw_wet;		// under water when that sound began
+.float	saw_free;		// when the engine has shaken off its load
 .float	saw_grind;		// when the next bite may be heard
 .float	saw_listen;		// when the noise reaches monsters again
+.float	saw_hush;		// how many times silence is still to be said again
 .float	saw_wound;		// damage a zombie or shambler has collected and not felt yet
 
 #define SAW_OFF			0
@@ -22,6 +24,13 @@ View model progs/v_saw.mdl, frames (the groups play on the client):
 #define SAW_IDLE		2
 #define SAW_REV			3
 #define SAW_DOWN		4
+#define SAW_LOAD		5		// it bites, and the engine labours
+
+// Tells Qooked's client, which draws the saw into the hands, that this player holds one. Quake never used the bit.
+#define EF_SAW			128
+// Colours of particles that tell the client what the chain is in. Other engines just show blood and orange sparks.
+#define BITE_FLESH		75
+#define BITE_HARD		234
 
 #define CHAN_SAW		5		// nothing else in the game uses channel 5
 
@@ -31,6 +40,7 @@ View model progs/v_saw.mdl, frames (the groups play on the client):
 // channels. Whole turns of the loops: idle and wet 2.0 s, rev 0.3 s and then 1.6 s.
 #define SAW_IDLE_LEN	4
 #define SAW_REV_LEN		8.3
+#define SAW_BACK_LEN	8.15	// 0.15 s, then turns of 1.6 s
 
 // Set to 0, or give the server the cvar "saw_away" with a value, and nobody starts with the saw.
 #define SAW_AT_START	1
@@ -48,11 +58,14 @@ void() Saw_Precache =
 	precache_sound ("weapons/saw_start.wav");
 	precache_sound ("weapons/saw_idle.wav");
 	precache_sound ("weapons/saw_rev.wav");
+	precache_sound ("weapons/saw_load.wav");	// revving with something between the teeth
+	precache_sound ("weapons/saw_back.wav");	// and free again
 	precache_sound ("weapons/saw_down.wav");
 	precache_sound ("weapons/saw_wet.wav");		// the engine under water
 	precache_sound ("weapons/saw_flesh.wav");
 	precache_sound ("weapons/saw_metal.wav");
 	precache_sound ("weapons/saw_stone.wav");
+	precache_sound ("weapons/saw_wood.wav");	// Qooked's client plays it when the wall is made of wood
 	precache_sound ("weapons/saw_pickup.wav");
 	precache_sound ("misc/null.wav");
 };
@@ -88,8 +101,22 @@ void() Saw_Stop =
 		return;
 
 	self.saw_state = SAW_OFF;
+	self.saw_hush = 3;
+	self.saw_until = time + 0.4;
 	sound (self, CHAN_WEAPON, "misc/null.wav", 1, ATTN_NORM);
 	sound (self, CHAN_SAW, "misc/null.wav", 1, ATTN_NORM);
+};
+
+// A sound travels in a message that can get lost, and a loop without its end goes on forever for whoever lost it.
+// So the silence comes again a few times, unless another weapon is using the channel.
+void() Saw_Hush =
+{
+	if (!self.saw_hush || time < self.saw_until || self.button0 || time < self.attack_finished + 0.5)
+		return;
+
+	self.saw_hush = self.saw_hush - 1;
+	self.saw_until = time + 1;
+	sound (self, CHAN_WEAPON, "misc/null.wav", 1, ATTN_NORM);
 };
 
 void() player_sawup1;
@@ -99,20 +126,28 @@ void() Saw_Frame =
 {
 	if (self.weapon != IT_CHAINSAW || self.health <= 0 || self.deadflag || self.view_ofs == '0 0 0')
 	{
+		self.effects = self.effects - (self.effects & EF_SAW);
 		if (self.saw_state == SAW_OFF)
+		{
+			Saw_Hush ();
 			return;
+		}
 
 		// put away alive: it splutters out, unless a shot is heard first
 		if (self.health > 0 && self.view_ofs != '0 0 0')
 		{
 			sound (self, CHAN_WEAPON, "weapons/saw_down.wav", 0.6, ATTN_NORM);
 			self.saw_state = SAW_OFF;
+			self.saw_hush = 3;
+			self.saw_until = time + 1;
 			return;
 		}
 
 		Saw_Stop ();
 		return;
 	}
+
+	self.effects = self.effects | EF_SAW;
 
 	if (self.saw_state == SAW_OFF)
 	{
@@ -121,11 +156,20 @@ void() Saw_Frame =
 		return;
 	}
 
+	// Picking something up ends the frames of sawing (W_SetCurrentAmmo), and nobody else would see that the trigger is free.
+	if (self.saw_state == SAW_REV && !self.button0 && time > self.attack_finished)
+	{
+		Saw_Engine (SAW_DOWN, "weapons/saw_down.wav", 1, 0.75);
+		return;
+	}
+
 	if (time < self.saw_until && self.saw_wet == (self.waterlevel == 3))
 		return;
 
 	if (self.saw_state == SAW_REV)
-		Saw_Engine (SAW_REV, "weapons/saw_rev.wav", 1, SAW_REV_LEN);
+		Saw_Engine (SAW_REV, "weapons/saw_back.wav", 1, SAW_BACK_LEN);
+	else if (self.saw_state == SAW_LOAD)
+		Saw_Engine (SAW_LOAD, "weapons/saw_load.wav", 1, SAW_BACK_LEN);
 	else
 		Saw_Engine (SAW_IDLE, "weapons/saw_idle.wav", 0.6, SAW_IDLE_LEN);
 
@@ -188,36 +232,24 @@ THE CUT
 ===============================================================================
 */
 
-// Blood along the bar: a jet back over the shoulder, a fan to the side, sometimes a piece of meat.
+// The client makes sprays, sparks, dust and light of these.
 void(vector org, float damage) Saw_Blood =
 {
-	local vector	dir;
-	local float		side;
-
-	side = crandom ();
-
-	dir = v_right * side * 90 + v_up * (50 + random () * 60) - v_forward * 15;
-	particle (org, dir * 0.1, 73, damage * 2);
-
-	dir = v_forward * 60 - v_right * side * 60 - v_up * 30;
-	particle (org + v_forward * 10 - v_up * 6, dir * 0.1, 73, damage);
+	particle (org, v_forward * -4, BITE_FLESH, damage * 2);
 
 	if (random () < 0.12)
-		SpawnMeatSpray (org, v_right * side * 180 - v_forward * 40);
+		SpawnMeatSpray (org, v_right * crandom () * 180 - v_forward * 40);
 	makevectors (self.v_angle);		// SpawnMeatSpray turned them
 };
 
 void(vector org) Saw_Sparks =
 {
-	local vector	dir;
+	local vector	out;
 
-	SpawnPuff (org, 1);
-
-	dir = trace_plane_normal * 90 + v_up * (20 + random () * 60) + v_right * crandom () * 90;
-	particle (org + trace_plane_normal * 2, dir * 0.1, 232, 10 + random () * 10);	// 232: glowing orange to white
-
-	if (random () < 0.5)
-		muzzleflash ();				// sparks light up the wall
+	out = trace_plane_normal;
+	if (out == '0 0 0')
+		out = v_forward * -1;
+	particle (org, out * 6, BITE_HARD, 12 + random () * 10);
 };
 
 void(string wav, float length) Saw_Grind =
@@ -328,9 +360,7 @@ float() Saw_Bite =
 		else
 			Saw_Grind ("weapons/saw_stone.wav", 0.45);
 
-		// it kicks back
-		self.punchangle_x = -2 - random () * 2;
-		self.punchangle_y = crandom () * 2;
+		// it kicks back; the client shakes the view, as much as v_sawshake allows
 		if (self.flags & FL_ONGROUND)
 			self.velocity = self.velocity - v_forward * 35;
 		return TRUE;
@@ -347,8 +377,6 @@ float() Saw_Bite =
 
 	Saw_Blood (org, damage);
 	Saw_Grind ("weapons/saw_flesh.wav", 0.4);
-	self.punchangle_x = crandom () * 1.5;
-	self.punchangle_z = crandom () * 2;
 
 	// the chain drags the player in
 	dir = victim.origin - self.origin;
@@ -437,12 +465,20 @@ void() Saw_Loop =
 	self.show_hostile = time + 1;
 	self.attack_finished = time + 0.2;
 
-	if (self.saw_state != SAW_REV)
+	if (self.saw_state != SAW_REV && self.saw_state != SAW_LOAD)
 		Saw_Engine (SAW_REV, "weapons/saw_rev.wav", 1, SAW_REV_LEN);
 
 	SuperDamageSound ();
 	Saw_Noise ();
 	biting = Saw_Bite ();
+	if (biting)
+	{
+		self.saw_free = time + 0.25;
+		if (self.saw_state != SAW_LOAD)
+			Saw_Engine (SAW_LOAD, "weapons/saw_load.wav", 1, SAW_BACK_LEN);
+	}
+	else if (self.saw_state == SAW_LOAD && time > self.saw_free)
+		Saw_Engine (SAW_REV, "weapons/saw_back.wav", 1, SAW_BACK_LEN);
 	if (self.waterlevel == 3 && random () < 0.2)
 		DeathBubbles (1);
 

@@ -9,6 +9,8 @@ pub struct Lights {
     /// The lamps that shine, then the sun. The last field of the table before the moving lights.
     lamps: Vec<Lamp> = []
     grid: LightGrid = LightGrid {}
+    /// The light map in the colours of the lamps, until it is sent.
+    tinted: Vec<u32> = []
     /// What goes to the GPU: lamps with the brightness of this frame, then moving lights.
     list: Vec<Light> = []
     /// Three parts, one for each frame that may be on its way.
@@ -42,9 +44,10 @@ priv fn free_radius(b: model.Bsp, l: Lamp) -> f32 {
 }
 
 /// Every lamp of a map as the renderer uses them: fitted, without those that stand for lava or give nothing.
-pub fn lamps_of(b: model.Bsp, mut m: MapLamps, mut fit: Fit) -> Vec<Lamp> {
+pub fn lamps_of(b: model.Bsp, pal: [u8], colors: bool, mut m: MapLamps, mut fit: Fit) -> Vec<Lamp> {
     m = parse_lamps(b)
     fit = fit_lamps(b, mut m)
+    if colors { tint_by_textures(b, pal, mut m.list) } else { for x in mut m.list { x.tint = q.v3(1.0, 1.0, 1.0) } }
     let out: Vec<Lamp> = []
     for l in m.list {
         if l.hidden || std.f32.max(l.color.x, std.f32.max(l.color.y, l.color.z)) < 0.002 { continue }
@@ -68,8 +71,18 @@ pub fn lamps_of(b: model.Bsp, mut m: MapLamps, mut fit: Fit) -> Vec<Lamp> {
 /// Reads the lights, the sun and the sky light of a map and sorts them into the light grid.
 pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32) needs { gpu.Vk, Pod } fails { RenderError } {
     let .Some(bsp) = models.bsp_of(world) else { return }
-    l.lamps = lamps_of(models.bsps[bsp], mut l.map, mut l.fit)
+    let pal: Vec<u8> = cx.files.load("gfx/palette.lmp") ?? []
+    l.lamps = lamps_of(models.bsps[bsp], pal, cx.cv.on(.RLampcolor), mut l.map, mut l.fit)
     l.grid = build_grid(models.bsps[bsp], l.lamps)
+    l.tinted = tint_light_map(models.bsps[bsp], l.lamps, l.grid)
+    // What is left takes the colour of the lamps around it.
+    for i in 0..l.fit.rest.len() {
+        let c: u64 = l.grid.cell_at(l.fit.rest[i].pos) ?? 0
+        l.fit.rest[i].light = l.fit.rest[i].light.mul(l.cell_tint(c))
+    }
+    l.grid.add_rest(l.fit.rest)
+    l.fit.rest.clear()
+    for x in mut l.lamps { x.color = x.color.mul(x.tint) }
     for b in [l.buf, l.cells, l.items] { if b != 0 { gpu.Vk.buf_free(b) } }
     l.buf = gpu.Vk.buf_new((l.lamps.len() + MAX_MOVING) * 64 * 3, gpu.UPLOAD)
     l.cells = gpu.Vk.buf_new(l.grid.cells.len() * 4, gpu.GPU)
@@ -81,20 +94,39 @@ pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: mode
     cx.dprint("${l.lamps.len()} lamps, ${l.grid.items.len()} in the light grid, fitted to ${l.fit.after} stops\n")
 }
 
+/// The mean tint of the lamps of a cell, by their light at the lamp and their place in the list.
+priv fn Lights.cell_tint(l: Lights, cell: u64) -> q.Vec3 {
+    let sum: q.Vec3 = q.v3(0.001, 0.001, 0.001)
+    let first: u64 = l.grid.cells[cell * 2].to_u64()
+    for k in 0..std.num.min(l.grid.cells[cell * 2 + 1] & 255, 8).to_u64() {
+        let x: Lamp = l.lamps[l.grid.items[first + k].to_u64()]
+        sum = sum.ma(lum(x.color) / (k + 1).to_f32(), x.tint)
+    }
+    even(sum)
+}
+
+/// Puts the light map in the colours of the lamps over the one that Geometry.load_map() sent: the map's samples come first there.
+pub fn Lights.send_light_map(mut l: Lights, buf: u32) needs { gpu.Vk } {
+    if l.tinted.len() > 0 && buf != 0 { let _ = gpu.Vk.buf_put_u32(buf, 0, l.tinted) }
+    l.tinted.clear()
+}
+
 /// Light of a style value: Quake multiplies the numbers of its light maps, and the screen makes the 2.2 power of them.
 @inline
 priv fn style_light(v: f32) -> f32 { std.f32.max(std.f32.pow(std.f32.clamp(v, 0.0, 3.0), 2.2), 0.00001) }
 
 /// The table entry of a lamp whose style has the brightness `now`.
 pub fn Lamp.entry(l: Lamp, now: f32, was: f32) -> Light {
-    if l.sun { return Light { org: l.org, radius: l.radius, color: l.color.scale(now), kind: LIGHT_SUN, style: l.style, pad: was / now } }
+    if l.sun { return Light { org: l.org, radius: l.radius, color: l.color.scale(now), kind: LIGHT_SUN, style: l.style, falloff: pack_falloff(1.0, l.angle, false, 1.0), pad: was / now } }
     // `color` is pi * radiance of a ball of this radius that gives this light.
-    let k: f32 = 3.1415927 * l.core * l.core / (l.radius * l.radius)
-    Light { org: l.org, radius: l.radius, color: l.color.scale(now * k), range: l.range, dir: l.dir, cone: l.cone, kind: LIGHT_POINT, style: l.style, falloff: pack_falloff(l.core, l.steep, l.soft), pad: was / now }
+    let core: f32 = std.f32.floor(std.f32.clamp(l.core + 0.5, 1.0, 4095.0))
+    let k: f32 = 3.1415927 * core * core / (l.radius * l.radius)
+    Light { org: l.org, radius: l.radius, color: l.color.scale(now * k), range: l.range, dir: l.dir, cone: l.cone, kind: LIGHT_POINT, style: l.style, falloff: pack_falloff(core, l.angle, l.steep, l.soft), pad: was / now }
 }
 
-priv fn pack_falloff(core: f32, steep: bool, soft: f32) -> u32 {
-    std.f32.clamp(core * 8.0 + 0.5, 1.0, 32767.0).to_u32() | (if steep { 0x8000u32 } else { 0u32 }) | std.f32.clamp((soft + 1.0) * 32767.5, 0.0, 65535.0).to_u32() << 16
+/// Bits 0 to 11 the core in units, 12 to 14 the angle scale in quarters, 15 steep, 16 to 31 the cosine where a spot is full.
+priv fn pack_falloff(core: f32, angle: f32, steep: bool, soft: f32) -> u32 {
+    std.f32.clamp(core + 0.5, 1.0, 4095.0).to_u32() | (angle * 4.0 + 0.5).to_u32() << 12 | (if steep { 0x8000u32 } else { 0u32 }) | std.f32.clamp((soft + 1.0) * 32767.5, 0.0, 65535.0).to_u32() << 16
 }
 
 /// Muzzle flash, rocket, explosion. Twice a lamp of that level (Hexenlicht, R81), rounded off near the light, gone at 1.5 times its reach.
@@ -102,7 +134,7 @@ priv fn moving_entry(d: q.DynLight, was: f32) -> Light {
     let x: f32 = d.radius / 300.0
     let color: q.Vec3 = d.color.scale(2.0 * 630.0 * x * x * x)
     let now: f32 = std.f32.max(d.radius, 1.0)
-    Light { org: d.org, radius: 8.0, color, range: d.radius * 1.5, kind: LIGHT_MOVING, falloff: pack_falloff(d.radius * 0.15, false, 1.0), pad: std.f32.pow(was / now, 3.0) }
+    Light { org: d.org, radius: 8.0, color, range: d.radius * 1.5, kind: LIGHT_MOVING, falloff: pack_falloff(d.radius * 0.15, 1.0, false, 1.0), pad: std.f32.pow(was / now, 3.0) }
 }
 
 /// Brightness of this frame (light styles) and the moving lights. Sets the light fields of `fr.d`.

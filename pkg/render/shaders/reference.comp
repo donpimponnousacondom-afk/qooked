@@ -6,7 +6,7 @@
 // should give.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint sums[4]; uint frames; uint mode; float scale;)
+PUSH(uint sums[4]; uint frames; uint mode; float scale; float lift;)
 #include "view.glsl"
 #include "brdf.glsl"
 #include "noise.glsl"
@@ -16,7 +16,14 @@ PUSH(uint sums[4]; uint frames; uint mode; float scale;)
 #include "indirect.glsl"
 #include "indirect_rays.glsl"
 
-struct Lamp { vec3 light; vec3 dir; };   // irradiance / pi of a surface that faces it, divided by the chance to pick it
+// light: irradiance / pi of a surface that faces it, divided by the chance to pick it. face: what the surface takes of it, by the rule of
+// the light maps (lamp_angle() in lights.glsl).
+struct Lamp { vec3 light; vec3 dir; float face; };
+float face_part(Light l, vec3 n, vec3 ng, vec3 dir) {
+  float nol = dot(n, dir), flat_nol = dot(ng, dir);
+  if (nol <= 0.0 || flat_nol <= 0.0) return 0.0;
+  return l.kind == LIGHT_MOVING ? nol : lamp_angle(l, flat_nol) * min((nol + 0.1) / (flat_nol + 0.1), 2.0);
+}
 
 bool sees_sun(vec3 org, vec3 dir) {
   Hit h = trace(org, dir, 0.0, 1e5, MASK_SHADOW | MASK_SKY);
@@ -28,6 +35,7 @@ Lamp pick_lamp(vec3 p, vec3 org, vec3 n, vec3 ng) {
   Lamp r;
   r.light = vec3(0);
   r.dir = n;
+  r.face = 0.0;
   vec3 L;
   float d, sum = 0.0, got = 0.0;
   uint best = NONE;
@@ -38,7 +46,7 @@ Lamp pick_lamp(vec3 p, vec3 org, vec3 n, vec3 ng) {
     Light l = F.lights.at[k];
     if (l.kind == LIGHT_SUN) continue;
     vec3 e = light_arrives(l, p, L, d);
-    float w = luminance(e) * max(dot(n, L), 0.0);
+    float w = luminance(e) * face_part(l, n, ng, L);
     if (w <= 0.0) continue;
     sum += w;
     if (rnd() * sum < w) { best = k; got = w; }
@@ -53,12 +61,14 @@ Lamp pick_lamp(vec3 p, vec3 org, vec3 n, vec3 ng) {
   float len = length(to);
   r.dir = to / len;
   if (dot(r.dir, ng) > 0.0 && !occluded(org, r.dir, 0.0, max(len - 0.5, 0.0), MASK_SHADOW)) r.light = e * (sum / got);
+  r.face = face_part(l, n, ng, r.dir);
   return r;
 }
-Lamp pick_sun(vec3 org, vec3 ng) {
+Lamp pick_sun(vec3 org, vec3 n, vec3 ng) {
   Lamp r;
   r.light = vec3(0);
   r.dir = ng;
+  r.face = 0.0;
   if (F.sun == NONE) return r;
   Light l = F.lights.at[F.sun];
   vec3 t, b;
@@ -66,6 +76,7 @@ Lamp pick_sun(vec3 org, vec3 ng) {
   float an = 6.2831853 * rnd(), rad = sqrt(rnd()) * tan(l.radius);
   r.dir = normalize(l.org + (t * cos(an) + b * sin(an)) * rad);
   if (dot(r.dir, ng) > 0.0 && sees_sun(org, r.dir)) r.light = l.color;
+  r.face = face_part(l, n, ng, r.dir);
   return r;
 }
 
@@ -82,8 +93,8 @@ vec3 path(vec3 org, vec3 dir, float rough, uint mask, out float t) {
     if (bounce == 0) t = hit ? far : 1e4;
     if (!hit) return light + left * sky_light(dir, 0.0);
     vec3 from = ray_start(at.pos, at.n, F.eye);
-    Lamp a = pick_lamp(at.pos, from, at.n, at.n), s = pick_sun(from, at.n);
-    light += left * (m.glow + m.albedo * (inst.glow + a.light * max(dot(at.n, a.dir), 0.0) + s.light * max(dot(at.n, s.dir), 0.0)));
+    Lamp a = pick_lamp(at.pos, from, at.n, at.n), s = pick_sun(from, at.n, at.n);
+    light += left * (m.glow + m.albedo * (inst.glow + a.light * a.face + s.light * s.face + light_rest(at.pos, at.n)));
     left *= m.albedo;
     if (bounce > 0) {
       float stay = clamp(max3(left) * 2.0, 0.05, 1.0);
@@ -94,6 +105,7 @@ vec3 path(vec3 org, vec3 dir, float rough, uint mask, out float t) {
     if (dot(dir, at.n) < 0.001) return light;
     org = from;
     mask = MASK_BOUNCE;
+    bounce_lift = pc.lift;
   }
   return light;
 }
@@ -116,11 +128,12 @@ void main() {
     vec3 org = (p.flags & GB_GUN) != 0 ? mix(p.pos, F.eye, 0.5) : ray_start(p.pos, p.ng, F.eye);
     float t;
     if (pc.mode == 1u) {
-      Lamp a = pick_lamp(p.pos, org, p.n, p.ng), s = pick_sun(org, p.ng);
-      now[0].rgb = a.light * max(dot(p.n, a.dir), 0.0) + s.light * max(dot(p.n, s.dir), 0.0);
+      Lamp a = pick_lamp(p.pos, org, p.n, p.ng), s = pick_sun(org, p.n, p.ng);
+      now[0].rgb = a.light * a.face + s.light * s.face + light_rest(p.pos, p.ng);
       now[1].rgb = a.light * shine_of(p, a.dir) + s.light * shine_of(p, s.dir);
     }
     vec3 dir = sample_cosine(p.n, rnd2());
+    bounce_lift = pc.lift;
     if (dot(dir, p.ng) > 0.0) {
       vec3 c;
       if (pc.mode == 1u) c = path(org, dir, 1.0, MASK_BOUNCE, t);
@@ -135,15 +148,15 @@ void main() {
     vec3 h = sample_vndf(v, a, rnd2());
     vec3 l = reflect(-v, h);
     dir = tn * l.x + bn * l.y + p.n * l.z;
+    bounce_lift = 0.0;
     if (l.z > 0.0 && dot(dir, p.ng) > 0.0) {
       vec3 c;
-      if (pc.mode == 1u) c = path(org, dir, p.rough, MASK_MIRROR, t);
-      else { Seen s = see(org, dir, MASK_MIRROR, p.rough, 0.0); c = s.light; t = s.t; }
+      if (pc.mode == 1u) c = path(org, dir, p.rough, mirror_mask(p.rough), t);
+      else { Seen s = see(org, dir, mirror_mask(p.rough), p.rough, 0.0); c = s.light; t = s.t; }
       vec3 f0 = specular_color(p);
-      vec2 e = env_brdf(p.rough, v.z);
       float a2 = a * a, g1 = 2.0 * v.z / (v.z + sqrt(a2 + (1.0 - a2) * v.z * v.z));
       vec3 share = f_schlick(f0, max(dot(v, h), 0.0)) * (4.0 * v.z * l.z * v_smith(v.z, l.z, a) / max(g1, 1e-4));
-      now[3] = vec4(c * share / max(f0 * e.x + e.y, vec3(1e-3)), t);
+      now[3] = vec4(c * share / max(env_share(f0, p.rough, v.z), vec3(1e-4)), t);
     }
   }
   bool moved = any(greaterThan(abs(FETCH(F.img.gb_motion, px).xy) * vec2(F.size), vec2(0.02)));

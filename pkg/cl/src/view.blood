@@ -12,6 +12,7 @@ pub struct ViewState {
     pub flash_count: u32 = 0
     pub looks: Vec<Look> = []
     pub looks_serial: u64 = 0
+    pub saw: SawState = SawState {}
 
     /// r_refdef: the eye and the weapon. They stay while the game is paused.
     pub org: q.Vec3 = q.Vec3 {}
@@ -33,6 +34,8 @@ pub struct ViewState {
     pub empty_shift: Shift = Shift { r: 130, g: 80, b: 50 }
     /// Height that stairs are smoothed from.
     pub oldz: f32 = 0.0
+    /// noclip_anglehack: the host sets it while noclip is on in a server of this program.
+    pub noclip: bool = false
     /// v_gunkick 2: the kick as it is shown, the last one the server sent, and the one before.
     pub punch: q.Vec3 = q.Vec3 {}
     pub punch_new: q.Vec3 = q.Vec3 {}
@@ -95,7 +98,7 @@ pub fn stop_pitch_drift(mut c: Client) {
 /// V_DriftPitch
 priv fn drift_pitch(mut cx: q.Ctx, mut c: Client) {
     let dt: f64 = cx.frametime
-    if !c.st.onground || c.cls.playing {
+    if c.v.noclip || !c.st.onground || c.cls.playing {
         c.st.driftmove = 0.0
         c.st.pitchvel = 0.0
         return
@@ -250,7 +253,7 @@ priv fn gun_angle(cx: q.Ctx, mut c: Client) {
 priv fn intermission_view(cx: q.Ctx, mut c: Client) {
     let e: Ent = view_ent(c)
     c.v.org = e.origin
-    c.v.angles = idle(cx, c.st.time, 1.0, e.angles)
+    c.v.angles = finite_or(idle(cx, c.st.time, 1.0, e.angles), e.angles)
 }
 
 /// The kick of the weapon: at once (1) or over a tenth of a second (2).
@@ -321,9 +324,10 @@ priv fn player_view(mut cx: q.Ctx, mut c: Client) {
         c.viewent.lerpflags &= 0xffff_ffff - LERP_FINISH
     }
     gun_kick(cx, mut c)
+    c.v.angles = c.v.angles.add(c.v.saw.shake)
 
     // Stairs: the eye climbs at 80 units per second and stays at most 12 below.
-    if c.st.onground && e.origin.z - c.v.oldz > 0.0 {
+    if !c.v.noclip && c.st.onground && e.origin.z - c.v.oldz > 0.0 {
         let time: f32 = std.f64.max(c.st.time - c.st.oldtime, 0.0).to_f32()
         c.v.oldz = std.f32.min(c.v.oldz + time * 80.0, e.origin.z)
         if e.origin.z - c.v.oldz > 12.0 { c.v.oldz = e.origin.z - 12.0 }
@@ -333,6 +337,16 @@ priv fn player_view(mut cx: q.Ctx, mut c: Client) {
         c.v.oldz = e.origin.z
     }
     if cx.cv.on(.ChaseActive) { chase_view(cx, mut c) }
+    c.v.org = finite_or(c.v.org, finite_or(e.origin, q.Vec3 {}))
+    c.v.angles = finite_or(c.v.angles, finite_or(c.st.viewangles, q.Vec3 {}))
+    c.v.gun_org = finite_or(c.v.gun_org, c.v.org)
+    c.v.gun_angles = finite_or(c.v.gun_angles, c.v.angles)
+}
+
+/// `v`, or `other` if it is not a place or direction. Settings like `v_idlescale 1e99` make the view "not a number", and a graphics
+/// card must not get that.
+priv fn finite_or(v: q.Vec3, other: q.Vec3) -> q.Vec3 {
+    if std.f32.abs(v.x) < 1.0e30 && std.f32.abs(v.y) < 1.0e30 && std.f32.abs(v.z) < 1.0e30 { v } else { other }
 }
 
 /// How far the view is zoomed in: 1 normal, less while +zoom is held. Tangents of half the field of view, new by old. The mouse and the
