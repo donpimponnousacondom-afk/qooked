@@ -4,7 +4,7 @@ namespace sv
 
 /// Room for each player's name in the machine's texts, so that `netname` follows a change of name (client->name in C).
 const NAME_ROOM: u64 = 32
-/// The cvar max_edicts of QuakeSpasm, unless the host adds one of that name.
+/// If there is no setting max_edicts. pkg/host adds it.
 const DEFAULT_MAX_EDICTS: i32 = 8192
 
 pub struct Main {
