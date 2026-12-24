@@ -140,8 +140,8 @@ priv fn show_saws(mut c: Client, chase: bool, mut out: q.Scene) {
     let dt: f32 = c.v.saw.dt
     let own: i32 = c.st.viewentity
     if c.v.saw.held && out.gun.is_some() { out.saws.push(c.v.saw.all[0].now) }
-    let model: Option<u32> = .None
-    for i in 0..c.st.model_precache.len() { if c.st.model_precache[i] == "progs/g_saw.mdl" && i < c.st.model_at.len() { model = .Some(c.st.model_at[i]) } }
+    // In another game the effect bit means something else.
+    let .Some(model) = c.st.saw_model else { return }
     let n: u64 = std.num.min(c.ents.len(), std.num.max(c.st.maxclients, 0).to_u64() + 1)
     for i in 1..n {
         let e: Ent = c.ents[i]
@@ -177,13 +177,11 @@ priv fn show_saws(mut c: Client, chase: bool, mut out: q.Scene) {
         s.wet = contents_at(c, where) <= q.CONTENTS_WATER
         c.v.saw.all[at].now = s
         out.saws.push(s)
-        if model is .Some(m) {
-            if m.to_u64() < c.models.list.len() {
-                if c.models.list[m.to_u64()].what is .Alias { at: x } {
-                    if c.models.alias[x].frames.len() > SAW_IN_HAND.to_u64() {
-                        let pose: u32 = c.models.alias[x].frames[SAW_IN_HAND].firstpose
-                        out.ents.push(q.DrawEnt { id: 600000 + i.to_u32(), model: m, org: where, angles: turn, pose_a: pose, pose_b: pose, scale: HAND_SIZE, jumped: !e.seen })
-                    }
+        if model.to_u64() < c.models.list.len() {
+            if c.models.list[model.to_u64()].what is .Alias { at: x } {
+                if c.models.alias[x].frames.len() > SAW_IN_HAND.to_u64() {
+                    let pose: u32 = c.models.alias[x].frames[SAW_IN_HAND].firstpose
+                    out.ents.push(q.DrawEnt { id: 600000 + i.to_u32(), model, org: where, angles: turn, pose_a: pose, pose_b: pose, scale: HAND_SIZE, jumped: !e.seen })
                 }
             }
         }

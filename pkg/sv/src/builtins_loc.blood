@@ -2,7 +2,8 @@
 namespace sv
 
 priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
-priv fn is_space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+/// isspace
+fn is_space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
 
 /// LOC_LoadFile. Games without the file have no such texts.
 priv fn load_texts(mut cx: q.Ctx, mut bi: Builtins) {

@@ -87,8 +87,6 @@ pub struct Mixer {
     priv ambient_sfx: [i32; 4] = [-1, -1, -1, -1]
     priv ambient_vol: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     priv ambients_known: bool = false
-    /// The game whose sounds are loaded, `cx.files.game`.
-    priv game: str = ""
     /// The `volume` setting.
     priv volume: f32 = 0.7
     /// Fades of sounds that were cut off, and of music that was changed.
@@ -134,10 +132,11 @@ pub fn Mixer.stop_all(mut m: Mixer) {
     m.reverb.clear()
 }
 
-/// Cache_Flush of COM_Game_f: another game has other files under the same names. The numbers of the
-/// sounds stay as they are.
+/// Cache_Flush of COM_Game_f: another game has other files under the same names. The host calls it when the
+/// game changes. The numbers of the sounds stay as they are; the music ends.
 pub fn Mixer.forget_files(mut m: Mixer) {
     m.stop_all()
+    m.music.stop(mut m.music_tail)
     for i in 0..m.sfx.len() {
         m.sfx[i].loaded = false
         m.sfx[i].failed = false
@@ -371,10 +370,6 @@ pub fn Mixer.local(mut m: Mixer, mut cx: q.Ctx, name: str) {
 pub fn Mixer.frame(mut m: Mixer, mut cx: q.Ctx, cmds: [q.SndCmd], at: Listener, dt: f64, still: bool = false) {
     m.at = at
     m.volume = std.f32.clamp(cx.cv.f(.Volume), 0.0, 2.0)
-    if m.game != cx.files.game {
-        if !m.game.is_empty() { m.forget_files() }
-        m.game = cx.files.game.clone()
-    }
     if !m.ambients_known { m.find_ambients(mut cx) }
     for c in cmds { m.run(mut cx, c) }
     m.update_ambients(mut cx, dt)

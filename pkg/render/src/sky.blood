@@ -28,8 +28,10 @@ pub struct Sky {
     /// The panorama as one sees it, and without its sun for the cube. 0: the sky is drawn.
     pano: u32 = 0
     soft: u32 = 0
-    /// What r_skyhdr said when the sky was chosen, and the name that the map gives its sky.
+    /// What r_skyhdr said when the sky was chosen, and which sky the map or the server asked for.
     chosen: str = ""
+    asked: str = ""
+    /// The name of the map's sky texture.
     own_name: str = ""
     /// The drawn sky of this map, and its average radiance.
     look: SkyLook = SkyLook {}
@@ -75,7 +77,7 @@ pub fn made(handle: u32) -> u32 needs { gpu.Vk } fails { RenderError } {
 }
 
 /// The map's sky texture, and from it the drawn sky. choose() follows, and may put a panorama in its place.
-pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
+pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Models, world: u32, time: f64) needs { gpu.Vk, Pod } fails { RenderError } {
     let .Some(at) = models.bsp_of(world) else { return }
     let tex: Option<u64> = .None
     for i in 0..models.bsps[at].textures.len() { if models.bsps[at].textures[i].kind == .Sky && tex.is_none() { tex = .Some(i) } }
@@ -83,11 +85,11 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
     let pal: Vec<q.Vec3> = if cx.files.find("gfx/palette.lmp") is .Some(p) { sky_palette(cx.files.view(p)) } else { sky_palette([]) }
     let b: SkyLayer = SkyLayer {}
     let f: SkyLayer = SkyLayer {}
-    let name: str = sc.sky.clone()
+    let name: str = ""
     if tex is .Some(t) {
         b = sky_layer(models.bsps[at].textures[t], pal, false)
         f = sky_layer(models.bsps[at].textures[t], pal, true)
-        if name == "" { name = models.bsps[at].textures[t].name.clone() }
+        name = models.bsps[at].textures[t].name.clone()
     }
     let look: SkyLook = look_of(mut b, f, s.keys, ground)
     // Even a white sky is no wall: a trace of cloud in it.
@@ -100,7 +102,7 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
     s.enlarge(b, s.back)?
     s.enlarge(f, s.front)?
     s.put_look(look)
-    s.put_shift(sc.time)
+    s.put_shift(time)
     s.draw_all(fr)
     let average: q.Vec3 = s.average()?
     // What one sees stays as bright as the picture, whatever light the mapper gave his sky: a map may light its rocks like at noon under black
@@ -132,12 +134,14 @@ priv fn Sky.no_pano(mut s: Sky) needs { gpu.Vk } {
     s.sun = .None
 }
 
-/// Before the lights of a frame are sent: takes the sky that r_skyhdr names, or the one that belongs to the map. True: the sky is
-/// another one now, with another sun (`s.sun`, if `s.pano` is not 0).
-pub fn Sky.choose(mut s: Sky, mut cx: q.Ctx, mut fr: Frame) -> bool needs { gpu.Vk, Pod } fails { RenderError } {
+/// Before the lights of a frame are sent: takes the sky that r_skyhdr names, or the one that `asked` names (`Scene.sky`: the map, the
+/// server or the `sky` command), or the one that belongs to the map's texture. True: the sky is another one now, with another sun
+/// (`s.sun`, if `s.pano` is not 0).
+pub fn Sky.choose(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, asked: str) -> bool needs { gpu.Vk, Pod } fails { RenderError } {
     let want: str = cx.cv.text(.RSkyhdr)
-    if want == s.chosen { return false }
+    if want == s.chosen && asked == s.asked { return false }
     s.chosen = want.clone()
+    s.asked = asked.clone()
     s.no_pano()
     let average: q.Vec3 = s.drawn.scale(s.look.gain * s.look.show)
     fr.d.sky_average = average
@@ -146,6 +150,13 @@ pub fn Sky.choose(mut s: Sky, mut cx: q.Ctx, mut fr: Frame) -> bool needs { gpu.
     if s.seen && want != "" && want != "0" {
         light = s.load_pano(mut cx, want)?
         if light.is_none() { cx.warn("no sky gfx/env/$want.hdr\n") }
+    }
+    if light.is_none() && asked != "" {
+        light = s.load_pano(mut cx, asked)?
+        if light.is_none() && s.seen {
+            let six: bool = cx.files.has("gfx/env/${asked}rt.tga")
+            cx.warn("no sky gfx/env/$asked.hdr${if six { "; sky boxes of six pictures cannot be shown" } else { "" }}\n")
+        }
     }
     if light.is_none() && s.own_name != "" { light = s.load_pano(mut cx, s.own_name.clone())? }
     if light is .Some(l) {

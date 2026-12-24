@@ -28,7 +28,7 @@ fn make_comment(sv: Server) -> str {
     let total: str = q.pad_left("${sv.vm.gf(progs.G_TOTAL_MONSTERS).to_i32()}", 3)
     line.push_bytes(q.to_bytes("kills:$killed/$total"))
     while line.len() < COMMENT_LENGTH { line.push(' ') }
-    for i in 0..line.len() { if line[i] == ' ' || line[i] == '\n' || line[i] == '\r' { line[i] = '_' } }
+    for i in 0..line.len() { if is_space(line[i]) { line[i] = '_' } }
     q.from_bytes(line.view_of()[0..COMMENT_LENGTH])
 }
 
@@ -59,16 +59,25 @@ pub fn save_game(mut cx: q.Ctx, mut sv: Server) -> Option<str> {
     .Some(out)
 }
 
+/// Only what isspace says. The other letters below 32 are Quake's own, golden digits and brackets, and titles of levels have them.
+fn skip_space(mut p: q.Parser) { while p.at < p.src.len() && is_space(p.src[p.at]) { p.at += 1 } }
 /// The next word, up to white space, and the white space after it (COM_ParseStringNewline).
 fn next_word(mut p: q.Parser) -> str {
     skip_space(mut p)
     let from: u64 = p.at
-    while p.at < p.src.len() && p.src[p.at] > ' ' && p.at - from < 1023 { p.at += 1 }
+    while p.at < p.src.len() && p.src[p.at] != 0 && !is_space(p.src[p.at]) && p.at - from < 1023 { p.at += 1 }
     let word: str = q.from_bytes(p.src.view_of()[from..p.at])
     skip_space(mut p)
     word
 }
-fn skip_space(mut p: q.Parser) { while p.at < p.src.len() && p.src[p.at] <= ' ' && p.src[p.at] != 0 { p.at += 1 } }
+/// The rest of the line. C reads the name of the map as a word, and cannot load a game on `my map`.
+fn next_line(mut p: q.Parser) -> str {
+    let from: u64 = p.at
+    while p.at < p.src.len() && p.src[p.at] != 0 && p.src[p.at] != '\n' && p.src[p.at] != '\r' { p.at += 1 }
+    let line: str = q.from_bytes(p.src.view_of()[from..p.at])
+    skip_space(mut p)
+    line
+}
 fn is_number(s: str) -> bool {
     let b: [u8] = s
     let at: u64 = if b.len() > 0 && (b[0] == '-' || b[0] == '+') { 1 } else { 0 }
@@ -111,7 +120,7 @@ pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
     for i in 0..16u32 { parms[i] = next_number(mut p, "a spawn parameter")?.to_f32() }
     // Version 1.06 wrote the skill as a fraction.
     let skill: i32 = (next_number(mut p, "the skill")?.to_f32().to_f64() + 0.1).to_i32()
-    let map: str = next_word(mut p)
+    let map: str = next_line(mut p)
     if map == "" || map.contains("..") { fail q.Stop.Error("Savegame is broken: no map") }
     let time: f32 = next_number(mut p, "the time")?.to_f32()
     if !(time >= 0.0 && time < 1.0e9) { fail q.Stop.Error("Savegame is broken: impossible time") }
@@ -138,8 +147,11 @@ pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
     for e in count..sv.vm.num_edicts { if !sv.vm.free[e] { free_edict(mut sv, e) } }
     sv.vm.num_edicts = count
     if sv.vm.free[0] || sv.vm.free[1] { fail q.Stop.Error("Savegame is broken: no player") }
+    renumber_models(mut sv)?
     sv.time = time.to_f64()
     sv.clients[0].spawn_parms = parms
+    // The runes, for the next start of a map. C keeps those of the game that was played before.
+    sv.serverflags = sv.vm.gf(progs.G_SERVERFLAGS).to_i32()
 }
 
 /// A number from the globals of a saved game, which come before all entities. 0 if it is not there.
@@ -180,12 +192,7 @@ fn load_edicts(mut cx: q.Ctx, mut sv: Server, mut p: q.Parser) -> u32 fails { q.
         sv.vm.alpha[e] = 0
         let had: Option<bool> = parse_edict(mut cx, mut sv, mut p, e)
         let .Some(filled) = had else { fail q.Stop.Error(sv.vm.err.clone()) }
-        if filled {
-            check_model(sv, e)?
-            link_edict(mut cx, mut sv, e, false)?
-        } else {
-            free_edict(mut sv, e)
-        }
+        if filled { link_edict(mut cx, mut sv, e, false)? } else { free_edict(mut sv, e) }
         e += 1
     }
     if !globals { fail q.Stop.Error("Savegame is broken: no globals") }
@@ -196,8 +203,38 @@ fn skip_comment(mut p: q.Parser) {
     while p.at + 1 < p.src.len() && !(p.src[p.at] == '*' && p.src[p.at + 1] == '/') { p.at += 1 }
     p.at = std.num.min(p.at + 2, p.src.len())
 }
-/// A number that the engine uses as an index has to be one, before the entity goes into the world.
-fn check_model(sv: Server, e: u32) fails { q.Stop } {
-    let at: f32 = sv.vm.f(e, progs.E_MODELINDEX)
-    if !(at >= 0.0 && at < sv.model_precache.len().to_f32()) { fail q.Stop.Error("Savegame is broken: entity $e has an unknown model") }
+
+/// Puts the numbers of the models right. They are places in the list of the program that saved the game, and another program, or
+/// another version of ours, loads its models in another order: C shows a medikit where a soldier stood. The names beside the numbers
+/// say what they meant.
+fn renumber_models(mut sv: Server) fails { q.Stop } {
+    let now: Map<u32, u32> = Map.new()
+    // Whoever wears the ring has the number of the eyes beside the name of his body, so these two do not come from entities.
+    for row in [("modelindex_player", "progs/player.mdl"), ("modelindex_eyes", "progs/eyes.mdl")] {
+        let .Some(g) = sv.vm.global(row.0) else { continue }
+        let .Some(at) = place_of(sv.model_precache, row.1) else { continue }
+        let old: f32 = sv.vm.gf(g)
+        if old == 0.0 { continue }
+        now.insert(std.f32.to_bits(old), at)
+        sv.vm.set_gf(g, at.to_f32())
+    }
+    for e in 0..sv.vm.num_edicts {
+        let old: f32 = sv.vm.f(e, progs.E_MODELINDEX)
+        if sv.vm.free[e] || old == 0.0 || now.contains(std.f32.to_bits(old)) { continue }
+        if place_of(sv.model_precache, sv.vm.s(e, progs.E_MODEL)) is .Some(at) { now.insert(std.f32.to_bits(old), at) }
+    }
+    for e in 0..sv.vm.num_edicts {
+        let old: f32 = sv.vm.f(e, progs.E_MODELINDEX)
+        if sv.vm.free[e] || old == 0.0 { continue }
+        if now.lookup(std.f32.to_bits(old)) is .Some(at) { sv.vm.set_f(e, progs.E_MODELINDEX, at.to_f32()) }
+        else if !(old > 0.0 && old < sv.model_precache.len().to_f32()) {
+            // The engine uses it as an index. A thing that was picked up has a number and no name, and nobody sees it.
+            if has_text(sv.vm, sv.vm.i(e, progs.E_MODEL)) { fail q.Stop.Error("Savegame is broken: entity $e has an unknown model") }
+            sv.vm.set_f(e, progs.E_MODELINDEX, 0.0)
+        }
+    }
+}
+fn place_of(names: [str], name: str) -> Option<u32> {
+    for i in 1..names.len() { if names[i] == name { return .Some(i.to_u32()) } }
+    .None
 }

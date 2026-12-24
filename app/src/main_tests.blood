@@ -7,6 +7,11 @@ test "the command line" {
     assert o.dedicated
     o = options(["--bench", "demo1", "demo2", "-fullscreen"])?
     assert o.bench && o.demos == ["demo1", "demo2"] && o.full == 1
+    // Numbers below zero belong to the command, wherever they stand.
+    o = options(["+map", "start", "+setpos", "480", "-352", "88", "0", "90", "0", "+cl_minpitch", "-.5", "-window"])?
+    assert o.full == 0
+    o = options(["-game", "mymod", "-hipnotic", "-game", "Hipnotic"])?
+    assert o.games == ["hipnotic", "mymod"]
     for wrong in ["-width", "-width wide", "-game +map", "--bnech", "-height 0", "-dedicated --bench"] {
         assert (try options(wrong.split(" "))).is_err()
     }
