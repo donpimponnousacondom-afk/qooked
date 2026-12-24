@@ -52,14 +52,17 @@ pub fn Files.add_pack(mut f: Files, name: str, move data: Vec<u8>) fails { BadPa
     if dir + bytes > data.len() { fail BadPack { why: "$name is cut off" } }
     let pack: u64 = f.packs.len()
     let count: u64 = bytes / 64
+    // All of it is looked at before anything is added: names of a pack that is refused would lead nowhere.
+    let found: Vec<(str, FileAt)> = Vec.with_capacity(count)
     for i in 0..count {
         let e: u64 = dir + i * 64
         let file: str = fixed_name(data, e, 56)
         let at: u64 = std.bytes.load_u32_le(data, e + 56).to_u64()
         let len: u64 = std.bytes.load_u32_le(data, e + 60).to_u64()
         if at + len > data.len() { fail BadPack { why: "$file in $name is cut off" } }
-        f.index.insert(file_key(file), FileAt { pack, at, len })
+        found.push((file_key(file), FileAt { pack, at, len }))
     }
+    for e in found { f.index.insert(e.0.clone(), e.1) }
     f.packs.push(Pack { name: name.clone(), data: data, count, layer: f.layer })
 }
 
