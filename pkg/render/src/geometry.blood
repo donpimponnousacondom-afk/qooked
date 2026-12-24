@@ -244,7 +244,11 @@ pub fn Geometry.update(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: mo
     if cx.cv.on(.RDrawentities) {
         for i in 0..sc.ents.len() { g.add_ent(mut cx, fr, models, sc.ents[i], sc, mut mats)? }
     }
-    if sc.gun is .Some(e) { if cx.cv.on(.RDrawviewmodel) { g.add_gun(mut cx, models, e, sc, mut mats)? } }
+    if sc.gun is .Some(e) { if cx.cv.on(.RDrawviewmodel) { g.add_part(mut cx, models, e, .Gun, sc, mut mats)? } }
+    if g.tracing && cx.cv.on(.RBody) && sc.body is .Some(e) {
+        g.add_part(mut cx, models, e, .Body, sc, mut mats)?
+        if sc.body_saw is .Some(s) { g.add_part(mut cx, models, s, .Body, sc, mut mats)? }
+    }
     g.run_poses()?
     if g.count % 256 == 0 { g.sweep_slots() }
     g.inst_buf.used = 0
@@ -282,13 +286,14 @@ pub fn Geometry.add_ent(mut g: Geometry, mut cx: q.Ctx, fr: Frame, models: model
             g.need_bsp(mut cx, models, bsp, mut mats)?
             g.add_brush(models, e, bsp, sub, sc)
         }
-        .Alias { at } => g.add_model(mut cx, models, e, at, false, sc, mut mats)?
+        .Alias { at } => g.add_model(mut cx, models, e, at, .Thing, sc, mut mats)?
         _ => {}
     }
 }
-priv fn Geometry.add_gun(mut g: Geometry, mut cx: q.Ctx, models: model.Models, e: q.DrawEnt, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+/// The gun in the hands or the player's own body.
+priv fn Geometry.add_part(mut g: Geometry, mut cx: q.Ctx, models: model.Models, e: q.DrawEnt, role: Role, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
     if e.model.to_u64() >= models.list.len() || e.alpha <= 0.0 { return }
-    if models.list[e.model].what is .Alias { at } { g.add_model(mut cx, models, e, at, true, sc, mut mats)? }
+    if models.list[e.model].what is .Alias { at } { g.add_model(mut cx, models, e, at, role, sc, mut mats)? }
 }
 
 /// Ammo and health boxes have a light map of their own that is equally bright (0.36) wherever they lie, so that a player finds them. Rays

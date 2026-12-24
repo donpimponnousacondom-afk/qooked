@@ -168,10 +168,25 @@ priv fn paint(c: Client, colormap: i32, mut d: q.DrawEnt) {
     d.bottom = (colors & 15).to_u32()
 }
 
+/// How far a player's body reaches ahead of its middle with a gun that fires, and with the chainsaw.
+const REACH: f32 = 30.0
+const SAW_REACH: f32 = 46.0
+
+/// Where the player's own body stands: as far back from a wall as its gun needs. A gun that sticks in the wall leaves a spot on it, and that
+/// would be right before his eyes.
+priv fn step_back(c: Client, org: q.Vec3, saw: bool) -> q.Vec3 {
+    let ahead: q.Vec3 = q.angle_vectors(q.v3(0.0, c.st.viewangles.y, 0.0)).forward
+    let reach: f32 = if saw { SAW_REACH } else { REACH }
+    let gun: q.Vec3 = org.add(q.v3(0.0, 0.0, 5.0))
+    let .Some(hit) = saw_touch(c, gun, gun.ma(reach, ahead)) else { return org }
+    org.ma((hit.0.part - 1.0) * reach, ahead)
+}
+
 /// The visible entities: those of the last message, static ones, pieces of beams.
 priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
     out.ents.clear()
     out.body = .None
+    out.body_saw = .None
     let time: f64 = c.st.time
     let show: bool = cx.cv.on(.RDrawentities)
     let chase: bool = cx.cv.on(.ChaseActive)
@@ -203,7 +218,13 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
         if turned { d.angles.y = spin }
         paint(c, e.colormap, mut d)
         if !show { continue }
-        if own && !chase { out.body = .Some(d) } else { out.ents.push(d) }
+        if !own || chase { out.ents.push(d); continue }
+        // In an intermission the camera stands alone.
+        if c.st.intermission != 0 { continue }
+        // On stairs it rises with the eye, or it would hop up and down in a mirror.
+        d.org.z += c.v.oldz - e.origin.z
+        if c.st.stats[0] > 0 { d.org = step_back(c, d.org, (e.effects & EF_SAW) != 0) }
+        out.body = .Some(d)
     }
     if !show { return }
     for i in 0..c.statics.len() {
@@ -287,6 +308,7 @@ pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene)
         out.parts.clear()
         out.gun = .None
         out.body = .None
+        out.body_saw = .None
         out.saws.clear()
         out.blend = [0.0; 4]
         out.tint = [0.0; 4]

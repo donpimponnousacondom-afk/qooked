@@ -25,13 +25,14 @@ float face_part(Light l, vec3 n, vec3 ng, vec3 dir) {
   return lamp_angle(l, flat_nol) * min((nol + 0.1) / (flat_nol + 0.1), 2.0);
 }
 
-bool sees_sun(vec3 org, vec3 dir) {
-  Hit h = trace(org, dir, 0.0, 1e5, MASK_SHADOW | MASK_SKY);
+bool sees_sun(vec3 org, vec3 dir, uint body) {
+  Hit h = trace(org, dir, 0.0, 1e5, MASK_SHADOW | MASK_SKY | body);
   return !h.hit || h.part == PART_SKY;
 }
 
 // One lamp of all that reach the place, picked by what it would give without shadows, with a shadow ray to a random point of its ball.
-Lamp pick_lamp(vec3 p, vec3 org, vec3 n, vec3 ng) {
+// `flags`: GB_* of the surface.
+Lamp pick_lamp(vec3 p, vec3 org, vec3 n, vec3 ng, uint flags) {
   Lamp r;
   r.light = vec3(0);
   r.dir = n;
@@ -60,11 +61,11 @@ Lamp pick_lamp(vec3 p, vec3 org, vec3 n, vec3 ng) {
   vec3 to = l.org + (t * cos(an) + b * sin(an)) * rad - org;
   float len = length(to);
   r.dir = to / len;
-  if (dot(r.dir, ng) > 0.0 && !occluded(org, r.dir, 0.0, max(len - 0.5, 0.0), MASK_SHADOW)) r.light = e * (sum / got);
+  if (dot(r.dir, ng) > 0.0 && !occluded(org, r.dir, 0.0, max(len - 0.5, 0.0), shadow_mask(l, flags))) r.light = e * (sum / got);
   r.face = face_part(l, n, ng, r.dir);
   return r;
 }
-Lamp pick_sun(vec3 org, vec3 n, vec3 ng) {
+Lamp pick_sun(vec3 org, vec3 n, vec3 ng, uint flags) {
   Lamp r;
   r.light = vec3(0);
   r.dir = ng;
@@ -75,7 +76,7 @@ Lamp pick_sun(vec3 org, vec3 n, vec3 ng) {
   basis(l.org, t, b);
   float an = 6.2831853 * rnd(), rad = sqrt(rnd()) * tan(l.radius);
   r.dir = normalize(l.org + (t * cos(an) + b * sin(an)) * rad);
-  if (dot(r.dir, ng) > 0.0 && sees_sun(org, r.dir)) r.light = l.color;
+  if (dot(r.dir, ng) > 0.0 && sees_sun(org, r.dir, body_mask(flags))) r.light = l.color;
   r.face = face_part(l, n, ng, r.dir);
   return r;
 }
@@ -94,7 +95,7 @@ vec3 path(vec3 org, vec3 dir, float rough, uint mask, out float t) {
     if (!hit) return light + left * sky_light(dir, 0.0);
     m.albedo = bounce_albedo(m.albedo, at.material, at.uv);
     vec3 from = ray_start(at.pos, at.n, F.eye);
-    Lamp a = pick_lamp(at.pos, from, at.n, at.n), s = pick_sun(from, at.n, at.n);
+    Lamp a = pick_lamp(at.pos, from, at.n, at.n, 0u), s = pick_sun(from, at.n, at.n, 0u);
     light += left * (m.glow + m.albedo * (inst.glow + a.light * a.face + s.light * s.face + light_rest(at.pos, at.n)));
     left *= m.albedo;
     if (bounce > 0) {
@@ -105,7 +106,7 @@ vec3 path(vec3 org, vec3 dir, float rough, uint mask, out float t) {
     dir = sample_cosine(at.n, rnd2());
     if (dot(dir, at.n) < 0.001) return light;
     org = from;
-    mask = MASK_BOUNCE;
+    mask = MASK_BOUNCE | MASK_BODY;
     bounce_lift = pc.lift;
     lava_heat = LAVA_HEAT;
   }
@@ -130,17 +131,18 @@ void main() {
     vec3 org = (p.flags & GB_GUN) != 0 ? mix(p.pos, F.eye, 0.5) : ray_start(p.pos, p.ng, F.eye);
     float t;
     if (pc.mode == 1u) {
-      Lamp a = pick_lamp(p.pos, org, p.n, p.ng), s = pick_sun(org, p.n, p.ng);
+      Lamp a = pick_lamp(p.pos, org, p.n, p.ng, p.flags), s = pick_sun(org, p.n, p.ng, p.flags);
       now[0].rgb = a.light * a.face + s.light * s.face + light_rest(p.pos, p.ng);
       now[1].rgb = a.light * shine_of(p, a.dir) + s.light * shine_of(p, s.dir);
     }
     vec3 dir = sample_cosine(p.n, rnd2());
+    uint body = body_mask(p.flags);
     bounce_lift = pc.lift;
     lava_heat = LAVA_HEAT;
     if (dot(dir, p.ng) > 0.0) {
       vec3 c;
-      if (pc.mode == 1u) c = path(org, dir, 1.0, MASK_BOUNCE, t);
-      else { Seen s = see(org, dir, MASK_BOUNCE, 1.0, 0.3); c = s.light; t = s.t; }
+      if (pc.mode == 1u) c = path(org, dir, 1.0, MASK_BOUNCE | body, t);
+      else { Seen s = see(org, dir, MASK_BOUNCE | body, 1.0, 0.3); c = s.light; t = s.t; }
       now[2] = vec4(c * pc.scale, 1.0 - exp(-t / 48.0));
     }
     // The mirror image is stored without the reflectance that compose multiplies it with, so it is divided out here.
@@ -155,8 +157,8 @@ void main() {
     lava_heat = vec3(1);
     if (l.z > 0.0 && dot(dir, p.ng) > 0.0) {
       vec3 c;
-      if (pc.mode == 1u) c = path(org, dir, p.rough, mirror_mask(p.rough), t);
-      else { Seen s = see(org, dir, mirror_mask(p.rough), p.rough, 0.0); c = s.light; t = s.t; }
+      if (pc.mode == 1u) c = path(org, dir, p.rough, mirror_mask(p.rough) | body, t);
+      else { Seen s = see(org, dir, mirror_mask(p.rough) | body, p.rough, 0.0); c = s.light; t = s.t; }
       vec3 f0 = specular_color(p);
       float a2 = a * a, g1 = 2.0 * v.z / (v.z + sqrt(a2 + (1.0 - a2) * v.z * v.z));
       vec3 share = f_schlick(f0, max(dot(v, h), 0.0)) * (4.0 * v.z * l.z * v_smith(v.z, l.z, a) / max(g1, 1e-4));

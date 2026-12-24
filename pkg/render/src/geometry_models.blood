@@ -80,11 +80,19 @@ pub fn Geometry.need_alias(mut g: Geometry, models: model.Models, alias: u32) ne
     g.alias[alias] = made
 }
 
-/// A monster, an item, or the gun in the hands.
-pub fn Geometry.add_model(mut g: Geometry, mut cx: q.Ctx, models: model.Models, e: q.DrawEnt, alias: u32, gun: bool, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+/// Who meets a model: the eye and rays; the eye alone; rays alone.
+@derive(Copy, Eq)
+pub enum Role { Thing, Gun, Body }
+
+/// A monster, an item, the gun in the hands, or the player's own body around the eye.
+pub fn Geometry.add_model(mut g: Geometry, mut cx: q.Ctx, models: model.Models, e: q.DrawEnt, alias: u32, role: Role, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
     g.need_alias(models, alias)?
     let m: AliasMesh = g.alias[alias]
     if m.indices == 0 || m.poses == 0 { return }
+    // What throws no shadow has the mask LAMPS, and rays from the eye meet that: such a body has to stay away.
+    let faint: bool = m.lamp || e.alpha < 0.5
+    if role == .Body && faint { return }
+    let gun: bool = role == .Gun
     let team: Option<[u32; 2]> = if e.team { .Some([e.top, e.bottom]) } else { .None }
     let at: u32 = g.insts.len().to_u32()
     let i: Inst = Inst { xform: place(e.org, e.angles, e.scale, false), flags: INST_MODEL, first_vert: g.dyn_used, alpha: e.alpha, glow: e.glow, id: e.id }
@@ -106,7 +114,7 @@ pub fn Geometry.add_model(mut g: Geometry, mut cx: q.Ctx, models: model.Models, 
     g.remember(mut i, e, slot)
     g.insts.push(i)
     let (mins, maxs) = moved_box(i.xform, m.mins, m.maxs)
-    if gun || g.cam.sees(mins, maxs) { g.solid.push(DrawCall { inst: at, first: m.first_index, count: m.indices, holes: m.holey || e.alpha < 0.999 }) }
+    if role != .Body && (gun || g.cam.sees(mins, maxs)) { g.solid.push(DrawCall { inst: at, first: m.first_index, count: m.indices, holes: m.holey || e.alpha < 0.999 }) }
 
     let a: u32 = if e.pose_a < m.poses { e.pose_a } else { 0 }
     let b: u32 = if e.pose_b < m.poses { e.pose_b } else { 0 }
@@ -114,7 +122,7 @@ pub fn Geometry.add_model(mut g: Geometry, mut cx: q.Ctx, models: model.Models, 
     g.dyn_used += m.corners
     if slot != NONE {
         // What one can hardly see throws no shadow.
-        let mask: u32 = if m.lamp || e.alpha < 0.5 { MASK_LAMPS } else { MASK_MODELS }
+        let mask: u32 = if role == .Body { MASK_BODY } else if faint { MASK_LAMPS } else { MASK_MODELS }
         g.add_top(i, at, g.slots[slot].blas, 0, mask)
     }
 }

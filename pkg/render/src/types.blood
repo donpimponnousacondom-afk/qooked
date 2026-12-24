@@ -61,6 +61,7 @@ pub const MASK_LIQUID: u32 = 4
 pub const MASK_SKY: u32 = 8
 pub const MASK_LAMPS: u32 = 16
 pub const MASK_GUN: u32 = 32
+pub const MASK_BODY: u32 = 64
 
 /// Something that is drawn: the map, a door, a monster, the gun. Matrices are four columns of three: x, y, z axis, origin.
 @repr(C) @derive(Copy)
@@ -108,6 +109,7 @@ pub struct Material {
 pub const LIGHT_POINT: u32 = 0
 pub const LIGHT_SUN: u32 = 1
 pub const LIGHT_MOVING: u32 = 2
+pub const LIGHT_OWN: u32 = 3
 
 @repr(C) @derive(Copy)
 pub struct Light {

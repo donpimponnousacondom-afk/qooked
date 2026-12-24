@@ -34,6 +34,11 @@ same light; it is fast: 60 frames a second at 1080p on an RTX 3060 or RX 6700 XT
   `gb_viewz`: the distance along the view direction in units, `SKY_Z` for the sky. `view.glsl` turns pixels into places and back.
 - **The gun** has its own depth range so that it never sticks in walls: its `gb_viewz` is true, its `gb_depth` is not. Rays never hit it
   (mask GUN). Rays that start on it start half way to the eye, otherwise it goes dark when it pokes into a wall.
+- **The player's own body** (`Scene.body`, and `Scene.body_saw` in its hands) is there for rays alone (mask BODY) and never drawn: the eye
+  is in its head. Shadow rays from surfaces, bounces and mirrors meet it. Rays from the eye, also through water, those that start on the gun,
+  those of the fog and those to the player's own lights pass through it. `LIGHT_OWN` are his flash, his powerups, his saw, his lightning, and
+  whatever shines from inside of him: a rocket that he fires, a lamp that he walks through. `body_mask()` and `shadow_mask()` in `rays.glsl`
+  decide. The client lets it step back from a wall that its gun would stick in. `r_body 0` leaves it out.
 - **Jitter.** The picture is drawn shifted by `jitter` pixels. `px_uv()` takes that out again, `gb_motion` holds none.
 - **Colour.** Textures are display values; `to_linear()` is a 2.2 power, as Quake's palette wants, not sRGB. All light is linear, with the
   primaries of sRGB. 1.0 is paper white: a white wall with a light map value of 128.
