@@ -7,12 +7,18 @@
 void lamp_on(Light l, Pixel p, vec3 f0, out vec3 diff, out vec3 spec, out vec3 L, out float d) {
   diff = spec = vec3(0);
   vec3 e = light_arrives(l, p.pos, L, d);
-  float nol = dot(p.n, L);
+  float nol = dot(p.n, L), flat_nol = dot(p.ng, L);
   if (nol <= 0.0 || max3(e) <= 0.0) return;
   // The face itself decides where light ends: relief and smoothed corners fade out before it turns away.
-  float edge = (p.flags & GB_MODEL) != 0 ? smoothstep(-0.05, 0.25, dot(p.ng, L)) : smoothstep(0.0, 0.06, dot(p.ng, L));
-  e *= nol * edge;
+  bool model = (p.flags & (GB_MODEL | GB_GUN)) != 0;
+  float edge = model ? smoothstep(-0.05, 0.25, flat_nol) : smoothstep(0.0, 0.06, flat_nol);
   if (edge <= 0.0) return;
+  e *= edge;
+  // The face takes what the light map gives it, the relief changes that as it turns towards the lamp or away: by itself no more than twice.
+  vec3 flow = e * nol;
+  if (l.kind == LIGHT_MOVING) diff = flow;
+  else if (model) diff = e * (lamp_angle(l, nol) * smoothstep(0.0, 0.3, nol));
+  else diff = e * (lamp_angle(l, flat_nol) * min((nol + 0.1) / (flat_nol + 0.1), 2.0));
 
   // Shine of a ball: the point of it nearest to the mirror direction, and a lobe as much wider as the ball looks large
   // (Karis 2013, "Real Shading in Unreal Engine 4").
@@ -25,9 +31,9 @@ void lamp_on(Light l, Pixel p, vec3 f0, out vec3 diff, out vec3 spec, out vec3 L
   vec3 h = normalize(S + p.v);
   float nov = max(dot(p.n, p.v), 0.02), noh = clamp(dot(p.n, h), 0.0, 1.0), voh = clamp(dot(p.v, h), 0.0, 1.0);
   vec3 fr = f_schlick(f0, voh);
-  spec = e * PI * fr * min(d_ggx(noh, a) * sq(a / wide) * v_smith(nov, max(dot(p.n, S), 0.02), a), 1e3);
+  spec = flow * PI * fr * min(d_ggx(noh, a) * sq(a / wide) * v_smith(nov, max(dot(p.n, S), 0.02), a), 1e3);
   // What is mirrored cannot be scattered as well.
-  diff = e * (1.0 - f_schlick(vec3(p.f0), voh).g);
+  diff *= 1.0 - f_schlick(vec3(p.f0), voh).g;
 }
 
 #endif
