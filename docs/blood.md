@@ -8,7 +8,7 @@ sound mixer, network play and a modern renderer? This page is for people who ask
 
 - Yes, it works. The game gives the same results as the C program, bit for bit, and we never saw the compiler make a wrong
   program from a clean start.
-- It is fast: a check of the whole project takes two seconds, a release build under ten, and the game logic runs about as fast as C.
+- It is fast: a check of the whole project takes a few seconds, a release build about ten, and the game logic runs about as fast as C.
 - Broken files and packets end in an error message, not in damaged memory. That came for free.
 - The price is a dozen spellings that compile and do something else than they say. They are all known to the Blood project and all open.
 - One of these is serious: a rebuild can link old code. Set `BLOOD_QUERY_V2_COLD=1` for everything that counts.
@@ -41,11 +41,11 @@ damaged files or packets did even that.
 **Checked arithmetic finds real bugs.** Overflow ends the program in release builds too. That showed a jump to statement -1 in the QuakeC machine, a
 light at a distance of 10^30 units, and a picture size whose product did not fit. C goes on in all three cases.
 
-**The checker is fast enough to run after every edit.** After a small change it needs a twentieth of a second for all 13 packages. Its messages name the place, say
+**The checker is fast enough to run after every edit.** After a small change it needs a tenth of a second for all 15 packages. Its messages name the place, say
 what was expected, and often how to write it.
 
 **Tests are cheap.** They stand beside the code and need no framework, and the results of pure tests are remembered until something they use changes.
-`@budget(max_heap_allocs: 0)` turns "this must not allocate" into a test. The comparison with C above takes seven seconds, so everybody ran it all the time.
+`@budget(max_heap_allocs: 0)` turns "this must not allocate" into a test. The comparison with C above takes ten seconds, so everybody ran it all the time.
 
 **The operating system is a parameter.** A function that wants files or the clock says `needs { std.sys.Fs }`, and only `main` or a test can
 provide it. So the whole game, server, client, sound and menus, runs in tests without a window, and it is visible in each signature what a function can touch.
@@ -53,7 +53,7 @@ provide it. So the whole game, server, client, sound and menus, runs in tests wi
 **C libraries are easy to use.** SDL3 and Vulkan sit behind 3,400 lines of C with a Blood signature for each function. The compiler builds the C files
 itself, and a call costs about 2 nanoseconds.
 
-**The result is small and self-contained.** An empty program has 163 KB, the game without its window 1.8 MB, and neither needs more than the C library. The
+**The result is small and self-contained.** An empty program has 163 KB, the game without its window 2.2 MB, and neither needs more than the C library. The
 standard library had what the port wanted: gzip, UDP that does not block, conversions between floats and bits, exact number parsing.
 
 **No unsafe code was needed.** Blood has `std.Unsafe`; no package of Qooked uses it.
@@ -97,13 +97,16 @@ To get there you have to know a few things. Each is worth a factor, not a percen
 
 ## Build times
 
-This project, 37,000 lines in 13 packages, on the 12 threads:
+This project on the 12 threads, when it had 37,000 lines in 13 packages:
 
 | | Nothing kept | After a change in one function | After a change in a struct that all use |
 |---|---|---|---|
 | `blood check` | 1.9 s | 0.05 s | 1.2 s |
 | release build of the game without window | 6.6 s | 1.2 s | 5.5 s |
 | the same with `BLOOD_QUERY_V2_COLD=1` | 9.8 s | | |
+
+Some hours later it had 53,000 lines in 15 packages, and other programs kept the computer busy. Then a check from nothing took 6 seconds and one after a change in a function 0.1,
+a release build 10 to 15 seconds and 5 after such a change.
 
 The store in `.blood` takes 100 to 200 MB for each checkout. Bigger projects take longer: another project of 140,000 lines needed 300 seconds and 4.8 GB of memory for its
 first release build.
