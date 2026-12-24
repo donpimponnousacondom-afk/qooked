@@ -9,8 +9,8 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 version=$1
 wanted=$version
 case $version in *-rehearsal.*) wanted='' ;; esac
-if [ -n "$wanted" ] && grep -qiE "^## \[?${wanted//./\\.}\]?.*unreleased" "$root/CHANGELOG.md"; then
-  echo "notes.sh: CHANGELOG.md still calls $version unreleased, put the date there" >&2
+if [ -n "$wanted" ] && ! grep -qE "^## \[${wanted//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" "$root/CHANGELOG.md"; then
+  echo "notes.sh: CHANGELOG.md has no heading \"## [$version] - YEAR-MONTH-DAY\"" >&2
   exit 1
 fi
 changes=

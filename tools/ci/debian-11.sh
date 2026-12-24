@@ -5,6 +5,7 @@
 # has glibc 2.31 from 2020 and still a compiler that Blood accepts, Clang 19. Other Blood games build this way too, see
 # https://github.com/nearbycoder/bloodcraft.
 set -euo pipefail
+grep -q '^VERSION_CODENAME=bullseye$' /etc/os-release || { echo "debian-11.sh: this is no Debian 11, I leave it as it is" >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
 # Debian 11 is no longer updated, so take it from the archive, where it stays as it is. apt still checks all signatures.
 # The archive's lists have run out, which is no surprise there.

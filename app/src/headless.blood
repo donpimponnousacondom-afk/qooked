@@ -6,6 +6,7 @@
 // The game data: -basedir, then QOOKED_DATA, then the link `data`. --own puts a folder like assets/qooked over id1.
 // --pcm writes what the player hears: 32-bit floats, stereo, 48000 a second (ffmpeg -f f32le -ar 48000 -ac 2 -i FILE).
 // A script has lines "frame command". --parity starts as the C reference does: no config files, protocol 666, skill 1.
+// Ends with 1 if the game had an error, or if the map or the demo never began.
 namespace qooked.headless
 
 priv struct Line { frame: u64, text: str }
@@ -81,6 +82,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let next: u64 = 0
     let frame: u64 = 0
     let played: bool = false
+    let entered: bool = false
     let begun: u64 = std.sys.Clock.now()
     let mix: Vec<f32> = Vec.filled((48000.0 * dt).round().to_u64() * 2, 0.0)
     let heard: std.bytes.Bytes = std.bytes.Bytes.with_capacity(0)
@@ -106,6 +108,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         if !quiet && g.log.len() > 0 { std.sys.Stdio.write_out(plain(g.log))? }
         let _ = qooked.gamedir.serve(mut g, mut setup)
         if g.cl.cls.playing { played = true }
+        if g.sv.active { entered = true }
         if g.halted { continue }
         frame += 1
         if wired { std.sys.Clock.sleep(std.time.nanos((dt * 1.0e9).to_u64())) }
@@ -122,6 +125,9 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     g.shutdown()
     if wired { net.pump(mut g.net, mut wire, g.cx.realtime); wire.close() }
     let _ = qooked.gamedir.serve(mut g, mut setup)
+    // The console has said why, but --quiet hides it, and a test that played nothing must not pass.
+    if o.has("--demo") && !played { std.sys.Stdio.eprintln("headless: the demo ${o.get("--demo", "")} did not play"); return 1 }
+    if o.has("--map") && !entered { std.sys.Stdio.eprintln("headless: the map ${o.get("--map", "")} did not start"); return 1 }
     if g.errors > 0 { 1 } else { 0 }
 }
 

@@ -1,6 +1,6 @@
 name: Set up
 description: Installs the Blood compiler and, when asked, SDL3, the Vulkan tools with a software driver, and LibreQuake.
-# Every download is checked against a SHA-256 in the script that makes it, also when it comes out of the cache.
+# Every download is checked against a SHA-256 in the script that makes it, Blood and LibreQuake also when they come out of the cache.
 # Only downloads and SDL3 are cached. Nothing that Blood compiled ever is: an old object could end up in a new program.
 inputs:
   blood:
