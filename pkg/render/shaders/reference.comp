@@ -154,10 +154,9 @@ void main() {
       if (pc.mode == 1u) c = path(org, dir, p.rough, mirror_mask(p.rough), t);
       else { Seen s = see(org, dir, mirror_mask(p.rough), p.rough, 0.0); c = s.light; t = s.t; }
       vec3 f0 = specular_color(p);
-      vec2 e = env_brdf(p.rough, v.z);
       float a2 = a * a, g1 = 2.0 * v.z / (v.z + sqrt(a2 + (1.0 - a2) * v.z * v.z));
       vec3 share = f_schlick(f0, max(dot(v, h), 0.0)) * (4.0 * v.z * l.z * v_smith(v.z, l.z, a) / max(g1, 1e-4));
-      now[3] = vec4(c * share / max(f0 * e.x + e.y, vec3(1e-3)), t);
+      now[3] = vec4(c * share / max(env_share(f0, p.rough, v.z), vec3(1e-4)), t);
     }
   }
   bool moved = any(greaterThan(abs(FETCH(F.img.gb_motion, px).xy) * vec2(F.size), vec2(0.02)));

@@ -1,0 +1,338 @@
+// The life of the chainsaw between the server's messages. Ten times a second those say which picture of the weapon shows; here an engine
+// runs on, a chain gathers speed, springs carry the weight, and blood sticks. Nothing here changes the game or uses its random numbers.
+namespace cl
+
+/// EF_ bit of a player who holds the saw (qc/chainsaw.qc). Quake never used it.
+pub const EF_SAW: i32 = 128
+/// Colours of svc_particle that say what the saw bites (qc/chainsaw.qc). To other engines they look like the common 72 and 232.
+const BITE_FLESH: i32 = 75
+const BITE_HARD: i32 = 234
+
+/// The saw in the player's view, as tools/assets/saw_pose.py places it: where the root of the bar is, and how it is turned.
+const HELD: q.Vec3 = q.Vec3 { x: 23.0, y: -5.0, z: -7.4 }
+const HELD_YAW: f32 = 30.0
+const HELD_PITCH: f32 = 17.5
+const HELD_ROLL: f32 = 27.0
+/// The first frame of v_saw.mdl that is made for this file: the chain in steps of a third of a tooth, then the hand at the starter.
+const OWN_FRAMES: u64 = 18
+/// How long a bite of the server counts. It bites ten times a second.
+const BITE_LASTS: f64 = 0.16
+
+/// How the saw is moved away from where it is held, in units and degrees, and what the left hand does.
+@derive(Copy)
+pub struct SawPose {
+    pub shift: q.Vec3 = q.Vec3 {}
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub roll: f32 = 0.0
+    /// The hand from the handle (0) to the starter (1), and how far the rope is drawn.
+    pub pull: f32 = 0.0
+    pub cord: f32 = 0.0
+}
+
+/// svc_particle with one of the saw's colours.
+@derive(Copy)
+pub struct SawNote { pub org: q.Vec3, pub dir: q.Vec3, pub flesh: bool }
+
+/// The engine of one saw.
+@derive(Copy)
+pub struct SawEngine {
+    pub now: q.Saw = q.Saw {}
+    pub seen: f64 = -1.0
+    /// The last bite: when, where it began and where it is now.
+    pub bit: f64 = -1.0
+    /// Which half of a revolution of its trouble it is in: pops when the trigger is let go.
+    pub pops: u32 = 0
+    pub pop_at: f64 = -1.0
+    pub was_rev: bool = false
+}
+
+pub struct SawState {
+    pub notes: Vec<SawNote> = []
+    /// Our own first, whether it is held or not; then those of others.
+    pub all: Vec<SawEngine> = [SawEngine {}]
+    pub time: f64 = 0.0
+    pub dt: f32 = 0.0
+    pub held: bool = false
+    pub pose: SawPose = SawPose {}
+    pub vel: SawPose = SawPose {}
+    /// How far a wall pushes it back.
+    pub back: f32 = 0.0
+    /// What it adds to the view, in degrees.
+    pub shake: q.Vec3 = q.Vec3 {}
+    pub kick: f32 = 0.0
+}
+
+// --- What the server says --------------------------------------------------------------------------------------------------------------
+
+/// Takes the particles of a bite. False: these are none.
+priv fn saw_note(mut c: Client, org: q.Vec3, dir: q.Vec3, color: i32) -> bool {
+    if color != BITE_FLESH && color != BITE_HARD { return false }
+    if c.v.saw.notes.len() < 32 { c.v.saw.notes.push(SawNote { org, dir, flesh: color == BITE_FLESH }) }
+    true
+}
+
+/// The server hears stone or metal; the wall's picture knows better. The bite comes right before its sound.
+priv fn saw_sound(c: Client, name: str) -> str {
+    if name != "weapons/saw_stone.wav" && name != "weapons/saw_metal.wav" || c.v.saw.notes.is_empty() { return name.clone() }
+    let n: SawNote = c.v.saw.notes[c.v.saw.notes.len() - 1]
+    if n.flesh || n.dir.is_zero() { return name.clone() }
+    let out: q.Vec3 = n.dir.unit()
+    let .Some(t) = saw_touch(c, n.org.ma(6.0, out), n.org.ma(-12.0, out)) else { return name.clone() }
+    let better: str = match t.1 { .Wood => "weapons/saw_wood.wav", .Metal => "weapons/saw_metal.wav", _ => "weapons/saw_stone.wav" }
+    // A mod may not have it.
+    for s in c.st.sound_precache { if s == better { return better.clone() } }
+    name.clone()
+}
+
+/// What the wall that a saw bites is made of, from the name of its texture: LibreQuake's follow those of Quake.
+pub fn saw_stuff(name: str) -> q.SawStuff {
+    for w in ["wood", "plank", "crate4", "crwd", "metw", "book", "bark", "tree"] { if name.contains(w) { return .Wood } }
+    for w in ["t_", "tw", "tech", "tek", "aq", "comp", "cop", "ecop", "sw", "+0b", "+0s", "+0t", "bas", "edoor", "adoor"] { if name.starts_with(w) { return .Metal } }
+    for w in ["met", "door", "crate", "rust", "steel", "iron", "grate", "lift", "plat", "pipe", "vent", "light", "rivet"] { if name.contains(w) { return .Metal } }
+    .Stone
+}
+
+test "walls are of what they look like" {
+    for n in ["med_wood_riv1c", "med_metw1a", "plank3", "crate4", "crwdl12"] { assert saw_stuff(n) == .Wood }
+    for n in ["t_blok05", "crate0_side", "med_rmet_tile", "grk_door1", "aqrust04", "met_blu_flat"] { assert saw_stuff(n) == .Metal }
+    for n in ["med_ebrick9", "med_dbrick6b", "uwall1_2", "med_csl_brk10b", "med_tanwall7"] { assert saw_stuff(n) == .Stone }
+}
+
+/// A line through the map and its doors.
+priv fn saw_touch(c: Client, from: q.Vec3, to: q.Vec3) -> Option<(model.Touch, q.SawStuff)> {
+    let .Some(world) = c.st.worldmodel else { return .None }
+    let .Some(b) = c.models.bsp_of(world) else { return .None }
+    let best: Option<model.Touch> = c.models.bsps[b].touch(0, from, to)
+    for i in 1..c.ents.len() {
+        let e: Ent = c.ents[i]
+        if e.msgtime != c.st.mtime[0] { continue }
+        let .Some(m) = e.model else { continue }
+        if m.to_u64() >= c.models.list.len() { continue }
+        let .Brush { bsp, sub } = c.models.list[m.to_u64()].what else { continue }
+        // Doors and lifts of this map; ammunition boxes are maps of their own.
+        if bsp != b || sub == 0 || !e.angles.is_zero() { continue }
+        if c.models.bsps[b].touch(sub.to_u64(), from.sub(e.origin), to.sub(e.origin)) is .Some(t) {
+            let nearer: bool = if best is .Some(old) { t.part < old.part } else { true }
+            if nearer {
+                let moved: model.Touch = t
+                moved.at = t.at.add(e.origin)
+                best = .Some(moved)
+            }
+        }
+    }
+    let .Some(t) = best else { return .None }
+    let stuff: q.SawStuff = .Stone
+    if t.tex is .Some(tex) { stuff = saw_stuff(c.models.bsps[b].textures[tex.to_u64()].name) }
+    .Some((t, stuff))
+}
+
+// --- Numbers ---------------------------------------------------------------------------------------------------------------------------
+
+/// Noise in -1..1 that is smooth in time: `n` tells one from the other.
+priv fn hum(time: f64, rate: f32, n: u32) -> f32 {
+    let at: f64 = time * rate.to_f64() + n.to_f64() * 17.31
+    let i: f64 = std.f64.floor(at)
+    let f: f32 = (at - i).to_f32()
+    let k: u32 = (i.to_i64() & 0xf_ffff).to_u32()
+    let a: f32 = saw_hash(k, n)
+    let b: f32 = saw_hash(k + 1, n)
+    a + (b - a) * f * f * (3.0 - 2.0 * f)
+}
+@overflow(wrap)
+priv fn saw_hash(k: u32, n: u32) -> f32 {
+    let h: u32 = (k ^ (n * 0x9e37_79b1)) * 0x85eb_ca6b
+    h = (h ^ (h >> 15)) * 0xc2b2_ae35
+    ((h ^ (h >> 13)) >> 8).to_f32() / 8388608.0 - 1.0
+}
+
+/// The way from `now` to `to` that is done after `dt` seconds, `tau` being the time for two thirds of it.
+@inline
+priv fn ease(now: f32, to: f32, dt: f32, tau: f32) -> f32 { now + (to - now) * (1.0 - std.f64.exp((0.0 - dt / tau).to_f64()).to_f32()) }
+
+/// One step of a damped spring: `stiff` in 1/s, `damp` 1 without overshoot.
+priv fn spring(mut x: f32, mut v: f32, to: f32, dt: f32, stiff: f32, damp: f32) {
+    let left: f32 = std.f32.min(dt, 0.1)
+    while left > 0.0 {
+        let h: f32 = std.f32.min(left, 0.004)
+        v += ((to - x) * stiff * stiff - 2.0 * damp * stiff * v) * h
+        x += v * h
+        left -= h
+    }
+}
+
+/// The poses of the pull start, frames 1 to 6 (tools/assets/saw_pose.py).
+priv fn start_pose(frame: i32) -> SawPose {
+    match frame {
+        1 => SawPose { shift: q.v3(-1.0, 0.3, -1.4), pitch: -3.0, roll: 6.0, pull: 0.7 }
+        2 => SawPose { shift: q.v3(-1.4, 0.6, -1.9), pitch: -5.0, roll: 11.0, pull: 1.0 }
+        3 => SawPose { shift: q.v3(-1.0, 0.0, -1.2), pitch: -2.0, yaw: -4.0, roll: 16.0, pull: 1.0, cord: 1.0 }
+        4 => SawPose { shift: q.v3(-1.2, 0.6, -1.8), pitch: -6.0, yaw: 1.0, roll: 9.0, pull: 1.0, cord: 0.1 }
+        5 => SawPose { shift: q.v3(-0.8, -0.2, -0.4), pitch: 4.0, yaw: -5.0, roll: 17.0, pull: 1.0, cord: 1.1 }
+        _ => SawPose { shift: q.v3(0.4, 0.2, 0.9), pitch: 6.0, yaw: 1.0, roll: -4.0, pull: 0.3 }
+    }
+}
+
+// --- One frame -------------------------------------------------------------------------------------------------------------------------
+
+/// Whether the weapon in view is the saw, with the frames made for this file.
+priv fn saw_model(c: Client) -> Option<u32> {
+    let .Some(m) = c.viewent.model else { return .None }
+    if m.to_u64() >= c.models.list.len() || c.models.list[m.to_u64()].name != "progs/v_saw.mdl" { return .None }
+    let .Alias { at } = c.models.list[m.to_u64()].what else { return .None }
+    if c.models.alias[at].frames.len() < OWN_FRAMES + 4 { return .None }
+    .Some(at)
+}
+
+/// Before the view is made: the engine runs on and the springs move.
+priv fn saw_step(cx: q.Ctx, mut c: Client) {
+    let time: f64 = c.st.time
+    let dt: f32 = std.f64.clamp(time - c.v.saw.time, 0.0, 0.2).to_f32()
+    if time < c.v.saw.time { saw_reset(mut c) }
+    c.v.saw.time = time
+    c.v.saw.dt = dt
+    let weapon: i32 = c.st.stats[q.STAT_WEAPON.to_u64()]
+    let held: bool = weapon > 0 && weapon.to_u64() < c.st.model_precache.len() && c.st.model_precache[weapon.to_u64()] == "progs/v_saw.mdl"
+    if c.st.stats[q.STAT_HEALTH.to_u64()] <= 0 {
+        held = false
+        c.v.saw.all[0].now.blood = 0.0
+    }
+    let frame: i32 = c.st.stats[q.STAT_WEAPONFRAME.to_u64()]
+    if held && !c.v.saw.held {
+        // It comes up from below.
+        c.v.saw.pose = SawPose { shift: q.v3(-7.0, -2.0, -17.0), pitch: -24.0, yaw: -8.0, roll: 14.0 }
+        c.v.saw.vel = SawPose {}
+        c.v.saw.kick = 0.0
+    }
+    c.v.saw.held = held
+    take_notes(mut c, held)
+    let own: i32 = c.st.viewentity
+    c.v.saw.all[0].now.id = std.num.max(own, 0).to_u32()
+    c.v.saw.all[0].now.own = true
+    let started: bool = c.v.saw.all[0].now.rev > 0.05
+    // Frame 5 is the second pull at the rope: there it catches.
+    let speed: f32 = if !held || (frame >= 1 && frame <= 4) { 0.0 } else if frame >= 7 && frame <= 14 { 1.0 } else if frame == 5 || frame == 6 { 0.95 } else { 0.12 }
+    let bites: bool = held && frame >= 11 && frame <= 14
+    if held && !started && speed > 0.5 { c.v.saw.kick = 1.0 }
+    run_engine(mut c.v.saw.all[0], time, dt, speed, bites, held)
+    if held { c.v.saw.all[0].seen = time }
+    step_pose(mut c, time, dt, frame)
+    shake_view(cx, mut c, time)
+}
+
+pub fn saw_reset(mut c: Client) {
+    let blood: f32 = c.v.saw.all[0].now.blood
+    c.v.saw = SawState {}
+    c.v.saw.all[0].now.blood = blood
+}
+
+/// Gives every bite to the saw that is nearest to it.
+priv fn take_notes(mut c: Client, held: bool) {
+    let time: f64 = c.st.time
+    for i in 0..c.v.saw.notes.len() {
+        let n: SawNote = c.v.saw.notes[i]
+        let best: u64 = 0
+        let near: f32 = 200.0
+        for k in 0..c.v.saw.all.len() {
+            if k == 0 && !held { continue }
+            let id: u64 = if k == 0 { std.num.max(c.st.viewentity, 0).to_u64() } else { c.v.saw.all[k].now.id.to_u64() }
+            if id >= c.ents.len() { continue }
+            let ahead: q.Vec3 = q.angle_vectors(q.v3(0.0, if k == 0 { c.st.viewangles.y } else { c.ents[id].angles.y }, 0.0)).forward
+            let far: f32 = c.ents[id].origin.add(q.v3(0.0, 0.0, 16.0)).ma(40.0, ahead).sub(n.org).length()
+            if far < near {
+                near = far
+                best = k + 1
+            }
+        }
+        if best == 0 { continue }
+        let s: SawEngine = c.v.saw.all[best - 1]
+        s.bit = time
+        s.now.at = n.org
+        s.now.normal = if n.dir.is_zero() { q.v3(0.0, 0.0, 1.0) } else { n.dir.unit() }
+        s.now.stuff = .Flesh
+        if n.flesh { s.now.blood = std.f32.min(s.now.blood + 0.035, 1.0) } else {
+            // The place is a little before the wall: look which one, and what it is made of.
+            s.now.stuff = .Metal
+            if saw_touch(c, n.org.ma(6.0, s.now.normal), n.org.ma(-12.0, s.now.normal)) is .Some(t) {
+                s.now.stuff = t.1
+                s.now.at = t.0.at
+                s.now.normal = t.0.normal
+            }
+        }
+        c.v.saw.all[best - 1] = s
+    }
+    c.v.saw.notes.clear()
+}
+
+priv fn run_engine(mut s: SawEngine, time: f64, dt: f32, speed: f32, bites: bool, on: bool) {
+    let hard: f32 = if bites { 1.0 } else { 0.0 }
+    s.now.load = ease(s.now.load, hard, dt, if bites { 0.05 } else { 0.10 })
+    // Under load it loses some of its speed.
+    let to: f32 = speed * (1.0 - 0.18 * s.now.load)
+    s.now.rev = ease(s.now.rev, to, dt, if to > s.now.rev { 0.07 } else { 0.22 })
+    if !on && s.now.rev < 0.01 { s.now.rev = 0.0 }
+    // The clutch takes hold above the idle speed: then the chain runs, else it stands still.
+    let pull: f32 = std.f32.clamp((s.now.rev - 0.2) / 0.5, 0.0, 1.0)
+    s.now.pace = ease(s.now.pace, 64.0 * pull * (1.0 - 0.25 * s.now.load), dt, if pull > 0.0 { 0.06 } else { 0.16 })
+    if s.now.pace < 0.3 && pull == 0.0 { s.now.pace = 0.0 }
+    let turned: f32 = s.now.chain + s.now.pace * dt
+    s.now.chain = turned - std.f32.floor(turned / 2.0) * 2.0
+    let hot: f32 = 0.25 * std.f32.min(s.now.rev * 4.0, 1.0) + 0.45 * s.now.rev + 0.4 * s.now.load
+    s.now.heat = ease(s.now.heat, std.f32.min(hot, 1.0), dt, if hot > s.now.heat { 0.9 } else { 2.5 })
+    s.now.bites = on && time - s.bit < BITE_LASTS
+    if s.now.wet { s.now.blood = std.f32.max(s.now.blood - 0.4 * dt, 0.0) }
+    // Let go of the trigger, and what is left in the pipes burns there.
+    let revs: bool = speed > 0.5
+    if s.was_rev && !revs && on && !s.now.wet { s.pops = 3 }
+    if revs { s.pops = 0 }
+    s.was_rev = revs
+    if s.pops > 0 && time > s.pop_at {
+        s.pop_at = time + 0.07 + 0.09 * std.f32.abs(saw_hash((time * 100.0).to_u64().to_u32() & 0xffff, 3)).to_f64()
+        s.pops -= 1
+        s.now.pop = 1.0
+    }
+    s.now.pop = std.f32.max(s.now.pop - dt / 0.09, 0.0)
+}
+
+/// Where the saw wants to be, and the springs that bring it there.
+priv fn step_pose(mut c: Client, time: f64, dt: f32, frame: i32) {
+    let s: q.Saw = c.v.saw.all[0].now
+    let to: SawPose = SawPose {}
+    if frame >= 1 && frame <= 6 {
+        to = start_pose(frame)
+    } else if frame >= 7 && frame <= 10 {
+        to = SawPose { shift: q.v3(1.8, -0.4, 0.7), yaw: 2.2, pitch: 0.5, roll: -3.0 }
+    } else if frame >= 11 && frame <= 14 {
+        // It bucks: pushed in, thrown back, seven times a second and never quite the same.
+        let buck: f32 = std.f64.sin(time * 44.0).to_f32() * (0.7 + 0.5 * hum(time, 3.0, 9))
+        to = SawPose { shift: q.v3(3.4 + 0.9 * buck, -0.4 + 0.5 * hum(time, 5.0, 10), 0.7 + 0.35 * buck), yaw: 2.2 + 1.2 * hum(time, 4.0, 11), pitch: -2.0 + 1.5 * buck, roll: -2.0 + 3.0 * hum(time, 6.0, 12) }
+    }
+    let stiff: f32 = if frame >= 1 && frame <= 6 { 30.0 } else { 24.0 }
+    spring(mut c.v.saw.pose.shift.x, mut c.v.saw.vel.shift.x, to.shift.x, dt, stiff, 0.75)
+    spring(mut c.v.saw.pose.shift.y, mut c.v.saw.vel.shift.y, to.shift.y, dt, stiff, 0.75)
+    spring(mut c.v.saw.pose.shift.z, mut c.v.saw.vel.shift.z, to.shift.z, dt, stiff, 0.75)
+    spring(mut c.v.saw.pose.yaw, mut c.v.saw.vel.yaw, to.yaw, dt, stiff, 0.65)
+    spring(mut c.v.saw.pose.pitch, mut c.v.saw.vel.pitch, to.pitch, dt, stiff, 0.65)
+    spring(mut c.v.saw.pose.roll, mut c.v.saw.vel.roll, to.roll, dt, stiff, 0.6)
+    spring(mut c.v.saw.pose.pull, mut c.v.saw.vel.pull, to.pull, dt, 38.0, 1.0)
+    spring(mut c.v.saw.pose.cord, mut c.v.saw.vel.cord, to.cord, dt, 52.0, 1.0)
+    c.v.saw.kick = std.f32.max(c.v.saw.kick - dt * 3.5, 0.0)
+}
+
+/// v_sawshake: how much the view shakes with the saw, 0 for people who get sick, 1 for up to half a degree.
+priv fn shake_view(cx: q.Ctx, mut c: Client, time: f64) {
+    let k: f32 = std.f32.clamp(cx.cv.f(.VSawshake), 0.0, 1.0)
+    if !c.v.saw.held || k <= 0.0 {
+        c.v.saw.shake = q.Vec3 {}
+        return
+    }
+    let s: q.Saw = c.v.saw.all[0].now
+    let bite: f32 = if s.stuff == .Flesh { 0.24 } else { 0.30 }
+    let much: f32 = 0.02 * s.rev + bite * s.load
+    let v: q.Vec3 = q.v3(hum(time, 21.0, 1), hum(time, 17.0, 2), 0.8 * hum(time, 13.0, 3)).scale(much)
+    // The engine jumps awake.
+    v.x -= 0.4 * c.v.saw.kick * c.v.saw.kick
+    let far: f32 = v.length()
+    if far > 0.5 { v = v.scale(0.5 / far) }
+    c.v.saw.shake = v.scale(k)
+}

@@ -17,7 +17,7 @@ void main() {
   vec2 uv = (vec2(p) + 0.5) / vec2(size);
   bool cl = (j.flags & JOB_CLAMP) != 0u;
   float s = log2(float(j.scale)), c = j.contrast;
-  vec4 col = imageLoad(w_img[j.albedo], p), work = texelFetch(w_tex[j.work], p, 0);
+  vec4 col = texelFetch(w_tex[j.albedo], p, 0), work = texelFetch(w_tex[j.work], p, 0);
 
   // Slope: Scharr's operator, in texels of height over texels of way.
   float h00 = height_at(j, p + ivec2(-1, -1), size), h10 = height_at(j, p + ivec2(0, -1), size), h20 = height_at(j, p + ivec2(1, -1), size);

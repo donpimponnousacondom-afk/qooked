@@ -88,7 +88,7 @@ void main() {
   float near = dot(sigma * sigma, vec4(0.3, 0.3, 0.3, 0.1));
   // A young past knows little about its noise, the neighbours know more.
   noise = mix(max(noise, near), noise, clamp((frames - 4.0) / 8.0, 0.0, 1.0));
-  imageStore(img2d[pc.now], px, now);
-  imageStore(img2d[pc.now_moments], px, vec4(m, frames, 0));
-  imageStore(img2d[pc.variance], px, vec4(noise * k));
+  imageStore(img2d[pc.now], px, sane(now));
+  imageStore(img2d[pc.now_moments], px, sane(vec4(m, frames, 0)));
+  imageStore(img2d[pc.variance], px, sane(vec4(noise * k)));
 }

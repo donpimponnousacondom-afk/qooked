@@ -99,6 +99,8 @@ pub struct Scene {
     pub body: Option<DrawEnt> = .None
     pub lights: Vec<DynLight> = []
     pub parts: Vec<Particle> = []
+    /// Chainsaws whose engine runs: our own first.
+    pub saws: Vec<Saw> = []
     /// Brightness of every light style now. 1.0 is style "m", the normal one.
     pub styles: Vec<f32> = []
     /// CONTENTS_ value at the eye: water, slime and lava tint and blur the picture.

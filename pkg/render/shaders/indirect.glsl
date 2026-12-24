@@ -63,7 +63,7 @@ vec3 bounce_shine(vec3 light, vec3 dir, vec3 r, vec3 ng, float rough) {
 
 // Rounds to what a half float can hold, up or down by chance. Cards may cut the rest off instead, and a mean over time that loses half a step
 // in every frame ends up several percent too dark. Seed rnd() before.
-vec4 to_half(vec4 v) { return uintBitsToFloat((floatBitsToUint(v) + (uint(rnd() * 8192.0) & 0x1fffu)) & 0xffffe000u); }
+vec4 to_half(vec4 v) { return uintBitsToFloat((floatBitsToUint(sane(v)) + (uint(rnd() * 8192.0) & 0x1fffu)) & 0xffffe000u); }
 
 // Eight points in a disc, spread evenly (Vogel), to be turned by a random angle.
 vec2 disc8(int i, float turn) {
