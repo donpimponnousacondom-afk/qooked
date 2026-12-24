@@ -35,6 +35,23 @@ test "grids of the largest maps" {
     }
 }
 
+test "a map whose box is nonsense gets a grid all the same" {
+    provide { std.sys.Host } {
+        let b: model.Bsp = open_test_map("lq_e0m4")?
+        let m: MapLamps = parse_lamps(b)
+        for size in [1.0e5f32, 1.0e9, 3.0e11, 3.0e38, std.f32.INFINITY] {
+            b.submodels[0].mins = q.v3(0.0 - size, 0.0 - size, 0.0 - size)
+            b.submodels[0].maxs = q.v3(size, size, size)
+            let g: LightGrid = build_grid(b, m.list)
+            assert g.cells.len() > 0 && g.cells.len() / 2 <= MAX_CELLS && g.items.len() > 0
+        }
+        // The wrong way round, as in a map without faces.
+        b.submodels[0].mins = q.v3(99999.0, 99999.0, 99999.0)
+        b.submodels[0].maxs = q.v3(-99999.0, -99999.0, -99999.0)
+        assert build_grid(b, m.list).cells.len() >= 2
+    }
+}
+
 test "lamps without a colour take that of what burns there, and nothing gets brighter" {
     for name in ["light_flame_large_yellow", "light_torch_small_walltorch", "light_flame_small_white", "light_fluoro", "light_globe", "light"] {
         let t: q.Vec3 = tint_of_class(name)

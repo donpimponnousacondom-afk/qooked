@@ -19,7 +19,8 @@ get actionlint 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 
 get shellcheck 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 \
   https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
 
-"$bin/actionlint" -shellcheck "$bin/shellcheck" -color
+# As strict as for the scripts below. Shellcheck reads this variable.
+SHELLCHECK_OPTS=--severity=warning "$bin/actionlint" -shellcheck "$bin/shellcheck" -color
 echo "actionlint: the workflows are fine"
 # Every file that starts like a shell script, new ones too.
 mapfile -t scripts < <(git grep --untracked -lIE '^#!.*\b(ba)?sh$' -- . ':!.claude')

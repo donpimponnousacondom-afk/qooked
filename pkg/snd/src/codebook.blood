@@ -70,11 +70,17 @@ priv fn lookup1_values(entries: u64, dims: u64) -> u64 {
     r
 }
 
-pub fn Codebook.read(p: [u8], mut b: Bits) -> Codebook fails { BadOgg } {
+/// Numbers that all books of a file may hold together: entries times dimensions. Real files stay far below.
+pub const BOOK_ROOM: u64 = 4_000_000
+
+/// `room` is what is left of BOOK_ROOM: a small file can ask for gigabytes.
+pub fn Codebook.read(p: [u8], mut b: Bits, mut room: u64) -> Codebook fails { BadOgg } {
     if b.read(p, 24) != 0x56_4342 { fail BadOgg { why: "a codebook does not start with BCV" } }
     let dims: u64 = b.read(p, 16).to_u64()
     let entries: u64 = b.read(p, 24).to_u64()
     if dims == 0 { fail BadOgg { why: "a codebook has no dimensions" } }
+    if entries * dims > room { fail BadOgg { why: "the codebooks are too large" } }
+    room -= entries * dims
     let lens: Vec<u8> = Vec.with_capacity(std.num.min(entries, 65536))
     if b.read(p, 1) == 0 {
         let sparse: bool = b.read(p, 1) == 1
@@ -103,7 +109,6 @@ priv fn read_values(p: [u8], mut b: Bits, entries: u64, dims: u64) -> Vec<f32> f
     let kind: u32 = b.read(p, 4)
     if kind == 0 { return [] }
     if kind > 2 { fail BadOgg { why: "a codebook has lookup type $kind" } }
-    if entries * dims > 4_000_000 { fail BadOgg { why: "a codebook is too large" } }
     let least: f64 = unpack_float(b.read(p, 32))
     let delta: f64 = unpack_float(b.read(p, 32))
     let bits: u32 = b.read(p, 4) + 1
