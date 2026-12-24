@@ -1,13 +1,207 @@
-// Runs programs and spawns what the map text says (PR_ExecuteProgram, ED_LoadFromFile, ED_Free).
+// Runs programs and spawns what the map text says (PR_ExecuteProgram, PR_RunError, PR_LoadProgs, ED_LoadFromFile, ED_Alloc, ED_Free).
 namespace sv
 
 /// PR_ExecuteProgram: runs a function to its end, with every builtin it calls. Function 0 is an error, as in C.
-pub fn execute(mut cx: q.Ctx, mut sv: Server, func: u32) fails { q.Stop } {}
+/// Whatever fails in here, the machine is usable afterwards: all running programs are dropped first.
+pub fn execute(mut cx: q.Ctx, mut sv: Server, func: u32) fails { q.Stop } {
+    if func == 0 || func.to_u64() >= sv.vm.funcs.len() {
+        if sv.vm.globals.len() > 0 {
+            let me: u32 = sv.vm.gu(progs.G_SELF)
+            if me != 0 && me < sv.vm.num_edicts { cx.print(sv.vm.print_edict(me)) }
+        }
+        sv.vm.unwind()
+        fail q.Stop.Error("PR_ExecuteProgram: NULL function")
+    }
+    sv.vm.trace = false
+    let first: i32 = sv.vm.funcs[func].first
+    if first < 0 {
+        // Map text or a think field that names a builtin. C runs whatever lies before the statements.
+        call_or_unwind(mut cx, mut sv, (0 - first).to_u32())?
+        return
+    }
+    let depth: u32 = sv.vm.enter(func)
+    while true {
+        let step: progs.Step = sv.vm.run(depth)
+        match step {
+            .Done => return
+            .Builtin(n) => call_or_unwind(mut cx, mut sv, n)?
+            .Fault(why) => run_error(mut cx, mut sv, why)?
+        }
+    }
+}
+
+priv fn call_or_unwind(mut cx: q.Ctx, mut sv: Server, n: u32) fails { q.Stop } {
+    call_builtin(mut cx, mut sv, n) catch {
+        e => {
+            sv.vm.unwind()
+            fail e
+        }
+    }
+}
+
+/// PR_RunError: says where the program was, drops it and ends the game.
+pub fn run_error(mut cx: q.Ctx, mut sv: Server, why: str) fails { q.Stop } {
+    let where_: str = sv.vm.stack_trace()
+    cx.print(where_)
+    if where_.len() > 0 && !where_.ends_with("\n") { cx.print("\n") }
+    cx.print("$why\n")
+    sv.vm.unwind()
+    fail q.Stop.Error("Program error")
+}
+
 /// ED_Alloc: a fresh entity. No room left ends the game.
-pub fn alloc_edict(mut cx: q.Ctx, mut sv: Server) -> u32 fails { q.Stop } { 0 }
+pub fn alloc_edict(mut cx: q.Ctx, mut sv: Server) -> u32 fails { q.Stop } {
+    let before: u32 = sv.vm.num_edicts
+    let .Some(e) = sv.vm.alloc(sv.maxclients + 1, sv.time) else {
+        fail q.Stop.Error("ED_Alloc: no free edicts (max_edicts is ${sv.vm.max_edicts})")
+    }
+    // A used one keeps its baseline, as in C.
+    if e >= before { sv.ents[e] = Ent {} }
+    e
+}
+
 /// ED_Free: takes an entity out of the world.
-pub fn free_edict(mut sv: Server, e: u32) {}
+pub fn free_edict(mut sv: Server, e: u32) {
+    unlink_edict(mut sv, e)
+    sv.vm.release(e, sv.time)
+    sv.ents[e].alpha = q.ENTALPHA_DEFAULT
+    sv.ents[e].scale = q.ENTSCALE_DEFAULT
+}
+
+/// ED_ParseEdict with the part that belongs to the engine: "alpha" works even when the programs do not know it (johnfitz).
+/// Use it instead of `vm.parse_edict` for maps and saved games.
+pub fn parse_edict(mut cx: q.Ctx, mut sv: Server, mut p: q.Parser, e: u32) -> Option<bool> {
+    let from: u64 = p.at
+    let got: Option<bool> = sv.vm.parse_edict(mut cx, mut p, e)
+    if got is .None { return .None }
+    let to: u64 = p.at
+    if key_value(mut p, from, to, "alpha") is .Some(v) { sv.ents[e].alpha = q.alpha_encode(q.atof(v).to_f32()) }
+    p.at = to
+    got
+}
+
+/// The last value of a key between two places of the text. Moves the parser.
+priv fn key_value(mut p: q.Parser, from: u64, to: u64, key: str) -> Option<str> {
+    let want: [u8] = key
+    // Nearly no entity has the key, so look for its bytes first.
+    if to < from + want.len() || !has_bytes(p.src, from, to, want) { return .None }
+    p.at = from
+    let found: Option<str> = .None
+    while p.at < to {
+        let .Some(k) = p.next() else { break }
+        if k == "}" { break }
+        let .Some(v) = p.next() else { break }
+        if std.text.trim_end(k) == key { found = .Some(v) }
+    }
+    found
+}
+
+priv fn has_bytes(src: [u8], from: u64, to: u64, want: [u8]) -> bool {
+    let n: u64 = want.len()
+    let at: u64 = from
+    let last: u64 = std.num.min(to, src.len())
+    while at + n <= last {
+        if src[at] == want[0] && src[at..at + n] == want { return true }
+        at += 1
+    }
+    false
+}
+
+/// Whether the skill or deathmatch leaves out an entity with these spawnflags.
+priv fn left_out(cx: q.Ctx, skill: i32, flags: i32) -> bool {
+    if cx.cv.on(.Deathmatch) { return flags & q.SPAWNFLAG_NOT_DEATHMATCH != 0 }
+    (skill == 0 && flags & q.SPAWNFLAG_NOT_EASY != 0)
+        || (skill == 1 && flags & q.SPAWNFLAG_NOT_MEDIUM != 0)
+        || (skill >= 2 && flags & q.SPAWNFLAG_NOT_HARD != 0)
+}
+
 /// ED_LoadFromFile: spawns the entities of a map, or none that the skill or deathmatch leaves out.
-pub fn load_entities(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {}
-/// PR_LoadProgs with the engine's checks: puts a new machine into `sv.vm`.
-pub fn load_progs(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {}
+pub fn load_entities(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
+    sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
+    let p: q.Parser = q.Parser.new(text)
+    let inhibited: u32 = 0
+    let first: bool = true
+    while true {
+        let .Some(word) = p.next() else { break }
+        if word != "{" { fail q.Stop.Error("ED_LoadFromFile: found $word when expecting {") }
+        let e: u32 = 0
+        if !first { e = alloc_edict(mut cx, mut sv)? }
+        first = false
+        let .Some(set) = parse_edict(mut cx, mut sv, mut p, e) else { fail q.Stop.Error("ED_ParseEdict: parse error") }
+        if !set { sv.vm.free[e] = true }
+
+        // Things of other skill levels, and what deathmatch does not want.
+        if left_out(cx, sv.skill, sv.vm.f(e, progs.E_SPAWNFLAGS).to_i32()) {
+            free_edict(mut sv, e)
+            inhibited += 1
+            continue
+        }
+        if sv.vm.u(e, progs.E_CLASSNAME) == 0 {
+            cx.print("No classname for:\n")
+            cx.print(sv.vm.print_edict(e))
+            free_edict(mut sv, e)
+            continue
+        }
+        let name: str = sv.vm.s(e, progs.E_CLASSNAME)
+        if cx.cv.on(.Nomonsters) && name.starts_with("monster_") {
+            free_edict(mut sv, e)
+            inhibited += 1
+            continue
+        }
+        let .Some(func) = sv.vm.function(name) else {
+            cx.print("No spawn function for:\n")
+            cx.print(sv.vm.print_edict(e))
+            free_edict(mut sv, e)
+            continue
+        }
+        let _ = signon_room(mut sv, 512)
+        sv.vm.set_gu(progs.G_SELF, e)
+        execute(mut cx, mut sv, func)?
+    }
+    cx.dprint("$inhibited entities inhibited\n")
+}
+
+// PR_PatchRereleaseBuiltins: functions of the 2021 progs that have another number, or only a name. Theirs above EX_BASE are private,
+// because QuakeSpasm's own numbers for them belong to DarkPlaces in every other mod.
+struct Patch { name: str, first: i32, to: i32 }
+
+priv fn patches() -> Vec<Patch> {
+    [
+        Patch { name: "centerprint", first: 0 - 90, to: 73 }, Patch { name: "bprint", first: 0 - 91, to: 23 },
+        Patch { name: "sprint", first: 0 - 92, to: 24 },
+        Patch { name: "ex_centerprint", first: 0, to: 73 }, Patch { name: "ex_bprint", first: 0, to: 23 },
+        Patch { name: "ex_sprint", first: 0, to: 24 }, Patch { name: "ex_finaleFinished", first: 0, to: 79 },
+        Patch { name: "ex_localsound", first: 0, to: 80 },
+        Patch { name: "ex_draw_point", first: 0, to: EX_FIXME }, Patch { name: "ex_draw_line", first: 0, to: EX_FIXME },
+        Patch { name: "ex_draw_arrow", first: 0, to: EX_FIXME }, Patch { name: "ex_draw_ray", first: 0, to: EX_FIXME },
+        Patch { name: "ex_draw_circle", first: 0, to: EX_FIXME }, Patch { name: "ex_draw_bounds", first: 0, to: EX_FIXME },
+        Patch { name: "ex_draw_worldtext", first: 0, to: EX_FIXME }, Patch { name: "ex_draw_sphere", first: 0, to: EX_FIXME },
+        Patch { name: "ex_draw_cylinder", first: 0, to: EX_FIXME },
+        Patch { name: "ex_CheckPlayerEXFlags", first: 0, to: EX_ZERO }, Patch { name: "ex_walkpathtogoal", first: 0, to: EX_ZERO },
+        Patch { name: "ex_bot_movetopoint", first: 0, to: EX_FIXME }, Patch { name: "ex_bot_followentity", first: 0, to: EX_FIXME },
+    ]
+}
+
+/// PR_HasGlobal
+priv fn has_global(vm: progs.Vm, name: str, value: f32) -> bool {
+    for d in vm.defs { if d.name == name { return d.kind == progs.EV_FLOAT && vm.gf(d.ofs) == value } }
+    false
+}
+
+/// PR_LoadProgs with the engine's checks: puts a new machine into `sv.vm`. Everything the builtins remember starts afresh.
+pub fn load_progs(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    let .Some(data) = cx.files.load("progs.dat") else { fail q.Stop.Error("PR_LoadProgs: couldn't load progs.dat") }
+    cx.dprint("Programs occupy ${data.len() / 1024}K.\n")
+    sv.vm = progs.load(data) catch { progs.BadProgs { why } => fail q.Stop.Error(why) }
+    sv.bi = Builtins {}
+    for p in patches() {
+        if sv.vm.function(p.name) is .Some(f) {
+            if sv.vm.funcs[f].first == p.first { sv.vm.funcs[f].first = 0 - p.to }
+        }
+    }
+    // PR_FindSupportedEffects: bits 16, 32 and 64 mean lights only in the 2021 progs. Arcane Dimensions explodes with 32.
+    let lights: bool = has_global(sv.vm, "EF_QUADLIGHT", 16.0)
+        && (has_global(sv.vm, "EF_PENTLIGHT", 32.0) || has_global(sv.vm, "EF_PENTALIGHT", 32.0))
+    sv.bi.effects_mask = if lights { 0 - 1 } else { NO_QEX_LIGHTS }
+    load_texts(mut cx, mut sv.bi)
+}
