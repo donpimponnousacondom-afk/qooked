@@ -44,6 +44,11 @@ test "hosting and joining by keys: new game, search, address, setup, and why it 
         lan.run(60)
         assert lan.playing() == 2 && lan.games[1].ui.dest == .Game && !lan.games[1].ui.loading
 
+        lan.run(60)
+        lan.say(1, "slist")
+        lan.run(120)
+        assert lan.said[1].contains("start            2/ 3\n== end list ==")
+
         // The other types an address: first one where nobody answers, and the page says so.
         lan.page(2, "menu_join", 2)
         lan.write(2, "10.0.0.77")
