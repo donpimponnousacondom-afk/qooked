@@ -1,0 +1,13 @@
+// The menus (menu.c), with pages for the options that Qooked adds.
+namespace ui
+
+pub struct Menu {}
+
+/// M_Keydown, M_Charinput, M_Draw, M_Menu_Main_f and friends.
+pub fn menu_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32) {}
+pub fn menu_char(mut cx: q.Ctx, mut u: Ui, ch: i32) {}
+pub fn menu_draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {}
+/// Opens a page by the name of its command: "menu_main", "menu_singleplayer", "menu_options", "menu_keys", "menu_video", "help",
+/// "menu_quit", ... True if there is such a page.
+pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool { false }
+pub fn menu_close(mut u: Ui) { u.dest = .Game }

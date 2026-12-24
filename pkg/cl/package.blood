@@ -1,0 +1,6 @@
+Package {
+    name: "cl"
+    src: "src"
+    deps: [Dep { name: "q" }, Dep { name: "model" }]
+    test_caps: [.Fs]
+}

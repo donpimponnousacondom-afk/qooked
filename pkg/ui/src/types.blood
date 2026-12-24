@@ -1,0 +1,35 @@
+// Console, keys, menu, status bar, texts on the screen. Everything it draws is a list of q.Quad with pictures from `pics`.
+namespace ui
+
+/// keydest_t: who gets the keys.
+@derive(Copy, Eq, Show)
+pub enum KeyDest { Game, Console, Message, Menu }
+
+pub struct Ui {
+    pub dest: KeyDest = .Console
+    /// Size of the window in pixels and factor of the 320x200 layouts, set by `resize`.
+    pub w: f32 = 1280.0
+    pub h: f32 = 720.0
+    pub scale: f32 = 3.0
+    /// Pictures so far. The renderer uploads new ones; a changed picture gets a new entry. Entry 0 is "conchars" (128 x 128).
+    pub pics: Vec<q.Pic> = []
+    /// Lines of saved games for the menu, slot 0..19; the host fills it when `wants_saves` is set.
+    pub saves: Vec<Option<str>> = []
+    pub wants_saves: bool = false
+    /// Servers in the local network, for the menu: name, map, players, address.
+    pub servers: Vec<[str; 4]> = []
+    pub wants_servers: bool = false
+    /// SCR_BeginLoadingPlaque: shows the "loading" picture.
+    pub loading: bool = false
+    /// Set by `screenshot`: the host takes a picture after this frame.
+    pub wants_shot: bool = false
+    /// Frames of the last second, for scr_showfps.
+    pub fps: f32 = 0.0
+
+    /// Private to console.blood, keys.blood, draw.blood and screen.blood.
+    pub con: Console = Console {}
+    /// Private to menu*.blood.
+    pub menu: Menu = Menu {}
+    /// Private to sbar.blood.
+    pub sbar: Sbar = Sbar {}
+}

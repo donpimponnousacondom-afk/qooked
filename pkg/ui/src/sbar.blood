@@ -1,0 +1,11 @@
+// The status bar, scores and intermission (sbar.c).
+namespace ui
+
+pub struct Sbar {}
+
+/// Sbar_Init: loads the pictures of gfx.wad, also those of the mission packs and of the chainsaw if they exist.
+pub fn sbar_init(mut cx: q.Ctx, mut u: Ui) {}
+/// Sbar_Draw, Sbar_IntermissionOverlay, Sbar_FinaleOverlay
+pub fn sbar_draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {}
+/// Height in window pixels that the bar hides at the bottom (sb_lines).
+pub fn sbar_lines(cx: q.Ctx, u: Ui, c: cl.Client) -> f32 { 0.0 }

@@ -1,0 +1,13 @@
+// The whole game without window, sound card and graphics card (host.c, the other half of host_cmd.c).
+namespace host
+
+/// All state of a running game.
+pub struct Game {
+    pub cx: q.Ctx = q.Ctx.new()
+    pub sv: sv.Server = sv.Server {}
+    pub cl: cl.Client = cl.Client {}
+    pub ui: ui.Ui = ui.Ui {}
+    pub scene: q.Scene = q.Scene {}
+    pub quads: Vec<q.Quad> = []
+    pub quit: bool = false
+}

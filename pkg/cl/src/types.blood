@@ -1,0 +1,174 @@
+// The state of the client (client.h, render.h). Packets wait in `inbox` and `outbox`, the host carries them. What the player sees and
+// hears leaves as data: a q.Scene, a list of q.SndCmd and texts.
+namespace cl
+
+@derive(Copy, Eq, Show)
+pub enum ConnState { Disconnected, Connecting, Connected }
+
+/// entity_t: something the server told us about, with what is needed to move and animate it smoothly.
+@derive(Copy)
+pub struct Ent {
+    /// The model changed or it was out of sight: no smooth movement from the old place.
+    pub forcelink: bool = false
+    pub update_type: i32 = 0
+    pub baseline: q.EntityState = q.EntityState {}
+    /// Time of the last update.
+    pub msgtime: f64 = 0.0
+    /// The last two updates, 0 is the newest.
+    pub msg_origins: [q.Vec3; 2] = [q.Vec3 {}, q.Vec3 {}]
+    pub origin: q.Vec3 = q.Vec3 {}
+    pub msg_angles: [q.Vec3; 2] = [q.Vec3 {}, q.Vec3 {}]
+    pub angles: q.Vec3 = q.Vec3 {}
+    /// Number in Client.model_precache, 0 for nothing.
+    pub modelindex: i32 = 0
+    /// Entry of Client.models, `.None` for nothing to draw.
+    pub model: Option<u32> = .None
+    pub frame: i32 = 0
+    pub syncbase: f32 = 0.0
+    pub colormap: i32 = 0
+    pub effects: i32 = 0
+    pub skinnum: i32 = 0
+    pub alpha: i32 = 0
+    pub scale: i32 = 16
+    /// Animation between poses (R_SetupAliasFrame) and movement in steps (R_SetupEntityTransform).
+    pub lerpflags: u32 = 0
+    pub lerpstart: f32 = 0.0
+    pub lerptime: f32 = 0.0
+    pub lerpfinish: f32 = 0.0
+    pub previouspose: i32 = 0
+    pub currentpose: i32 = 0
+    pub movelerpstart: f32 = 0.0
+    pub previousorigin: q.Vec3 = q.Vec3 {}
+    pub currentorigin: q.Vec3 = q.Vec3 {}
+    pub previousangles: q.Vec3 = q.Vec3 {}
+    pub currentangles: q.Vec3 = q.Vec3 {}
+    /// It was drawn in the last frame that was built (for `DrawEnt.jumped`).
+    pub seen: bool = false
+}
+pub const LERP_MOVESTEP: u32 = 1
+pub const LERP_RESETANIM: u32 = 2
+pub const LERP_RESETANIM2: u32 = 4
+pub const LERP_RESETMOVE: u32 = 8
+pub const LERP_FINISH: u32 = 16
+
+/// dlight_t
+@derive(Copy)
+pub struct Light {
+    pub origin: q.Vec3 = q.Vec3 {}
+    pub radius: f32 = 0.0
+    pub die: f32 = 0.0
+    pub decay: f32 = 0.0
+    pub minlight: f32 = 0.0
+    pub key: i32 = 0
+    pub color: q.Vec3 = q.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+}
+
+pub struct Score { pub name: str = "", pub entertime: f32 = 0.0, pub frags: i32 = 0, pub colors: i32 = 0 }
+
+/// cshift_t: red, green, blue 0..255, percent 0..256
+@derive(Copy)
+pub struct Shift { pub r: i32 = 0, pub g: i32 = 0, pub b: i32 = 0, pub percent: f32 = 0.0 }
+pub const CSHIFT_CONTENTS: u64 = 0
+pub const CSHIFT_DAMAGE: u64 = 1
+pub const CSHIFT_BONUS: u64 = 2
+pub const CSHIFT_POWERUP: u64 = 3
+
+/// client_static_t: lives as long as the program.
+pub struct Static {
+    pub state: ConnState = .Disconnected
+    /// 0..4, signon messages received. 4: the first frame can be drawn.
+    pub signon: i32 = 0
+    /// The host's number for the connection.
+    pub conn: u32 = 0
+    /// Reliable message that is being written.
+    pub message: q.Msg = q.Msg.new(64000)
+    pub inbox: Vec<q.Packet> = []
+    pub outbox: Vec<q.Packet> = []
+    pub can_send: bool = true
+    /// Demos in the loop of `startdemos`, and which one is next, -1 for none.
+    pub demos: Vec<str> = []
+    pub demonum: i32 = -1
+    pub recording: bool = false
+    pub playing: bool = false
+    pub demopaused: bool = false
+    pub timedemo: bool = false
+    pub forcetrack: i32 = -1
+}
+
+/// client_state_t: starts again with every map.
+pub struct State {
+    pub movemessages: i32 = 0
+    pub cmd: q.UserCmd = q.UserCmd {}
+    pub stats: [i32; 32] = [0; 32]
+    pub items: i32 = 0
+    pub item_gettime: [f32; 32] = [0.0; 32]
+    pub faceanimtime: f32 = 0.0
+    pub cshifts: [Shift; 4] = [Shift {}, Shift {}, Shift {}, Shift {}]
+    pub mviewangles: [q.Vec3; 2] = [q.Vec3 {}, q.Vec3 {}]
+    pub viewangles: q.Vec3 = q.Vec3 {}
+    pub mvelocity: [q.Vec3; 2] = [q.Vec3 {}, q.Vec3 {}]
+    pub velocity: q.Vec3 = q.Vec3 {}
+    pub punchangle: q.Vec3 = q.Vec3 {}
+    pub idealpitch: f32 = 0.0
+    pub pitchvel: f32 = 0.0
+    pub nodrift: bool = false
+    pub driftmove: f32 = 0.0
+    pub laststop: f64 = 0.0
+    pub viewheight: f32 = 0.0
+    pub crouch: f32 = 0.0
+    pub paused: bool = false
+    pub onground: bool = false
+    pub inwater: bool = false
+    /// 0 none, 1 scores, 2 finale text, 3 cutscene.
+    pub intermission: i32 = 0
+    pub completed_time: i32 = 0
+    pub mtime: [f64; 2] = [0.0; 2]
+    pub time: f64 = 0.0
+    pub oldtime: f64 = 0.0
+    pub last_received_message: f64 = 0.0
+    /// Names from the server; `model_at` gives the entry of Client.models.
+    pub model_precache: Vec<str> = []
+    pub model_at: Vec<u32> = []
+    pub sound_precache: Vec<str> = []
+    pub mapname: str = ""
+    pub levelname: str = ""
+    pub viewentity: i32 = 0
+    pub maxclients: i32 = 0
+    pub gametype: i32 = 0
+    /// Entry of Client.models for the map, once it is loaded.
+    pub worldmodel: Option<u32> = .None
+    pub cdtrack: i32 = 0
+    pub looptrack: i32 = 0
+    pub scores: Vec<Score> = []
+    pub protocol: i32 = 0
+    pub protocolflags: u32 = 0
+    /// Style text ("mmamammm") of each of the 64 light styles.
+    pub lightstyles: Vec<str> = []
+    /// SCR_CenterPrint and the finale: text, when it started, when it disappears (client time).
+    pub center: str = ""
+    pub center_start: f64 = 0.0
+    pub center_off: f64 = 0.0
+}
+
+pub struct Client {
+    pub cls: Static = Static {}
+    pub st: State = State {}
+    pub ents: Vec<Ent> = []
+    pub statics: Vec<Ent> = []
+    pub lights: Vec<Light> = []
+    /// The weapon in view (cl.viewent).
+    pub viewent: Ent = Ent {}
+    pub models: model.Models = model.Models {}
+    /// What the mixer should do, in order. The host takes it every frame.
+    pub sounds: Vec<q.SndCmd> = []
+    /// Where the player's eye is after `build_scene` (r_refdef.vieworg), with its directions, for the mixer.
+    pub eye: q.Vec3 = q.Vec3 {}
+    pub eye_axes: q.Axes = q.Axes { forward: q.Vec3 { x: 1.0 }, right: q.Vec3 { y: -1.0 }, up: q.Vec3 { z: 1.0 } }
+    /// CONTENTS_ at the eye.
+    pub eye_contents: i32 = -1
+
+    /// Private to parse.blood, main.blood, demo.blood and tent.blood.
+    pub p: ParseState = ParseState {}
+    /// Private to input.blood, view.blood, parts.blood and scene.blood.
+    pub v: ViewState = ViewState {}
+}

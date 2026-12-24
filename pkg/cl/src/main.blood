@@ -1,0 +1,26 @@
+// Follows what the server says (cl_main.c, cl_parse.c, cl_demo.c, cl_tent.c).
+namespace cl
+
+pub struct ParseState {}
+
+pub fn Client.new() -> Client { Client {} }
+/// CL_ClearState: forgets the map.
+pub fn clear_state(mut c: Client) {}
+/// CL_EstablishConnection, once the host has a connection: waits for the signon.
+pub fn begin(mut cx: q.Ctx, mut c: Client, conn: u32) {}
+/// CL_Disconnect: says goodbye, stops demos and sounds. The host then closes the connection.
+pub fn disconnect(mut cx: q.Ctx, mut c: Client) {}
+/// CL_ReadFromServer: advances client time by `cx.frametime`, reads packets or the demo, moves entities, beams, lights.
+pub fn read_from_server(mut cx: q.Ctx, mut c: Client) fails { q.Stop } {}
+/// CL_SendCmd: puts the player's movement and pending text into `outbox`. `move` comes from input.blood.
+pub fn send_cmd(mut cx: q.Ctx, mut c: Client) {}
+/// Cmd_ForwardToServer: a console line for the server.
+pub fn forward(mut cx: q.Ctx, mut c: Client, line: str) {}
+/// CL_NextDemo
+pub fn next_demo(mut cx: q.Ctx, mut c: Client) {}
+/// record, stop, playdemo, timedemo, startdemos, demos, stopdemo, entities, viewpos, reconnect helpers: true if it was one of them.
+/// A finished recording leaves in `take_recording` as name and bytes; the host writes it.
+pub fn demo_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool fails { q.Stop } { false }
+pub fn take_recording(mut c: Client) -> Option<(str, Vec<u8>)> { .None }
+/// CL_AllocDlight: a light that replaces the one with the same key, the oldest dead one or the first.
+pub fn alloc_light(mut c: Client, key: i32) -> u64 { 0 }

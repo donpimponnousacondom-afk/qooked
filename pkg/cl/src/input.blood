@@ -1,0 +1,15 @@
+// Buttons and mouse become movement (cl_input.c, the mouse part of in_sdl.c).
+namespace cl
+
+/// +forward, -forward, +attack, impulse, centerview, force_centerview, bf, v_cshift ...: true if it was one of them. The key
+/// number that caused it is the last argument, as Key_Event adds it.
+pub fn input_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool { false }
+/// IN_Move: raw mouse motion and gamepad sticks (-1..1 each: move x, move y, look x, look y) since the last call.
+pub fn mouse_move(mut cx: q.Ctx, mut c: Client, dx: f32, dy: f32) {}
+pub fn sticks(mut c: Client, move_x: f32, move_y: f32, look_x: f32, look_y: f32) {}
+/// CL_AdjustAngles, CL_BaseMove: once per frame before `send_cmd`. The result is `st.cmd`.
+pub fn build_move(mut cx: q.Ctx, mut c: Client) {}
+/// CL_ClearInput: all buttons up (menu opens, focus lost).
+pub fn release_buttons(mut c: Client) {}
+/// The buttons and the impulse for CL_SendMove, which clears "pressed since last time".
+pub fn take_buttons(mut c: Client) -> (i32, i32) { (0, 0) }

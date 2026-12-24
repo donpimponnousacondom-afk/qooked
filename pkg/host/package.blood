@@ -1,0 +1,6 @@
+Package {
+    name: "host"
+    src: "src"
+    deps: [Dep { name: "q" }, Dep { name: "model" }, Dep { name: "progs" }, Dep { name: "sv" }, Dep { name: "cl" }, Dep { name: "ui" }]
+    test_caps: [.Fs]
+}

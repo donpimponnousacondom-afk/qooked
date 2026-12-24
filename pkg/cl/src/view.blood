@@ -1,0 +1,30 @@
+// Camera, tints, particles and the scene for the renderer (view.c, chase.c, r_part.c, parts of gl_rmain.c, r_alias.c, gl_rlight.c).
+namespace cl
+
+pub struct ViewState {}
+
+/// V_RenderView and the client's half of R_RenderView: fills the scene for a window of w by h pixels, `view` being the part of it
+/// that shows the world. Also sets `eye`, `eye_axes`, `eye_contents`. Particles move by `cx.frametime`.
+pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene) {}
+/// V_ParseDamage, called by the parser: blood and armour lost, and where it came from.
+pub fn damage(mut cx: q.Ctx, mut c: Client, armor: i32, blood: i32, from: q.Vec3) {}
+/// V_StartPitchDrift, V_StopPitchDrift
+pub fn start_pitch_drift(mut cx: q.Ctx, mut c: Client) {}
+pub fn stop_pitch_drift(mut c: Client) {}
+/// Colour of the bonus flash (bf).
+pub fn bonus_flash(mut c: Client) {}
+
+// Particles (r_part.c). All of them may also add other things that suit the renderer, such as short lights.
+pub fn clear_particles(mut c: Client) {}
+/// R_RunParticleEffect: svc_particle. Count 1024 is an explosion.
+pub fn particle_effect(mut cx: q.Ctx, mut c: Client, org: q.Vec3, dir: q.Vec3, color: i32, count: i32) {}
+/// R_ParticleExplosion, R_ParticleExplosion2, R_BlobExplosion, R_LavaSplash, R_TeleportSplash
+pub fn particle_explosion(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {}
+pub fn particle_explosion2(mut cx: q.Ctx, mut c: Client, org: q.Vec3, first: i32, length: i32) {}
+pub fn blob_explosion(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {}
+pub fn lava_splash(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {}
+pub fn teleport_splash(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {}
+/// R_RocketTrail: kind 0 rocket, 1 smoke, 2 blood, 3 tracer, 4 slight blood, 5 tracer 2, 6 voor.
+pub fn rocket_trail(mut cx: q.Ctx, mut c: Client, start: q.Vec3, end: q.Vec3, kind: i32) {}
+/// R_EntityParticles: the cloud around EF_BRIGHTFIELD.
+pub fn entity_particles(mut cx: q.Ctx, mut c: Client, org: q.Vec3) {}
