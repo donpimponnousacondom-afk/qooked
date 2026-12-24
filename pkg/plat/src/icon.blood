@@ -1,0 +1,57 @@
+// The program's picture: a saw blade that is also a Q. Drawn here, so there is no file to lose.
+namespace plat
+
+/// `side * side` pixels, 0xAARRGGBB, top row first.
+pub fn icon(side: u32) -> Vec<u32> {
+    let n: u64 = side.to_u64()
+    let out: Vec<u32> = Vec.with_capacity(n * n)
+    for y in 0..n {
+        for x in 0..n {
+            // 16 samples for each pixel make the edges smooth.
+            let sum: [f32; 4] = [0.0; 4]
+            for s in 0u64..16 {
+                let u: f32 = (x.to_f32() + (s % 4).to_f32() * 0.25 + 0.125) / side.to_f32() * 2.0 - 1.0
+                let v: f32 = (y.to_f32() + (s / 4).to_f32() * 0.25 + 0.125) / side.to_f32() * 2.0 - 1.0
+                let c: [f32; 4] = icon_at(u, v)
+                sum[0] += c[0] * c[3]
+                sum[1] += c[1] * c[3]
+                sum[2] += c[2] * c[3]
+                sum[3] += c[3]
+            }
+            let a: f32 = if sum[3] > 0.0 { sum[3] } else { 1.0 }
+            let px: u32 = (sum[3] / 16.0 * 255.0 + 0.5).to_u32() << 24
+            px |= (sum[0] / a * 255.0 + 0.5).to_u32() << 16
+            px |= (sum[1] / a * 255.0 + 0.5).to_u32() << 8
+            px |= (sum[2] / a * 255.0 + 0.5).to_u32()
+            out.push(px)
+        }
+    }
+    out
+}
+
+/// Red, green, blue and cover at a point, -1..1 in both directions, down positive.
+fn icon_at(u: f32, v: f32) -> [f32; 4] {
+    // The tail of the Q: a spike that starts inside the ring and runs out of it to the lower right.
+    let along: f32 = (u + v) * 0.70710678
+    let across: f32 = ((u - v) * 0.70710678).abs()
+    if along > 0.22 && along < 1.22 {
+        let half: f32 = 0.17 * (1.22 - along)
+        if across < half {
+            let shine: f32 = if u > v { 1.0 } else { 0.72 }
+            return [0.93 * shine, 0.90 * shine, 0.84 * shine, 1.0]
+        }
+        // A dark line around it keeps it apart from the blade.
+        if across < half + 0.06 { return [0.09, 0.05, 0.04, 1.0] }
+    }
+    let r: f32 = (u * u + v * v).sqrt()
+    let turn: f32 = std.f32.atan2(v, u) / std.f32.TAU + 1.0
+    let tooth: f32 = turn * 11.0 - (turn * 11.0).floor()
+    let edge: f32 = 0.74 + 0.21 * tooth
+    if r > edge { return [0.0, 0.0, 0.0, 0.0] }
+    if r > edge - 0.05 || (r > 0.36 && r < 0.41) { return [0.09, 0.05, 0.04, 1.0] }
+    if r <= 0.36 { return [0.0, 0.0, 0.0, 0.0] }
+    // Hot at the lower left, rust at the upper right, with two turned grooves.
+    let heat: f32 = std.f32.clamp(0.5 + (v - u) * 0.42, 0.0, 1.0)
+    let groove: f32 = if (r > 0.53 && r < 0.56) || (r > 0.64 && r < 0.67) { 0.72 } else { 1.0 }
+    [(0.52 + 0.48 * heat) * groove, (0.17 + 0.45 * heat * heat) * groove, (0.07 + 0.08 * heat) * groove, 1.0]
+}

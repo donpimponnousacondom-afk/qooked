@@ -13,6 +13,7 @@ fn start(hooks: u64) -> Info needs { Vk } {
     let bad = Vk.init(Config { hooks: hooks, width: 320, height: 200, validate: 1 }, mut info)
     if bad != 0 { dbg(error_text()) }
     assert bad == 0
+    if info.validation == 0 { dbg("no validation layer: run tools/deps/vulkan.sh once") }
     assert info.validation == 1
     info
 }
@@ -43,7 +44,7 @@ test "Blood and C agree on every field" {
         let q = Geom {}
         let t = Instance {}
         Kit.fill(mut c, mut i, mut s, mut d, mut r, mut p, mut q, mut t)
-        assert c.hooks == 1 && c.width == 2 && c.height == 3 && c.vsync == 4 && c.hdr == 5 && c.validate == 6 && c.device == -7 && c.frames == 8
+        assert c.hooks == 1 && c.width == 2 && c.height == 3 && c.vsync == 4 && c.hdr == 5 && c.validate == 6 && c.device == -7 && c.frames == 8 && c.careful == 9
         assert i.name[0] == 1 && i.driver[0] == 2 && i.vendor == 3 && i.device_type == 4 && i.driver_version == 5 && i.api_version == 6
         assert i.ray_query == 7 && i.position_fetch == 8 && i.swap_w == 9 && i.swap_h == 10 && i.swap_hdr == 11 && i.hdr_offered == 12
         assert i.max_nits == 13.0 && i.memory_mb == 14 && i.validation == 15 && i.bc == 16 && i.subgroup == 17 && i.timestamps == 18 && i.devices == 19
@@ -130,6 +131,11 @@ test "images keep what is put into them" {
         let v = Vk.img_view(a, 1)
         let four: [u8; 16] = [0; 16]
         assert v != 0 && v != a && Vk.img_get_u8(v, 0, 0, mut four) == 0 && four[5] == 100
+        // A rectangle, over what was there.
+        assert Vk.img_put_u8(a, 0, 1, px) == 0
+        assert Vk.img_put_rect_u8(a, 0, 1, 1, 2, 2, 1, [1, 2, 3, 4, 5, 6, 7, 8]) == 0
+        assert Vk.img_get_u8(a, 0, 1, mut got) == 0
+        assert got[35] == px[35] && got[36] == 1 && got[43] == 8 && got[44] == px[44]
         // Half floats convert and round trip.
         let h = Vk.img_new(ImageDesc { w: 2, h: 2, format: FMT_RGBA16F, usage: USE_STORAGE })
         let hv: [f32; 16] = [0.0, 1.0, -2.5, 65504.0, 0.5, 0.25, 0.000061035156, 5.9604645e-8f32, 100.0, 1e9, -1e9, 3.0, 1.0, 2.0, 3.0, 4.0]
@@ -167,10 +173,11 @@ test "images keep what is put into them" {
         // Mistakes.
         assert Vk.img_put_u8(a, 0, 0, [1, 2, 3]) == 1
         assert Vk.img_put_u8(a, 9, 0, px) == 1
+        assert Vk.img_put_rect_u32(a, 0, 0, 3, 0, 2, 1, [1, 2]) == 1
         assert Vk.img_new(ImageDesc { w: 0 }) == 0
         assert Vk.img_new(ImageDesc { w: 1000000, h: 4 }) == 0
         assert Vk.img_new(ImageDesc { format: FMT_D32F, usage: USE_STORAGE }) == 0
-        finish(5)
+        finish(6)
     }
 }
 

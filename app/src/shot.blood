@@ -13,12 +13,14 @@ struct ShotOptions {
     time: f64 = 1.0
     dt: f32 = 0.016666667
     out: str = "out/shot.png"
+    dump: str = ""
     data: str = "data"
     gun: str = ""
     move_by: q.Vec3 = q.Vec3 {}
     turn_by: q.Vec3 = q.Vec3 {}
     lights: Vec<q.DynLight> = []
     sets: Vec<str> = []
+    also: Vec<str> = []
     ents: bool = true
     validate: bool = false
     speeds: bool = false
@@ -44,6 +46,8 @@ shot --map lq_e1m1 --at "x y z" --angles "pitch yaw roll" --size 640x360 --frame
   --fx-at "x y z"           where, otherwise 160 units before the eye
   --fx-time T               its age in the last frame, 0.2
   --no-ents                 only the map
+  --dump FILE               view depth of each pixel as numbers of 32 bits, for comparisons
+  --also "lq_e1m2 start"    load these maps first, one after the other, and tell what stays in memory
   --speeds                  milliseconds of each pass
   --validate                with the validation layer; any message makes it fail
   --data DIR                game files, "data"
@@ -104,6 +108,10 @@ priv fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
             o.dt = q.atof(v).to_f32()
         } else if a == "--out" {
             o.out = v
+        } else if a == "--dump" {
+            o.dump = v
+        } else if a == "--also" {
+            o.also = v.trim().split(" ")
         } else if a == "--data" {
             o.data = v
         } else if a == "--fx" {
@@ -138,11 +146,14 @@ priv fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
 
 /// Reads the game files a picture needs: the map, the models, the pictures and the shaders.
 priv fn shot_files(mut cx: q.Ctx, o: ShotOptions) needs { std.sys.Fs } fails { ShotError } {
-    let maps: Vec<str> = ["maps/${o.map}.bsp", "maps/${o.map}.lit", "maps/${o.map}.ent"]
-    for m in maps { read_into(mut cx, o.data, m)? }
+    read_map_files(mut cx, o.data, o.map)?
+    for m in o.also { read_map_files(mut cx, o.data, m)? }
     for d in ["maps", "progs", "gfx", "gfx/env"] { read_folder(mut cx, o.data, d)? }
     read_into(mut cx, o.data, "gfx.wad")?
     for d in ["shaders", "gfx", "gfx/env", "env", "materials"] { read_folder(mut cx, "assets/qooked", d)? }
+}
+priv fn read_map_files(mut cx: q.Ctx, root: str, map: str) needs { std.sys.Fs } fails { ShotError } {
+    for end in ["bsp", "lit", "ent"] { read_into(mut cx, root, "maps/$map.$end")? }
 }
 priv fn read_into(mut cx: q.Ctx, root: str, name: str) needs { std.sys.Fs } fails { ShotError } {
     let path: str = "$root/$name"
@@ -172,9 +183,13 @@ priv fn shot_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         let v: str = if w.len() > 1 { w[1].clone() } else { "" }
         if !cx.cv.set_name(w[0], v) { fail ShotError { why: "there is no setting ${w[0]}" } }
     }
+    if o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
+    let r: render.Renderer = render.Renderer.new(mut cx, render.Config { width: o.w, height: o.h, validate: if o.validate { 1 } else { 0 } })?
+    if o.validate && r.info.validation == 0 { fail ShotError { why: "the validation layer is not there" } }
     let models: model.Models = model.Models {}
+    for i in 0..o.also.len() { try_map(mut cx, mut r, mut models, o, o.also[i], i + 1)? }
     let .Some(world) = models.load_world(mut cx, "maps/${o.map}.bsp") else { fail ShotError { why: "no map ${o.map} in ${o.data}: ${cx.out}" } }
-    let sc: q.Scene = q.Scene { world: .Some(world), map_serial: 1, dt: o.dt }
+    let sc: q.Scene = q.Scene { world: .Some(world), map_serial: 1 + o.also.len(), dt: o.dt }
     let at: q.Vec3 = o.at
     let angles: q.Vec3 = o.angles
     let bsp: u32 = models.bsp_of(world) ?? 0
@@ -185,9 +200,6 @@ priv fn shot_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     sc.lights = o.lights.clone()
     let gun: u32 = if o.gun.len() > 0 { models.load(mut cx, o.gun) } else { 0 }
 
-    if o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
-    let r: render.Renderer = render.Renderer.new(mut cx, render.Config { width: o.w, height: o.h, validate: if o.validate { 1 } else { 0 } })?
-    if o.validate && r.info.validation == 0 { fail ShotError { why: "the validation layer is not there" } }
     let start: u64 = std.sys.Clock.now()
     let things_only: u64 = sc.ents.len()
     for n in 0..o.frames {
@@ -212,6 +224,7 @@ priv fn shot_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     let (w, h, px) = r.picture()?
     let ms: u64 = (std.sys.Clock.now() - start) / 1_000_000 / o.frames.to_u64()
     if o.speeds { print_speeds() }
+    if o.dump.len() > 0 { dump_depth(r, o.dump)? }
     let bytes: Vec<u8> = render.png(w, h, px)
     std.sys.Fs.make_dir_all(std.path.parent(o.out) ?? ".") catch { _ => {} }
     std.sys.Fs.write(o.out, bytes) catch { _ => fail ShotError { why: "cannot write ${o.out}" } }
@@ -236,6 +249,42 @@ priv fn shot_effect(mut cx: q.Ctx, mut models: model.Models, o: ShotOptions, thi
     for e in d.ents { sc.ents.push(e) }
     for p in d.parts { sc.parts.push(p) }
     for l in d.lights { sc.lights.push(l) }
+}
+
+/// Loads a map and draws two small frames from where the player starts.
+priv fn try_map(mut cx: q.Ctx, mut r: render.Renderer, mut models: model.Models, o: ShotOptions, map: str, serial: u64) needs { gpu.Vk, render.Pod, std.sys.Clock, std.sys.Stdio } fails { ShotError, render.RenderError } {
+    let start: u64 = std.sys.Clock.now()
+    let .Some(world) = models.load_world(mut cx, "maps/$map.bsp") else { fail ShotError { why: "no map $map" } }
+    let bsp: u32 = models.bsp_of(world) ?? 0
+    let sc: q.Scene = q.Scene { world: .Some(world), map_serial: serial, dt: o.dt, time: 1.0, styles: q_styles(1.0) }
+    let v: q.View = q.View { w: o.w.to_f32(), h: o.h.to_f32() }
+    player_start(models.bsps[bsp].entities, mut v.org, mut v.angles)
+    sc.view = v
+    if o.ents { place_things(mut cx, mut models, bsp, map_things(models.bsps[bsp]), mut sc) }
+    let loaded: u64 = std.sys.Clock.now()
+    for n in 0..2 {
+        sc.cut = n == 0
+        for e in mut sc.ents { animate_thing(models, mut e, sc.time) }
+        let st: u32 = r.frame(mut cx, models, sc, [], [], o.w, o.h)?
+        if st != gpu.FRAME_OK { fail ShotError { why: "$map: state $st" } }
+    }
+    if gpu.Vk.wait_idle() != 0 { fail ShotError { why: "$map: ${gpu.error_text()}" } }
+    let s: gpu.Stats = gpu.Stats {}
+    gpu.Vk.stats(mut s)
+    let read: u64 = (loaded - start) / 1_000_000
+    let drawn: u64 = (std.sys.Clock.now() - loaded) / 1_000_000
+    std.sys.Stdio.eprintln("$map: read in $read ms, two frames $drawn ms, ${sc.ents.len()} things; ${s.memory / 1048576} MB, ${s.buffers} buffers, ${s.images} images, ${s.blases} structures, ${s.validation} messages, ${s.errors} errors")
+}
+
+priv fn dump_depth(r: render.Renderer, file: str) needs { gpu.Vk, std.sys.Fs } fails { ShotError } {
+    let n: u64 = r.fr.d.size[0].to_u64() * r.fr.d.size[1].to_u64()
+    let z: Vec<f32> = Vec.with_capacity(n)
+    for _i in 0..n { z.push(0.0) }
+    // The frame is over: its images are the last frame's now.
+    if gpu.Vk.img_get_f32(r.fr.d.img.prev_viewz, 0, 0, mut z) != 0 { fail ShotError { why: gpu.error_text() } }
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n * 4)
+    for v in z { b.push_u32_le(v.to_bits()) }
+    std.sys.Fs.write(file, std.bytes.Bytes.into_vec(move b)) catch { _ => fail ShotError { why: "cannot write $file" } }
 }
 
 priv fn print_speeds() needs { gpu.Vk, std.sys.Stdio } {

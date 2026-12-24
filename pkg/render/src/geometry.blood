@@ -45,7 +45,13 @@ pub struct Geometry {
     pub was: Camera = Camera {}
     pub started: bool = false
     pub clear: bool = false
+    /// Visibility: the leaf the clusters were marked for, its bits, and the clusters of this frame by distance.
+    pub seen_from: u32 = 0xffff_fffe
+    pub pvs: Vec<u8> = []
+    pub near: Vec<Cluster> = []
     pub pipe: u32 = 0
+    /// The same for surfaces with holes: they can only be tested against depth after their texture was read.
+    pub holes_pipe: u32 = 0
     pub front_pipe: u32 = 0
     pub debug_pipe: u32 = 0
     /// gb_normal, gb_surface, gb_viewz of the last frame wait in `fr.d.img.prev_*`; these are all images made here.
@@ -60,6 +66,7 @@ pub fn Geometry.new(mut cx: q.Ctx, mut sh: Shaders) -> Geometry needs { gpu.Vk, 
         depth_format: gpu.FMT_D32F, cull: gpu.CULL_BACK, depth_test: 1, depth_write: 1, depth_compare: gpu.CMP_GREATER_EQUAL
     }
     g.pipe = sh.raster(cx, d, "gbuffer.vert", "gbuffer.frag")?
+    g.holes_pipe = sh.raster(cx, d, "gbuffer.vert", "gbuffer_holes.frag")?
     d.color_formats = [gpu.FMT_RGBA8, gpu.FMT_RGBA16F, gpu.FMT_RGBA8, gpu.FMT_R32F, 0, 0]
     d.colors = 4
     g.front_pipe = sh.raster(cx, d, "gbuffer.vert", "front.frag")?
@@ -182,6 +189,7 @@ pub fn Geometry.load_map(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: 
     let .Some(at) = models.bsp_of(world) else { fail RenderError { why: "the world is no map" } }
     g.need_bsp(mut cx, models, at, mut mats)?
     g.clear = clear_water(models.bsps[at])
+    g.seen_from = 0xffff_fffe
     if g.trace && gpu.Vk.blas_compact() != 0 { fail RenderError { why: gpu.error_text() } }
 }
 
@@ -206,7 +214,10 @@ pub fn Geometry.update(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: mo
     g.dyn_used = 0
     g.count += 1
     g.tracing = fr.rays
-    if sc.world is .Some(w) { g.add_ent(mut cx, fr, models, q.DrawEnt { id: NONE, model: w }, sc, mut mats)? }
+    if sc.world is .Some(w) {
+        if models.bsp_of(w) is .Some(b) { g.mark_seen(models.bsps[b], b, cx.cv.on(.RNovis)) }
+        g.add_ent(mut cx, fr, models, q.DrawEnt { id: NONE, model: w }, sc, mut mats)?
+    }
     if cx.cv.on(.RDrawentities) {
         for i in 0..sc.ents.len() { g.add_ent(mut cx, fr, models, sc.ents[i], sc, mut mats)? }
     }
@@ -270,11 +281,13 @@ pub fn Geometry.add_brush(mut g: Geometry, models: model.Models, e: q.DrawEnt, b
     g.insts.push(i)
     let glass: bool = e.alpha < 0.999
     let (mins, maxs) = moved_box(i.xform, s.mins, s.maxs)
-    if g.cam.sees(mins, maxs) {
+    if g.bsps[bsp].clusters.len() > 0 && sub == 0 {
+        g.draw_world(bsp, at)
+    } else if g.cam.sees(mins, maxs) {
         let opaque: u32 = if glass { 0 } else if g.clear { s.liquid[0] } else { s.liquid[0] + s.liquid[1] }
         for p in [PART_SOLID, PART_FENCE] {
             if s.count[p] == 0 { continue }
-            let c: DrawCall = DrawCall { inst: at, first: s.first[p], count: s.count[p] }
+            let c: DrawCall = DrawCall { inst: at, first: s.first[p], count: s.count[p], holes: p == PART_FENCE }
             if glass { g.front.push(c) } else { g.solid.push(c) }
         }
         if opaque > 0 { g.solid.push(DrawCall { inst: at, first: s.first[2], count: opaque }) }
@@ -336,7 +349,7 @@ pub fn Geometry.draw(mut g: Geometry, fr: Frame) needs { gpu.Vk, Pod } {
     }
     p.clear_color[16] = SKY_Z
     let _ = gpu.Vk.pass_begin(p)
-    for c in g.solid { draw_part(fr, g.pipe, g.indices.buf, c) }
+    for c in g.solid { draw_part(fr, if c.holes { g.holes_pipe } else { g.pipe }, g.indices.buf, c) }
     gpu.Vk.pass_end()
     let f: gpu.PassDesc = gpu.PassDesc { colors: [im.fr_color, im.fr_normal, im.fr_surface, im.fr_viewz, 0, 0], ncolors: 4, depth: im.gb_depth, clear: 15 }
     f.clear_color[12] = SKY_Z

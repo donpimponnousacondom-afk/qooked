@@ -1,0 +1,128 @@
+// Random programs of all opcodes, against the same programs in QuakeSpasm's pr_exec.c: `vmref PROGS fuzz` of tools/vmref.
+namespace progs
+
+/// A jump from statement `i` that stays in the program.
+priv fn jump_target(i: i32, r: i32) -> u16 {
+    let d: i32 = if r % 12 != 0 { 1 + r % 7 } else { 0 - r % 5 }
+    (if i + d < 1 { 1 - i } else if i + d > 60 { 60 - i } else { d }).to_u16()
+}
+
+priv fn pick(mut rng: q.Rand, from: i32, n: i32) -> u16 {
+    let r: i32 = rng.next()
+    (from + r % n).to_u16()
+}
+
+priv fn random_program(mut vm: Vm, mut rng: q.Rand) {
+    for i in 1i32..60 {
+        let op: u16 = pick(mut rng, 0, 66)
+        let a: u16 = pick(mut rng, 100, 17)
+        let b: u16 = pick(mut rng, 100, 17)
+        let c: u16 = pick(mut rng, 100, 17)
+        let r: i32 = rng.next()
+        if op == OP_IF || op == OP_IFNOT { b = jump_target(i, r) }
+        else if op == OP_GOTO { a = jump_target(i, r) }
+        else if op >= OP_CALL0 && op <= OP_CALL8 { a = (130 + r % 6).to_u16() }
+        else if op >= OP_LOAD_F && op <= OP_ADDRESS {
+            a = (120 + r % 4).to_u16()
+            b = (124 + (r >> 4) % 4).to_u16()
+            if op == OP_ADDRESS { c = (140 + (r >> 8) % 4).to_u16() }
+        }
+        else if op >= OP_STOREP_F && op <= OP_STOREP_FNC { b = (140 + r % 4).to_u16() }
+        else if op == OP_EQ_S || op == OP_NE_S || op == OP_NOT_S {
+            a = (150 + r % 4).to_u16()
+            b = (150 + (r >> 4) % 4).to_u16()
+        }
+        else if (op == OP_DONE || op == OP_RETURN) && r % 2 != 0 { op = OP_ADD_F }
+        if r % 5 == 0 && i > 1 && vm.code.raw[(i - 1).to_u64()].op != OP_GOTO {
+            // A test of what the statement before has stored.
+            op = OP_IFNOT
+            a = vm.code.raw[(i - 1).to_u64()].c
+            b = jump_target(i, r >> 5)
+            if a < 100 || a > 116 { a = 100 }
+        }
+        vm.code.raw[i.to_u64()] = stmt(op, a, b, c)
+    }
+    vm.code.raw[60] = stmt(OP_RETURN, 100, 0, 0)
+    vm.code.st = fuse(vm.code.raw)
+    for i in 1u64..6 {
+        let first: i32 = 1
+        if i != 1 { first = pick(mut rng, 1, 59).to_i32() }
+        let parm_start: u32 = pick(mut rng, 100, 6).to_u32()
+        let locals: u32 = pick(mut rng, if i == 5 { 40 } else { 0 }, 12).to_u32()
+        let numparms: u32 = pick(mut rng, 0, 5).to_u32()
+        let sizes: u64 = 0
+        for k in 0u64..8 {
+            let n: u16 = pick(mut rng, 1, 3)
+            sizes = sizes | (n.to_u64() << (k * 8))
+        }
+        vm.code.fns[i] = FnRec { first, parm_start, locals, numparms, sizes }
+    }
+    vm.code.fns[6].first = -5
+    for i in 95u32..160 {
+        let v: u16 = pick(mut rng, 0, 23)
+        vm.set_gu(i, VALS[v])
+    }
+    for i in 0u32..4 {
+        let r: u32 = rng.next().to_u32()
+        vm.set_gu(120 + i, r % 8)
+        vm.set_gu(124 + i, (r >> 4) % 190)
+        vm.set_gu(140 + i, (1 + r % 7) * vm.stride + (r >> 5) % 190)
+        vm.set_gu(150 + i, if r % 3 != 0 { 2000 + r % 3 } else { 0 })
+    }
+    for i in 0u32..6 {
+        let r: u32 = rng.next().to_u32()
+        vm.set_gu(130 + i, if r % 3 != 0 { 6 } else { r % 5 })
+    }
+    let me: u16 = pick(mut rng, 1, 7)
+    vm.set_gu(G_SELF, me.to_u32())
+    vm.set_gf(G_TIME, 10.0)
+}
+
+struct Fuzzed { sum: u32, calls: u32, log: Vec<u32> }
+
+priv fn fuzz(mut vm: Vm, rounds: u32) -> Fuzzed {
+    let rng: q.Rand = q.Rand {}
+    let out: Fuzzed = Fuzzed { sum: HASH_START, calls: 0, log: [] }
+    vm.alloc_edicts(8, 8)
+    for _ in 0u32..rounds {
+        random_program(mut vm, mut rng)
+        std.slice.fill(mut vm.code.prof.view_of_mut(), 0)
+        let h: u32 = HASH_START
+        let d: u32 = vm.enter(1)
+        while true {
+            match vm.run(d) {
+                .Done => { break }
+                .Builtin(n) => {
+                    out.calls += 1
+                    fake_builtin(mut vm, mut rng, n)
+                }
+                .Fault(why) => {
+                    for c in why.chars() { h = hash_word(h, c) }
+                    h = hash_word(h, vm.xstatement.to_u32())
+                    h = hash_word(h, vm.xfunction)
+                    h = hash_word(h, vm.argc)
+                    vm.unwind()
+                    break
+                }
+            }
+        }
+        for i in 1u32..4 { h = hash_word(h, canon(vm.gu(i))) }
+        // 140 to 143 hold addresses, private numbers of each machine.
+        for i in 95u32..160 { if i < 140 || i > 143 { h = hash_word(h, canon(vm.gu(i))) } }
+        for i in 1u64..7 { h = hash_word(h, vm.code.prof[i]) }
+        for x in vm.cells { h = hash_word(h, canon(x)) }
+        out.log.push(h)
+        out.sum = hash_word(out.sum, h)
+    }
+    out
+}
+
+// 3000 rounds give 396edb1d and 470984374 calls, in both; they take too long without --release.
+test "random programs leave the state that C leaves" {
+    provide { std.sys.Host } {
+        let vm: Vm = load(std.sys.Fs.read(PROGS)?)?
+        let got: Fuzzed = fuzz(mut vm, 60)
+        assert(got.calls == 9787344)
+        assert(got.sum == 0xf0e87a8a)
+    }
+}

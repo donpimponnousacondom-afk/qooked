@@ -97,7 +97,7 @@ pub fn Geometry.add_model(mut g: Geometry, mut cx: q.Ctx, models: model.Models, 
     g.remember(mut i, e, slot)
     g.insts.push(i)
     let (mins, maxs) = moved_box(i.xform, m.mins, m.maxs)
-    if gun || g.cam.sees(mins, maxs) { g.solid.push(DrawCall { inst: at, first: m.first_index, count: m.indices }) }
+    if gun || g.cam.sees(mins, maxs) { g.solid.push(DrawCall { inst: at, first: m.first_index, count: m.indices, holes: m.holey || e.alpha < 0.999 }) }
 
     let a: u32 = if e.pose_a < m.poses { e.pose_a } else { 0 }
     let b: u32 = if e.pose_b < m.poses { e.pose_b } else { 0 }

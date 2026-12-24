@@ -34,13 +34,15 @@ pub fn Models.load(mut m: Models, mut cx: q.Ctx, name: str) -> u32 {
         return m.put(entry)
     }
     let log: Vec<str> = []
-    try { m.read(cx.files, name, mut entry, mut log)? } catch { BadModel { why } => log.push("Warning: $why\n") }
+    // A setting that is not registered is on, as it is by default in C.
+    let use_ents: bool = cx.cv.find("external_ents").is_none() || cx.cv.value_of("external_ents") != 0.0
+    try { m.read(cx.files, name, use_ents, mut entry, mut log)? } catch { BadModel { why } => log.push("Warning: $why\n") }
     for line in log { cx.print(line) }
     m.put(entry)
 }
 
 /// Mod_LoadModel: reads a file of any of the three kinds and describes it in `entry`.
-priv fn Models.read(mut m: Models, files: q.Files, name: str, mut entry: Model, mut log: Vec<str>) fails { BadModel } {
+priv fn Models.read(mut m: Models, files: q.Files, name: str, use_ents: bool, mut entry: Model, mut log: Vec<str>) fails { BadModel } {
     let .Some(at) = files.find(name) else { fail BadModel { why: "$name not found" } }
     let d: [u8] = files.view(at)
     if d.len() < 4 { fail BadModel { why: "$name is empty" } }
@@ -63,7 +65,7 @@ priv fn Models.read(mut m: Models, files: q.Files, name: str, mut entry: Model, 
         entry.synctype = s.synctype
         m.sprites.push(s)
     } else {
-        let b: Bsp = read_map(files, name, d, mut log)?
+        let b: Bsp = read_map(files, name, at, use_ents, mut log)?
         entry.what = .Brush { bsp: m.bsps.len().to_u32(), sub: 0 }
         entry.mins = b.submodels[0].mins
         entry.maxs = b.submodels[0].maxs
@@ -71,12 +73,36 @@ priv fn Models.read(mut m: Models, files: q.Files, name: str, mut entry: Model, 
     }
 }
 
-/// A map with the .lit and .ent files that lie next to it.
-priv fn read_map(files: q.Files, name: str, d: [u8], mut log: Vec<str>) -> Bsp fails { BadModel } {
+/// A file that belongs to a map: not one from a game folder below that of the map.
+priv fn beside(files: q.Files, name: str, layer: u32) -> Option<q.FileAt> {
+    let .Some(at) = files.find(name) else { return .None }
+    if files.layer_of(at) < layer { .None } else { .Some(at) }
+}
+
+/// The first part of Mod_LoadEntities: the text of "map@crc.ent" or "map.ent", where crc is that of the entities in
+/// the map. As in C, if the first is there but does not count, the second is not tried.
+priv fn outside_ents(files: q.Files, base: str, d: [u8], layer: u32) -> Option<str> {
+    if d.len() < HEADER_BYTES { return .None }
+    let from: u64 = std.bytes.load_u32_le(d, 4).to_u64()
+    let len: u64 = std.bytes.load_u32_le(d, 8).to_u64()
+    if from + len > d.len() { return .None }
+    let crc: u16 = if len > 0 { q.crc16(d[from..from + len - 1]) } else { 0 }
+    let hex: Vec<u8> = []
+    hex.push_hex(crc.to_u64(), 4, .Lower)
+    let exact: str = "$base@${q.from_bytes(hex)}.ent"
+    let name: str = if files.has(exact) { exact } else { "$base.ent" }
+    let .Some(at) = beside(files, name, layer) else { return .None }
+    .Some(q.cstr(files.view(at), 0))
+}
+
+/// A map with the .lit and .ent files that lie next to it. `use_ents`: the setting external_ents.
+priv fn read_map(files: q.Files, name: str, at: q.FileAt, use_ents: bool, mut log: Vec<str>) -> Bsp fails { BadModel } {
+    let d: [u8] = files.view(at)
     let base: str = if name.ends_with(".bsp") { name[0..name.len() - 4].clone() } else { name.clone() }
-    let b: Bsp = if files.find("$base.lit") is .Some(lit) { parse_bsp(name, d, files.view(lit), mut log)? } else { parse_bsp(name, d, [], mut log)? }
-    if files.load_text("$base.ent") is .Some(ents) { b.entities = ents }
-    b
+    let layer: u32 = files.layer_of(at)
+    let ents: Option<str> = if use_ents { outside_ents(files, base, d, layer) } else { .None }
+    if beside(files, "$base.lit", layer) is .Some(lit) { return parse_map(files, name, d, files.view(lit), ents, mut log)? }
+    parse_map(files, name, d, [], ents, mut log)?
 }
 
 /// Loads "maps/<x>.bsp" as the world: entry for the map and one for each submodel. Drops the maps before.
@@ -110,6 +136,16 @@ pub fn Models.clear_maps(mut m: Models) {
         }
     }
     m.bsps.clear()
+    m.world = .None
+    m.serial += 1
+}
+
+/// Mod_ResetAll: forgets everything, for a change of the game folder. All numbers given out before are void.
+pub fn Models.reset(mut m: Models) {
+    m.list.clear()
+    m.bsps.clear()
+    m.alias.clear()
+    m.sprites.clear()
     m.world = .None
     m.serial += 1
 }

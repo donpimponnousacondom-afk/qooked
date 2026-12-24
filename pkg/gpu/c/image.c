@@ -237,15 +237,24 @@ static uint64_t region(const Img *m, uint32_t *mip, uint32_t layer, VkBufferImag
     return (uint64_t)((w + m->block - 1) / m->block) * ((h + m->block - 1) / m->block) * d * m->bytes;
 }
 
-static uint32_t put(uint32_t img, uint32_t mip, uint32_t layer, const void *data, uint64_t size, bool floats) {
+typedef struct { uint32_t x, y, w, h; } Rect;
+
+static uint32_t put(uint32_t img, uint32_t mip, uint32_t layer, const Rect *r, const void *data, uint64_t size, bool floats) {
     Img *m = gk_img(img);
     if (!m) return 1;
     VkBufferImageCopy c;
     uint64_t want = region(m, &mip, layer, &c);
     if (!want) return 1;
+    if (r) {
+        if (m->d.d > 1 || m->block > 1 || !r->w || !r->h || r->x > c.imageExtent.width || r->y > c.imageExtent.height || r->w > c.imageExtent.width - r->x ||
+            r->h > c.imageExtent.height - r->y) { gk_fail("img_put_rect: %ux%u at %u,%u does not fit into mip %u of image %u", r->w, r->h, r->x, r->y, mip, img); return 1; }
+        c.imageOffset = (VkOffset3D){ (int32_t)r->x, (int32_t)r->y, 0 };
+        c.imageExtent = (VkExtent3D){ r->w, r->h, 1 };
+        want = (uint64_t)r->w * r->h * m->bytes;
+    }
     bool half = floats && fmts[m->d.format].half;
     if (size != want * (half ? 2 : 1)) {
-        gk_fail("img_put: mip %u of image %u has %llu bytes, not %llu", mip, img, (unsigned long long)want * (half ? 2 : 1), (unsigned long long)size);
+        gk_fail("img_put: this part of mip %u of image %u has %llu bytes, not %llu", mip, img, (unsigned long long)want * (half ? 2 : 1), (unsigned long long)size);
         return 1;
     }
     if (g.in_pass) { gk_fail("img_put inside of a pass"); return 1; }
@@ -259,9 +268,12 @@ static uint32_t put(uint32_t img, uint32_t mip, uint32_t layer, const void *data
     vk.CmdCopyBufferToImage(cmd, src, m->h, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     return 0;
 }
-uint32_t qvk_img_put_u8(uint32_t i, uint32_t mip, uint32_t layer, const uint8_t *p, size_t n) { return put(i, mip, layer, p, n, false); }
-uint32_t qvk_img_put_u32(uint32_t i, uint32_t mip, uint32_t layer, const uint32_t *p, size_t n) { return put(i, mip, layer, p, n * 4, false); }
-uint32_t qvk_img_put_f32(uint32_t i, uint32_t mip, uint32_t layer, const float *p, size_t n) { return put(i, mip, layer, p, n * 4, true); }
+uint32_t qvk_img_put_u8(uint32_t i, uint32_t mip, uint32_t layer, const uint8_t *p, size_t n) { return put(i, mip, layer, NULL, p, n, false); }
+uint32_t qvk_img_put_rect_u8(uint32_t i, uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *p, size_t n) { return put(i, mip, layer, &(Rect){ x, y, w, h }, p, n, false); }
+uint32_t qvk_img_put_u32(uint32_t i, uint32_t mip, uint32_t layer, const uint32_t *p, size_t n) { return put(i, mip, layer, NULL, p, n * 4, false); }
+uint32_t qvk_img_put_rect_u32(uint32_t i, uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint32_t *p, size_t n) { return put(i, mip, layer, &(Rect){ x, y, w, h }, p, n * 4, false); }
+uint32_t qvk_img_put_f32(uint32_t i, uint32_t mip, uint32_t layer, const float *p, size_t n) { return put(i, mip, layer, NULL, p, n * 4, true); }
+uint32_t qvk_img_put_rect_f32(uint32_t i, uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const float *p, size_t n) { return put(i, mip, layer, &(Rect){ x, y, w, h }, p, n * 4, true); }
 
 static uint32_t get(uint32_t img, uint32_t mip, uint32_t layer, void *out, uint64_t size, bool floats) {
     Img *m = gk_img(img);

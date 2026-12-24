@@ -1,0 +1,72 @@
+3 sv_gravity 700
+5 god
+5 give a 160
+5 give c 100
+5 give 8
+6 impulse 8
+7 +attack
+7 +forward
+30 +left
+60 sv_maxspeed 500
+61 sv_friction 2
+70 setpos 100 -300 100
+90 noclip 0
+140 -left
+150 setpos -600 500 0 0 90 0
+170 noclip 0
+200 setpos 900 900 -100 -30 10 0
+215 noclip 0
+240 sv_altnoclip 0
+241 noclip
+242 +moveup
+300 sv_altnoclip 1
+320 noclip
+322 -moveup
+330 fly 1
+331 +moveup
+380 fly 0
+381 -moveup
+390 coop 1
+391 skill 0
+392 restart
+400 name "ranger  "
+410 color 5
+420 god 1
+421 give n 77
+422 give 5
+423 impulse 5
+430 pausable 0
+431 pause
+432 tell ranger hi
+433 say "quoted"
+434 say_team "a"b"
+435 status
+436 ping
+437 setpos
+438 setpos 1.5e2 -.5 7. 1 2 3
+460 noclip off
+500 teamplay 1
+510 skill 3
+512 deathmatch 1
+515 coop 0
+520 restart
+530 god
+531 give 7
+532 setpos 1 1 1
+533 kick player
+540 kill
+560 +jump
+570 -jump
+600 fraglimit 5
+610 sv_gravity 800
+640 deathmatch 0
+641 nomonsters 1
+642 restart
+660 save x
+700 nomonsters 0
+710 sv_maxspeed 320
+711 restart
+730 god
+740 +back
+800 kill
+802 kill

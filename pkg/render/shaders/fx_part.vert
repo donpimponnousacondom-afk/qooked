@@ -24,7 +24,17 @@ void main() {
   float age = 1.0 - p.life;
   float size = p.size, hide = 1.0, glow = 0.0, streak = 0.0, core = 0.0;
   vec3 tint = p.color;
-  switch (p.kind) {
+  // The game lets the bits of a hit only fall, all alike. Here they fly apart; what hits a wall also throws up dust.
+  uint kind = p.kind;
+  if (kind == FX_SPARK && r1 < 0.3 && p.color.b <= p.color.r * 1.2) kind = FX_DOT;
+  if ((kind == FX_SPARK || kind == FX_BLOOD || kind == FX_DOT) && dot(p.dir, p.dir) < 3600.0) {
+    float cz = 2.0 * r2 - 1.0, ca = 6.2832 * r3, cr = sqrt(max(0.0, 1.0 - cz * cz));
+    vec3 fly = vec3(cr * cos(ca), cr * sin(ca), cz) * (kind == FX_SPARK ? 40.0 + 150.0 * r1 * r1 : kind == FX_BLOOD ? 20.0 + 50.0 * r1 : 12.0);
+    float run = 0.22 * (age + 0.08);
+    p.pos += fly * run - vec3(0, 0, 220.0 * run * run);
+    p.dir += fly - vec3(0, 0, 440.0 * run);
+  }
+  switch (kind) {
   case FX_FIRE: {                                  // fast ones are embers, slow ones the puffs of flame behind a rocket
     float fast = smoothstep(15.0, 60.0, length(p.dir));
     size *= mix(3.6 + 6.0 * age + 2.0 * r1, 0.45 + 0.9 * r1 * r1, fast);
@@ -41,7 +51,7 @@ void main() {
   case FX_SPARK:
     size *= 0.16 + 0.16 * r1;
     streak = 0.06; hide = 0.1; glow = 30.0 * p.life * (0.4 + r2); core = 1.0;
-    tint = mix(p.color, p.color.b > p.color.r ? p.color : fx_heat(0.55 + 0.45 * p.life), 0.8);
+    if (p.color.b <= p.color.r * 1.2) tint = fx_heat(0.55 + 0.45 * p.life);
     break;
   case FX_SMOKE:
     size *= 3.0 + 6.0 * age * (0.6 + 0.8 * r1); hide = 0.36 * smoothstep(0.0, 0.8, p.life) * smoothstep(0.0, 0.08, age + 0.03);
@@ -66,7 +76,7 @@ void main() {
     size *= 0.5; hide = 0.85 * smoothstep(0.0, 0.2, p.life); streak = 0.008;
     break;
   default:                                         // chips and dust that a shot knocks out of a wall
-    if (r1 < 0.35) { size *= 3.0 + 7.0 * age; hide = 0.42 * p.life; }
+    if (r1 < 0.2) { size *= 3.0 + 7.0 * age; hide = 0.42 * p.life; }
     else { size *= 0.45 + 0.5 * r2; hide = 0.9 * smoothstep(0.0, 0.2, p.life); core = 1.0; streak = 0.015; }
     tint = mix(p.color, vec3(0.30, 0.27, 0.23), 0.6);
   }
@@ -100,6 +110,6 @@ void main() {
   o_air = fx_fog(p.pos);
   o_color = vec4(tint * lit, hide);
   o_glow = vec4(tint * glow, core);
-  o_id = uvec2(p.kind, p.seed);
+  o_id = uvec2(kind, p.seed);
   o_life = p.life;
 }

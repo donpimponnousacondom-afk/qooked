@@ -401,7 +401,7 @@ uint32_t qvk_init(const Config *c, Info *info) {
     if (c->hooks > 1) memcpy(&g.hooks, (const void *)(uintptr_t)c->hooks, sizeof g.hooks);
     g.window = c->hooks != 0;
     g.nslots = c->frames < 1 ? 1 : c->frames > MAX_SLOTS ? MAX_SLOTS : c->frames;
-    g.vsync = c->vsync, g.hdr = c->hdr;
+    g.vsync = c->vsync, g.hdr = c->hdr, g.careful = c->careful;
     PFN_vkGetInstanceProcAddr gipa;
     if (g.hooks.get_instance_proc_addr) {
         void *(*f)(void *, const char *) = g.hooks.get_instance_proc_addr;
@@ -419,9 +419,10 @@ uint32_t qvk_init(const Config *c, Info *info) {
     }
     ok = ok && make_device(c);
     if (ok) describe();
-    ok = ok && gk_pipes_init() && gk_frames_init() && (!g.window || gk_swap_make(c->width, c->height));
+    ok = ok && gk_pipes_init() && gk_frames_init();
+    g.up = ok; /* a swapchain may need images and pipelines */
+    if (ok && g.window) ok = gk_swap_make(c->width, c->height);
     if (!ok) { qvk_quit(); return 1; }
-    g.up = true;
     *info = g.info;
     return 0;
 }

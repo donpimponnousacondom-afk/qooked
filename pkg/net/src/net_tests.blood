@@ -1,0 +1,394 @@
+// Tests without a socket: loopback, and two sides joined by a wire that loses, doubles, delays and
+// reorders datagrams.
+namespace net
+
+const SERVER_ADDR: Addr = Addr { ip: 0x0a00_0001, port: 26000 }
+
+priv fn num(v: u32, size: u64) -> Vec<u8> {
+    let b: Vec<u8> = []
+    b.push_u32_le(v)
+    while b.len() < size { b.push((v.to_u64() * 7 + b.len() * 13).to_u8()) }
+    b
+}
+priv fn same(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+priv fn value(b: [u8]) -> u32 { if b.len() < 4 { 0xffff_ffff } else { std.bytes.load_u32_le(b, 0) } }
+
+test "loopback keeps the order and waits for the reader" {
+    let n: Net = Net.new()
+    let c: u32 = n.connect(0.0, "local") ?? 0
+    assert n.status(c) == .Open && n.is_local(c) && n.address(c) == "localhost"
+    let s: u32 = n.accept() ?? 0
+    assert s != 0 && s != c && n.accept() is .None
+    assert n.is_local(s) && n.address(s) == "LOCAL"
+    n.send_unreliable(0.0, c, num(1, 10))
+    assert n.can_send(c)
+    n.send(0.0, c, num(2, 20))
+    assert !n.can_send(c) && n.can_send(s)
+    n.send(0.0, c, num(3, 30))
+    n.send_unreliable(0.0, c, num(4, 40))
+    for i in 1u32..=4 {
+        let .Some(p) = n.recv(s) else { assert false; return }
+        assert p.reliable == (i == 2 || i == 3)
+        assert same(p.data, num(i, i.to_u64() * 10))
+    }
+    assert n.recv(s) is .None && n.recv(c) is .None && n.can_send(c)
+    assert n.outgoing().len() == 0
+}
+
+test "loopback drops unreliable messages that nobody reads" {
+    let n: Net = Net.new()
+    let c: u32 = n.connect(0.0, "LOCAL") ?? 0
+    let s: u32 = n.accept() ?? 0
+    for i in 0u32..100 { n.send_unreliable(0.0, s, num(i, 1000)) }
+    n.send(0.0, s, num(777, 64000))
+    let got: u32 = 0
+    while n.recv(c) is .Some(p) {
+        if p.reliable { assert p.data.len() == 64000 && value(p.data) == 777; break }
+        assert value(p.data) == got
+        got += 1
+    }
+    assert got == 63
+    assert n.can_send(s)
+}
+
+test "loopback ends for both sides" {
+    let n: Net = Net.new()
+    let c: u32 = n.connect(0.0, "local") ?? 0
+    let s: u32 = n.accept() ?? 0
+    n.send(0.0, s, num(9, 9))
+    n.close(0.0, s)
+    assert n.status(s) == .Closed && n.recv(s) is .None && !n.can_send(s)
+    assert n.status(c) == .Open                 // the last message is still there
+    assert n.recv(c) is .Some
+    assert n.status(c) == .Closed && !n.can_send(c) && n.why(c) == "Disconnected"
+    n.send(0.0, c, num(1, 5))
+    n.close(0.0, c)
+    n.close(0.0, c)
+    let d: u32 = n.connect(1.0, "local") ?? 0
+    assert d != c && n.status(d) == .Open && n.accept() is .Some
+    let e: u32 = n.connect(2.0, "local") ?? 0
+    assert n.status(d) == .Closed && n.status(e) == .Open
+}
+
+/// A wire between a server at SERVER_ADDR and one client. Everything random comes from `rng`.
+priv struct Wire { rng: q.Rand, loss: i32 = 0, twice: i32 = 0, delay: f64 = 0.0, lost: u64 = 0, queue: Vec<Flying> = [] }
+priv struct Flying { at: f64, to_server: bool, via: u32, from: Addr, data: Vec<u8> }
+
+priv fn Wire.put(mut w: Wire, now: f64, d: Datagram, to_server: bool, client_ip: u32) {
+    if w.rng.next() % 100 < w.loss { w.lost += 1; return }
+    let copies: i32 = 1
+    if w.rng.next() % 100 < w.twice { copies = 2 }
+    for i in 0..copies {
+        let at: f64 = now + w.rng.unit().to_f64() * w.delay
+        // The port of a client socket is 40000 and the number of its connection.
+        let from: Addr = if to_server { Addr { ip: client_ip, port: (40000 + d.via).to_u16() } } else { SERVER_ADDR }
+        let via: u32 = if to_server { VIA_SERVER } else { d.to.port.to_u32() - 40000 }
+        w.queue.push(Flying { at, to_server, via, from, data: d.data.clone() })
+    }
+}
+priv fn Wire.step(mut w: Wire, now: f64, mut a: Net, mut b: Net) {
+    a.tick(now)
+    b.tick(now)
+    for d in a.outgoing() { w.put(now, d, false, 0) }
+    for d in b.outgoing() { assert d.to == SERVER_ADDR; w.put(now, d, true, 0x0a00_0002) }
+    let i: u64 = 0
+    while i < w.queue.len() {
+        if w.queue[i].at > now { i += 1; continue }
+        let .Some(f) = w.queue.try_remove(i) else { break }
+        if f.to_server { a.incoming(now, f.via, f.from, f.data) } else { b.incoming(now, f.via, f.from, f.data) }
+    }
+}
+
+priv fn serving() -> Net {
+    let a: Net = Net.new()
+    a.listen(true, 4, "Test")
+    a.set_info("start", 1)
+    a
+}
+
+/// Runs both directions over a bad wire and returns how many datagrams were lost.
+priv fn bad_wire(seed: u32, loss: i32, twice: i32, delay: f64) -> u64 {
+    let w: Wire = Wire { rng: q.Rand { seed }, loss, twice, delay }
+    let a: Net = serving()
+    let b: Net = Net.new()
+    let now: f64 = 0.0
+    let c: u32 = 0
+    let s: u32 = 0
+    while s == 0 || b.status(c) != .Open {
+        assert now < 300.0
+        if b.status(c) == .Closed { b.close(now, c); c = b.connect(now, "10.0.0.1") ?? 0 }
+        w.step(now, mut a, mut b)
+        if a.accept() is .Some(x) { s = x }
+        now += 0.02
+    }
+    let sent: u32 = 0
+    let from_a: u32 = 0
+    let from_b: u32 = 0
+    let last_loose: u32 = 0
+    let loose: u32 = 0
+    let tick: u32 = 0
+    while from_a < 60 || from_b < 60 {
+        assert now < 4000.0
+        assert a.status(s) == .Open && b.status(c) == .Open
+        if sent < 60 && (tick % 7 == 0 || a.can_send(s)) {
+            // Up to 9 fragments, and exact multiples of a fragment.
+            let size: u64 = if sent % 5 == 0 { FRAGMENT * (sent.to_u64() % 4 + 1) } else { 4 + (sent.to_u64() * 997) % 12000 }
+            a.send(now, s, num(sent, size))
+            b.send(now, c, num(sent, size))
+            sent += 1
+        }
+        tick += 1
+        a.send_unreliable(now, s, num(tick, 200))
+        w.step(now, mut a, mut b)
+        while b.recv(c) is .Some(p) {
+            if p.reliable {
+                assert value(p.data) == from_a
+                assert same(p.data, num(from_a, p.data.len()))
+                from_a += 1
+            } else {
+                assert value(p.data) > last_loose
+                last_loose = value(p.data)
+                loose += 1
+            }
+        }
+        while a.recv(s) is .Some(p) {
+            assert p.reliable && value(p.data) == from_b
+            assert same(p.data, num(from_b, p.data.len()))
+            from_b += 1
+        }
+        now += 0.02
+    }
+    assert loose > 0
+    w.lost
+}
+
+test "a perfect wire" { assert bad_wire(1, 0, 0, 0.0) == 0 }
+test "a wire that loses, doubles, delays and reorders" {
+    for seed in 1u32..=6 { assert bad_wire(seed, 20, 20, 0.3) > 0 }
+}
+test "a terrible wire" { assert bad_wire(77, 45, 40, 1.5) > 0 }
+
+test "refusals reach the client" {
+    let w: Wire = Wire { rng: q.Rand {} }
+    let a: Net = Net.new()
+    a.listen(true, 1, "Test")
+    let _ = a.connect(0.0, "local")
+    let b: Net = Net.new()
+    let c: u32 = b.connect(0.0, "10.0.0.1:26000") ?? 0
+    assert b.status(c) == .Connecting && b.address(c) == "10.0.0.1:26000"
+    for i in 0..3 { w.step(0.1, mut a, mut b) }
+    assert b.status(c) == .Closed && b.why(c) == "Server is full."
+    a.listen(true, 4, "Test")
+    a.ban(0x0a00_0000, 0xff00_0000)
+    let d: u32 = b.connect(1.0, "10.0.0.1") ?? 0
+    for i in 0..3 { w.step(1.1, mut a, mut b) }
+    assert b.why(d) == "You have been banned."
+    a.ban(0, 0xffff_ffff)
+    a.listen(false, 4, "Test")
+    let e: u32 = b.connect(2.0, "10.0.0.1") ?? 0
+    let now: f64 = 2.0
+    while now < 9.4 { w.step(now, mut a, mut b); assert b.status(e) == .Connecting; now += 0.1 }
+    while now < 9.8 { w.step(now, mut a, mut b); now += 0.1 }
+    assert b.status(e) == .Closed && b.why(e) == "No Response"
+}
+
+test "a lost acceptance is repeated and makes one connection" {
+    let a: Net = serving()
+    let b: Net = Net.new()
+    let c: u32 = b.connect(0.0, "10.0.0.1") ?? 0
+    let from: Addr = Addr { ip: 0x0a00_0002, port: 50000 }
+    for round in 0..3 {
+        let now: f64 = round.to_f64() * 2.5
+        b.tick(now)
+        let asked: Vec<Datagram> = b.outgoing()
+        assert asked.len() == 1
+        a.incoming(now, VIA_SERVER, from, asked[0].data)
+        let answer: Vec<Datagram> = a.outgoing()
+        assert answer.len() == 1 && answer[0].to == from
+        if round == 2 { b.incoming(now, c, SERVER_ADDR, answer[0].data) }
+    }
+    assert b.status(c) == .Open
+    assert a.accept() is .Some && a.accept() is .None
+}
+
+test "two players behind one router, and a ghost" {
+    let a: Net = serving()
+    let ask: Vec<u8> = connect_request()
+    let one: Addr = Addr { ip: 0x0a00_0002, port: 5001 }
+    let two: Addr = Addr { ip: 0x0a00_0002, port: 5002 }
+    a.incoming(0.0, VIA_SERVER, one, ask)
+    let s1: u32 = a.accept() ?? 0
+    a.incoming(0.1, VIA_SERVER, one, packet(FLAG_DATA | FLAG_EOM, 0, [1]))
+    a.incoming(1.0, VIA_SERVER, two, ask)
+    let s2: u32 = a.accept() ?? 0
+    assert s1 != 0 && s2 != 0
+    let now: f64 = 1.0
+    let seq: u32 = 0
+    while now < 20.0 {
+        a.incoming(now, VIA_SERVER, two, packet(FLAG_UNRELIABLE, seq, [2]))
+        while a.recv(s2) is .Some { }
+        while a.recv(s1) is .Some { }
+        a.tick(now)
+        assert (a.status(s1) == .Open) == (now <= 10.1)
+        seq += 1
+        now += 0.5
+    }
+    assert a.status(s2) == .Open && a.why(s1) == "Connected again"
+}
+
+test "silence ends a connection" {
+    let w: Wire = Wire { rng: q.Rand {} }
+    let a: Net = serving()
+    let b: Net = Net.new()
+    b.timeout = 20.0
+    let c: u32 = b.connect(0.0, "10.0.0.1") ?? 0
+    for i in 0..3 { w.step(0.0, mut a, mut b) }
+    let s: u32 = a.accept() ?? 0
+    assert b.status(c) == .Open
+    b.tick(19.0)
+    a.tick(19.0)
+    assert b.status(c) == .Open && a.status(s) == .Open
+    b.tick(21.0)
+    a.tick(31.0)
+    assert b.status(c) == .Closed && b.why(c) == "Connection timed out"
+    assert a.status(s) == .Closed && a.why(s) == "No Response"
+}
+
+test "the server list, players and rules" {
+    let a: Net = serving()
+    a.listen(true, 8, "A name that is much too long")
+    a.set_players([PlayerInfo { name: "Ranger", colors: 0x4d, frags: 0 - 2, seconds: 130, address: "1.2.3.4:5" }])
+    a.set_rules([Rule { name: "fraglimit", value: "20" }, Rule { name: "teamplay", value: "1" }])
+    let b: Net = Net.new()
+    let me: Addr = Addr { ip: 0x0a00_0002, port: 40001 }
+    b.search(0.0)
+    b.tick(0.8)
+    let asked: Vec<Datagram> = b.outgoing()
+    assert asked.len() == 2 && asked[0].to.ip == BROADCAST && asked[0].to.port == 26000
+    for d in asked { a.incoming(0.1, VIA_SERVER, me, d.data) }
+    for d in a.outgoing() { b.incoming(0.2, VIA_CONTROL, SERVER_ADDR, d.data) }
+    let f: Vec<ServerInfo> = b.found()
+    assert f.len() == 1 && f[0].name == "A name that is " && f[0].map == "start"
+    assert f[0].users == 1 && f[0].max_users == 8 && f[0].address == "10.0.0.1:26000"
+    assert b.found_text().contains("A name that is  start            1/ 8\n")
+    assert b.searching(1.4) && !b.searching(1.6)
+    let c: u32 = b.connect(2.0, "a name that is") ?? 0
+    assert b.address(c) == "10.0.0.1:26000"
+    let _ = b.outgoing()
+
+    let _ = b.take_text()
+    assert b.query_players(3.0, "10.0.0.1") && b.query_rules(3.0, "10.0.0.1")
+    for i in 0..5 {
+        for d in b.outgoing() { a.incoming(3.0, VIA_SERVER, me, d.data) }
+        for d in a.outgoing() { b.incoming(3.0, VIA_CONTROL, SERVER_ADDR, d.data) }
+    }
+    let text: str = b.take_text()
+    assert text.contains("Ranger\n  frags: -2  colors:4 13  time:2\n  1.2.3.4:5\n")
+    assert text.contains("fraglimit         20\nteamplay          1\n")
+}
+
+priv fn connect_request() -> Vec<u8> {
+    let m: q.Msg = ctl(REQ_CONNECT)
+    m.string("QUAKE")
+    m.byte(PROTOCOL)
+    ctl_done(move m)
+}
+
+test "the bytes of a request and of data" {
+    assert same(connect_request(), [0x80, 0, 0, 12, 1, 'Q', 'U', 'A', 'K', 'E', 0, 3])
+    assert same(packet(FLAG_DATA | FLAG_EOM, 258, [7, 8]), [0, 9, 0, 10, 0, 0, 1, 2, 7, 8])
+}
+
+test "addresses" {
+    let near: u32 = 0xc0a8_0105
+    assert parse_addr("1.2.3.4", near, 26000) == .Some(Addr { ip: 0x0102_0304, port: 26000 })
+    assert parse_addr("1.2.3.4:27500", near, 26000) == .Some(Addr { ip: 0x0102_0304, port: 27500 })
+    assert parse_addr("77", near, 26000) == .Some(Addr { ip: 0xc0a8_014d, port: 26000 })
+    assert parse_addr(".2.9", near, 26000) == .Some(Addr { ip: 0xc0a8_0209, port: 26000 })
+    for bad in ["", ".", "1.2.3.4.5", "256.1.1.1", "1.2.3.4:", "1.2.3.4:0", "1.2.3.4:65536", "1.2.3.4x", "1..2", "0001.2.3.4", "a", "1.2.3.4:99999999999"] {
+        assert parse_addr(bad, near, 26000) is .None
+    }
+    let n: Net = Net.new()
+    assert n.connect(0.0, "") is .None && n.connect(0.0, "no spaces") is .None && n.connect(0.0, "999.1.1.1") is .None
+    let c: u32 = n.connect(0.0, "quake.example.org:27000") ?? 0
+    assert n.status(c) == .Connecting && n.outgoing().len() == 0
+    let .Some(ask) = n.unresolved() else { assert false; return }
+    assert ask.0 == c && ask.1 == "quake.example.org"
+    n.resolved(1.0, c, .Some(0x0102_0304))
+    let out: Vec<Datagram> = n.outgoing()
+    assert out.len() == 1 && out[0].to == Addr { ip: 0x0102_0304, port: 27000 }
+    let d: u32 = n.connect(0.0, "nowhere.example") ?? 0
+    n.resolved(1.0, d, .None)
+    assert n.status(d) == .Closed && n.why(d) == "Could not resolve nowhere.example"
+}
+
+test "hostile datagrams do no harm" {
+    let r: q.Rand = q.Rand { seed: 4711 }
+    let a: Net = serving()
+    a.set_players([PlayerInfo { name: "x" }])
+    let peer: Addr = Addr { ip: 0x0a00_0002, port: 5001 }
+    a.incoming(0.0, VIA_SERVER, peer, connect_request())
+    let s: u32 = a.accept() ?? 0
+    let b: Net = Net.new()
+    b.search(0.0)
+    let c: u32 = b.connect(0.0, "10.0.0.1") ?? 0
+    let flags: [u32; 10] = [0, FLAG_DATA, FLAG_DATA | FLAG_EOM, FLAG_ACK, FLAG_UNRELIABLE, FLAG_CTL, FLAG_CTL, FLAG_CTL, 0xffff_0000, FLAG_ACK | FLAG_DATA]
+    let seqs: [u32; 6] = [0, 1, 2, 0xffff_ffff, 0x8000_0000, 5]
+    let commands: [u8; 11] = [0, 1, 2, 3, 4, 0x81, 0x82, 0x83, 0x84, 0x85, 0xff]
+    let now: f64 = 0.0
+    for i in 0..60000 {
+        let size: u64 = (r.next() % 40).to_u64()
+        let d: Vec<u8> = []
+        while d.len() < size { d.push(r.next().to_u8()) }
+        if r.next() % 4 != 0 && size >= 8 {
+            let len: u32 = if r.next() % 4 == 0 { r.next().to_u32() } else { size.to_u32() }
+            d.put_u32_be(0, flags[(r.next() % 10).to_u64()] | len)
+            if r.next() % 2 == 0 { d.put_u32_be(4, seqs[(r.next() % 6).to_u64()]) }
+            else { d[4] = commands[(r.next() % 11).to_u64()] }
+        }
+        let port: u16 = if r.next() % 8 == 0 { 26000 } else { 5001 }
+        a.incoming(now, (r.next() % 3).to_u32(), Addr { ip: 0x0a00_0002, port }, d)
+        b.incoming(now, (r.next() % 4).to_u32(), SERVER_ADDR, d)
+        if i % 50 == 0 {
+            now += 0.1
+            a.send(now, s, num(1, 3000))
+            b.send(now, c, num(1, 3000))
+            a.tick(now)
+            b.tick(now)
+            while a.recv(s) is .Some { }
+            while b.recv(c) is .Some { }
+            let _ = a.outgoing()
+            let _ = b.outgoing()
+            let _ = b.take_text()
+            if b.status(c) == .Closed { b.close(now, c); c = b.connect(now, "10.0.0.1") ?? 0 }
+            if a.accept() is .Some(x) { s = x }
+        }
+    }
+    // The server still works.
+    a.listen(true, 100, "Test")
+    let _ = a.outgoing()
+    let other: Addr = Addr { ip: 0x0a00_0063, port: 5001 }
+    a.incoming(now, VIA_SERVER, other, connect_request())
+    let answer: Vec<Datagram> = a.outgoing()
+    assert answer.len() == 1 && answer[0].to == other && answer[0].data[4] == 0x81
+    assert a.stats.short > 0 && a.stats_text().contains("shortPacketCount")
+}
+
+test "a peer that never stops cannot fill the memory" {
+    let a: Net = serving()
+    let peer: Addr = Addr { ip: 0x0a00_0002, port: 5001 }
+    a.incoming(0.0, VIA_SERVER, peer, connect_request())
+    let s: u32 = a.accept() ?? 0
+    let big: Vec<u8> = num(5, 1400)
+    for i in 0u32..5000 { a.incoming(0.0, VIA_SERVER, peer, packet(FLAG_UNRELIABLE, i, big)) }
+    let got: u32 = 0
+    while a.recv(s) is .Some { got += 1 }
+    assert got == 256
+    // A message without an end.
+    for i in 0u32..60 { a.incoming(0.0, VIA_SERVER, peer, packet(FLAG_DATA, i, big)) }
+    assert a.status(s) == .Closed && a.why(s) == "Oversized message"
+}

@@ -1,0 +1,366 @@
+// Vorbis audio packets: sections 4.3, 7.2.3 and 8.6 of the specification.
+namespace snd
+
+/// Forgets the last block, before decoding goes on somewhere else in the stream.
+pub fn Vorbis.reset(mut d: Vorbis) { d.prev_n = 0 }
+
+/// Decodes one packet into `d.pcm` and returns the number of stereo samples: none for the first packet
+/// and for a damaged one.
+pub fn Vorbis.packet(mut d: Vorbis, p: [u8]) -> u64 {
+    if p.len() <= 8 { return 0 }
+    let b: Bits = Bits { end: (p.len() - 8) * 8 }
+    if b.read(p, 1) != 0 { return 0 }
+    let mode: u64 = b.read(p, d.mode_bits).to_u64()
+    if mode >= d.modes.len() { return 0 }
+    let long: bool = d.modes[mode].long
+    let map: u64 = d.modes[mode].map
+    // The sizes of the neighbours. They follow from the blocks themselves.
+    if long { let _ = b.read(p, 2) }
+    if b.is_over() { return 0 }
+    let size: u64 = if long { 1 } else { 0 }
+    let n: u64 = if long { d.large } else { d.small }
+    let half: u64 = n / 2
+
+    for c in 0..d.channels {
+        let f: u64 = d.maps[map].floors[d.maps[map].mux[c].to_u64()].to_u64()
+        let there: bool = floor_points(d.floors[f], d.books, p, mut b, mut d.ys)
+        d.sound[c] = there
+        if there { floor_curve(d.floors[f], mut d.ys, mut d.used, d.db, mut d.curve[c], half) }
+    }
+    // A channel that is coupled to one with sound has a residue as well.
+    let want: [bool; 2] = d.sound
+    for s in d.maps[map].steps {
+        if want[s.mag] || want[s.ang] {
+            want[s.mag] = true
+            want[s.ang] = true
+        }
+    }
+    for c in 0..d.channels { std.slice.fill(mut d.spec[c], 0.0) }
+    for s in 0..d.maps[map].floors.len() { d.residue(map, s, want, p, mut b, half) }
+    let k: u64 = d.maps[map].steps.len()
+    while k > 0 {
+        k -= 1
+        let s: Coupling = d.maps[map].steps[k]
+        uncouple(mut d.spec, s.mag, s.ang, half)
+    }
+    let out: u64 = if d.prev_n == 0 { 0 } else { d.prev_n / 4 + n / 4 }
+    for c in 0..d.channels {
+        if d.sound[c] {
+            scale(mut d.spec[c], d.curve[c], half)
+            d.mdct[size].run(d.spec[c], mut d.mid)
+        } else {
+            std.slice.fill(mut d.mid, 0.0)
+        }
+        unfold_left(d.mid, mut d.left, half)
+        if out > 0 {
+            let slope: u64 = if long && d.prev_n == d.large { 1 } else { 0 }
+            overlap(d.prev[c], d.prev_n / 2, d.left, half, d.slopes[slope], mut d.pcm, c)
+        }
+        unfold_right(d.mid, mut d.prev[c], half)
+    }
+    if d.channels == 1 { for i in 0..out { d.pcm[i * 2 + 1] = d.pcm[i * 2] } }
+    d.prev_n = n
+    out
+}
+
+/// Reads the heights of a floor's points into `ys`. False if this channel is silent in this block.
+priv fn floor_points(f: Floor, books: Vec<Codebook>, p: [u8], mut b: Bits, mut ys: Vec<i32>) -> bool {
+    if b.read(p, 1) == 0 { return false }
+    let bits: u32 = ilog(floor_range(f.mult).to_u32() - 1)
+    ys[0] = b.read(p, bits).to_i32()
+    ys[1] = b.read(p, bits).to_i32()
+    let at: u64 = 2
+    for i in 0..f.parts.len() {
+        let class: u64 = f.parts[i].to_u64()
+        let sub_bits: u32 = f.subs[class].to_u32()
+        let sub_mask: u32 = (1u32 << sub_bits) - 1
+        let pick: u32 = 0
+        if sub_bits > 0 {
+            let v: i32 = books[f.master[class].to_u64()].decode(p, mut b)
+            if v < 0 { return false }
+            pick = v.to_u32()
+        }
+        for _ in 0..f.dims[class] {
+            let book: i16 = f.books[class * 8 + (pick & sub_mask).to_u64()]
+            pick >>= sub_bits
+            let y: i32 = 0
+            if book >= 0 {
+                y = books[book.to_u64()].decode(p, mut b)
+                if y < 0 { return false }
+            }
+            ys[at] = y
+            at += 1
+        }
+    }
+    !b.is_over()
+}
+
+@inline
+priv fn floor_range(mult: i32) -> i32 { if mult == 1 { 256 } else if mult == 2 { 128 } else if mult == 3 { 86 } else { 64 } }
+
+/// render_point: the height at `x` of the line from one point to another.
+@inline
+priv fn on_line(x0: i32, y0: i32, x1: i32, y1: i32, x: i32) -> i32 {
+    let dy: i32 = y1 - y0
+    let off: i32 = (if dy < 0 { 0 - dy } else { dy }) * (x - x0) / (x1 - x0)
+    if dy < 0 { y0 - off } else { y0 + off }
+}
+
+/// Turns the heights, which are given as differences from a guess, into the curve itself.
+priv fn floor_curve(f: Floor, mut ys: Vec<i32>, mut used: Vec<bool>, db: [f32], mut curve: [f32], half: u64) {
+    let range: i32 = floor_range(f.mult)
+    used[0] = true
+    used[1] = true
+    for i in 2..f.xs.len() {
+        let lo: u64 = f.low[i].to_u64()
+        let hi: u64 = f.high[i].to_u64()
+        let guess: i32 = on_line(f.xs[lo], ys[lo], f.xs[hi], ys[hi], f.xs[i])
+        let v: i32 = ys[i]
+        used[i] = v != 0
+        if v == 0 { ys[i] = guess; continue }
+        used[lo] = true
+        used[hi] = true
+        let above: i32 = range - guess
+        let below: i32 = guess
+        let room: i32 = (if above < below { above } else { below }) * 2
+        let y: i32 = 0
+        if v >= room {
+            y = if above > below { v } else { range - 1 - v }
+        } else if v & 1 == 1 {
+            y = guess - (v + 1) / 2
+        } else {
+            y = guess + v / 2
+        }
+        // A damaged packet can lead outside.
+        ys[i] = std.num.clamp(y, 0, range - 1)
+    }
+    let lx: i32 = 0
+    let ly: i32 = clamp_db(ys[0] * f.mult)
+    for k in 1..f.order.len() {
+        let i: u64 = f.order[k].to_u64()
+        if !used[i] { continue }
+        let hx: i32 = f.xs[i]
+        let hy: i32 = clamp_db(ys[i] * f.mult)
+        draw_line(db, mut curve[0..half], lx, ly, hx, hy)
+        lx = hx
+        ly = hy
+    }
+    let from: u64 = lx.to_u64()
+    if from < half { std.slice.fill(mut curve[from..half], db[ly.to_u64()]) }
+}
+
+@inline
+priv fn clamp_db(y: i32) -> i32 { std.num.clamp(y, 0, 255) }
+
+/// render_line, with the table applied.
+priv fn draw_line(db: [f32], mut curve: [f32], x0: i32, y0: i32, x1: i32, y1: i32) {
+    if db.len() < 256 { return }
+    let dy: i32 = y1 - y0
+    let adx: i32 = x1 - x0
+    let base: i32 = dy / adx
+    let down: bool = dy < 0
+    let ady: i32 = (if down { 0 - dy } else { dy }) - (if base < 0 { 0 - base } else { base }) * adx
+    let y: i32 = y0
+    let err: i32 = 0
+    let last: u64 = std.num.min(x1.to_u64(), curve.len())
+    let x: u64 = x0.to_u64()
+    while x < last {
+        curve[x] = db[y.to_u64() & 255]
+        x += 1
+        err += ady
+        y += base
+        if err >= adx {
+            err -= adx
+            y += if down { 0 - 1 } else { 1 }
+        }
+    }
+}
+
+/// Section 8.6: the residues of all channels of one submap.
+priv fn Vorbis.residue(mut d: Vorbis, map: u64, sub: u64, want: [bool; 2], p: [u8], mut b: Bits, half: u64) {
+    let mine: [bool; 2] = [false, false]
+    let any: bool = false
+    for c in 0..d.channels {
+        mine[c] = d.maps[map].mux[c].to_u64() == sub && want[c]
+        any = any || mine[c]
+    }
+    if !any { return }
+    let r: u64 = d.maps[map].residues[sub].to_u64()
+    if d.residues[r].kind == 2 {
+        // All channels in one, sample by sample.
+        let total: u64 = half * d.channels
+        std.slice.fill(mut d.weave[0..total], 0.0)
+        let one: [bool; 2] = [true, false]
+        let none: Vec<Vec<f32>> = []
+        let _ = residue_passes(d.residues[r], d.books, one, 1, p, mut b, mut d.class_of, mut d.weave[0..total], mut none, total)
+        if d.channels == 2 {
+            unweave(d.weave, mut d.spec, half)
+        } else {
+            let _ = std.slice.copy_from(mut d.spec[0][0..half], d.weave.view_of()[0..half])
+        }
+    } else {
+        let none: [f32; 1] = [0.0]
+        let _ = residue_passes(d.residues[r], d.books, mine, d.channels, p, mut b, mut d.class_of, mut none, mut d.spec, half)
+    }
+}
+
+/// Decodes into `flat` if there is one stream, else into `each`. False if the packet ended early, which
+/// is allowed: what is missing is zero.
+priv fn residue_passes(
+    r: Residue, books: Vec<Codebook>, want: [bool; 2], streams: u64, p: [u8], mut b: Bits,
+    mut class_of: Vec<u8>, mut flat: [f32], mut each: Vec<Vec<f32>>, size: u64,
+) -> bool {
+    let begin: u64 = std.num.min(r.begin, size)
+    let end: u64 = std.num.min(r.end, size)
+    let parts: u64 = (end - begin) / r.part
+    let words: u64 = books[r.classbook].dims
+    let row: u64 = class_of.len() / 2
+    for pass in 0..8 {
+        let at: u64 = 0
+        while at < parts {
+            if pass == 0 {
+                for c in 0..streams {
+                    if !want[c] { continue }
+                    let v: i32 = books[r.classbook].decode(p, mut b)
+                    if v < 0 { return false }
+                    let t: u64 = v.to_u64()
+                    let i: u64 = words
+                    while i > 0 {
+                        i -= 1
+                        class_of[row * c + at + i] = (t % r.classes).to_u8()
+                        t /= r.classes
+                    }
+                }
+            }
+            let stop: u64 = std.num.min(at + words, parts)
+            while at < stop {
+                for c in 0..streams {
+                    if !want[c] { continue }
+                    let book: i16 = r.books[class_of[row * c + at].to_u64() * 8 + pass]
+                    if book < 0 { continue }
+                    let from: u64 = begin + at * r.part
+                    let ok: bool = true
+                    if each.is_empty() {
+                        ok = books[book.to_u64()].add_run(p, mut b, mut flat[from..from + r.part])
+                    } else if r.kind == 0 {
+                        ok = books[book.to_u64()].add_spread(p, mut b, mut each[c][from..from + r.part])
+                    } else {
+                        ok = books[book.to_u64()].add_run(p, mut b, mut each[c][from..from + r.part])
+                    }
+                    if !ok { return false }
+                }
+                at += 1
+            }
+        }
+    }
+    true
+}
+
+priv fn unweave(src: [f32], mut spec: Vec<Vec<f32>>, half: u64) {
+    if src.len() < half * 2 { return }
+    for c in 0..2 { pick_lane(src, mut spec[c], c, half) }
+}
+priv fn pick_lane(src: [f32], mut out: [f32], c: u64, half: u64) { for i in 0..half { out[i] = src[i * 2 + c] } }
+
+/// Section 4.3.5: magnitude and angle back to left and right.
+priv fn uncouple(mut spec: Vec<Vec<f32>>, mag: u64, ang: u64, half: u64) {
+    let a: Vec<f32> = std.mem.take(mut spec[ang])
+    uncouple_run(mut spec[mag], mut a, half)
+    spec[ang] = move a
+}
+priv fn uncouple_run(mut ms: [f32], mut as_: [f32], half: u64) {
+    if ms.len() < half || as_.len() < half { return }
+    for i in 0..half {
+        let m: f32 = ms[i]
+        let a: f32 = as_[i]
+        let same: bool = (m > 0.0) == (a > 0.0)
+        let other: f32 = if same { m - a } else { m + a }
+        ms[i] = if a > 0.0 { m } else { other }
+        as_[i] = if a > 0.0 { other } else { m }
+    }
+}
+
+priv fn scale(mut spec: [f32], curve: [f32], half: u64) {
+    if spec.len() < half || curve.len() < half { return }
+    for i in 0..half { spec[i] *= curve[i] }
+}
+
+/// The two halves of a block from its middle.
+priv fn unfold_left(mid: [f32], mut out: [f32], half: u64) {
+    let q: u64 = half / 2
+    for i in 0..q {
+        out[i] = 0.0 - mid[q - 1 - i]
+        out[q + i] = mid[i]
+    }
+}
+priv fn unfold_right(mid: [f32], mut out: [f32], half: u64) {
+    let q: u64 = half / 2
+    for i in 0..q {
+        out[i] = mid[q + i]
+        out[q + i] = mid[half - 1 - i]
+    }
+}
+
+/// Section 4.3.8: from the middle of the last block to the middle of this one, into channel `c`.
+priv fn overlap(prev: [f32], pn: u64, cur: [f32], n: u64, slope: [f32], mut pcm: [f32], c: u64) {
+    let run: u64 = std.num.min(pn, n)
+    let from_prev: u64 = (pn - run) / 2
+    let from_cur: u64 = (n - run) / 2
+    for i in 0..from_prev { pcm[i * 2 + c] = prev[i] }
+    for i in 0..run {
+        pcm[(from_prev + i) * 2 + c] = prev[from_prev + i] * slope[run - 1 - i] + cur[from_cur + i] * slope[i]
+    }
+    for i in from_cur + run..n { pcm[(from_prev + i - from_cur) * 2 + c] = cur[i] }
+}
+
+/// A whole Ogg Vorbis file, decoded packet by packet.
+pub struct OggVorbis {
+    priv ogg: Ogg
+    pub dec: Vorbis
+    priv pkt: Vec<u8>
+    /// Samples per side so far.
+    pub done: i64 = 0
+    /// Where the stream says it starts, -1 while that is unknown.
+    priv base: i64 = -1
+}
+
+pub fn OggVorbis.open(move data: Vec<u8>) -> OggVorbis fails { BadOgg } {
+    let ogg: Ogg = Ogg.new(move data)
+    let pkt: Vec<u8> = Vec.with_capacity(65536)
+    if !ogg.next_packet(mut pkt) { fail BadOgg { why: "not an Ogg Vorbis file" } }
+    let dec: Vorbis = Vorbis.new(pkt)?
+    if !ogg.next_packet(mut pkt) || pkt[0] != 3 { fail BadOgg { why: "a Vorbis header is missing" } }
+    if !ogg.next_packet(mut pkt) { fail BadOgg { why: "a Vorbis header is missing" } }
+    dec.setup(pkt)?
+    OggVorbis { ogg, dec, pkt }
+}
+
+/// Decodes until there are samples in `f.dec.pcm`, and returns how many. 0 at the end.
+pub fn OggVorbis.read(mut f: OggVorbis) -> u64 {
+    while f.ogg.next_packet(mut f.pkt) {
+        let n: u64 = f.dec.packet(f.pkt)
+        f.done += n.to_i64()
+        let g: i64 = f.ogg.granule
+        if g >= 0 {
+            if f.base < 0 { f.base = if g > f.done && !f.ogg.last { g - f.done } else { 0 } }
+            // The last page says how long the music really is.
+            let over: i64 = f.done + f.base - g
+            if f.ogg.last && over > 0 {
+                let cut: u64 = std.num.min(over.to_u64(), n)
+                n -= cut
+                f.done -= cut.to_i64()
+            }
+        }
+        if n > 0 { return n }
+    }
+    0
+}
+
+/// Back to the first sample.
+pub fn OggVorbis.rewind(mut f: OggVorbis) {
+    f.ogg.rewind()
+    for _ in 0..3 { let _ = f.ogg.next_packet(mut f.pkt) }
+    f.dec.reset()
+    f.done = 0
+    f.base = 0 - 1
+}

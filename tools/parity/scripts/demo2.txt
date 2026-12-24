@@ -1,0 +1,165 @@
+# records a demo on lq_e1m3; -protocol 15 -frames 1300
+0 record parity2 lq_e1m3
+10 impulse 9
+20 +forward
+20 +moveright
+20 +speed
+20 +attack
+20 viewangles -13.618 68.613 0
+28 -moveright
+28 -speed
+28 impulse 6
+28 viewangles -30.879 72.242 0
+39 viewangles -12.531 86.459 0
+50 +moveleft
+50 viewangles 17.107 89.273 0
+74 -moveleft
+74 +speed
+74 viewangles -7.476 200.912 0
+106 -speed
+106 impulse 4
+106 viewangles -15.049 85.010 0
+141 +moveright
+141 viewangles -20.529 140.059 0
+159 -moveright
+159 +speed
+159 -attack
+159 viewangles -23.185 146.087 0
+167 +moveleft
+167 -speed
+167 +attack
+167 viewangles -4.622 166.317 0
+189 -moveleft
+189 viewangles -13.396 168.655 0
+229 +jump
+229 impulse 5
+229 viewangles -21.684 167.062 0
+267 -forward
+267 -attack
+267 -jump
+267 viewangles -6.834 175.081 0
+297 +attack
+297 +jump
+297 impulse 2
+297 viewangles -18.409 322.864 0
+329 +forward
+329 -attack
+329 -jump
+329 viewangles 0.827 219.154 0
+362 +back
+362 +moveright
+362 impulse 3
+362 viewangles 7.270 312.619 0
+397 -moveright
+397 +speed
+397 impulse 6
+397 viewangles -20.979 304.557 0
+428 -back
+428 -speed
+428 +attack
+428 impulse 8
+428 viewangles 6.655 264.544 0
+451 +moveleft
+451 -attack
+451 viewangles 26.949 263.343 0
+478 -moveleft
+478 +attack
+478 +jump
+478 impulse 3
+478 viewangles 9.929 258.380 0
+509 -attack
+509 -jump
+509 impulse 1
+509 viewangles 19.769 21.747 0
+541 +attack
+541 viewangles 26.672 15.144 0
+556 -forward
+556 +moveleft
+556 -attack
+556 viewangles 31.284 11.253 0
+583 +forward
+583 -moveleft
+583 +moveright
+583 +attack
+583 impulse 5
+583 viewangles 29.317 19.793 0
+592 -moveright
+592 viewangles 4.329 21.694 0
+622 viewangles -17.684 149.677 0
+657 +moveright
+657 viewangles 12.810 155.795 0
+666 -moveright
+666 -attack
+666 impulse 4
+666 viewangles 12.866 166.243 0
+703 +speed
+703 +attack
+703 viewangles 28.103 341.465 0
+734 +moveright
+734 +jump
+734 viewangles 26.917 322.277 0
+763 -moveright
+763 -speed
+763 -attack
+763 -jump
+763 viewangles 7.726 269.998 0
+779 +jump
+779 viewangles 6.266 269.091 0
+804 +attack
+804 -jump
+804 impulse 7
+804 viewangles 9.160 315.812 0
+834 -forward
+834 viewangles -15.362 76.395 0
+858 +forward
+858 +moveleft
+858 +jump
+858 viewangles -0.777 38.920 0
+879 -moveleft
+879 -jump
+879 viewangles -13.429 43.222 0
+918 +jump
+918 viewangles 1.885 78.008 0
+944 -forward
+944 -jump
+944 impulse 1
+944 viewangles -8.692 61.098 0
+962 +forward
+962 viewangles 16.136 17.876 0
+993 +speed
+993 +jump
+993 viewangles 13.936 11.105 0
+1012 -forward
+1012 +moveright
+1012 -speed
+1012 -attack
+1012 -jump
+1012 viewangles 27.982 221.698 0
+1049 +forward
+1049 -moveright
+1049 viewangles 15.379 212.185 0
+1074 -forward
+1074 +attack
+1074 viewangles 30.789 345.086 0
+1100 +forward
+1100 +moveright
+1100 viewangles -0.753 345.155 0
+1130 -forward
+1130 -moveright
+1130 +speed
+1130 viewangles -11.106 351.635 0
+1165 +forward
+1165 -attack
+1165 viewangles -3.613 296.448 0
+1173 +attack
+1173 viewangles 17.414 300.577 0
+1186 -forward
+1186 +back
+1186 -speed
+1186 -attack
+1186 viewangles -0.461 293.048 0
+1197 +forward
+1197 -back
+1197 viewangles 19.583 313.301 0
+1200 -forward
+1250 stop
