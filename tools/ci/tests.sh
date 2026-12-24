@@ -31,6 +31,9 @@ case ${1:-} in
 esac
 [ -n "${groups[$1]+there}" ] || { echo "tests.sh: there is no group $1" >&2; exit 64; }
 if [ -z "${groups[$1]}" ]; then echo "$1: nothing to test"; exit 0; fi
+# Our copy of the validation layer, for computers where none is installed.
+layer=$PWD/pkg/gpu/.deps/vulkan/layer
+if [ -z "${VK_LAYER_PATH:-}" ] && [ -d "$layer" ]; then export VK_LAYER_PATH=$layer; fi
 read -ra words <<< "${groups[$1]}"
 echo "blood test ${words[*]}"
 blood test "${words[@]}" --slowest 10

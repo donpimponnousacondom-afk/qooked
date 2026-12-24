@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Prints the text of a release: what CHANGELOG.md says about this version, which file to take and how to check it.
+#
+#   tools/release/notes.sh VERSION
+#
+# Fails if CHANGELOG.md has no section `## [VERSION]`. A rehearsal takes the newest section.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+version=$1
+wanted=$version
+case $version in *-rehearsal.*) wanted='' ;; esac
+changes=
+if [ -f "$root/CHANGELOG.md" ]; then
+  changes=$(awk -v wanted="$wanted" '
+    /^## / {
+      title = $2; gsub(/[][]/, "", title); sub(/^v/, "", title)
+      if (on) exit
+      if (wanted == "" || title == wanted) { on = 1; next }
+    }
+    /^\[[^]]*\]: / { next }   # the addresses at the end of the file
+    on' "$root/CHANGELOG.md" | sed '/./,$!d')
+fi
+if [ -z "${changes//[[:space:]]/}" ]; then
+  [ -z "$wanted" ] || { echo "notes.sh: CHANGELOG.md says nothing about $version" >&2; exit 1; }
+  changes="(CHANGELOG.md has no section yet.)"
+fi
+cat <<E2
+$changes
+
+## Which file
+
+| File | What is in it |
+|---|---|
+| \`qooked-$version-linux-x86_64-librequake.tar.gz\` | Ready to play: Qooked and the free game LibreQuake |
+| \`qooked-$version-linux-x86_64.tar.gz\` | Qooked alone, if you own Quake or fetch LibreQuake with \`./get-data.sh\` |
+
+Unpack it and start \`./qooked\`. It runs on 64-bit Linux with glibc 2.31 or newer (Debian 11, Ubuntu 20.04, Fedora 32 or later) and
+needs a graphics card with Vulkan 1.3. There is no version for Windows yet, it is planned.
+
+\`SHA256SUMS\` holds the checksums. To see that a file was built from this tag by this repository's workflow and by nobody else:
+
+    gh attestation verify FILE --repo donpimponnousacondom-afk/qooked
+E2

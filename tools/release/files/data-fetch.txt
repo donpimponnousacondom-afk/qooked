@@ -1,0 +1,5 @@
+  Qooked needs the data of a game. LibreQuake is a free one with its own maps, monsters and music:
+
+      ./get-data.sh
+
+  fetches it from its makers (116 MB) and puts it into ~/.local/share/qooked, where Qooked finds it.

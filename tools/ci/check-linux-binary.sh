@@ -29,7 +29,8 @@ done
 [ -z "$runpath" ] || fail "it looks for libraries in $runpath"
 grep -q 'FLAGS_1.*PIE' <<< "$dynamic" || fail "it is not position independent (PIE)"
 grep -q 'FLAGS_1.*NOW' <<< "$dynamic" || fail "its calls are not bound at the start (BIND_NOW)"
-readelf -lW "$file" | grep -q 'GNU_STACK.* RW ' || fail "its stack is executable"
+segments=$(readelf -lW "$file")
+grep -q 'GNU_STACK.* RW ' <<< "$segments" || fail "its stack is executable"
 if [ -n "${NO_AVX:-}" ] && [ "$avx" -gt 0 ]; then fail "it holds $avx AVX instructions"; fi
 paths=$(LC_ALL=C grep -aoE '/(home|root|Users|__w|github)/[A-Za-z0-9_.-]+' "$file" | sort -u | sed -n 1,5p | xargs || true)
 [ -z "$paths" ] || fail "it names folders of the computer that built it: $paths"

@@ -21,7 +21,7 @@ get shellcheck 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 
 
 "$bin/actionlint" -shellcheck "$bin/shellcheck" -color
 echo "actionlint: the workflows are fine"
-# Every tracked file that starts like a shell script.
-mapfile -t scripts < <(git grep -lIE '^#!.*\b(ba)?sh$' -- . ':!.claude')
+# Every file that starts like a shell script, new ones too.
+mapfile -t scripts < <(git grep --untracked -lIE '^#!.*\b(ba)?sh$' -- . ':!.claude')
 "$bin/shellcheck" --severity=warning "${scripts[@]}"
 echo "shellcheck: ${#scripts[@]} scripts are fine"
