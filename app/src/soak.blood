@@ -1,11 +1,18 @@
 // Plays the game for hours without a window and watches it: does it crash, hang, leak or lose the player?
 //
-//   soak [--campaign] [--minutes n] [--seed n] [--map a,b,c] [--skill n] [--pace exact|jumpy|fast] [--basedir DIR] [--assets DIR]
-//        [--same] [--sound] [--loud]
+//   blood build qooked.soak.main --release -o build/soak
+//   build/soak [what] [--map a,b,c] [--seed n] [--skill n] [--basedir DIR] [--assets DIR]
 //
-//   blood build qooked.soak.main --release -o build/soak && build/soak --minutes 60 --map lq_e1m1
-//
-// Without --map it takes every map, `minutes` on each. --same plays everything twice and wants the same result.
+// Without --map it takes every map. What it can do:
+//   (nothing)    a random player for --minutes n on each map; --pace exact|jumpy|fast, --sound, --travel for changing maps by itself,
+//                --same plays everything twice and wants the same result
+//   --campaign   from the first map to the finale and back, as a table
+//   --resume     saves in the middle of everything and compares what goes on
+//   --record     records a demo on each map (--minutes n), plays it back and compares; --intro runs the demos of the start
+//   --noise      --rounds n of random commands, settings, keys; --without NAME leaves a file or a folder ("sound/") out
+//   --loops      aliases and files that call themselves
+//   --saves, --demos   damaged saved games and demos
+// --loud shows the console, --keep DIR writes the saved games of a fault. The exit status is 1 if anything was wrong.
 namespace qooked.soak
 
 priv fn word(args: Vec<str>, name: str, otherwise: str) -> str {
@@ -99,6 +106,11 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         let r: Rig = new_rig(files, seed)
         r.loud = args.contains("--loud")
         r.g.audible = args.contains("--sound")
+        if args.contains("--resume") {
+            resume(mut r, m, std.num.min(rounds, 12))?
+            faults += r.faults.len()
+            continue
+        }
         if args.contains("--record") {
             record(mut r, m, minutes * 60.0)?
             faults += r.faults.len()
