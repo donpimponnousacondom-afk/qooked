@@ -104,6 +104,8 @@ pub const BLAS_FAST_BUILD: u32 = 1
 pub const BLAS_UPDATABLE: u32 = 2
 /// `blas_compact` makes it smaller after it was built.
 pub const BLAS_COMPACT: u32 = 4
+/// Shaders may ask for the corners of a hit triangle, with `Info.position_fetch`.
+pub const BLAS_POSITIONS: u32 = 8
 
 // PassDesc.clear: add up `1 << i` for colour target i and CLEAR_DEPTH.
 pub const CLEAR_DEPTH: u32 = 256
