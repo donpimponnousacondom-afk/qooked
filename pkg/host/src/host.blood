@@ -128,7 +128,10 @@ priv fn Game.options(mut g: Game) {
                 g.set_maxclients(n)
                 g.net.listen(true, g.sv.maxclients, g.cx.cv.text(.Hostname))
             }
-            "-port" => { if has { g.net.set_port(q.atoi(next).to_u16()) } }
+            "-port" => {
+                let n: i32 = q.atoi(next)
+                if has && n > 0 && n < 65535 { g.net.set_port(n.to_u16()) }
+            }
             "-skill" => { if has { g.cx.cv.set(.Skill, next) } }
             _ => {}
         }
@@ -208,7 +211,9 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     g.sv = sv.Server.new()
     g.sv.maxclients = seats
     g.sv.main.dedicated = g.dedicated
-    for c in mut g.cx.cv.list { c.text = c.reset.clone(); c.value = q.atof(c.text).to_f32() }
+    // A player gets his own settings from config.cfg again, or the ones of the other game. Those of a server were typed or came from its
+    // command line and are nowhere else, so they stay, as all of them do in C.
+    if !g.dedicated { for c in mut g.cx.cv.list { c.text = c.reset.clone(); c.value = q.atof(c.text).to_f32() } }
     g.cx.cv.serial += 1
     g.check_registered()
     if seats > 1 { g.cx.cv.set(.Deathmatch, "1") }

@@ -40,3 +40,35 @@ test "a player comes back to a full server after a crash" {
         assert lan.playing() == 1 && lan.said[0].contains("back entered the game") && lan.games[0].net.found().len() == 0
     }
 }
+
+test "a dedicated server keeps its settings when it changes the game" {
+    provide { std.sys.Host } {
+        let g: Game = Game.new(game_files("start")?, ["-dedicated", "4"])
+        let _ = frames(mut g, 2, false)
+        assert said(mut g, "hostname Arena; fraglimit 30; port 27000", 2) != "?"
+        g.change_game(game_files("start")?)
+        let _ = frames(mut g, 3, false)
+        assert g.cx.cv.text(.Hostname) == "Arena" && g.cx.cv.i(.Fraglimit) == 30 && g.net.port() == 27000 && g.sv.maxclients == 4
+    }
+}
+
+test "port takes the numbers that it takes in C" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        for bad in ["0", "-1", "65535", "70000", "x"] {
+            assert said(mut g, "port $bad", 1) == "Bad value, must be between 1 and 65534|"
+        }
+        assert said(mut g, "port 27001; port", 1) == "\"port\" is \"27001\"|"
+        let h: Game = Game.new(q.Files.new(), ["-port", "70000"])
+        assert h.net.port() == 26000
+    }
+}
+
+test "edict says which one it is once" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 5)
+        let text: str = said(mut g, "edict 1", 1)
+        assert text.starts_with("EDICT 1:") && !text[8..].contains("EDICT")
+    }
+}
