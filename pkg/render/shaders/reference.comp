@@ -171,7 +171,11 @@ void main() {
     now[i] = any(isnan(now[i])) || any(isinf(now[i])) ? was : was + now[i];
     imageStore(img2d[pc.sums[i]], px, now[i]);
   }
-  if (pc.mode == 1u && F.img.direct_diff != 0) imageStore(img2d[F.img.direct_diff], px, vec4(now[0].rgb / n, 1));
+  if (pc.mode == 1u && F.img.direct_diff != 0) {
+    // As in direct_blur.comp: only the part that comes from all sides gets darker in corners.
+    float rest = p.sky ? 0.0 : clamp(luminance(light_rest(p.pos, p.ng)) / max(luminance(now[0].rgb / n), 1e-9), 0.0, 1.0);
+    imageStore(img2d[F.img.direct_diff], px, vec4(now[0].rgb / n, rest));
+  }
   if (pc.mode == 1u && F.img.direct_spec != 0) imageStore(img2d[F.img.direct_spec], px, vec4(now[1].rgb / n, 1));
   imageStore(img2d[F.img.indirect_diff], px, now[2] / n);
   imageStore(img2d[F.img.indirect_spec], px, now[3] / n);
