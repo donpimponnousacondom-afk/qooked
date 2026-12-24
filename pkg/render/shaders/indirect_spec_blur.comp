@@ -1,0 +1,47 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Smooths mirror images as far as the lobe of the surface is wide, more while there is little past; then fades them into the guess that
+// indirect_up.comp left in indirect_spec for surfaces too rough for rays of their own.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint s; uint m; uint to; float mirror_rough; float radius;)
+#include "view.glsl"
+#include "indirect.glsl"
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(F.size)))) return;
+  float n = FETCH(pc.m, px).z;
+  if (n < 0.5) { imageStore(img2d[pc.to], px, vec4(0)); return; }
+  Pixel p = read_pixel(px);
+  vec4 S = FETCH(pc.s, px);
+  float wide = smoothstep(0.02, 0.45, p.rough);
+  float r = pc.radius * wide * S.a / (S.a + p.viewz + 16.0) * mix(1.6, 0.25, min(1.0, (n - 1.0) / 16.0));
+  vec4 sum = vec4(S.rgb, S.a);
+  float weight = 1.0;
+  if (r > 0.7) {
+    float slack = plane_slack(p.viewz);
+    rnd_seed(uvec2(px), F.frame, 77u);
+    float turn = 6.2831853 * rnd();
+    float tight = mix(400.0, 12.0, wide);
+    for (int i = 0; i < 8; i++) {
+      ivec2 t = px + ivec2(round(disc8(i, turn) * r));
+      if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, ivec2(F.size)))) continue;
+      if (FETCH(pc.m, t).z < 0.5) continue;
+      float z = FETCH(F.img.gb_viewz, t).r;
+      vec4 nn = FETCH(F.img.gb_normal, t);
+      float rough = FETCH(F.img.gb_surface, t).r;
+      float w = plane_weight(p.ng, px_pos(t, z) - p.pos, slack) * exp(-tight * (1.0 - dot(oct_decode(nn.xy), p.n))) *
+                max(0.0, 1.0 - 6.0 * abs(rough - p.rough));
+      if (w <= 0.0) continue;
+      vec4 c = FETCH(pc.s, t);
+      w *= exp(-2.0 * abs(c.a - S.a) / (c.a + S.a + 1.0));
+      sum += w * c;
+      weight += w;
+    }
+  }
+  sum /= weight;
+  imageStore(img2d[pc.to], px, sum);
+  float fade = 1.0 - smoothstep(pc.mirror_rough * 0.75, pc.mirror_rough, p.rough);
+  vec4 guess = FETCH(F.img.indirect_spec, px);
+  imageStore(img2d[F.img.indirect_spec], px, vec4(mix(guess.rgb, sum.rgb, fade), sum.a));
+}

@@ -4,9 +4,20 @@
 #define FOG_FAR 4096.0
 // Slices get thicker with distance.
 float fog_slice(float viewz) { return sqrt(clamp(viewz / FOG_FAR, 0.0, 1.0)); }
+float fog_depth(float w) { return w * w * FOG_FAR; }
+
+// Through how much of a map's fog the sky still shows: half of it above, as Quakespasm's r_skyfog, nothing at the horizon.
+float fog_sky(vec2 uv) {
+  vec3 d = normalize(F.fwd + F.right * (F.tan_x * (2.0 * uv.x - 1.0)) - F.up * (F.tan_y * (2.0 * uv.y - 1.0)));
+  return 0.6 * smoothstep(0.0, 0.45, abs(d.z));
+}
 vec3 fog_apply(vec3 color, vec2 uv, float viewz) {
   if (F.img.fog == 0) return color;
   vec4 f = textureLod(S3D(F.img.fog, LINEAR_CLAMP), vec3(uv, fog_slice(viewz)), 0.0);
+  if (viewz >= SKY_Z * 0.5 && F.fog.a > 0.0 && F.contents >= CONTENTS_EMPTY) {
+    float a = max(f.a, fog_sky(uv));
+    f = vec4(f.rgb * ((1.0 - a) / max(1.0 - f.a, 1e-3)), a);
+  }
   return color * f.a + f.rgb;
 }
 #endif

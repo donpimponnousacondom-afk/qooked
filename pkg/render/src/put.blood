@@ -15,7 +15,7 @@ pub extern service Pod {
 /// `at` counts elements, not bytes.
 pub fn put_verts(buf: u32, at: u64, data: [Vert]) -> u32 needs { Pod } { Pod.verts(buf, at * 32, data, 32) }
 pub fn put_faces(buf: u32, at: u64, data: [Face]) -> u32 needs { Pod } { Pod.faces(buf, at * 80, data, 80) }
-pub fn put_insts(buf: u32, at: u64, data: [Inst]) -> u32 needs { Pod } { Pod.insts(buf, at * 152, data, 152) }
+pub fn put_insts(buf: u32, at: u64, data: [Inst]) -> u32 needs { Pod } { Pod.insts(buf, at * 156, data, 156) }
 pub fn put_materials(buf: u32, at: u64, data: [Material]) -> u32 needs { Pod } { Pod.mats(buf, at * 80, data, 80) }
 pub fn put_lights(buf: u32, at: u64, data: [Light]) -> u32 needs { Pod } { Pod.lights(buf, at * 64, data, 64) }
 pub fn put_frame(buf: u32, at: u64, d: FrameData) -> u32 needs { Pod } { Pod.frame(buf, at, [d], std.mem.size_of<FrameData>().to_u32()) }
@@ -24,7 +24,7 @@ pub fn put_fx(buf: u32, at: u64, data: [FxItem]) -> u32 needs { Pod } { Pod.fx(b
 test "the structs have the sizes that the shaders expect" {
     assert std.mem.size_of<Vert>() == 32
     assert std.mem.size_of<Face>() == 80
-    assert std.mem.size_of<Inst>() == 152
+    assert std.mem.size_of<Inst>() == 156
     assert std.mem.size_of<Material>() == 80
     assert std.mem.size_of<Light>() == 64
     assert std.mem.size_of<Images>() == 100
