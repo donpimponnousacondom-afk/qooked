@@ -102,6 +102,17 @@ test "settings, saved games and typed lines are on the disk before the graphics 
         }
         assert d.alive && d.g.quit && q.from_bytes(std.sys.Fs.read("$root/id1/config.cfg")?).contains("sensitivity \"7\"")
         assert std.sys.Fs.read("$root/history.txt")? == q.to_bytes("map start\n")
+
+        // A measurement leaves its report, and the settings of the player alone.
+        let m: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup { save: "$root/m", share: root.clone() }, alive: true }
+        m.g.cx.files.save_dir = "$root/m"
+        m.bench.on = true
+        m.bench.done.push(qooked.bench.Run { demo: "demo7", frames: [10.0, 20.0] })
+        provide { Script([], plat.HostInfo {}, plat.PadState {}) } {
+            let _ = m.g.frame(0.1)
+            m.keep()
+        }
+        assert q.from_bytes(std.sys.Fs.read("$root/m/bench.txt")?).contains("demo7") && !std.sys.Fs.exists("$root/m/config.cfg")?
     }
 }
 
