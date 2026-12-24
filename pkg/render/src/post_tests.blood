@@ -124,7 +124,8 @@ fn post_save_light(name: str, w: u32, h: u32, l: [f32]) needs { std.sys.Fs } {
     post_save(name, (w, h, px))
 }
 
-fn post_shown(l: f32) -> f32 { std.f32.pow(std.f32.clamp(l, 0.0, 1.0), 1.0 / 2.2) }
+/// Near enough to a display value, and much quicker than a power.
+fn post_shown(l: f32) -> f32 { std.f32.sqrt(std.f32.clamp(l, 0.0, 1.0)) }
 
 /// Mean difference of two pictures as one sees them (display values 0..1), and the mean of their signed difference.
 fn post_differ(a: [f32], b: [f32]) -> (f32, f32) {
@@ -153,32 +154,47 @@ fn post_truth(mut s: PostStage, a: PostAct) -> Vec<f32> needs { gpu.Vk, Pod } fa
     out
 }
 
-test "a still picture comes close to 64 samples per pixel" {
+/// How far 40 still frames and one frame are from 64 samples per pixel, at a rendered size of `scale` percent.
+fn post_still(scale: u32) -> (f32, f32) needs { gpu.Vk, Pod, std.sys.Fs, std.sys.Env } fails { RenderError } {
+    let s: PostStage = post_stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
+    let p: Post = Post.new(mut s.cx, mut s.sh)?
+    post_plain(mut s.cx)
+    p.resize(mut s.cx, mut s.fr)?
+    let a: PostAct = PostAct { frames: 40 }
+    post_play(mut s, mut p, a, q.Scene {})?
+    let want: Vec<f32> = post_truth(mut s, a)?
+    let many: (f32, f32) = post_differ(post_light_of(s.fr.d.img.history, 640, 360), want)
+    post_save("still_$scale", p.picture(s.fr)?)
+    post_play(mut s, mut p, PostAct { frames: 1 }, q.Scene {})?
+    let one: (f32, f32) = post_differ(post_light_of(s.fr.d.img.history, 640, 360), want)
+    post_save("one_$scale", p.picture(s.fr)?)
+    post_stage_end()
+    dbg((scale, many.0, one.0))
+    // No brighter and no darker on the whole.
+    assert std.f32.abs(many.1) < 0.005
+    (many.0, one.0)
+}
+
+test "post: a still picture comes close to 64 samples per pixel" {
     provide { gpu.Vk, Pod, std.sys.Host } {
-        for scale in [100u32, 77, 60] {
-            let s: PostStage = post_stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
-            let p: Post = Post.new(mut s.cx, mut s.sh)?
-            post_plain(mut s.cx)
-            p.resize(mut s.cx, mut s.fr)?
-            let a: PostAct = PostAct { frames: 64 }
-            post_play(mut s, mut p, a, q.Scene {})?
-            let want: Vec<f32> = post_truth(mut s, a)?
-            let got: Vec<f32> = post_light_of(s.fr.d.img.history, 640, 360)
-            let d: (f32, f32) = post_differ(got, want)
-            dbg((scale, d.0, d.1))
-            post_save_light("still_light_$scale", 640, 360, got)
-            post_save_light("truth", 640, 360, want)
-            post_save("still_$scale", p.picture(s.fr)?)
-            post_play(mut s, mut p, PostAct { frames: 1 }, q.Scene {})?
-            let one: (f32, f32) = post_differ(post_light_of(s.fr.d.img.history, 640, 360), want)
-            dbg((scale, one.0, one.1))
-            post_save("one_$scale", p.picture(s.fr)?)
-            post_stage_end()
-        }
+        let d: (f32, f32) = post_still(100)?
+        assert d.0 < 0.012 && d.0 < d.1
+    }
+}
+test "post: a still picture of 77 percent comes close to 64 samples per pixel" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let d: (f32, f32) = post_still(77)?
+        assert d.0 < 0.014 && d.0 < d.1 * 0.8
+    }
+}
+test "post: a still picture of 60 percent comes close to 64 samples per pixel" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let d: (f32, f32) = post_still(60)?
+        assert d.0 < 0.017 && d.0 < d.1 * 0.8
     }
 }
 
-test "things that move" {
+test "post: things that move" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         for scale in [100u32, 60] {
             let s: PostStage = post_stage_new(640 * scale / 100, 360 * scale / 100, 640, 360)
@@ -200,7 +216,7 @@ test "things that move" {
     }
 }
 
-test "the whole way with everything on" {
+test "post: the whole way with everything on" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: PostStage = post_stage_new(640, 360, 640, 360)
         let p: Post = Post.new(mut s.cx, mut s.sh)?
@@ -220,7 +236,7 @@ test "the whole way with everything on" {
     }
 }
 
-test "light becomes a picture" {
+test "post: light becomes a picture" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: PostStage = post_stage_new(320, 180, 320, 180)
         let p: Post = Post.new(mut s.cx, mut s.sh)?
@@ -237,7 +253,7 @@ test "light becomes a picture" {
     }
 }
 
-test "a PNG file holds the pixels" {
+test "post: a PNG file holds the pixels" {
     let px: Vec<u8> = []
     for i in 0..5 * 4 * 4u64 { px.push((i * 37 % 256).to_u8()) }
     let f: Vec<u8> = png(5, 4, px)
@@ -255,7 +271,7 @@ test "a PNG file holds the pixels" {
     }
 }
 
-test "the 2D layer is exact" {
+test "post: the 2D layer is exact" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: PostStage = post_stage_new(64, 32, 64, 32)
         s.cx.files.add_file("gfx/palette.lmp", std.sys.Fs.read("data/gfx/palette.lmp")?)
@@ -299,7 +315,7 @@ fn post_flat(mut s: PostStage, mut p: Post, light: [f32; 3]) needs { gpu.Vk, Pod
     p.run(mut s.cx, mut s.fr, q.Scene {})?
 }
 
-test "a constant picture stays constant through every pass" {
+test "post: a constant picture stays constant through every pass" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: PostStage = post_stage_new(96, 54, 160, 90)
         let p: Post = Post.new(mut s.cx, mut s.sh)?
@@ -328,7 +344,7 @@ test "a constant picture stays constant through every pass" {
     }
 }
 
-test "bloom moves light and makes none" {
+test "post: bloom moves light and makes none" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: PostStage = post_stage_new(256, 256, 256, 256)
         let p: Post = Post.new(mut s.cx, mut s.sh)?
@@ -361,7 +377,7 @@ test "bloom moves light and makes none" {
     }
 }
 
-test "every curve climbs, and HDR carries the right numbers" {
+test "post: every curve climbs, and HDR carries the right numbers" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: PostStage = post_stage_new(256, 16, 256, 16)
         let p: Post = Post.new(mut s.cx, mut s.sh)?
@@ -419,7 +435,7 @@ test "every curve climbs, and HDR carries the right numbers" {
 
 /// Not a test of the passes but a bench for people: takes light that `shot --light-out` saved as out/v_N.f16 (480 x 270) and
 /// makes pictures of it with the settings in out/look.txt, a line for each: NAME CVAR VALUE CVAR VALUE ...
-test "looks for saved light" {
+test "post: looks for saved light" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         if std.sys.Fs.exists("out/look.txt")? {
             let s: PostStage = post_stage_new(480, 270, 480, 270)
