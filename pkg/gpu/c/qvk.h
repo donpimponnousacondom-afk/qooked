@@ -105,7 +105,7 @@ typedef struct {
 typedef struct { uint64_t id, lo, hi; bool write; } Xfer;
 
 struct Gpu {
-    bool up, lost, validating, debug_utils, rt, posfetch, hdr_meta, bc, owns_lib;
+    bool up, lost, careful, validating, debug_utils, rt, posfetch, hdr_meta, bc, owns_lib;
     void *lib;
     struct QvkHooks hooks;
     bool window;
@@ -193,6 +193,9 @@ VkCommandBuffer gk_work(void); /* before anything that is no copy: sees earlier 
 VkCommandBuffer gk_xfer(uint64_t id, uint64_t lo, uint64_t hi, bool write, uint64_t id2, uint64_t lo2, uint64_t hi2, bool write2);
 void gk_full_barrier(VkCommandBuffer cmd);
 void qvk_pass_end(void);
+uint32_t qvk_img_new(const ImageDesc *want);
+void qvk_img_free(uint32_t h);
+void qvk_pipe_free(uint32_t h);
 void gk_began(VkCommandBuffer cmd); /* state at the start of a command buffer */
 #define ID_BUF(h) ((uint64_t)(h))
 #define ID_IMG(h) ((uint64_t)(h) | 1ull << 40)
@@ -203,12 +206,19 @@ void gk_frames_quit(void);
 bool gk_open_slot(void);
 bool gk_flush(void); /* sends what is recorded, waits for everything, garbage goes */
 bool gk_swap_make(uint32_t w, uint32_t h);
+bool gk_begin(VkCommandBuffer c);
+
+/* show.c */
+bool gk_show_init(bool srgb); /* only for windows that cannot be copied to */
+void gk_show_quit(void);
+bool gk_show(Slot *s, Img *m); /* records the way of a picture to the window, or black without one */
 
 /* pipe.c */
 bool gk_pipes_init(void);
 void gk_pipes_quit(void);
 uint32_t gk_pipe_count(void);
 VkPipeline gk_pipe(uint32_t h, bool raster);
+uint32_t gk_raster(const RasterDesc *d, const VkFormat *cf, const uint32_t *vs, size_t nvs, const uint32_t *fs, size_t nfs);
 
 /* accel.c */
 void gk_accel_quit(void);

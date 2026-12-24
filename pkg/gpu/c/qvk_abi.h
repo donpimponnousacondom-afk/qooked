@@ -3,7 +3,7 @@
 #define QVK_ABI_H
 #include <stdint.h>
 
-typedef struct { uint64_t hooks; uint32_t width, height, vsync, hdr, validate; int32_t device; uint32_t frames; } Config;
+typedef struct { uint64_t hooks; uint32_t width, height, vsync, hdr, validate; int32_t device; uint32_t frames, careful; } Config;
 typedef struct {
     uint8_t name[256], driver[256];
     uint32_t vendor, device_type, driver_version, api_version, ray_query, position_fetch, swap_w, swap_h, swap_hdr, hdr_offered;
