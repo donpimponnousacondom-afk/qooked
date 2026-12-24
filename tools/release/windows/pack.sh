@@ -56,7 +56,7 @@ cp "$src/LICENSE.txt" "$dir/licenses/SDL3.txt"
 
 cd "$out"
 chmod -R u=rwX,go=rX "$name"
-zip -q -9 -r "$name.zip" "$name"
+zip -q -6 -r "$name.zip" "$name"
 sha256sum "$name.zip" | tee "$name.zip.sha256"
 rm -rf "$name"
 unzip -l "$name.zip" | awk '{ print $1, $4 }' | grep -vE '/id1/docs/|\.spv$' | head -200
