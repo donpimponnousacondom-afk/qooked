@@ -351,7 +351,8 @@ fn Game.stop(mut g: Game, why: q.Stop) {
             if g.ui.dest == .Game || g.ui.dest == .Message { g.ui.dest = .Console }
         }
         .EndGame(s) => {
-            g.cx.dprint("Host_EndGame: $s\n")
+            // C keeps this for developers, and a player whose server ends looks at a console that does not say why.
+            if g.cl.cls.playing { g.cx.dprint("Host_EndGame: $s\n") } else { g.cx.print(s) }
             g.shutdown_server(false)
             if g.cl.cls.demonum != -1 && !g.cl.cls.timedemo { cl.next_demo(mut g.cx, mut g.cl) } else {
                 g.disconnect()

@@ -28,6 +28,11 @@ The two programs are `app/src/mp.blood` and `tools/mpcheck/mpref.c`; the first d
 QuakeSpasm takes everybody with the same address for one player who comes back, so its copy for these games looks at the port too.
 Its `slist` needs a real network and is not tested. Tests without sockets and real time: `pkg/host/src/lan_*tests.blood`.
 
+## Playing with people who have QuakeSpasm
+
+Qooked servers run our game program with the chainsaw. Another engine needs its files, or it stops with "Model progs/v_saw.mdl not
+found": copy `assets/qooked` beside `id1` and start it with `-game qooked`. Qooked itself joins servers of either kind as it is.
+
 ## Where Qooked differs from QuakeSpasm on purpose
 
 - One socket and one port for all players of a server, so that a router has to forward one port only.
