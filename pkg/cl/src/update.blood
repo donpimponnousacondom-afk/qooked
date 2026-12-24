@@ -1,0 +1,183 @@
+// The two messages that come with every frame: entities and the player (CL_ParseUpdate and CL_ParseClientdata of cl_parse.c).
+namespace cl
+
+/// CL_ParseUpdate: what is new about an entity. Whatever is not in the message is as in its baseline.
+fn parse_update(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, first: i32) fails { q.Stop } {
+    if c.cls.signon == SIGNONS - 1 {
+        // The first update is the last step of the signon.
+        c.cls.signon = SIGNONS
+        signon_reply(mut cx, mut c)
+    }
+    let bits: i32 = first
+    if bits & q.U_MOREBITS != 0 { let more: i32 = r.byte(); bits = bits | (more << 8) }
+    let fitz: bool = c.st.protocol != q.PROTOCOL_NETQUAKE
+    if fitz {
+        if bits & q.U_EXTEND1 != 0 { let more: i32 = r.byte(); bits = bits | (more << 16) }
+        if bits & q.U_EXTEND2 != 0 { let more: i32 = r.byte(); bits = bits | (more << 24) }
+    }
+    let num: i32 = if bits & q.U_LONGENTITY != 0 { r.short() } else { r.byte() }
+    if r.bad { fail bad(c, "CL_ParseUpdate: the message is cut off") }
+    let n: u64 = entity_num(mut c, num)?
+    let up: Update = update_entity(mut c.ents[n], mut r, bits, c.st.protocol, c.st.mtime)
+    if r.bad { fail bad(c, "CL_ParseUpdate: the message is cut off") }
+    if up.nehahra && c.p.warn_nehahra {
+        cx.warn("nonstandard update bit, assuming Nehahra protocol\n")
+        c.p.warn_nehahra = false
+    }
+    if c.ents[n].colormap > c.st.maxclients { fail bad(c, "CL_ParseUpdate: colormap ${c.ents[n].colormap} of ${c.st.maxclients}") }
+
+    let snap: bool = up.fresh
+    let m: Option<u32> = precached(c, up.modelindex)
+    c.ents[n].modelindex = up.modelindex
+    if m != c.ents[n].model {
+        c.ents[n].model = m
+        c.ents[n].lerpflags = c.ents[n].lerpflags | LERP_RESETANIM
+        if m is .Some(at) {
+            // Torches flicker together or each on its own.
+            let sync: f32 = if c.models.list[at].synctype == 1 { cx.rng.unit() } else { 0.0 }
+            c.ents[n].syncbase = sync
+        } else {
+            snap = true
+        }
+    }
+    if snap {
+        let org: q.Vec3 = c.ents[n].msg_origins[0]
+        let angles: q.Vec3 = c.ents[n].msg_angles[0]
+        c.ents[n].msg_origins[1] = org
+        c.ents[n].origin = org
+        c.ents[n].msg_angles[1] = angles
+        c.ents[n].angles = angles
+        c.ents[n].forcelink = true
+    }
+}
+
+@derive(Copy)
+struct Update {
+    modelindex: i32
+    /// It was not in the message before this one: nothing to move from.
+    fresh: bool
+    nehahra: bool
+}
+
+fn update_entity(mut e: Ent, mut r: q.MsgReader, bits: i32, protocol: i32, mtime: [f64; 2]) -> Update {
+    let base: q.EntityState = e.baseline
+    let up: Update = Update { modelindex: base.modelindex, fresh: e.msgtime != mtime[1], nehahra: false }
+    // It missed a thought, so its last pose is the wrong one to blend from.
+    if e.msgtime + 0.2 < mtime[0] { e.lerpflags = e.lerpflags | LERP_RESETANIM }
+    e.msgtime = mtime[0]
+
+    if bits & q.U_MODEL != 0 { up.modelindex = r.byte() }
+    e.frame = if bits & q.U_FRAME != 0 { r.byte() } else { base.frame }
+    e.colormap = if bits & q.U_COLORMAP != 0 { r.byte() } else { base.colormap }
+    e.skinnum = if bits & q.U_SKIN != 0 { r.byte() } else { base.skin }
+    e.effects = if bits & q.U_EFFECTS != 0 { r.byte() } else { base.effects }
+
+    e.msg_origins[1] = e.msg_origins[0]
+    e.msg_angles[1] = e.msg_angles[0]
+    let org: q.Vec3 = base.origin
+    let angles: q.Vec3 = base.angles
+    if bits & q.U_ORIGIN1 != 0 { org.x = r.coord() }
+    if bits & q.U_ANGLE1 != 0 { angles.x = r.angle() }
+    if bits & q.U_ORIGIN2 != 0 { org.y = r.coord() }
+    if bits & q.U_ANGLE2 != 0 { angles.y = r.angle() }
+    if bits & q.U_ORIGIN3 != 0 { org.z = r.coord() }
+    if bits & q.U_ANGLE3 != 0 { angles.z = r.angle() }
+    e.msg_origins[0] = org
+    e.msg_angles[0] = angles
+
+    if bits & q.U_STEP != 0 {
+        e.lerpflags = e.lerpflags | LERP_MOVESTEP
+        e.forcelink = true
+    } else {
+        e.lerpflags = e.lerpflags & ~LERP_MOVESTEP
+    }
+
+    e.alpha = base.alpha
+    e.scale = base.scale
+    if protocol == q.PROTOCOL_NETQUAKE {
+        // Protocol 15 has no such bit: this is what Nehahra sends.
+        if bits & q.U_TRANS != 0 {
+            up.nehahra = true
+            let kind: f32 = r.float()
+            let alpha: f32 = r.float()
+            if kind == 2.0 { let _ = r.float() }
+            e.alpha = q.alpha_encode(alpha)
+        }
+        return up
+    }
+    if bits & q.U_ALPHA != 0 { e.alpha = r.byte() }
+    if bits & q.U_SCALE != 0 { e.scale = r.byte() }
+    if bits & q.U_FRAME2 != 0 { let high: i32 = r.byte(); e.frame = (e.frame & 255) | (high << 8) }
+    if bits & q.U_MODEL2 != 0 { let high: i32 = r.byte(); up.modelindex = (up.modelindex & 255) | (high << 8) }
+    if bits & q.U_LERPFINISH != 0 {
+        let steps: i32 = r.byte()
+        e.lerpfinish = (e.msgtime + (steps.to_f32() / 255.0).to_f64()).to_f32()
+        e.lerpflags = e.lerpflags | LERP_FINISH
+    } else {
+        e.lerpflags = e.lerpflags & ~LERP_FINISH
+    }
+    up
+}
+
+/// CL_ParseClientdata: health, ammunition, speed and view of the player.
+fn parse_clientdata(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) {
+    let bits: i32 = r.ushort()
+    if bits & q.SU_EXTEND1 != 0 { let more: i32 = r.byte(); bits = bits | (more << 16) }
+    if bits & q.SU_EXTEND2 != 0 { let more: i32 = r.byte(); bits = bits | (more << 24) }
+    c.st.viewheight = if bits & q.SU_VIEWHEIGHT != 0 { r.char().to_f32() } else { q.DEFAULT_VIEWHEIGHT.to_f32() }
+    c.st.idealpitch = if bits & q.SU_IDEALPITCH != 0 { r.char().to_f32() } else { 0.0 }
+    c.st.mvelocity[1] = c.st.mvelocity[0]
+    let punch: q.Vec3 = q.Vec3 {}
+    let speed: q.Vec3 = q.Vec3 {}
+    if bits & q.SU_PUNCH1 != 0 { punch.x = r.char().to_f32() }
+    if bits & q.SU_VELOCITY1 != 0 { speed.x = (r.char() * 16).to_f32() }
+    if bits & q.SU_PUNCH2 != 0 { punch.y = r.char().to_f32() }
+    if bits & q.SU_VELOCITY2 != 0 { speed.y = (r.char() * 16).to_f32() }
+    if bits & q.SU_PUNCH3 != 0 { punch.z = r.char().to_f32() }
+    if bits & q.SU_VELOCITY3 != 0 { speed.z = (r.char() * 16).to_f32() }
+    c.st.punchangle = punch
+    c.st.mvelocity[0] = speed
+
+    let items: i32 = r.long()
+    if items != c.st.items {
+        let new: i32 = items & ~c.st.items
+        for i in 0..32 { if (new.to_u32() >> i.to_u32()) & 1 != 0 { c.st.item_gettime[i] = c.st.time.to_f32() } }
+        c.st.items = items
+    }
+    c.st.onground = bits & q.SU_ONGROUND != 0
+    c.st.inwater = bits & q.SU_INWATER != 0
+
+    let weaponframe: i32 = if bits & q.SU_WEAPONFRAME != 0 { r.byte() } else { 0 }
+    let armor: i32 = if bits & q.SU_ARMOR != 0 { r.byte() } else { 0 }
+    let weapon: i32 = if bits & q.SU_WEAPON != 0 { r.byte() } else { 0 }
+    let health: i32 = r.short()
+    let ammo: i32 = r.byte()
+    let counts: [i32; 4] = [0; 4]
+    for i in 0..4 { counts[i] = r.byte() }
+    let active: i32 = r.byte()
+    // The mission packs send the number of the bit.
+    if !standard_quake(cx) { active = (1u32 << (active & 31).to_u32()).to_i32() }
+
+    if bits & q.SU_WEAPON2 != 0 { let high: i32 = r.byte(); weapon = weapon | (high << 8) }
+    if bits & q.SU_ARMOR2 != 0 { let high: i32 = r.byte(); armor = armor | (high << 8) }
+    if bits & q.SU_AMMO2 != 0 { let high: i32 = r.byte(); ammo = ammo | (high << 8) }
+    if bits & q.SU_SHELLS2 != 0 { let high: i32 = r.byte(); counts[0] = counts[0] | (high << 8) }
+    if bits & q.SU_NAILS2 != 0 { let high: i32 = r.byte(); counts[1] = counts[1] | (high << 8) }
+    if bits & q.SU_ROCKETS2 != 0 { let high: i32 = r.byte(); counts[2] = counts[2] | (high << 8) }
+    if bits & q.SU_CELLS2 != 0 { let high: i32 = r.byte(); counts[3] = counts[3] | (high << 8) }
+    if bits & q.SU_WEAPONFRAME2 != 0 { let high: i32 = r.byte(); weaponframe = weaponframe | (high << 8) }
+    c.viewent.alpha = if bits & q.SU_WEAPONALPHA != 0 { r.byte() } else { q.ENTALPHA_DEFAULT }
+
+    c.st.stats[q.STAT_WEAPONFRAME.to_u64()] = weaponframe
+    c.st.stats[q.STAT_ARMOR.to_u64()] = armor
+    c.st.stats[q.STAT_WEAPON.to_u64()] = weapon
+    c.st.stats[q.STAT_HEALTH.to_u64()] = health
+    c.st.stats[q.STAT_AMMO.to_u64()] = ammo
+    for i in 0..4 { c.st.stats[q.STAT_SHELLS.to_u64() + i] = counts[i] }
+    c.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] = active
+    // The view puts the model into `viewent` later.
+    if c.viewent.model != precached(c, weapon) { c.viewent.lerpflags = c.viewent.lerpflags | LERP_RESETANIM }
+}
+
+/// False for the mission packs and Quoth, which number their weapons in another way.
+fn standard_quake(cx: q.Ctx) -> bool { cx.files.game != "hipnotic" && cx.files.game != "rogue" && cx.files.game != "quoth" }

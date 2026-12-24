@@ -1,0 +1,83 @@
+// Movement against C: SV_ClientThink and what it calls, cut out of QuakeSpasm's sv_user.c, mathlib.c and view.c and compiled with
+// gcc -O2 -ffp-contract=off, ran 5000 random players in each situation and hashed velocity, angles, punch, flags and teleport time.
+namespace sv
+
+/// On the ground, in the air, at an edge, in water, noclip, jumping out of water
+const FROM_C: [u32; 6] = [0x635b2557, 0x5cab50ce, 0x7a737e5d, 0x060fe8d5, 0xb416cfb1, 0x62ad92b0]
+
+fn random(mut r: q.Rand, k: f32) -> f32 {
+    let n: f32 = r.next().to_f32()
+    (n / 32767.0 * 2.0 - 1.0) * k
+}
+fn random3(mut r: q.Rand, k: f32) -> q.Vec3 {
+    let x: f32 = random(mut r, k)
+    let y: f32 = random(mut r, k)
+    let z: f32 = random(mut r, k)
+    q.v3(x, y, z)
+}
+fn wanted(mut r: q.Rand) -> f32 {
+    if r.next() % 3 == 0 { return 0.0 }
+    random(mut r, 400.0).to_i32().to_f32()
+}
+fn hashed(h: u32, x: f32) -> u32 {
+    let out: u32 = h
+    for i in 0u32..4 { out = (out ^ ((x.to_bits() >> (i * 8)) & 255)).wrapping_mul(16777619) }
+    out
+}
+fn hashed3(h: u32, v: q.Vec3) -> u32 { hashed(hashed(hashed(h, v.x), v.y), v.z) }
+
+test "players move as in C, to the bit" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        let sv = Server.new()
+        spawn_server(mut cx, mut sv, "start")?
+        let r = q.Rand { seed: 1996 }
+        for mode in 0..6u32 {
+            let h: u32 = 2166136261
+            for _ in 0..5000 {
+                sv.vm.clear_edict(1)
+                let t: f32 = random(mut r, 4.0)
+                sv.time = (t + 10.0).to_f64()
+                cx.frametime = (r.next() % 100 + 1).to_f64() / 1000.0
+                let vel: [f32; 15] = [0.0; 15]
+                for i in 0..3u32 {
+                    vel[i] = random(mut r, 400.0)
+                    vel[i + 3] = random(mut r, 180.0)
+                    vel[i + 6] = random(mut r, 180.0)
+                    vel[i + 9] = if r.next() % 3 != 0 { 0.0 } else { random(mut r, 10.0) }
+                    vel[i + 12] = random(mut r, 300.0)
+                }
+                sv.vm.set_v(1, progs.E_VELOCITY, q.v3(vel[0], vel[1], vel[2]))
+                sv.vm.set_v(1, progs.E_V_ANGLE, q.v3(vel[3], vel[4], vel[5]))
+                sv.vm.set_v(1, progs.E_ANGLES, q.v3(vel[6], vel[7], vel[8]))
+                sv.vm.set_v(1, progs.E_PUNCHANGLE, q.v3(vel[9], vel[10], vel[11]))
+                sv.vm.set_v(1, progs.E_MOVEDIR, q.v3(vel[12], vel[13], vel[14]))
+                sv.vm.set_v(1, progs.E_ORIGIN, q.v3(-1152.0, -672.0, if mode == 2 { 60.0 } else { 8.03125 }))
+                sv.vm.set_v(1, progs.E_MINS, q.v3(0.0, 0.0, -24.0))
+                sv.vm.set_f(1, progs.E_HEALTH, 100.0)
+                sv.vm.set_f(1, progs.E_MOVETYPE, if mode == 4 { 8.0 } else { 3.0 })
+                sv.vm.set_f(1, progs.E_FIXANGLE, if r.next() % 4 == 0 { 1.0 } else { 0.0 })
+                let back: f32 = random(mut r, 4.0)
+                sv.vm.set_f(1, progs.E_TELEPORT_TIME, back + 10.0)
+                let forward: f32 = wanted(mut r)
+                let side: f32 = wanted(mut r)
+                let up: f32 = wanted(mut r)
+                sv.clients[0].cmd = q.UserCmd { forwardmove: forward, sidemove: side, upmove: up }
+                if mode == 0 || mode == 2 { sv.vm.set_f(1, progs.E_FLAGS, 512.0) }
+                if mode == 3 { sv.vm.set_f(1, progs.E_WATERLEVEL, (2 + r.next() % 2).to_f32()) }
+                if mode == 5 {
+                    sv.vm.set_f(1, progs.E_FLAGS, 2048.0)
+                    sv.vm.set_f(1, progs.E_WATERLEVEL, (r.next() % 2).to_f32())
+                }
+                client_think(cx, mut sv, 0)
+                h = hashed3(h, sv.vm.v(1, progs.E_VELOCITY))
+                h = hashed3(h, sv.vm.v(1, progs.E_ANGLES))
+                h = hashed3(h, sv.vm.v(1, progs.E_PUNCHANGLE))
+                h = hashed(h, sv.vm.f(1, progs.E_FLAGS))
+                h = hashed(h, sv.vm.f(1, progs.E_TELEPORT_TIME))
+            }
+            assert "$mode $h" == "$mode ${FROM_C[mode]}"
+        }
+    }
+}

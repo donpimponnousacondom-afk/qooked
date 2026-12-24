@@ -1,0 +1,101 @@
+// The menus in a real game: keys go in, and server, client and settings do what the page says.
+namespace host
+
+fn tap(mut g: Game, list: [i32]) { for k in list { g.key(k, true); g.key(k, false); let _ = g.frame(1.0 / 72.0) } }
+fn settle(mut g: Game, frames: u64) { for _ in 0..frames { let _ = g.frame(1.0 / 72.0) } }
+/// Opens a page and puts its cursor on a line, from the top.
+fn open_at(mut g: Game, page: str, line: u64) {
+    g.cx.cmd.add("$page\n")
+    settle(mut g, 1)
+    tap(mut g, [q.K_HOME])
+    for _ in 0..line { tap(mut g, [q.K_DOWNARROW]) }
+}
+
+test "a game by menu: new, save, load, multiplayer, setup, controls, quit" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        g.cx.cmd.text = "bind F10 quit\n"
+        settle(mut g, 2)
+        // New game from the main menu.
+        g.cx.cmd.add("menu_main\n")
+        settle(mut g, 1)
+        tap(mut g, [q.K_ENTER, q.K_ENTER])
+        settle(mut g, 30)
+        assert g.sv.active && g.cl.cls.signon == 4 && g.cl.st.mapname == "start" && g.ui.dest == .Game && !g.ui.loading
+        assert g.sv.maxclients == 1
+
+        // Save into the third slot.
+        let _ = std.mem.take(mut g.wants)
+        open_at(mut g, "menu_save", 2)
+        assert g.ui.menu.page == .Save
+        tap(mut g, [q.K_ENTER])
+        settle(mut g, 2)
+        let file: str = ""
+        for w in g.wants { if w is .Write { path, data } { if path == "s2.sav" { file = q.from_bytes(data) } } }
+        assert !file.is_empty() && g.ui.dest == .Game
+
+        // Load it again; the page shows its comment first.
+        let _ = std.mem.take(mut g.wants)
+        open_at(mut g, "menu_load", 2)
+        g.saves([.None, .None, .Some(file.clone())])
+        settle(mut g, 1)
+        g.sv.time += 100.0
+        tap(mut g, [q.K_ENTER])
+        settle(mut g, 1)
+        let asked: bool = false
+        for w in g.wants { if w is .Load { path } { asked = path == "s2.sav" } }
+        assert asked
+        g.loaded("s2.sav", .Some(q.to_bytes(file)))
+        settle(mut g, 30)
+        assert g.cl.cls.signon == 4 && g.ui.dest == .Game && !g.ui.loading && g.sv.time < 60.0
+
+        // F10 asks, "no" goes back into the game; the question of "new game" under it ends too.
+        tap(mut g, [q.K_F10])
+        assert g.ui.menu.page == .Quit
+        g.char('n')
+        settle(mut g, 1)
+        assert g.ui.dest == .Game && !g.quit
+
+        // Name and colours reach the score board.
+        open_at(mut g, "menu_setup", 1)
+        for _ in 0u32..15 { tap(mut g, [q.K_BACKSPACE]) }
+        for ch in "ranger".chars() { g.char(ch.to_i32()) }
+        tap(mut g, [q.K_DOWNARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_RIGHTARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_ENTER, q.K_ESCAPE, q.K_ESCAPE])
+        settle(mut g, 5)
+        assert g.cl.st.scores[0].name == "ranger"
+
+        // A key for the zoom.
+        open_at(mut g, "menu_keys", 27)
+        tap(mut g, [q.K_ENTER, 'z'])
+        settle(mut g, 1)
+        assert ui.binding(g.ui, 'z') == "+zoom"
+
+        // A multiplayer game on the same machine.
+        open_at(mut g, "menu_newgame", 0)
+        tap(mut g, [q.K_ENTER])
+        settle(mut g, 30)
+        assert g.sv.active && g.sv.maxclients == 8 && g.cx.cv.on(.Deathmatch) && g.cl.st.gametype == q.GAME_DEATHMATCH && g.cl.cls.signon == 4
+        assert !g.ui.loading && g.ui.dest == .Game
+
+        // Back to a game alone: the question first.
+        open_at(mut g, "menu_singleplayer", 0)
+        tap(mut g, [q.K_ENTER])
+        assert g.ui.menu.page == .Confirm
+        g.char('y')
+        settle(mut g, 30)
+        assert g.sv.maxclients == 1 && !g.cx.cv.on(.Deathmatch) && g.cl.cls.signon == 4
+
+        open_at(mut g, "menu_options", 7)
+        tap(mut g, [q.K_ENTER])
+        g.cx.cv.set(.Fov, "120")
+        g.char('y')
+        settle(mut g, 2)
+        assert g.cx.cv.f(.Fov) == 90.0 && g.ui.menu.page == .Options
+
+        g.cx.cmd.add("menu_quit\n")
+        settle(mut g, 1)
+        tap(mut g, [q.K_LEFTARROW, q.K_ENTER])
+        settle(mut g, 2)
+        assert g.quit
+    }
+}

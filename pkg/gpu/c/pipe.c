@@ -119,19 +119,11 @@ static VkPipelineColorBlendAttachmentState blend(uint32_t mode) {
     return b;
 }
 
-uint32_t qvk_raster_new(const RasterDesc *d, const uint32_t *vs, size_t nvs, const uint32_t *fs, size_t nfs) {
+uint32_t gk_raster(const RasterDesc *d, const VkFormat *cf, const uint32_t *vs, size_t nvs, const uint32_t *fs, size_t nfs) {
     static const VkPrimitiveTopology topo[] = { VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_POINT_LIST };
     static const VkCullModeFlags cull[] = { VK_CULL_MODE_NONE, VK_CULL_MODE_BACK_BIT, VK_CULL_MODE_FRONT_BIT };
-    if (d->colors > MAX_COLORS || d->topology > 3 || d->cull > 2 || d->depth_compare > 7) return gk_fail("raster_new: a number in the description is out of range");
-    if (d->depth_format && d->depth_format != FMT_D32F) return gk_fail("raster_new: the depth format must be FMT_D32F");
-    if ((d->depth_test || d->depth_write) && !d->depth_format) return gk_fail("raster_new: depth test without a depth format");
-    VkFormat cf[MAX_COLORS];
     VkPipelineColorBlendAttachmentState cb[MAX_COLORS];
-    for (uint32_t i = 0; i < d->colors; i++) {
-        cf[i] = gk_format(d->color_formats[i]);
-        if (cf[i] == VK_FORMAT_UNDEFINED || d->blend[i] > 4) return gk_fail("raster_new: bad format or blend mode of colour %u", i);
-        cb[i] = blend(d->blend[i]);
-    }
+    for (uint32_t i = 0; i < d->colors; i++) cb[i] = blend(d->blend[i]);
     VkShaderModule m[2];
     if (!module(vs, nvs, &m[0])) return 0;
     if (!module(fs, nfs, &m[1])) { vk.DestroyShaderModule(g.dev, m[0], NULL); return 0; }
@@ -160,6 +152,18 @@ uint32_t qvk_raster_new(const RasterDesc *d, const uint32_t *vs, size_t nvs, con
     vk.DestroyShaderModule(g.dev, m[0], NULL);
     vk.DestroyShaderModule(g.dev, m[1], NULL);
     return ok ? keep(p, true) : 0;
+}
+
+uint32_t qvk_raster_new(const RasterDesc *d, const uint32_t *vs, size_t nvs, const uint32_t *fs, size_t nfs) {
+    if (d->colors > MAX_COLORS || d->topology > 3 || d->cull > 2 || d->depth_compare > 7) return gk_fail("raster_new: a number in the description is out of range");
+    if (d->depth_format && d->depth_format != FMT_D32F) return gk_fail("raster_new: the depth format must be FMT_D32F");
+    if ((d->depth_test || d->depth_write) && !d->depth_format) return gk_fail("raster_new: depth test without a depth format");
+    VkFormat cf[MAX_COLORS];
+    for (uint32_t i = 0; i < d->colors; i++) {
+        cf[i] = gk_format(d->color_formats[i]);
+        if (cf[i] == VK_FORMAT_UNDEFINED || d->color_formats[i] == FMT_D32F || d->blend[i] > 4) return gk_fail("raster_new: bad format or blend mode of colour %u", i);
+    }
+    return gk_raster(d, cf, vs, nvs, fs, nfs);
 }
 
 void qvk_pipe_free(uint32_t h) {

@@ -35,7 +35,7 @@ VkCommandBuffer gk_work(void) {
     VkCommandBuffer cmd = gk_cmd();
     if (!cmd || g.in_pass) return cmd;
     gk_layouts(cmd);
-    if (g.nxfer || g.nbuilds) gk_full_barrier(cmd);
+    if (g.nxfer || g.nbuilds || (g.careful && g.dirty)) gk_full_barrier(cmd);
     return cmd;
 }
 

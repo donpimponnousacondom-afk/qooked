@@ -1,0 +1,234 @@
+// A tiny software renderer for lists of quads, so that tests can check pixels and people can look at pictures: with
+// QOOKED_SHOTS=<folder> every shot is written there as a PPM file.
+namespace ui
+
+struct Shot { w: u64, h: u64, rgb: Vec<u8> }
+
+/// The files of the game that the 2D layer needs.
+priv fn test_ctx() -> q.Ctx needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cx = q.Ctx.new()
+    cx.files.add_file("gfx.wad", std.sys.Fs.read("data/gfx.wad")?)
+    for e in std.sys.Fs.list("data/gfx")? {
+        if e.name.ends_with(".lmp") { cx.files.add_file("gfx/${e.name}", std.sys.Fs.read("data/gfx/${e.name}")?) }
+    }
+    cx.realtime = 10.0
+    cx.frametime = 0.02
+    cx
+}
+
+/// A client in the middle of a game, as far as the 2D layer can tell.
+priv fn playing_client() -> cl.Client {
+    let c = cl.Client.new()
+    c.cls.state = .Connected
+    c.cls.signon = 4
+    c.st.worldmodel = .Some(0)
+    c.st.maxclients = 1
+    c.st.time = 5.0
+    c.st.last_received_message = 1.0e9
+    c.st.stats[0] = 100
+    c
+}
+
+/// Paints the quads over a picture of blue and green stripes that stands for the world.
+priv fn render(cx: q.Ctx, u: Ui, quads: Vec<q.Quad>) -> Shot {
+    let w: u64 = u.w.to_u64()
+    let h: u64 = u.h.to_u64()
+    let pal: Vec<u8> = cx.files.load("gfx/palette.lmp") ?? Vec.filled(768, 128u8)
+    let rgb: Vec<u8> = Vec.filled(w * h * 3, 0u8)
+    for y in 0..h {
+        for x in 0..w {
+            let at: u64 = (y * w + x) * 3
+            rgb[at + 1] = (40 + y * 80 / h).to_u8()
+            rgb[at + 2] = (60 + x * 120 / w).to_u8()
+        }
+    }
+    for d in quads { paint(mut rgb, w, h, u, pal, d) }
+    Shot { w, h, rgb: rgb }
+}
+
+priv fn paint(mut rgb: Vec<u8>, w: u64, h: u64, u: Ui, pal: Vec<u8>, d: q.Quad) {
+    let x0: u64 = std.f32.max(d.x, 0.0).to_u64()
+    let y0: u64 = std.f32.max(d.y, 0.0).to_u64()
+    let x1: u64 = std.num.min(std.f32.max(d.x + d.w, 0.0).to_u64(), w)
+    let y1: u64 = std.num.min(std.f32.max(d.y + d.h, 0.0).to_u64(), h)
+    let a: f32 = (d.color >> 24).to_f32() / 255.0
+    let tint: [f32; 3] = [(d.color & 255).to_f32(), ((d.color >> 8) & 255).to_f32(), ((d.color >> 16) & 255).to_f32()]
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let c: [f32; 3] = tint
+            if d.pic != q.NO_PIC {
+                let i: u64 = d.pic.to_u64()
+                let s: f32 = d.u0 + (d.u1 - d.u0) * ((x.to_f32() + 0.5 - d.x) / d.w)
+                let t: f32 = d.v0 + (d.v1 - d.v0) * ((y.to_f32() + 0.5 - d.y) / d.h)
+                let px: u64 = std.num.min((s * u.pics[i].w.to_f32()).to_u64(), u.pics[i].w.to_u64() - 1)
+                let py: u64 = std.num.min((t * u.pics[i].h.to_f32()).to_u64(), u.pics[i].h.to_u64() - 1)
+                let texel: u64 = u.pics[i].pixels[py * u.pics[i].w.to_u64() + px].to_u64()
+                if texel == 255 { continue }
+                for j in 0..3 { c[j] = pal[texel * 3 + j].to_f32() * tint[j] / 255.0 }
+            }
+            let at: u64 = (y * w + x) * 3
+            for j in 0..3 { rgb[at + j] = (rgb[at + j].to_f32() * (1.0 - a) + c[j] * a + 0.5).to_u8() }
+        }
+    }
+}
+
+priv fn save_shot(s: Shot, name: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let .Some(dir) = std.sys.Env.var("QOOKED_SHOTS") else { return }
+    let out: Vec<u8> = []
+    out.push_bytes(std.bytes.of_str("P6\n${s.w} ${s.h}\n255\n"))
+    out.push_bytes(s.rgb)
+    std.sys.Fs.write("$dir/$name.ppm", out)?
+}
+
+/// How many pixels two pictures do not share.
+priv fn differ(a: Shot, b: Shot) -> u64 {
+    let n: u64 = 0
+    for i in 0..a.w * a.h {
+        if a.rgb[i * 3] != b.rgb[i * 3] || a.rgb[i * 3 + 1] != b.rgb[i * 3 + 1] || a.rgb[i * 3 + 2] != b.rgb[i * 3 + 2] { n += 1 }
+    }
+    n
+}
+/// The text that a list of quads shows, line by line, without the plain spaces in front of it.
+priv fn read_text(quads: Vec<q.Quad>) -> Vec<str> {
+    let out: Vec<str> = []
+    let y: f32 = -1.0
+    let x: f32 = 0.0
+    for d in quads {
+        if d.pic != 0 { continue }
+        if d.y != y || out.is_empty() {
+            out.push("")
+            y = d.y
+        } else {
+            while x + d.w * 0.5 < d.x {
+                out[out.len() - 1].push(" ")
+                x += d.w
+            }
+        }
+        let ch: u32 = (d.v0 * 16.0 + 0.5).to_u32() * 16 + (d.u0 * 16.0 + 0.5).to_u32()
+        out[out.len() - 1].push_scalar(ch)
+        x = d.x + d.w
+    }
+    out
+}
+priv fn frames(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>, n: u64) {
+    for _ in 0..n {
+        cx.realtime += cx.frametime
+        draw(mut cx, mut u, c, mut out)
+        let said: str = cx.take_out()
+        print(mut cx, mut u, said)
+    }
+}
+priv fn press(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32) {
+    key_event(mut cx, mut u, c, key, true)
+    key_event(mut cx, mut u, c, key, false)
+}
+priv fn type_text(mut cx: q.Ctx, mut u: Ui, c: cl.Client, s: str) {
+    for b in q.to_bytes(s) {
+        key_event(mut cx, mut u, c, b.to_i32(), true)
+        char_event(mut cx, mut u, b.to_i32())
+        key_event(mut cx, mut u, c, b.to_i32(), false)
+    }
+}
+
+test "pictures of the console, the notify lines and centre text" {
+    provide { std.sys.Host } {
+        for large in [false, true] {
+            let w: f32 = if large { 1280.0 } else { 320.0 }
+            let h: f32 = if large { 720.0 } else { 200.0 }
+            let tag: str = if large { "1280" } else { "320" }
+            let cx = test_ctx()?
+            let u = Ui.new(mut cx)
+            let c = playing_client()
+            let out: Vec<q.Quad> = []
+            resize(mut cx, mut u, w, h)
+            assert u.pics[0].name == "conchars" && u.pics[0].w == 128 && u.pics[0].h == 128
+            u.dest = .Game
+            frames(mut cx, mut u, c, mut out, 1)
+            let empty: Shot = render(cx, u, out)
+
+            print(mut cx, mut u, "You got the nailgun\n\x02player: hello there\nplayer was \"axed\" by a [knight]\n")
+            frames(mut cx, mut u, c, mut out, 1)
+            let notify: Shot = render(cx, u, out)
+            assert differ(empty, notify) > 500
+            save_shot(notify, "notify_$tag")?
+
+            c.st.center = "You need the silver key\nto open this door. It hides far below, where the water is dark and warm"
+            c.st.center_start = 5.0
+            c.st.center_off = 7.0
+            let _ = command(mut cx, mut u, c, q.tokenize("messagemode2"))
+            type_text(mut cx, mut u, c, "follow me")
+            frames(mut cx, mut u, c, mut out, 1)
+            save_shot(render(cx, u, out), "chat_$tag")?
+            press(mut cx, mut u, c, q.K_ESCAPE)
+            frames(mut cx, mut u, c, mut out, 1)
+            save_shot(render(cx, u, out), "center_$tag")?
+
+            let _ = command(mut cx, mut u, c, q.tokenize("toggleconsole"))
+            type_text(mut cx, mut u, c, "scr_con")
+            press(mut cx, mut u, c, q.K_TAB)
+            frames(mut cx, mut u, c, mut out, 100)
+            assert u.con.height == h / 2.0
+            save_shot(render(cx, u, out), "console_$tag")?
+
+            c.cls.signon = 0
+            press(mut cx, mut u, c, q.K_PGUP)
+            frames(mut cx, mut u, c, mut out, 1)
+            save_shot(render(cx, u, out), "full_$tag")?
+
+            c.cls.signon = 4
+            u.dest = .Game
+            ask(mut u, "Are you sure you want to\nstart a new game?", "map start")
+            frames(mut cx, mut u, c, mut out, 1)
+            save_shot(render(cx, u, out), "ask_$tag")?
+        }
+    }
+}
+
+test "icons, clock, plaques and the border of a small view" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        let out: Vec<q.Quad> = []
+        u.dest = .Game
+        frames(mut cx, mut u, c, mut out, 100)
+        cx.cv.set(.Viewsize, "60")
+        cx.cv.set(.ScrShowfps, "1")
+        cx.cv.set(.ScrClock, "1")
+        cx.cv.set(.Showturtle, "1")
+        cx.cv.set(.ScrCrosshairscale, "4")
+        u.fps = 59.6
+        c.st.time = 754.0
+        c.st.last_received_message = 0.0
+        cx.frametime = 0.2
+        frames(mut cx, mut u, c, mut out, 2)
+        let before: u64 = out.len()
+        frames(mut cx, mut u, c, mut out, 1)
+        // The turtle comes with the third slow frame.
+        assert out.len() == before + 1
+        let words: Vec<str> = read_text(out)
+        let at: u64 = words.len()
+        assert words[at - 2] == "12:34" && words[at - 1] == "60 fps"
+        save_shot(render(cx, u, out), "icons")?
+        // Nothing but the bar covers the view, and the border covers all the rest.
+        let v: q.View = view_of(cx, u, c)
+        let covered: f32 = 0.0
+        for d in out { if d.pic != q.NO_PIC && u.pics[d.pic.to_u64()].name == "backtile" { covered += d.w * d.h } }
+        let bottom: f32 = u.h - sbar_lines(cx, u, c)
+        assert covered == u.w * bottom - v.w * v.h
+
+        cx.frametime = 0.02
+        c.st.paused = true
+        cx.cv.set(.ScrSbaralpha, "1")
+        frames(mut cx, mut u, c, mut out, 1)
+        save_shot(render(cx, u, out), "pause")?
+        c.st.paused = false
+        u.loading = true
+        frames(mut cx, mut u, c, mut out, 1)
+        save_shot(render(cx, u, out), "loading")?
+        // While a map loads there is no world to look at.
+        c.cls.signon = 0
+        frames(mut cx, mut u, c, mut out, 1)
+        save_shot(render(cx, u, out), "loading_first")?
+    }
+}

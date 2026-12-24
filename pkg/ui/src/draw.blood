@@ -1,0 +1,186 @@
+// 2D drawing as lists of quads (the 2D part of gl_draw.c): pictures, text, plain rectangles and the scale of each layout.
+namespace ui
+
+pub const WHITE: u32 = 0xffff_ffff
+
+/// White with an opacity of 0..1, for `color`.
+pub fn white_alpha(a: f32) -> u32 {
+    let n: u32 = (std.f32.clamp(a, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+    (n << 24) | 0x00ff_ffff
+}
+/// Black with an opacity of 0..1.
+pub fn black_alpha(a: f32) -> u32 { white_alpha(a) & 0xff00_0000 }
+
+/// GL_SetCanvas: where unit (0, 0) of a layout is in the window, and how many pixels one unit has.
+@derive(Copy)
+pub struct Canvas { pub x: f32 = 0.0, pub y: f32 = 0.0, pub s: f32 = 1.0 }
+/// The window pixel of a place in the layout.
+pub fn Canvas.px(c: Canvas, x: f32) -> f32 { c.x + x * c.s }
+pub fn Canvas.py(c: Canvas, y: f32) -> f32 { c.y + y * c.s }
+
+/// A scale cvar, or for 0 the largest whole number that leaves `lines` units in the height of the window.
+priv fn pick_scale(cx: q.Ctx, id: q.Cv, h: f32, lines: f32, most: f32) -> f32 {
+    let want: f32 = cx.cv.f(id)
+    if want <= 0.0 { want = std.f32.floor(h / lines) }
+    std.f32.max(std.f32.min(want, most), 1.0)
+}
+/// scr_menuscale. 0 gives 3 at 720p, 4 at 1080p, 6 at 1440p, 9 at 4K.
+pub fn menu_scale(cx: q.Ctx, u: Ui) -> f32 {
+    pick_scale(cx, .ScrMenuscale, u.h, 240.0, std.f32.min(u.w / 320.0, u.h / 200.0))
+}
+/// scr_sbarscale. 0 gives 2 at 720p, 3 at 1080p, 4 at 1440p, 7 at 4K.
+pub fn sbar_scale(cx: q.Ctx, u: Ui) -> f32 { pick_scale(cx, .ScrSbarscale, u.h, 300.0, u.w / 320.0) }
+/// scr_conscale, scr_conwidth. 0 gives 2 at 720p, 3 at 1080p, 4 at 1440p, 6 at 4K: letters are 16 pixels high at 720p.
+pub fn con_scale(cx: q.Ctx, u: Ui) -> f32 {
+    let width: f32 = cx.cv.value_of("scr_conwidth")
+    if width > 0.0 { return std.f32.max(u.w / std.f32.max(width, 320.0), 1.0) }
+    pick_scale(cx, .ScrConscale, u.h, 360.0, u.w / 320.0)
+}
+/// scr_crosshairscale. 0 follows the console.
+pub fn crosshair_scale(cx: q.Ctx, u: Ui) -> f32 { pick_scale(cx, .ScrCrosshairscale, u.h, 360.0, 10.0) }
+
+/// CANVAS_MENU: 320 x 200 units in the middle of the window.
+pub fn menu_canvas(cx: q.Ctx, u: Ui) -> Canvas {
+    let s: f32 = menu_scale(cx, u)
+    Canvas { x: std.f32.floor((u.w - 320.0 * s) / 2.0), y: std.f32.floor((u.h - 200.0 * s) / 2.0), s }
+}
+/// CANVAS_SBAR: 48 lines at the bottom; 320 units in the middle, or in deathmatch from the left edge on.
+pub fn sbar_canvas(cx: q.Ctx, u: Ui, c: cl.Client) -> Canvas {
+    let s: f32 = sbar_scale(cx, u)
+    let x: f32 = if c.st.gametype == 1 { 0.0 } else { std.f32.floor((u.w - 320.0 * s) / 2.0) }
+    Canvas { x, y: std.f32.floor(u.h - 48.0 * s), s }
+}
+
+/// Draw_CachePic: index into `pics`, loaded on first use. `.None` if there is no such picture.
+pub fn pic(mut cx: q.Ctx, mut u: Ui, name: str) -> Option<u32> {
+    if u.con.pic_at.lookup(name) is .Some(known) { return known }
+    let loaded: Option<q.Pic> = model.load_pic(mut cx, name)
+    let .Some(p) = loaded else {
+        u.con.pic_at.insert(name.clone(), .None)
+        return .None
+    }
+    .Some(add_pic(mut u, name, p.w, p.h, p.pixels.clone()))
+}
+
+/// Draw_MakePic: a picture that does not come from a file. It gets a new number, also when the name is known.
+pub fn add_pic(mut u: Ui, name: str, w: u32, h: u32, move pixels: Vec<u8>) -> u32 {
+    let at: u32 = u.pics.len().to_u32()
+    // Black is the hole in the letters, 255 everywhere else.
+    if name == "conchars" { for b in mut pixels { if b == 0 { b = 255 } } }
+    u.pics.push(q.Pic { name: name.clone(), w, h, pixels: pixels })
+    u.con.pic_at.insert(name.clone(), .Some(at))
+    at
+}
+
+/// Width and height of a picture in units.
+pub fn pic_size(u: Ui, at: u32) -> (f32, f32) {
+    let i: u64 = at.to_u64()
+    if i >= u.pics.len() { return (0.0, 0.0) }
+    (u.pics[i].w.to_f32(), u.pics[i].h.to_f32())
+}
+
+/// One letter of the font. `x, y` in window pixels, `size` pixels per unit (a letter has 8 x 8 units).
+pub fn char_at(mut out: Vec<q.Quad>, x: f32, y: f32, size: f32, ch: u32, color: u32) {
+    let cell: u32 = ch & 255
+    if cell == 32 { return }
+    let x0: f32 = std.f32.round(x)
+    let y0: f32 = std.f32.round(y)
+    let u0: f32 = (cell % 16).to_f32() * 0.0625
+    let v0: f32 = (cell / 16).to_f32() * 0.0625
+    out.push(q.Quad {
+        x: x0, y: y0, w: std.f32.round(x + 8.0 * size) - x0, h: std.f32.round(y + 8.0 * size) - y0
+        u0, v0, u1: u0 + 0.0625, v1: v0 + 0.0625, color, pic: 0
+    })
+}
+
+/// Draw_String, Draw_Character: `x, y` in window pixels (use Canvas.px and Canvas.py), `size` pixels per unit: a letter is
+/// 8 * size pixels wide and high. Characters 128 and up are the bronze ones.
+pub fn text(mut out: Vec<q.Quad>, x: f32, y: f32, size: f32, s: str, color: u32) {
+    let at: f32 = x
+    for c in s.chars() {
+        char_at(mut out, at, y, size, c, color)
+        at += 8.0 * size
+    }
+}
+/// The same text in bronze (M_Print).
+pub fn bronze(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() { out.push_scalar((c & 255) | 128) }
+    out
+}
+
+/// Draw_Pic at natural size times `size`. `x, y` in window pixels.
+pub fn draw_pic(u: Ui, mut out: Vec<q.Quad>, at: u32, x: f32, y: f32, size: f32, color: u32) {
+    let (w, h) = pic_size(u, at)
+    if w <= 0.0 { return }
+    let x0: f32 = std.f32.round(x)
+    let y0: f32 = std.f32.round(y)
+    out.push(q.Quad { x: x0, y: y0, w: std.f32.round(x + w * size) - x0, h: std.f32.round(y + h * size) - y0, color, pic: at })
+}
+
+/// Draw_SubPic: `w` x `h` units of a picture from (sx, sy) on.
+pub fn draw_part(u: Ui, mut out: Vec<q.Quad>, at: u32, x: f32, y: f32, size: f32, sx: f32, sy: f32, w: f32, h: f32, color: u32) {
+    let (pw, ph) = pic_size(u, at)
+    if pw <= 0.0 { return }
+    let x0: f32 = std.f32.round(x)
+    let y0: f32 = std.f32.round(y)
+    out.push(q.Quad {
+        x: x0, y: y0, w: std.f32.round(x + w * size) - x0, h: std.f32.round(y + h * size) - y0
+        u0: sx / pw, v0: sy / ph, u1: (sx + w) / pw, v1: (sy + h) / ph, color, pic: at
+    })
+}
+
+/// Draw_Fill with a colour (red, green, blue, alpha in 0xAABBGGRR), in window pixels.
+pub fn fill(mut out: Vec<q.Quad>, x: f32, y: f32, w: f32, h: f32, color: u32) {
+    out.push(q.Quad { x, y, w, h, color, pic: q.NO_PIC })
+}
+
+/// Draw_TileClear: fills a place with a picture that repeats from the corner of the window on. The pieces at the edges are cut,
+/// so the renderer needs no repeating textures.
+pub fn tile(u: Ui, mut out: Vec<q.Quad>, at: u32, x: f32, y: f32, w: f32, h: f32, size: f32) {
+    let (pw, ph) = pic_size(u, at)
+    if pw <= 0.0 || w <= 0.0 || h <= 0.0 { return }
+    let tw: f32 = pw * size
+    let th: f32 = ph * size
+    let ty: f32 = std.f32.floor(y / th) * th
+    while ty < y + h {
+        let y0: f32 = std.f32.max(ty, y)
+        let y1: f32 = std.f32.min(ty + th, y + h)
+        let tx: f32 = std.f32.floor(x / tw) * tw
+        while tx < x + w {
+            let x0: f32 = std.f32.max(tx, x)
+            let x1: f32 = std.f32.min(tx + tw, x + w)
+            out.push(q.Quad {
+                x: x0, y: y0, w: x1 - x0, h: y1 - y0
+                u0: (x0 - tx) / tw, v0: (y0 - ty) / th, u1: (x1 - tx) / tw, v1: (y1 - ty) / th, pic: at
+            })
+            tx += tw
+        }
+        ty += th
+    }
+}
+
+/// S_LocalSound for the console and the menus. The host takes them every frame with `take_sounds`.
+pub fn local_sound(mut u: Ui, name: str) { u.con.sounds.push(q.SndCmd.Local { name: name.clone() }) }
+pub fn take_sounds(mut u: Ui) -> Vec<q.SndCmd> { std.mem.take(mut u.con.sounds) }
+
+/// Palette indices of the two cursors and of the stand-in for a missing picture.
+const PIC_OVR: [u8; 64] = [
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 15, 15, 15, 15, 15, 15, 255, 255, 15, 15, 15, 15, 15, 15, 2, 255, 15, 15, 15, 15, 15, 15, 2,
+    255, 15, 15, 15, 15, 15, 15, 2, 255, 15, 15, 15, 15, 15, 15, 2, 255, 15, 15, 15, 15, 15, 15, 2, 255, 255, 2, 2, 2, 2, 2, 2
+]
+const PIC_INS: [u8; 27] = [15, 15, 255, 15, 15, 2, 15, 15, 2, 15, 15, 2, 15, 15, 2, 15, 15, 2, 15, 15, 2, 15, 15, 2, 255, 2, 2]
+
+/// Draw_Init: the font becomes picture 0, then the cursors.
+priv fn load_first_pics(mut cx: q.Ctx, mut u: Ui) {
+    if pic(mut cx, mut u, "conchars") is .None {
+        cx.warn("gfx.wad has no conchars, so there is no text\n")
+        let _ = add_pic(mut u, "conchars", 128, 128, Vec.filled(16384, 255u8))
+    }
+    let over: Vec<u8> = []
+    over.push_bytes(PIC_OVR)
+    let _ = add_pic(mut u, "cursor_over", 8, 8, over)
+    let insert: Vec<u8> = []
+    insert.push_bytes(PIC_INS)
+    let _ = add_pic(mut u, "cursor_insert", 3, 9, insert)
+}
