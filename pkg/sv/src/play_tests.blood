@@ -133,3 +133,42 @@ test "twenty seconds of play as in QuakeSpasm" {
         assert(std.text.join(wrong, "\n") == "")
     }
 }
+
+/// Broken programs may pass anything. No builtin may trap on it, and the machine must work afterwards.
+test "random parameters never trap" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sv: Server = boot(mut cx, "start", 1, q.PROTOCOL_FITZQUAKE)?
+        let text: str = sv.models.bsps[sv.world_bsp].entities.clone()
+        load_entities(mut cx, mut sv, text)?
+        enter_player(mut cx, mut sv)?
+        let r: q.Rand = q.Rand { seed: 7 }
+        let odd: [f32; 12] = [0.0, -0.0, 1.0, -1.0, 255.0, 1.0e10, -1.0e10, 1.0e38, 0.5, -1.0e38, 4096.0, 100.0]
+        let failed: u32 = 0
+        for round in 0..200 {
+            for n in 0u32..540 {
+                if n > 120 && n < 395 { continue }
+                for g in progs.OFS_PARM0..progs.RESERVED_OFS {
+                    let kind: i32 = r.next() % 5
+                    let bits: u32 = (r.next().to_u32() << 17) ^ (r.next().to_u32() << 8) ^ r.next().to_u32()
+                    if kind == 0 { sv.vm.set_gu(g, bits) }
+                    else if kind == 1 { sv.vm.set_gu(g, bits % 200) }
+                    else if kind == 2 { sv.vm.set_gf(g, std.f32.from_bits(bits)) }
+                    else { sv.vm.set_gf(g, odd[bits % 12]) }
+                }
+                sv.vm.set_gu(progs.G_SELF, bits_ent(mut r, sv))
+                sv.state = if round % 2 == 0 { .Loading } else { .Active }
+                if call(mut cx, mut sv, n, (r.next() % 9).to_u32()) != "ok" { failed += 1 }
+                let _ = cx.take_out()
+                sv.datagram.clear()
+                sv.reliable.clear()
+                cx.cmd.text = ""
+                if sv.signon.len() > 2 { sv.signon.truncate(1) }
+            }
+        }
+        assert(failed > 1000)
+        let .Some(fine) = sv.vm.function("SUB_Null") else { assert(false); return }
+        execute(mut cx, mut sv, fine)?
+    }
+}
+priv fn bits_ent(mut r: q.Rand, sv: Server) -> u32 { r.next().to_u32() % sv.vm.num_edicts }
