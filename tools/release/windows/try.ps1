@@ -1,9 +1,10 @@
 # Starts the unpacked Qooked on a Windows computer without a graphics card, as a player does, and keeps what is to be seen.
 #
-#   tools/release/windows/try.ps1 -Part play|title|errors|measure -Zip FILE -Out FOLDER
+#   tools/release/windows/try.ps1 -Part play|title|window|errors|measure -Zip FILE -Out FOLDER
 #
 #   play     loads a map, takes a picture, saves, ends by itself; then a second start that has to keep the settings
 #   title    a double click without any options, closed with the X of the window
+#   window   sizes and the whole screen with real keys, drawn larger by hand, maximized: does the window get what the settings say?
 #   errors   no game data, and no Vulkan: a message has to appear
 #   measure  measure.bat in a small window until the first level is in the report, for the others take very long without a card
 #
@@ -82,6 +83,73 @@ if ($Part -eq "title") {
     foreach ($s in 15, 25, 30) { Start-Sleep $s; if (!$p.HasExited) { $p.Refresh(); "after $s more seconds: '$($p.MainWindowTitle)', answers: $($p.Responding), $([int]($p.PeakWorkingSet64 / 1MB)) MB"; Desktop "title-$s" } }
     if ($p.HasExited) { Wrong "title: it ended by itself with $($p.ExitCode)" } else { $null = $p.CloseMainWindow(); Ends $p 60 0 "title" }
     Log "title"
+}
+if ($Part -eq "window") {
+    Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Win {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
+    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int cx, int cy, bool paint);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint how);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+}
+"@
+    # What "Apply" in the menu does, on keys. F2 writes the settings into the log.
+    New-Item -ItemType Directory "$home_\id1" -Force | Out-Null
+    Set-Content "$home_\id1\autoexec.cfg" @'
+bind F2 "vid_width; vid_height; vid_fullscreen"
+bind F3 "vid_width 640; vid_height 480; vid_fullscreen 0; vid_restart"
+bind F4 "vid_fullscreen 1; vid_restart"
+bind F5 "vid_width 800; vid_height 500; vid_fullscreen 1; vid_restart"
+bind F6 "vid_width 480; vid_height 270; vid_fullscreen 0; vid_restart"
+'@
+    $p = Start-Game -options "-window", "-width", "480", "-height", "270", "+r_quality", "0", "+map", "lqdm1"
+    for ($s = 0; $s -lt 90 -and !$p.HasExited; $s++) { Start-Sleep 1; $p.Refresh(); if ((Get-Content "$home_\qooked.log" -Raw -ErrorAction SilentlyContinue) -match "Using protocol") { break } }
+    Start-Sleep 3; $p.Refresh(); $w = $p.MainWindowHandle
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    "the window is there after $s seconds: '$($p.MainWindowTitle)', the screen has $($screen.Width)x$($screen.Height)"
+    $null = [Win]::SetForegroundWindow($w)
+    function Key([int[]]$keys) {
+        foreach ($k in $keys) { [Win]::keybd_event($k, [Win]::MapVirtualKey($k, 0), 0, [UIntPtr]::Zero) }
+        Start-Sleep -Milliseconds 80
+        [array]::Reverse($keys)
+        foreach ($k in $keys) { [Win]::keybd_event($k, [Win]::MapVirtualKey($k, 0), 2, [UIntPtr]::Zero) }
+    }
+    function Size { $r = New-Object Win+Rect; $null = [Win]::GetClientRect($w, [ref]$r); "$($r.R)x$($r.B)" }
+    function Said { @(Get-Content "$home_\qooked.log" | Select-String '^"vid_(width|height|fullscreen)" is "(\d+)"' | ForEach-Object { $_.Matches[0].Groups[2].Value }) }
+    function Settings { $n = (Said).Count; Key 0x71; for ($i = 0; $i -lt 100 -and (Said).Count -lt $n + 3; $i++) { Start-Sleep -Milliseconds 100 }; (Said | Select-Object -Last 3) -join " " }
+    # Up to 20 seconds for the size, and once more 2 seconds later: a size that comes and goes is wrong too.
+    $script:step = 0
+    function Want($size, $settings, $what) {
+        $t = Get-Date
+        for ($i = 0; $i -lt 200 -and (Size) -ne $size; $i++) { Start-Sleep -Milliseconds 100 }
+        $ms = [int]((Get-Date) - $t).TotalMilliseconds
+        Start-Sleep 2; $got = Size; $has = Settings
+        $script:step++; Desktop ("window-{0:d2}" -f $script:step)
+        $text = "${what}: $got after $ms ms, settings $has"
+        if ($got -ne $size -or $has -ne $settings) { Wrong "$text, instead of $size and $settings" } else { "ok  $text" }
+    }
+    $F3, $F4, $F5, $F6, $ALT, $ENTER = 0x72, 0x73, 0x74, 0x75, 0x12, 0x0D
+    $all = "$($screen.Width)x$($screen.Height)"
+    Want "480x270" "480 270 0" "start"
+    Key $F3; Want "640x480" "640 480 0" "another size"
+    Key $F4; Want $all "640 480 1" "the whole screen"
+    Key $F6; Want "480x270" "480 270 0" "from the whole screen to another size"
+    Key $F5; Want $all "800 500 1" "a size and the whole screen together"
+    Key $ALT, $ENTER; Want "800x500" "800 500 0" "back to the window with Alt+Enter"
+    Key $ALT, $ENTER; Want $all "800 500 1" "Alt+Enter"
+    Key $ALT, $ENTER; Want "800x500" "800 500 0" "and back"
+    $null = [Win]::MoveWindow($w, 40, 40, 700, 520, $true); Start-Sleep 1; $drawn = Size
+    Want $drawn "$($drawn.Replace('x', ' ')) 0" "drawn to another size by hand"
+    Key $F6; Want "480x270" "480 270 0" "another size after that"
+    $null = [Win]::ShowWindow($w, 3); Start-Sleep 2; "maximized: $(Size)"
+    Key $F3; Want "640x480" "640 480 0" "from maximized to another size"
+    $null = $p.CloseMainWindow(); Ends $p 60 0 "window"
+    Log "window"
+    foreach ($t in 'vid_width "640"', 'vid_height "480"', 'vid_fullscreen "0"') { if (!(Select-String -Quiet $t "$home_\id1\config.cfg")) { Wrong "window: config.cfg does not say $t" } }
 }
 if ($Part -eq "measure") {
     $report = "$home_\id1\measure\report.txt"
