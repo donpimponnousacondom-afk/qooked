@@ -128,10 +128,11 @@ pub fn Indirect.run(mut d: Indirect, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, P
         d.tmp_a[0], d.tmp_b[0], d.m[now], past, changed, bits(31.0)])
     // The disc is measured in small pixels, but should be as large on any screen.
     let radius: f32 = h.to_f32() / 18.0
-    over(fr, d.diff_blur, w, h, [d.geo[now], step, w, h, d.tmp_a[0], d.tmp_b[0], d.m[now], d.tmp_a[1], d.tmp_b[1], 0, bits(radius)])
-    over(fr, d.diff_blur, w, h, [d.geo[now], step, w, h, d.tmp_a[1], d.tmp_b[1], d.m[now], d.a[now], d.b[now], 1, bits(radius)])
+    over(fr, d.diff_blur, w, h, [d.geo[now], step, w, h, d.tmp_a[0], d.tmp_b[0], d.m[now], d.tmp_a[1], d.tmp_b[1], 0, bits(radius), 0, 0, 0, 0])
+    over(fr, d.diff_blur, w, h, [d.geo[now], step, w, h, d.tmp_a[1], d.tmp_b[1], d.m[now], d.raw_a, d.raw_b, 1, bits(radius),
+        d.tmp_a[0], d.tmp_b[0], d.a[now], d.b[now]])
     let env: f32 = if cx.cv.on(.RIbl) { 1.0 } else { 0.0 }
-    over(fr, d.up, fr.d.size[0], fr.d.size[1], [d.geo[now], step, w, h, d.a[now], d.b[now], bits(env), if cx.cv.on(.RAo) { 1 } else { 0 }])
+    over(fr, d.up, fr.d.size[0], fr.d.size[1], [d.geo[now], step, w, h, d.raw_a, d.raw_b, bits(env), if cx.cv.on(.RAo) { 1 } else { 0 }])
 
     if rays && fr.q.mirror_rays > 0 && cx.cv.on(.RReflections) {
         let limit: u32 = bits(fr.q.mirror_rough)
