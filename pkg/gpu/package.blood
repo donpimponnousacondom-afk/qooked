@@ -1,0 +1,16 @@
+// A thin layer over Vulkan 1.3: buffers, images, pipelines, acceleration structures, frames.
+// The C in c/ is the only code that knows Vulkan. src/gpu.blood is the contract.
+Package {
+    name: "gpu"
+    src: "src"
+    test_caps: [.Fs, .Env]
+    ffi: Ffi {
+        symbols: ["qvk_*"]
+        common: Link {
+            c_sources: ["c/device.c", "c/memory.c", "c/image.c", "c/pipe.c", "c/record.c", "c/frame.c", "c/accel.c"]
+            include_dirs: [".deps/vulkan/include"]
+            c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra"]
+        }
+        linux: Link { libs: ["m"] }
+    }
+}

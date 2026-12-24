@@ -1,0 +1,414 @@
+// The GPU as Qooked sees it: a small set of calls over Vulkan 1.3, implemented in C in pkg/gpu/c.
+//
+// - Handles are `u32` and start at 1. 0 means failure or none; `Vk.error()` tells why. Nothing aborts.
+// - Calls that return a `u32` that is not a handle return 0 when all went well.
+// - Commands (dispatch, draw, copy, build ...) run on the GPU in the order they are called. They may be recorded inside or
+//   outside of a frame; what is recorded outside of one goes out with the next `frame_end`, `buf_get`, `img_get` or `wait_idle`.
+// - Copies, clears, builds and `pass_begin` wait for what came before them. Between two dispatches, and after a pass or a
+//   dispatch whose result is read, call `barrier()`.
+// - Shaders reach buffers by address (`buffer_reference`, `scalar`) and images through set 0:
+//     binding 0  sampled images, index = image handle (declare it as texture2D[], texture2DArray[], texture3D[], textureCube[])
+//     binding 1  storage images, index = image handle, declared without a format
+//     binding 2  samplers, index = SAMPLER_*
+//     binding 3  acceleration structures, index = tlas handle
+//   Push constants: up to 128 bytes, given as `[u32]`.
+// - Everything is called from one thread.
+namespace gpu
+
+// Buffer kinds.
+/// Fast memory of the GPU. `buf_put` goes through a staging buffer, in the order of the commands.
+pub const GPU: u32 = 0
+/// The CPU writes it directly, the GPU reads it. Do not write a part that a frame in flight still reads: use one part for each
+/// `frame_index()`, or a GPU buffer.
+pub const UPLOAD: u32 = 1
+/// The GPU writes it (`buf_copy`, shaders), the CPU reads it.
+pub const READBACK: u32 = 2
+
+// Image formats.
+pub const FMT_NONE: u32 = 0
+pub const FMT_R8: u32 = 1
+pub const FMT_RG8: u32 = 2
+pub const FMT_RGBA8: u32 = 3
+/// Sampling and drawing convert to and from linear. As a storage image it is plain RGBA8, without conversion.
+pub const FMT_RGBA8_SRGB: u32 = 4
+pub const FMT_BGRA8: u32 = 5
+pub const FMT_R16F: u32 = 6
+pub const FMT_RG16F: u32 = 7
+pub const FMT_RGBA16F: u32 = 8
+pub const FMT_R32F: u32 = 9
+pub const FMT_RG32F: u32 = 10
+pub const FMT_RGBA32F: u32 = 11
+pub const FMT_R32U: u32 = 12
+pub const FMT_RG32U: u32 = 13
+pub const FMT_RGB10A2: u32 = 14
+pub const FMT_RG11B10F: u32 = 15
+pub const FMT_R16U: u32 = 16
+/// Depth, the only format for `RasterDesc.depth_format`. It can be sampled, but is no storage image.
+pub const FMT_D32F: u32 = 17
+/// Block compression, only with `Info.bc`. Data is given in blocks of 4x4 pixels.
+pub const FMT_BC1: u32 = 18
+pub const FMT_BC1_SRGB: u32 = 19
+pub const FMT_BC3: u32 = 20
+pub const FMT_BC3_SRGB: u32 = 21
+pub const FMT_BC4: u32 = 22
+pub const FMT_BC5: u32 = 23
+pub const FMT_BC6H: u32 = 24
+pub const FMT_BC7: u32 = 25
+pub const FMT_BC7_SRGB: u32 = 26
+
+// Image usage, to be added up. Every image can be copied, cleared and read back.
+pub const USE_SAMPLED: u32 = 1
+pub const USE_STORAGE: u32 = 2
+/// A colour or depth target of `pass_begin`.
+pub const USE_TARGET: u32 = 4
+
+// Samplers: indices into binding 2.
+pub const SAMPLER_LINEAR_REPEAT: u32 = 0
+pub const SAMPLER_LINEAR_CLAMP: u32 = 1
+pub const SAMPLER_NEAREST_REPEAT: u32 = 2
+pub const SAMPLER_NEAREST_CLAMP: u32 = 3
+pub const SAMPLER_ANISO_REPEAT: u32 = 4
+pub const SAMPLER_LINEAR_MIRROR: u32 = 5
+/// Linear, clamped, compares with "reference <= texel" (`sampler2DShadow`).
+pub const SAMPLER_SHADOW: u32 = 6
+
+// RasterDesc.topology
+pub const TOPO_TRIANGLES: u32 = 0
+pub const TOPO_STRIP: u32 = 1
+pub const TOPO_LINES: u32 = 2
+pub const TOPO_POINTS: u32 = 3
+// RasterDesc.cull. Front faces are counterclockwise on the screen, unless front_cw is 1.
+pub const CULL_NONE: u32 = 0
+pub const CULL_BACK: u32 = 1
+pub const CULL_FRONT: u32 = 2
+// RasterDesc.depth_compare: new depth against stored depth.
+pub const CMP_NEVER: u32 = 0
+pub const CMP_LESS: u32 = 1
+pub const CMP_EQUAL: u32 = 2
+pub const CMP_LESS_EQUAL: u32 = 3
+pub const CMP_GREATER: u32 = 4
+pub const CMP_NOT_EQUAL: u32 = 5
+pub const CMP_GREATER_EQUAL: u32 = 6
+pub const CMP_ALWAYS: u32 = 7
+// RasterDesc.blend, for each colour target.
+pub const BLEND_NONE: u32 = 0
+pub const BLEND_ALPHA: u32 = 1
+pub const BLEND_PREMULTIPLIED: u32 = 2
+pub const BLEND_ADD: u32 = 3
+pub const BLEND_MULTIPLY: u32 = 4
+
+// Flags of blas_new, to be added up.
+pub const BLAS_FAST_TRACE: u32 = 0
+pub const BLAS_FAST_BUILD: u32 = 1
+/// `blas_build` may be called with update 1: same triangles, moved vertices.
+pub const BLAS_UPDATABLE: u32 = 2
+/// `blas_compact` makes it smaller after it was built.
+pub const BLAS_COMPACT: u32 = 4
+
+// PassDesc.clear: add up `1 << i` for colour target i and CLEAR_DEPTH.
+pub const CLEAR_DEPTH: u32 = 256
+
+// Instance.sbt_and_flags: instance flags, shifted to where Vulkan wants them.
+/// Hits count from both sides (only matters to rays that ask for culling).
+pub const INST_NO_CULL: u32 = 0x01000000
+pub const INST_FLIP: u32 = 0x02000000
+/// Skips candidates: every triangle is a hit at once.
+pub const INST_OPAQUE: u32 = 0x04000000
+/// Every triangle is a candidate that the ray query must confirm, for textures with holes.
+pub const INST_NO_OPAQUE: u32 = 0x08000000
+
+// Config.hooks without a window.
+/// No window: `frame_end` only submits.
+pub const HOOKS_NONE: u64 = 0
+/// Presents to an invisible surface (VK_EXT_headless_surface), for tests.
+pub const HOOKS_HEADLESS: u64 = 1
+
+// What frame_begin returns.
+pub const FRAME_OK: u32 = 0
+/// The window changed: call `resize`, then begin again.
+pub const FRAME_RESIZE: u32 = 1
+/// The device is lost: `quit` and `init` again.
+pub const FRAME_LOST: u32 = 2
+/// Nothing to see (minimised window): skip this frame and sleep a little.
+pub const FRAME_HIDDEN: u32 = 3
+
+/// How to start.
+@repr(C) @derive(Copy)
+pub struct Config {
+    /// Address of a `struct QvkHooks` (pkg/gpu/c/qvk_hooks.h) that `plat` provides, or HOOKS_*.
+    pub hooks: u64 = 0
+    /// Size of the picture when the window system leaves it open.
+    pub width: u32 = 1280
+    pub height: u32 = 720
+    /// 0 off, 1 on, 2 the newest finished frame.
+    pub vsync: u32 = 1
+    pub hdr: u32 = 0
+    /// Load the validation layer. `Info.validation` tells whether that worked.
+    pub validate: u32 = 0
+    /// Number of the device, -1 for the best.
+    pub device: i32 = -1
+    /// Frames in flight, 1 to 3.
+    pub frames: u32 = 2
+}
+
+/// What was started.
+@repr(C) @derive(Copy)
+pub struct Info {
+    /// Name of the device, ended by a 0.
+    pub name: [u8; 256] = [0; 256]
+    /// Name and version of the driver, ended by a 0.
+    pub driver: [u8; 256] = [0; 256]
+    pub vendor: u32 = 0
+    /// 1 integrated, 2 discrete, 3 virtual, 4 CPU.
+    pub device_type: u32 = 0
+    pub driver_version: u32 = 0
+    pub api_version: u32 = 0
+    /// 1: acceleration structures and ray queries work.
+    pub ray_query: u32 = 0
+    /// 1: shaders may read the corners of a hit triangle (GL_EXT_ray_tracing_position_fetch).
+    pub position_fetch: u32 = 0
+    pub swap_w: u32 = 0
+    pub swap_h: u32 = 0
+    /// What the window shows: 0 sRGB, 1 scRGB (linear, 1.0 is 80 nits), 2 HDR10 (PQ, BT.2020).
+    pub swap_hdr: u32 = 0
+    /// 1: the surface offers HDR, whether it was asked for or not.
+    pub hdr_offered: u32 = 0
+    /// Brightest the screen can be. 0: unknown, Vulkan does not say; ask `plat`.
+    pub max_nits: f32 = 0.0
+    /// Fast memory of the device in MB.
+    pub memory_mb: u32 = 0
+    pub validation: u32 = 0
+    pub bc: u32 = 0
+    pub subgroup: u32 = 0
+    /// 1: `mark` works.
+    pub timestamps: u32 = 0
+    pub devices: u32 = 0
+}
+
+/// What is alive, for tests and the console.
+@repr(C) @derive(Copy)
+pub struct Stats {
+    pub memory: u64 = 0
+    pub buffers: u32 = 0
+    pub images: u32 = 0
+    pub pipes: u32 = 0
+    pub blases: u32 = 0
+    pub tlases: u32 = 0
+    pub allocations: u32 = 0
+    /// Things freed that still wait for a frame in flight.
+    pub garbage: u32 = 0
+    /// Messages of the validation layer.
+    pub validation: u32 = 0
+    /// Calls that failed.
+    pub errors: u32 = 0
+}
+
+/// A new image. `depth` above 1 makes it 3D, `layers` above 1 or `array` 1 an array, `cube` 1 a cube with 6 layers.
+@repr(C) @derive(Copy)
+pub struct ImageDesc {
+    pub w: u32 = 1
+    pub h: u32 = 1
+    pub d: u32 = 1
+    /// 0: down to 1x1.
+    pub mips: u32 = 1
+    pub layers: u32 = 1
+    pub format: u32 = 3
+    /// USE_*, added up.
+    pub usage: u32 = 1
+    pub cube: u32 = 0
+    /// 1: a texture2DArray / image2DArray even with one layer.
+    pub array: u32 = 0
+}
+
+/// A pipeline for `draw`. There are no vertex inputs: the vertex shader reads buffers by address with gl_VertexIndex.
+@repr(C) @derive(Copy)
+pub struct RasterDesc {
+    pub color_formats: [u32; 6] = [0; 6]
+    pub colors: u32 = 0
+    /// FMT_D32F or 0.
+    pub depth_format: u32 = 0
+    pub topology: u32 = 0
+    pub cull: u32 = 0
+    pub front_cw: u32 = 0
+    pub depth_test: u32 = 0
+    pub depth_write: u32 = 0
+    pub depth_compare: u32 = 3
+    /// BLEND_* for each target.
+    pub blend: [u32; 6] = [0; 6]
+    pub depth_bias: f32 = 0.0
+    pub depth_bias_slope: f32 = 0.0
+    /// 1: draw edges only.
+    pub wire: u32 = 0
+}
+
+/// Targets of a pass. All have the size of the first; w 0 means the whole picture. What is not cleared is kept.
+@repr(C) @derive(Copy)
+pub struct PassDesc {
+    pub colors: [u32; 6] = [0; 6]
+    pub ncolors: u32 = 0
+    pub depth: u32 = 0
+    /// Bits of what to clear: `1 << i` and CLEAR_DEPTH.
+    pub clear: u32 = 0
+    pub clear_depth: f32 = 1.0
+    /// Four numbers for each target.
+    pub clear_color: [f32; 24] = [0.0; 24]
+    pub x: u32 = 0
+    pub y: u32 = 0
+    pub w: u32 = 0
+    pub h: u32 = 0
+}
+
+/// Triangles for a bottom-level structure. A vertex starts with three f32.
+@repr(C) @derive(Copy)
+pub struct Geom {
+    pub vertex_addr: u64 = 0
+    /// u32 indices, or 0: vertices 0 1 2, 3 4 5, ...
+    pub index_addr: u64 = 0
+    /// Bytes from vertex to vertex.
+    pub stride: u32 = 12
+    pub vertices: u32 = 0
+    pub triangles: u32 = 0
+    /// 0: the ray query sees each triangle as a candidate and must confirm it.
+    pub is_opaque: u32 = 1
+}
+
+/// One entry of a top-level structure, as Vulkan lays it out.
+@repr(C) @derive(Copy)
+pub struct Instance {
+    /// Three rows of four, object to world.
+    pub transform: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+    /// `custom | mask << 24`: 24 bits for gl_InstanceCustomIndex, 8 bits that a ray's mask is tested against.
+    pub custom_and_mask: u32 = 0xFF000000
+    /// INST_*, added up.
+    pub sbt_and_flags: u32 = 0
+    pub blas_addr: u64 = 0
+}
+
+pub extern service Vk {
+    // Start and end
+    fn init(cfg: Config, mut info: Info) -> u32 = "qvk_init"
+    fn quit() = "qvk_quit"
+    /// Why the last call failed. `gpu.error_text()` gives it as `str`.
+    fn error() -> std.ffi.CStr = "qvk_error"
+    /// The first message of the validation layer, or "".
+    fn validation() -> std.ffi.CStr = "qvk_validation"
+    /// Sends what is recorded and waits until the GPU has done everything.
+    fn wait_idle() -> u32 = "qvk_wait_idle"
+    /// Makes the window's images anew: after FRAME_RESIZE, or to change vsync or HDR. A minimised window is no failure.
+    fn resize(w: u32, h: u32, vsync: u32, hdr: u32, mut info: Info) -> u32 = "qvk_resize"
+    fn stats(mut s: Stats) = "qvk_stats"
+    /// Reads and writes the pipeline cache. A missing or foreign file is no failure. Load it before making pipelines.
+    fn cache_load(path: [u8]) -> u32 = "qvk_cache_load"
+    fn cache_save(path: [u8]) -> u32 = "qvk_cache_save"
+
+    // Buffers. Offsets and sizes are bytes, multiples of 4 for GPU buffers.
+    fn buf_new(size: u64, kind: u32) -> u32 = "qvk_buf_new"
+    fn buf_free(buf: u32) = "qvk_buf_free"
+    /// Address for shaders and `Geom`, aligned to 256 bytes.
+    fn buf_addr(buf: u32) -> u64 = "qvk_buf_addr"
+    fn buf_put_u8(buf: u32, at: u64, data: [u8]) -> u32 = "qvk_buf_put_u8"
+    fn buf_put_u32(buf: u32, at: u64, data: [u32]) -> u32 = "qvk_buf_put_u32"
+    fn buf_put_f32(buf: u32, at: u64, data: [f32]) -> u32 = "qvk_buf_put_f32"
+    /// These send what is recorded and wait for it.
+    fn buf_get_u8(buf: u32, at: u64, mut out: [u8]) -> u32 = "qvk_buf_get_u8"
+    fn buf_get_u32(buf: u32, at: u64, mut out: [u32]) -> u32 = "qvk_buf_get_u32"
+    fn buf_get_f32(buf: u32, at: u64, mut out: [f32]) -> u32 = "qvk_buf_get_f32"
+    /// Reads a READBACK or UPLOAD buffer as it is now, without waiting. Read the part that was written with the same
+    /// `frame_index()`, right after `frame_begin`: that frame is finished then.
+    fn buf_peek_u32(buf: u32, at: u64, mut out: [u32]) -> u32 = "qvk_buf_peek_u32"
+    fn buf_peek_f32(buf: u32, at: u64, mut out: [f32]) -> u32 = "qvk_buf_peek_f32"
+    fn buf_fill(buf: u32, at: u64, size: u64, value: u32) = "qvk_buf_fill"
+    fn buf_copy(src: u32, src_at: u64, dst: u32, dst_at: u64, size: u64) = "qvk_buf_copy"
+
+    // Images. Data is one mip of one layer, rows without gaps; all slices of a 3D image at once.
+    fn img_new(desc: ImageDesc) -> u32 = "qvk_img_new"
+    fn img_free(img: u32) = "qvk_img_free"
+    /// A handle that sees only this mip, to sample it or to write it as a storage image. Free it before its image.
+    fn img_view(img: u32, mip: u32) -> u32 = "qvk_img_view"
+    fn img_put_u8(img: u32, mip: u32, layer: u32, data: [u8]) -> u32 = "qvk_img_put_u8"
+    fn img_put_u32(img: u32, mip: u32, layer: u32, data: [u32]) -> u32 = "qvk_img_put_u32"
+    /// For the F formats. Half-float images convert.
+    fn img_put_f32(img: u32, mip: u32, layer: u32, data: [f32]) -> u32 = "qvk_img_put_f32"
+    /// Fills mips 1 and up from mip 0.
+    fn img_mips(img: u32) = "qvk_img_mips"
+    fn img_get_u8(img: u32, mip: u32, layer: u32, mut out: [u8]) -> u32 = "qvk_img_get_u8"
+    fn img_get_u32(img: u32, mip: u32, layer: u32, mut out: [u32]) -> u32 = "qvk_img_get_u32"
+    fn img_get_f32(img: u32, mip: u32, layer: u32, mut out: [f32]) -> u32 = "qvk_img_get_f32"
+    /// Clears all mips and layers. A depth image takes the first number, an integer image takes them as whole numbers.
+    fn img_clear(img: u32, color: [f32]) = "qvk_img_clear"
+    /// All mips and layers, same size and format.
+    fn img_copy(src: u32, dst: u32) = "qvk_img_copy"
+    /// Mip 0, scaled with a linear filter, converts formats.
+    fn img_blit(src: u32, dst: u32) = "qvk_img_blit"
+
+    // Pipelines. Shaders are SPIR-V 1.6 with the entry point "main".
+    fn compute_new(spirv: [u32]) -> u32 = "qvk_compute_new"
+    fn raster_new(desc: RasterDesc, vs: [u32], fs: [u32]) -> u32 = "qvk_raster_new"
+    fn pipe_free(pipe: u32) = "qvk_pipe_free"
+
+    // Frames
+    /// FRAME_*. Only after FRAME_OK there must be a `frame_end`.
+    fn frame_begin() -> u32 = "qvk_frame_begin"
+    /// Shows `img` in the window (scaled if the size differs) and starts the next frame. 0: only submit. Returns FRAME_*.
+    fn frame_end(img: u32) -> u32 = "qvk_frame_end"
+    /// Which of the frames in flight is being recorded: 0 to `Config.frames` - 1.
+    fn frame_index() -> u32 = "qvk_frame_index"
+    /// Tells an HDR10 screen how bright the picture gets, in nits.
+    fn hdr_nits(peak: f32, average: f32) = "qvk_hdr_nits"
+
+    // Commands
+    /// Everything recorded after it sees what was written before it. Costs nothing when nothing happened since the last one.
+    fn barrier() = "qvk_barrier"
+    /// Counts of workgroups.
+    fn dispatch(pipe: u32, x: u32, y: u32, z: u32, push: [u32]) = "qvk_dispatch"
+    /// Reads x, y, z from the buffer.
+    fn dispatch_indirect(pipe: u32, buf: u32, at: u64, push: [u32]) = "qvk_dispatch_indirect"
+    /// Sets viewport and scissor to the area of the pass. The y axis points down.
+    fn pass_begin(desc: PassDesc) -> u32 = "qvk_pass_begin"
+    fn pass_end() = "qvk_pass_end"
+    fn viewport(x: f32, y: f32, w: f32, h: f32, near: f32, far: f32) = "qvk_viewport"
+    fn scissor(x: u32, y: u32, w: u32, h: u32) = "qvk_scissor"
+    fn draw(pipe: u32, push: [u32], count: u32, instances: u32, first: u32, first_instance: u32) = "qvk_draw"
+    /// Indices are u32; `index_at` is a byte offset.
+    fn draw_indexed(pipe: u32, push: [u32], index_buf: u32, index_at: u64, count: u32, instances: u32, first_index: u32, vertex_offset: i32, first_instance: u32) = "qvk_draw_indexed"
+    /// `args_buf` holds count times VkDrawIndexedIndirectCommand: count, instances, first_index, vertex_offset, first_instance.
+    fn draw_indexed_indirect(pipe: u32, push: [u32], index_buf: u32, args_buf: u32, args_at: u64, count: u32, stride: u32) = "qvk_draw_indexed_indirect"
+
+    // Acceleration structures, only with `Info.ray_query`.
+    /// Makes room for the triangles; it holds nothing before `blas_build`. The addresses may still be 0 here.
+    fn blas_new(geoms: [Geom], flags: u32) -> u32 = "qvk_blas_new"
+    /// Same or fewer triangles as in `blas_new`. `update` 1 moves the vertices of a structure that was built before: faster
+    /// than a build, slower to trace when they move far.
+    fn blas_build(blas: u32, geoms: [Geom], update: u32) -> u32 = "qvk_blas_build"
+    /// For `Instance.blas_addr`. `blas_compact` changes it.
+    fn blas_addr(blas: u32) -> u64 = "qvk_blas_addr"
+    fn blas_free(blas: u32) = "qvk_blas_free"
+    /// Shrinks every built structure with BLAS_COMPACT, usually to half. Waits for the GPU: call it once after loading a map
+    /// and ask for the addresses afterwards.
+    fn blas_compact() -> u32 = "qvk_blas_compact"
+    /// `max`: the most instances it will hold.
+    fn tlas_new(max: u32) -> u32 = "qvk_tlas_new"
+    /// Built anew each time, after the `blas_build`s before it. Shaders may trace right after it.
+    fn tlas_build(tlas: u32, instances: [Instance]) -> u32 = "qvk_tlas_build"
+    fn tlas_free(tlas: u32) = "qvk_tlas_free"
+
+    // Measuring
+    /// Ends a section of the frame: its time counts from the mark before, or from `frame_begin`. At most 60 in a frame.
+    fn mark(name: u32) = "qvk_mark"
+    /// Milliseconds of each section of the last finished frame, in the order of the marks. Returns how many there are.
+    fn marks(mut ms: [f32]) -> u32 = "qvk_marks"
+    /// The names given to these marks, in the same order.
+    fn mark_names(mut names: [u32]) -> u32 = "qvk_mark_names"
+    /// Shows up in debuggers such as RenderDoc.
+    fn label(name: [u8]) = "qvk_label"
+}
+
+/// `Vk.error()` as text.
+pub fn error_text() -> str needs { Vk } { Vk.error().to_str() ?? "error text is not UTF-8" }
+
+/// The text in a field of [[Info]], up to its 0.
+pub fn text_of(bytes: [u8; 256]) -> str {
+    let n: u64 = 0
+    while n < 256 && bytes[n] != 0 { n += 1 }
+    std.text.from_utf8_slice(bytes[0..n]) ?? ""
+}
