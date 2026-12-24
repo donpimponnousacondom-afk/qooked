@@ -111,7 +111,9 @@ void() Saw_Stop =
 // So the silence comes again a few times, unless another weapon is using the channel.
 void() Saw_Hush =
 {
-	if (!self.saw_hush || time < self.saw_until || self.button0 || time < self.attack_finished + 0.5)
+	if (!self.saw_hush || time < self.saw_until)
+		return;
+	if (self.health > 0 && (self.button0 || time < self.attack_finished + 0.5))
 		return;
 
 	self.saw_hush = self.saw_hush - 1;

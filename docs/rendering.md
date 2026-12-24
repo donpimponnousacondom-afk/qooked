@@ -135,6 +135,16 @@ build/shot --play --map lq_e1m1 --script "10 god; 20 impulse 9; 34 +attack" --pi
 blood test pkg/render -k "scene:"                  # rays meet what is drawn, maps leave nothing behind
 ```
 
+How a shader fares on a real card can be seen without one: Mesa's driver for AMD compiles for any of its chips and tells how many instructions and registers it took. No
+shader may use scratch memory or more than 132 vector registers.
+
+```sh
+blood build pipelines.main -o build/pipelines
+RADV_FORCE_FAMILY=navi22 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json build/pipelines    # also navi21, navi31, navi33, navi10, polaris10
+```
+
+Which cards the game runs on, and what it does on those that lack something: [hardware.md](hardware.md).
+
 `shot` lies in `pkg/shot`, with `lab.main` (bounced light against the truth) and `proof.main` (lamp light against the truth), which take the same options.
 `--validate` fails on any message of the validation layer, `--also "lq_e2m4 lq_e2m5"` loads maps one after the other and tells what stays in memory, `--dump FILE`
 writes the depth of each pixel.

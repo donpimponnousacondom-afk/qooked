@@ -27,7 +27,7 @@ vec4 aura(FxItem p, ivec2 px) {
     float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.5);
     vec3 q = gun ? vec3(dot(at - F.eye, F.right), dot(at - F.eye, F.up), dot(at - F.eye, F.fwd)) : at - p.pos;
     float vein = smoothstep(0.70, 0.98, fx_noise(q * 0.035 + vec3(0, F.time * 0.05, -F.time * 0.22)).b);
-    return vec4(p.color * p.glow * beat * (0.10 + 1.1 * rim + 1.4 * vein * (0.3 + rim)), 0.0);
+    return vec4(p.color * p.glow * beat * (gun ? 0.015 + 0.55 * rim + 0.8 * vein * (0.08 + rim) : 0.06 + 1.0 * rim + 1.4 * vein * (0.2 + rim)), 0.0);
   }
   float near = 0.0;
   float reach = float(F.size.y) * (gun ? 0.014 : clamp(3.0 / (F.tan_y * p.size + distance(p.pos, F.eye)), 0.003, 0.02));
@@ -58,7 +58,7 @@ void main() {
   case FX_HALO: {
     float x = fx_bloom(min(abs(i_uv.x), 1.0));
     float n = fx_noise(vec3(p.pos * 0.01 + i_uv.y * 0.05) + F.time * 0.9).r;
-    add = p.color * p.glow * x * (0.4 + 1.2 * n) * smoothstep(0.0, 1.0, p.life);
+    add = p.color * p.glow * x * (0.4 + 1.2 * n) * smoothstep(0.0, 1.0, p.life) * i_light.x;
     soft = p.size;
     break;
   }

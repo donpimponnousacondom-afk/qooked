@@ -9,13 +9,13 @@
 
 static uint64_t fakes = 1 << 20;
 static PFN_vkGetBufferMemoryRequirements real_buffer;
-static PFN_vkGetImageMemoryRequirements real_image;
 
 /* Handles are pointers or numbers of 64 bits, and nobody looks behind these. */
 #define FAKE(out) do { uint64_t h_ = fakes += 256; memcpy(out, &h_, sizeof h_); } while (0)
 #define MAKER(name, Create, T) \
     static VKAPI_ATTR VkResult VKAPI_CALL name(VkDevice d, const Create *i, const VkAllocationCallbacks *a, T *out) { (void)d, (void)i, (void)a; FAKE(out); return VK_SUCCESS; }
 MAKER(make_semaphore, VkSemaphoreCreateInfo, VkSemaphore)
+MAKER(make_image, VkImageCreateInfo, VkImage)
 MAKER(make_view, VkImageViewCreateInfo, VkImageView)
 MAKER(make_queries, VkQueryPoolCreateInfo, VkQueryPool)
 MAKER(make_pool, VkCommandPoolCreateInfo, VkCommandPool)
@@ -44,7 +44,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL map(VkDevice d, VkDeviceMemory m, VkDevice
     return VK_SUCCESS;
 }
 static VKAPI_ATTR void VKAPI_CALL needs_buffer(VkDevice d, VkBuffer b, VkMemoryRequirements *r) { real_buffer(d, b, r); r->memoryTypeBits = 1; }
-static VKAPI_ATTR void VKAPI_CALL needs_image(VkDevice d, VkImage m, VkMemoryRequirements *r) { real_image(d, m, r); r->memoryTypeBits = 1; }
+static VKAPI_ATTR void VKAPI_CALL needs_image(VkDevice d, VkImage m, VkMemoryRequirements *r) { (void)d, (void)m; *r = (VkMemoryRequirements){ 4096, 4096, 1 }; }
 static VKAPI_ATTR VkDeviceAddress VKAPI_CALL address(VkDevice d, const VkBufferDeviceAddressInfo *i) { (void)d, (void)i; return fakes += 256; }
 static VKAPI_ATTR VkDeviceAddress VKAPI_CALL accel_address(VkDevice d, const VkAccelerationStructureDeviceAddressInfoKHR *i) { (void)d, (void)i; return fakes += 256; }
 static VKAPI_ATTR void VKAPI_CALL accel_sizes(VkDevice d, VkAccelerationStructureBuildTypeKHR t, const VkAccelerationStructureBuildGeometryInfoKHR *i, const uint32_t *n,
@@ -62,16 +62,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL no_results(VkDevice d, VkQueryPool p, uint
 static VKAPI_ATTR VkResult VKAPI_CALL nothing(void) { return VK_SUCCESS; }
 
 void gk_dry(void) {
-    real_buffer = vk.GetBufferMemoryRequirements, real_image = vk.GetImageMemoryRequirements;
+    real_buffer = vk.GetBufferMemoryRequirements;
 #define X(n) vk.n = (PFN_vk##n)(void (*)(void))nothing;
-    X(DeviceWaitIdle) X(QueueSubmit2) X(WaitSemaphores) X(DestroySemaphore) X(DestroyImageView) X(DestroyQueryPool) X(ResetQueryPool) X(DestroyCommandPool)
+    X(DeviceWaitIdle) X(QueueSubmit2) X(WaitSemaphores) X(DestroySemaphore) X(DestroyImage) X(DestroyImageView) X(DestroyQueryPool) X(ResetQueryPool) X(DestroyCommandPool)
     X(ResetCommandPool) X(BeginCommandBuffer) X(EndCommandBuffer) X(BindBufferMemory) X(BindImageMemory) X(UpdateDescriptorSets) X(DestroyAccelerationStructureKHR)
     X(CmdPipelineBarrier2) X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdBindPipeline) X(CmdDispatch) X(CmdDispatchIndirect) X(CmdCopyBuffer) X(CmdFillBuffer)
     X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer) X(CmdCopyImage) X(CmdBlitImage) X(CmdClearColorImage) X(CmdClearDepthStencilImage) X(CmdBeginRendering)
     X(CmdEndRendering) X(CmdSetViewport) X(CmdSetScissor) X(CmdBindIndexBuffer) X(CmdDraw) X(CmdDrawIndexed) X(CmdDrawIndexedIndirect) X(CmdWriteTimestamp2)
     X(CmdBuildAccelerationStructuresKHR) X(CmdCopyAccelerationStructureKHR) X(CmdWriteAccelerationStructuresPropertiesKHR) X(CmdInsertDebugUtilsLabelEXT)
 #undef X
-    vk.CreateSemaphore = make_semaphore, vk.CreateImageView = make_view, vk.CreateQueryPool = make_queries, vk.CreateCommandPool = make_pool;
+    vk.CreateSemaphore = make_semaphore, vk.CreateImage = make_image, vk.CreateImageView = make_view, vk.CreateQueryPool = make_queries, vk.CreateCommandPool = make_pool;
     vk.CreateAccelerationStructureKHR = make_accel, vk.AllocateCommandBuffers = make_commands;
     vk.AllocateMemory = take_memory, vk.FreeMemory = give_memory, vk.MapMemory = map;
     vk.GetBufferMemoryRequirements = needs_buffer, vk.GetImageMemoryRequirements = needs_image;

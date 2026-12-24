@@ -238,6 +238,22 @@ test "who gets the keys: forced console, toggling, menus" {
     assert u.dest == .Game
 }
 
+test "the letter on the console key stays out of the line, also while a level loads" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = cl.Client.new()
+    set_binding(mut u, '`', "toggleconsole")
+    u.dest = .Game
+    press(mut cx, mut u, c, '`')
+    char_event(mut cx, mut u, '`')
+    u.dest = .Console
+    char_event(mut cx, mut u, '`')
+    assert input(u) == ""
+    press(mut cx, mut u, c, 'm')
+    char_event(mut cx, mut u, 'm')
+    assert input(u) == "m"
+}
+
 test "a console from before the connection makes room for the game" {
     let cx = q.Ctx.new()
     let u = plain(mut cx)

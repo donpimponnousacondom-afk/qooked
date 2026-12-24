@@ -129,6 +129,7 @@ test "one player saws the other: message, sounds at the right place that end, a 
         lan.put(1, at, 0.0)?
         lan.put(2, at.add(q.v3(80.0, 0.0, 0.0)), 180.0)?
         lan.games[0].sv.vm.set_f(1, progs.E_HEALTH, 5.0)
+        lan.say(1, "+attack")           // he keeps the trigger pulled, dead or not
         lan.say(2, "+attack")
         // The message with the silence gets lost on its way to one of them.
         while lan.games[0].sv.vm.f(1, progs.E_HEALTH) > 0.0 { lan.run(1); lan.deaf = 2; lan.run(1); if lan.games[0].sv.vm.f(1, progs.E_HEALTH) > 0.0 { lan.deaf = 0 } }
@@ -141,6 +142,7 @@ test "one player saws the other: message, sounds at the right place that end, a 
         assert pack != 0
         lan.say(2, "-attack")
         lan.run(150)
+        lan.say(1, "-attack")
         assert lan.loops(1, 1) == 0 && lan.loops(2, 1) == 0
         // It may have flown to him already.
         if lan.games[2].cl.st.items & SAW == 0 { lan.put(2, lan.games[0].sv.vm.v(pack, progs.E_ORIGIN).add(q.v3(0.0, 0.0, 26.0)), 0.0)? }

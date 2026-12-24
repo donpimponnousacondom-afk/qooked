@@ -16,8 +16,7 @@ void lamp_on(Light l, Pixel p, vec3 f0, out vec3 diff, out vec3 spec, out vec3 L
   e *= edge;
   // The face takes what the light map gives it, the relief changes that as it turns towards the lamp or away: by itself no more than twice.
   vec3 flow = e * nol;
-  if (l.kind == LIGHT_MOVING) diff = flow;
-  else if (model) diff = e * (lamp_angle(l, nol) * smoothstep(0.0, 0.3, nol));
+  if (model) diff = e * (lamp_angle(l, nol) * smoothstep(0.0, 0.3, nol));
   else diff = e * (lamp_angle(l, flat_nol) * min((nol + 0.1) / (flat_nol + 0.1), 2.0));
 
   // Shine of a ball: the point of it nearest to the mirror direction, and a lobe as much wider as the ball looks large

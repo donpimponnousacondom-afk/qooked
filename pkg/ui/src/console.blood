@@ -67,6 +67,8 @@ pub struct Console {
     // Screen
     /// con_forcedup: nothing to see behind it, so it fills the window.
     pub forced: bool = true
+    /// The last key opened or closed the console: the letter on it is not meant for the line.
+    pub mute: bool = false
     /// Key_UpdateForDest: the console came by itself and goes by itself.
     pub came_alone: bool = true
     /// scr_con_current in pixels
