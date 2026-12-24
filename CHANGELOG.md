@@ -15,7 +15,7 @@ The first version: all of Quake, for Linux.
 - A chainsaw, next to the axe on key 1.
 - Sound with echo in halls and tunnels, dull under water. Music from `.ogg` and `.wav`.
 - Network games for up to 16 players with the protocols 15, 666 and 999, and a dedicated server.
-- Protection against strangers: in every Quake a server or a demo may type commands into your console. Here such text can flash the screen, play sounds and the like, but it cannot touch your files, keys and saved settings. Only the colours of your player may change.
+- Protection against strangers: in Quake a server or a demo may type commands into your console. Here such text can flash the screen, play sounds and the like, but it cannot touch your files, keys and saved settings. Only the colours of your player may change.
 - Gamepads.
 - Five levels of quality. The game finds the one that your graphics card can keep up with. A menu for every important setting.
 

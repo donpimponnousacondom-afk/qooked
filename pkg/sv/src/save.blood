@@ -125,11 +125,42 @@ priv fn read_head(cx: q.Ctx, mut p: q.Parser) -> SaveHead fails { q.Stop } {
     SaveHead { parms, skill, map, time }
 }
 
-/// Why this text cannot be loaded, as far as its first lines tell; `.None` if they are good. For the host, before it ends the game that
-/// runs.
-pub fn load_refused(cx: q.Ctx, text: str) -> Option<str> {
+/// The next of the light styles, which follow the first lines.
+priv fn next_style(mut p: q.Parser) -> str fails { q.Stop } {
+    let style: str = next_word(mut p)
+    if style == "" || style == "{" { fail q.Stop.Error("Savegame is broken: a light style is missing") }
+    style
+}
+
+/// Goes over a whole saved game without using it. Where a full disk or a crash has cut it off, something is missing or not closed.
+priv fn read_over(cx: q.Ctx, text: str) fails { q.Stop } {
     let p = q.Parser.new(text)
-    match try read_head(cx, mut p) {
+    let _ = read_head(cx, mut p)?
+    for _ in 0..q.MAX_LIGHTSTYLES { let _ = next_style(mut p)? }
+    // The globals, the world, the player, then all others. Braces with nothing between them are an entity that is not there.
+    let blocks: u32 = 0
+    while p.next() is .Some(word) {
+        if word != "{" { fail q.Stop.Error("Savegame is broken: a brace is missing") }
+        let empty: bool = true
+        while inside(mut p)? {
+            if !inside(mut p)? { fail q.Stop.Error("Savegame is broken: a name without a value") }
+            empty = false
+        }
+        if empty && (blocks == 1 || blocks == 2) { fail q.Stop.Error("Savegame is broken: no player") }
+        blocks += 1
+    }
+    if blocks < 3 { fail q.Stop.Error("Savegame is broken: no player") }
+}
+/// Steps over a word between braces. False if it was the closing one.
+priv fn inside(mut p: q.Parser) -> bool fails { q.Stop } {
+    let .Some(word) = p.next() else { fail q.Stop.Error("Savegame is broken: its end is missing") }
+    p.quoted || !word.starts_with("}")
+}
+
+/// Why this text cannot be loaded, as far as it tells without the map; `.None` if it looks good. For the host, before it ends the game
+/// that runs.
+pub fn load_refused(cx: q.Ctx, text: str) -> Option<str> {
+    match try read_over(cx, text) {
         .Err(q.Stop.Error(why)) => .Some(why)
         _ => .None
     }
@@ -157,11 +188,7 @@ pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
     if !sv.active { fail q.Stop.Error("Couldn't load map $map") }
     sv.paused = true
     sv.loadgame = true
-    for i in 0..q.MAX_LIGHTSTYLES.to_u64() {
-        let style: str = next_word(mut p)
-        if style == "" || style == "{" { fail q.Stop.Error("Savegame is broken: a light style is missing") }
-        sv.lightstyles[i] = style
-    }
+    for i in 0..q.MAX_LIGHTSTYLES.to_u64() { sv.lightstyles[i] = next_style(mut p)? }
     let count: u32 = load_edicts(mut cx, mut sv, mut p)?
     // What the map spawned and the saved game no longer has
     for e in count..sv.vm.num_edicts { if !sv.vm.free[e] { free_edict(mut sv, e) } }
