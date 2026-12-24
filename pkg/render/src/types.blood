@@ -232,6 +232,8 @@ pub struct Frame {
     pub rays: bool = false
     /// Nothing of the last frame may be reused.
     pub cut: bool = true
+    /// The size of the picture or the settings changed: passes make their images anew.
+    pub cut_size: bool = true
 }
 
 /// The settings of a frame, from r_quality and the single r_ cvars (docs/rendering.md).

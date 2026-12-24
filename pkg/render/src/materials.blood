@@ -1,0 +1,23 @@
+// Textures and skins as physically based materials. Owner: the material job (with materials_*.blood, material.glsl, mat_*.comp).
+namespace render
+
+pub struct Materials {
+    /// The records, numbered as shaders number them.
+    pub list: Vec<Material> = []
+    /// GPU buffers: the records, and what `tex_now` in common.glsl says.
+    pub buf: u32 = 0
+    pub now: u32 = 0
+}
+
+pub fn Materials.new(mut cx: q.Ctx, mut sh: Shaders) -> Materials needs { gpu.Vk, Pod } fails { RenderError } { Materials {} }
+/// Makes materials for all textures of a map or small brush model. Returns the number of its first texture.
+pub fn Materials.add_bsp(mut m: Materials, mut cx: q.Ctx, b: model.Bsp) -> u32 needs { gpu.Vk, Pod } fails { RenderError } { 0 }
+/// Forgets the materials of all brush models (new map). Skins stay.
+pub fn Materials.clear_bsps(mut m: Materials) needs { gpu.Vk } {}
+/// Texture animation: which material each texture shows now, in `now[2 * (first + texture) + frame of the entity]`.
+pub fn Materials.animate(mut m: Materials, time: f64) needs { gpu.Vk } {}
+/// The material of a model's skin at this time. `team`: shirt and trouser colours of a player, 0..15 each.
+pub fn Materials.skin(mut m: Materials, mut cx: q.Ctx, a: model.Alias, skin: u32, time: f64, team: Option<[u32; 2]>) -> u32 needs { gpu.Vk, Pod } fails { RenderError } { 0 }
+pub fn Materials.sprite(mut m: Materials, mut cx: q.Ctx, name: str, p: model.SpritePic) -> u32 needs { gpu.Vk, Pod } fails { RenderError } { 0 }
+/// Sends what changed, before anything is drawn.
+pub fn Materials.flush(mut m: Materials) needs { gpu.Vk, Pod } {}

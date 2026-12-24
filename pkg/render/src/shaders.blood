@@ -27,7 +27,7 @@ pub fn Shaders.compute(mut sh: Shaders, cx: q.Ctx, name: str) -> u32 needs { gpu
     let code: Vec<u32> = sh.code(cx, name)?
     let pipe: u32 = gpu.Vk.compute_new(code.view_of())
     if pipe == 0 { fail RenderError { why: "$name: ${gpu.error_text()}" } }
-    sh.made.set(name.clone(), pipe)
+    sh.made.insert(name.clone(), pipe)
     pipe
 }
 

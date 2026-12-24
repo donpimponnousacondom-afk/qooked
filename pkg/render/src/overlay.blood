@@ -1,0 +1,8 @@
+// The 2D layer: status bar, console, menus. Owner: the post job (with overlay.vert, overlay.frag).
+namespace render
+
+pub struct Overlay {}
+
+pub fn Overlay.new(mut cx: q.Ctx, mut sh: Shaders) -> Overlay needs { gpu.Vk, Pod } fails { RenderError } { Overlay {} }
+/// Draws the pieces onto `result`. New pictures in `pics` are uploaded on the way: entries are only ever added.
+pub fn Overlay.draw(mut o: Overlay, mut cx: q.Ctx, fr: Frame, quads: [q.Quad], pics: Vec<q.Pic>) needs { gpu.Vk, Pod } fails { RenderError } {}

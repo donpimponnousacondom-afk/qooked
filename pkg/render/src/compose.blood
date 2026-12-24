@@ -1,0 +1,9 @@
+// Puts light and surfaces together, then water, glass and sky in front of them. Owner: the water job (with compose.comp, water.glsl).
+namespace render
+
+pub struct Compose {}
+
+pub fn Compose.new(mut cx: q.Ctx, mut sh: Shaders) -> Compose needs { gpu.Vk, Pod } fails { RenderError } { Compose {} }
+pub fn Compose.resize(mut c: Compose, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// Fills `hdr`.
+pub fn Compose.run(mut c: Compose, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}

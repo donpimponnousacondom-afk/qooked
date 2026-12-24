@@ -2,7 +2,7 @@
 Package {
     name: "render"
     src: "src"
-    deps: [Dep { name: "q" }, Dep { name: "model" }, Dep { name: "gpu" }]
+    deps: [Dep { name: "q" }, Dep { name: "model" }, Dep { name: "gpu", allow_ffi: true }]
     test_caps: [.Fs, .Env]
     ffi: Ffi { symbols: ["qvk_*"] }
 }

@@ -1,0 +1,134 @@
+# How Qooked draws
+
+The renderer turns the client's scene (`q.Scene`, `pkg/q/src/scene.blood`) and a list of 2D pieces into a picture. It is new code; nothing
+of Quake's own renderers is left except the numbers that make things look right. It draws surfaces with the graphics pipeline and
+gets shadows, bounced light and mirror images from rays (`VK_KHR_ray_query`). Without ray hardware it falls back to Quake's light
+maps with the same materials, sky, fog and post processing.
+
+Aims, in this order: the game stays readable and plays the same; it looks consistent, every object goes through the same materials and the
+same light; it is fast: 60 frames a second at 1080p on an RTX 3060 or RX 6700 XT.
+
+## A frame
+
+| # | Pass | File | Reads | Writes |
+|---|---|---|---|---|
+| 1 | Geometry: camera, poses of models (compute), ray structures | `geometry.blood`, `pose.comp` | scene, models | tables, `tlas` |
+| 2 | Lights: styles, moving lights | `lights.blood` | scene | `lights`, light grid |
+| 3 | Sky as light | `sky.blood`, `sky_*.comp` | sky texture or `.hdr` file | `env` |
+| 4 | Surfaces: nearest solid one, then nearest see-through one | `gbuffer.vert/.frag`, `front.vert/.frag` | tables, materials | `gb_*`, `fr_*` |
+| 5 | Direct light with traced soft shadows, denoised | `direct.blood`, `direct_*.comp` | `gb_*`, light grid | `direct_diff`, `direct_spec` |
+| 6 | Bounces, sky light, occlusion, mirrors, denoised | `indirect.blood`, `indirect_*.comp` | `gb_*`, light maps, `env` | `indirect_diff`, `indirect_spec` |
+| 7 | Fog with light in it | `fog.blood`, `fog_*.comp` | lights, rays | `fog` |
+| 8 | Compose: light times surface, sky, water and glass, fog | `compose.blood`, `compose.comp`, `water.glsl` | all of the above | `hdr` |
+| 9 | Effects: particles, sprites, lightning, explosions | `effects.blood`, `fx_*` | scene, lights | `hdr` |
+| 10 | Post: antialiasing over time (and upscaling), motion blur, bloom, exposure, tone mapping, grading | `post.blood`, `post_*.comp` | `hdr`, `gb_motion`, `gb_viewz` | `history`, `result` |
+| 11 | 2D layer | `overlay.blood` | quads, pictures | `result` |
+
+`Renderer.frame` in `renderer.blood` calls them. Every pass is a struct with `new` (pipelines), `resize` (images of the frame's size) and
+`run`.
+
+## Conventions
+
+- **Space.** Quake's: x forward, y left, z up, one unit is about 2.5 cm. Angles in degrees: pitch (down is positive), yaw, roll.
+- **Depth** is reversed: `gb_depth` = near / view depth, 1 near the eye, 0 far away, compared with GREATER_EQUAL. For everything else use
+  `gb_viewz`: the distance along the view direction in units, `SKY_Z` for the sky. `view.glsl` turns pixels into places and back.
+- **The gun** has its own depth range so that it never sticks in walls: its `gb_viewz` is true, its `gb_depth` is not. Rays never hit it
+  (mask GUN). Rays that start on it start half way to the eye, otherwise it goes dark when it pokes into a wall.
+- **Jitter.** The picture is drawn shifted by `jitter` pixels. `px_uv()` takes that out again, `gb_motion` holds none.
+- **Colour.** Textures are display values; `to_linear()` is a 2.2 power, as Quake's palette wants, not sRGB. All light is linear, with the
+  primaries of sRGB. 1.0 is paper white: a white wall with a light map value of 128.
+- **Light.** Diffuse light is passed around as irradiance / pi, so `light * base colour` is what one sees. Shine is radiance.
+- `out = base * (1 - metal) * (direct_diff + indirect_diff) + direct_spec + indirect_spec * (F0 * x + y) + glow`, with x, y from `env_brdf()`.
+  The cavity of the material darkens indirect light only.
+- **Light maps** (`lightmap()` in `rays.glsl`) already hold all lights of the map with their bounces. They light what rays hit, so a bounce or a
+  mirror image costs one ray and is free of noise. The surfaces one sees directly get their light from the lamps themselves.
+- **Noise.** `blue()` for the first random numbers of a pixel, `rnd()` for more.
+- **Shaders** start with `#version 460` and `#extension GL_GOOGLE_include_directive : require`, then `common.glsl`, then `PUSH(...)`, then the other headers
+  they need (`rays.glsl` last but `material.glsl` and `lights.glsl` before it). Groups of 8 x 8. Push constants: at most 30 numbers.
+  Names start with the pass: `direct_shadow.comp`, `post_bloom_down.comp`.
+- `tools/shaders.sh` compiles everything into `assets/qooked/shaders/`; the game loads `shaders/<name>.spv` from its game files. `check_headers.comp`
+  uses every shared header, so a broken header shows at once.
+- **Buffers** that change every frame have one part for each `gpu.Vk.frame_index()`, or are GPU buffers filled with `put_*`.
+- Images stay in one layout; call `gpu.Vk.barrier()` after a pass whose results the next one reads (`over()` does).
+
+## Images that passes share
+
+Handles are in `fr.d.img` and `F.img`. Formats and meaning stand in `common.glsl`. Who writes them:
+
+| Image | Written by | Size |
+|---|---|---|
+| `gb_*`, `prev_*`, `fr_*` | geometry | rendered size |
+| `direct_diff`, `direct_spec` | direct | rendered size |
+| `indirect_diff`, `indirect_spec` | indirect | rendered size (traced at half size, brought up to full size by its denoiser) |
+| `env`, `env_mips` | sky | cube, 256, all mips |
+| `fog` | fog | 3D grid |
+| `noise` | direct | 128 x 128 |
+| `hdr` | compose, then effects | rendered size |
+| `history`, `result` | post | window size |
+
+A pass that finds a handle 0 leaves that part out (no light: use `lightmap` or a plain guess), so that every pass can be worked on while others are
+not finished.
+
+## The passes in more detail
+
+**Surfaces.** One draw per thing and part (solid, fence, liquid, sky). The fragment shader calls `material_sample()` and `material_parallax()`. Textures
+of maps move by `tex_now`. Liquids that are opaque (lava, or water when the map was not made for clear water) go into the `gb_` images, others and glass into
+the `fr_` images. Models are blended between two poses in `pose.comp` with positions of this frame and the last, so that they have true motion. Models with
+alpha are drawn with a noise pattern that antialiasing smooths out.
+
+**Rays.** One structure per map part and door (built once, compact), one per monster (moved every frame). Things that hold a light (torches, flames) have
+the mask LAMPS and throw no shadows. The sky is its own part: rays that reach it see the sky, and the sun's shadow rays end there.
+
+**Lights.** Every entity with a `light` key or a class name that starts with `light` is a lamp: a ball of radius 8 whose brightness follows from its level
+(`lights.glsl`). `wait`, `delay`, `_color`, `mangle`, `angle`, `_softangle`, `_surface`, `_sunlight`, `_sunlight2`, `_sun_mangle`, `_sunlight_penumbra` of the light tools
+are read too. A grid over the map lists the lamps that can reach each cell, sorted out with the map's visibility data.
+
+**Direct light** adds up all lamps of the cell without shadows, exactly and without noise. Then it picks one lamp by its share of that sum and traces one ray to a random
+point on its ball. The share of the light that arrives (a number for each colour, at most 3) is all that is noisy. It is denoised over time and space and multiplied
+with the exact sum. Flickering lamps therefore flicker at once.
+
+**Indirect light.** One ray per pixel into the hemisphere, at half size: what it hits is lit by its light map, the moving lights and its own glow (`hit_light()`), or it
+sees the sky. One ray into the shine of the surface for all that is smoother than `mirror_rough`; rougher surfaces take `env` and the bounces. Both are
+denoised over time and space.
+
+**Water** bends what lies behind it, takes light away with depth, mirrors with Fresnel's law and moves with waves that keep Quake's rhythm. Lava glows and
+lights its room. Slime and teleporters are their own materials.
+
+**Post** keeps Quake's darkness: exposure moves within narrow limits, bloom only comes from what is really bright, motion blur is short and never touches the gun
+while the camera rests. Settings can turn each part off. With HDR output, paper white stays at `r_sdr_white` nits and only highlights go up to `r_hdr_peak`.
+
+## Settings
+
+`r_quality` chooses a level; the other `r_` cvars (`pkg/q/src/cvar.blood`) refine it.
+
+| r_quality | Rendered size | Shadow rays | Bounces and mirrors | Mirrors up to roughness | Fog grid | Textures |
+|---|---|---|---|---|---|---|
+| 0 | full | none, light maps | none, sky only | - | small | 2x |
+| 1 | 60 % | 1 | half size, 1 ray | 0.35 | small | 2x |
+| 2 | 77 % | 1 | half size, 1 ray | 0.45 | medium | 2x |
+| 3 | full | 1 | half size, 1 ray | 0.55 | medium | 4x |
+| 4 | full | 2 | full size, 2 rays | 0.7 | large | 4x |
+
+`r_debug` shows one image instead of the picture (1 base colour, 2 normal, 3 roughness and metal, 4 motion, 5 depth, 6 direct light, 7 indirect light, 8 mirrors, 9 fog,
+10 glow, 11 light map, 12 number of lamps). `r_reference 1` traces full paths and gathers them while the camera rests: the truth to compare with, and good for
+pictures. `r_speeds 1` prints the milliseconds of each pass.
+
+## Working on it
+
+```sh
+tools/shaders.sh                                   # after every change in pkg/render/shaders
+tools/heavy blood build qooked.shot -o build/shot  # draws pictures without a window or a graphics card
+build/shot --map lq_e1m1 --at "177 -471 217" --angles "26 269 0" --size 640x360 --frames 32 --out out/fight.png
+```
+
+Six views are the yardstick (field of view 90 across, time 1.0): `lq_e1m4` -2544 -3984 -114 / 0 90 0 (start, with the gun); `lq_e4m3` 968 -2568 1288 / 15 150 0 (gothic
+hall); `lq_e1m7` 544 -1072 -840 / 15 90 0 (lava); `lq_e3m1` -328 360 232 / 0 -45 0 (tech base); `lq_e3m2` -1592 -1104 616 / 0 60 0 (outdoors); `lq_e1m1` 177 -471 217 /
+26 269 0 (fight, an explosion light of radius 350 at 173 -696 107).
+
+What a good picture is: dark where Quake is dark (indoors 0.4 to 2 % of white on average) but never a black hole, lamps that light their surroundings the way the
+mapper meant, stone that looks like stone, shine only where something is wet, polished or metal, crisp edges, no crawling noise, no ghosts behind monsters.
+
+## Sources
+
+Light formulas and many choices come from [Hexenlicht](https://github.com/zerga/hexenlicht) and [Quake II RTX](https://github.com/NVIDIA/Q2RTX), both
+GPL-2.0-or-later. Every file that ports code says so at its top.
