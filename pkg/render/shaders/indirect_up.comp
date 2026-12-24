@@ -64,7 +64,10 @@ void main() {
     if (pc.ao >= 2u) {
       // No rays: a room as bright as this wall, painted in a dim grey, with a little sky. Narrow places are dark in mirror images too, the
       // rougher the more (Lagarde and de Rousiers 2014).
+      // The light map is in gb_glow, direct_diff only corrects it.
       vec3 room = F.img.direct_diff != 0 ? FETCH(F.img.direct_diff, px).rgb : vec3(0);
+      if (F.img.gb_glow != 0 && (p.flags & GB_GLOWS) == 0) room += min(FETCH(F.img.gb_glow, px).rgb / max(p.albedo, vec3(0.004)), vec3(8.0));
+      room = max(room, vec3(0));
       float nov = max(dot(p.n, p.v), 0.02), open = (pc.ao & 1u) != 0u ? clamp(A.a, 0.0, 1.0) : 1.0;
       shine = (room * 0.12 + sky_light(r, p.rough) * pc.env * 0.05) * clamp(pow(nov + open, exp2(-16.0 * p.rough - 1.0)) - 1.0 + open, 0.0, 1.0);
     }
