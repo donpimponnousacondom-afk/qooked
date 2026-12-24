@@ -310,6 +310,12 @@ pub fn Mixer.start(mut m: Mixer, mut cx: q.Ctx, ent: i32, channel: i32, sfx: u64
         break
     }
     m.set_goal(mut c, true)
+    if c.pos > 0 {
+        // It starts in the middle of a wave: two milliseconds of fade instead of a click.
+        c.gain_l = 0.0
+        c.gain_r = 0.0
+        c.ramp = m.rate / 500
+    }
     m.chans[i] = c
 }
 

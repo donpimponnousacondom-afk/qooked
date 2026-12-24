@@ -79,3 +79,21 @@ test "S_StopAllSounds ends the echo as well" {
     m.mix(mut out)
     for s in out { assert s == 0.0 }
 }
+
+test "the second of two equal sounds starts later in the wave, without a click" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    let loud: Vec<f32> = Vec.filled(44100, 0.5)
+    cx.files.add_file("sound/loud.wav", make_wav(loud, 48000, 16, 0 - 1))
+    // Reads the setting `volume`.
+    m.frame(mut cx, [], Listener { ent: 1 }, 0.01)
+    assert start(mut m, mut cx, 1, 1, "loud.wav") == 4
+    assert start(mut m, mut cx, 1, 2, "loud.wav") == 5
+    // rand() % 4800 with the first number of the C library's sequence.
+    assert m.chans[4].pos == 0 && m.chans[5].pos == 16838 % 4800
+    assert m.chans[5].end == 44100 - 16838 % 4800
+    let out: Vec<f32> = Vec.filled(400, 0.0)
+    m.mix(mut out)
+    assert out[0] < 0.26 && out[398] > 0.45
+    for i in 1..200 { assert out[i * 2] - out[i * 2 - 2] < 0.004 }
+}
