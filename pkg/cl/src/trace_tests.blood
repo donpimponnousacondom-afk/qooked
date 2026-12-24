@@ -41,9 +41,10 @@ fn state_line(cx: q.Ctx, c: Client, frame: u64) -> str {
         seen += 1
         h = hash_look(h, c.models.list[m].name, e.frame, e.skinnum, e.alpha, e.origin, e.angles)
     }
-    for t in c.v.temps {
+    for t in c.p.temps {
+        let .Some(m) = t.model else { continue }
         seen += 1
-        h = hash_look(h, c.models.list[t.model].name, 0, 0, 0, t.org, t.angles)
+        h = hash_look(h, c.models.list[m].name, 0, 0, 0, t.origin, t.angles)
     }
     let shine: u64 = 0
     let lh: u64 = FNV_START

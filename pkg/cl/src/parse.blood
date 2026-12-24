@@ -198,7 +198,7 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
         q.SVC_SELLSCREEN => cx.cmd.insert("help\n")
         q.SVC_SKYBOX => {
             let s: str = r.string()
-            set_sky(mut c, s)
+            c.p.sky = .Some(s)
         }
         q.SVC_BF => bonus_flash(mut c)
         q.SVC_FOG => {
@@ -206,7 +206,7 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
             let v: [f32; 4] = [0.0; 4]
             for i in 0..4 { v[i] = (r.byte().to_f64() / 255.0).to_f32() }
             let time: f32 = std.f32.max(0.0, (r.short().to_f64() / 100.0).to_f32())
-            if !r.bad { fog_update(mut c, v[0], v[1], v[2], v[3], time) }
+            c.p.fog = .Some([v[0], v[1], v[2], v[3], time])
         }
         q.SVC_ACHIEVEMENT => {
             let s: str = r.string()
@@ -349,7 +349,6 @@ fn parse_serverinfo(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) fails { q.
     c.st.worldmodel = world
     c.ents[0].model = world
     c.p.warn_nehahra = true
-    new_map(mut cx, mut c)
 }
 
 /// COM_StripExtension of COM_SkipPath: "maps/start.bsp" is "start".
