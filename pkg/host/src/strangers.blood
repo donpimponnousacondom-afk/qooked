@@ -39,6 +39,9 @@ priv fn Game.execute_foreign(mut g: Game, line: str) fails { q.Stop } {
     let name: str = std.text.ascii_lower_str(a.at(0))
     let button: bool = (name.starts_with("+") || name.starts_with("-")) && among(MAY_PRESS, name[1..])
     if button || among(MAY_RUN, name) { g.execute(line)?; return }
+    // Goes back to the server that wrote it and does nothing here. FTE, QSS and vkQuake begin with `cmd pext` and wait for the answer
+    // before they send a map.
+    if name == "cmd" { g.forward(a)?; return }
     // Servers say this before a new map. Typed by hand, `reconnect` is something else.
     if name == "reconnect" || name == "reconnect_now" { g.reconnect(); return }
     if among(MAY_SET, name) && g.cx.cv.find(name) is .Some(i) {

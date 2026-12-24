@@ -25,7 +25,7 @@ test "a strange server changes no setting, key, alias, file or game" {
             "bind x quit", "unbind x", "alias bf quit", "alias v_idlescale quit", "unaliasall", "exec config.cfg", "stuffcmds", "set new 1", "seta v_idlescale 5", "sensitivity 90", "SENSITIVITY 90"
             "toggle freelook", "inc volume -1", "cycle fov 10 20", "reset fov", "resetcfg", "+mlook", "-mlook", "name you", "_cl_name you", "connect 10.0.0.9", "map start", "disconnect", "load s0"
             "playdemo x", "game other", "maxplayers 4", "listen 1", "port 27000", "vid_restart", "condump", "screenshot", "clear", "messagemode", "menu_quit", "togglemenu", "toggleconsole", "mine"
-            "cmd say hello", "say hello", "kill", "skill 3", "host_timescale 9", "host_framerate 1", "net_messagetimeout 0", "r_reference 1", "developer 1", "max_edicts 1", "hostname x", "nosuch"] {
+            "say hello", "kill", "skill 3", "host_timescale 9", "host_framerate 1", "net_messagetimeout 0", "r_reference 1", "developer 1", "max_edicts 1", "hostname x", "nosuch"] {
             let _ = lan.games[1].cx.take_out()
             lan.said[1] = ""
             lan.stuff("$line\n")
@@ -59,6 +59,26 @@ test "what is for the moment runs, also between things that do not" {
         // A new map: the word gets through, whatever stands around it.
         lan.stuff("bf\nreconnect\n")
         assert lan.games[1].cl.cls.signon == 0 && lan.games[1].cl.cls.state == .Connected
+    }
+}
+
+test "what a server asks with cmd goes back to it, also before the map, and does nothing here" {
+    provide { std.sys.Host } {
+        let lan: Lan = guest()?
+        let before: str = lan.games[1].config()
+        lan.say(0, "developer 1")
+        lan.stuff("cmd say hello there; cmd pext; cmd quit now; cmd; cmd cmd unbindall\n")
+        assert lan.said[0].contains("hello there") && lan.said[0].contains("tried to pext") && lan.said[0].contains("tried to quit now")
+        assert lan.playing() == 1 && lan.games[1].config() == before
+        // FTE, QSS and vkQuake ask this first and send no map until they have the answer.
+        lan.said[0] = ""
+        lan.games[1].cl.cls.signon = 0
+        lan.stuff("cmd pext\n")
+        assert lan.said[0].contains("tried to pext")
+        // More than the line takes is lost, and the game goes on.
+        for _ in 0..3 { lan.games[1].cx.cmd.add_foreign("cmd nothing at all\n".repeat(10000)) }
+        lan.run(20)
+        assert lan.games[1].errors == 0 && lan.games[1].cl.cls.state == .Connected
     }
 }
 
@@ -114,13 +134,15 @@ test "a flood of commands from a stranger does not stop the picture" {
     }
 }
 
-test "a server that thought of ever new names of models leaves nothing behind, and the next game works" {
+test "a server that thought of ever new names of models and sounds leaves nothing behind, and the next game works" {
     provide { std.sys.Host } {
         let lan: Lan = guest()?
         for i in 0..cl.MOST_MODELS + 1 { lan.games[1].cl.models.list.push(model.Model { name: "new$i", loaded: true }) }
+        for i in 0..20000 { let _ = lan.games[1].mixer.precache(mut lan.games[1].cx, "new$i.wav") }
         lan.say(1, "disconnect")
         lan.run(3)
         assert lan.games[1].cl.models.list.is_empty() && lan.games[1].scene.world.is_none() && lan.games[1].errors == 0
+        assert lan.games[1].mixer.sfx.is_empty()
         lan.say(1, "connect 10.0.0.0")
         lan.run(60)
         assert lan.playing() == 1 && lan.games[1].cl.cls.signon == 4 && lan.games[1].cl.models.list.len() > 10

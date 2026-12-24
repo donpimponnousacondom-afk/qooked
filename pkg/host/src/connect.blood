@@ -24,6 +24,7 @@ priv fn Game.leave(mut g: Game) {
     g.cl.cls.signon = 0
     g.cl.cls.inbox.clear()
     g.cl.cls.can_send = true
+    g.mixer.forget_names()
     // The server thought of ever new names. Whatever has a number in this table goes with it, as in after_spawn.
     if g.cl.models.list.len() > cl.MOST_MODELS {
         cl.clear_state(mut g.cl)
