@@ -70,7 +70,7 @@ pub struct Recipe {
     pub fine_size: f32 = 24.0
     pub reflectance: f32 = 0.04
     /// Radiance of a white glowing texel.
-    pub glow: f32 = 10.0
+    pub glow: f32 = 6.0
 }
 
 pub fn recipe(kind: u32) -> Recipe {
@@ -95,25 +95,25 @@ pub fn recipe(kind: u32) -> Recipe {
         STUFF_PLANT => Recipe { fine: 0.45, mid: 0.7, coarse: 0.4, seam: 0.4, bump: 1.8, relief: 1.2, rough: 0.82, delight: 0.2, fine_kind: 7, fine_strength: 0.5, cavity: 1.4, rough_min: 0.5 }
         STUFF_CLOTH => Recipe { fine: 0.2, mid: 0.5, coarse: 0.6, seam: 0.4, bump: 1.0, relief: 0.0, rough: 0.94, fine_kind: 5, fine_strength: 0.6, fine_size: 16.0, rough_min: 0.6 }
         STUFF_FLESH => Recipe {
-            fine: 0.2, mid: 0.55, coarse: 0.7, seam: 0.5, seam_at: 0.9, bump: 1.9, relief: 1.4, rough: 0.62, rough_dark: 0.05, rough_light: 0.10, grain: 0.05
-            delight: 0.2, cavity: 1.3, rough_min: 0.38, fine_kind: 6, fine_strength: 0.6
+            fine: 0.2, mid: 0.55, coarse: 0.7, seam: 0.5, seam_at: 0.9, bump: 1.9, relief: 1.4, rough: 0.66, rough_dark: 0.05, rough_light: 0.10, grain: 0.05
+            delight: 0.2, cavity: 1.3, rough_min: 0.42, fine_kind: 6, fine_strength: 0.35
         }
         STUFF_BONE => Recipe { fine: 0.2, mid: 0.5, coarse: 0.7, seam: 0.7, seam_at: 0.8, bump: 2.2, relief: 1.8, rough: 0.70, fine_kind: 6, fine_strength: 0.35, delight: 0.25 }
         STUFF_MARBLE => Recipe { fine: 0.10, mid: 0.25, coarse: 0.3, seam: 0.7, seam_at: 0.9, bump: 0.9, relief: 0.6, rough: 0.55, rough_dark: 0.12, grain: 0.10, delight: 0.15, fine_strength: 0.25, rough_min: 0.32 }
-        STUFF_GLASS => Recipe { fine: 0.05, mid: 0.2, coarse: 0.3, seam: 0.8, seam_at: 0.7, bump: 0.7, relief: 0.4, rough: 0.22, rough_dark: 0.45, delight: 0.0, fine_strength: 0.10, rough_min: 0.12, glow: 6.0 }
+        STUFF_GLASS => Recipe { fine: 0.05, mid: 0.2, coarse: 0.3, seam: 0.8, seam_at: 0.7, bump: 0.7, relief: 0.4, rough: 0.22, rough_dark: 0.45, delight: 0.0, fine_strength: 0.10, rough_min: 0.12, glow: 4.0 }
         STUFF_TECH => Recipe {
             fine: 0.2, mid: 0.5, coarse: 0.4, seam: 0.6, seam_at: 0.9, deep: 0.5, deep_at: 1.2, bump: 1.3, relief: 1.2
             rough: 0.58, rough_dark: 0.10, rough_light: 0.12, grain: 0.06, metal: 0.45, metal_colour: 1.0, metal_light: 0.4, metal_gain: 2.4
-            cavity: 1.8, rough_min: 0.30, fine_kind: 2, fine_strength: 0.5, fine_size: 28.0, glow: 5.0
+            cavity: 1.8, rough_min: 0.30, fine_kind: 2, fine_strength: 0.5, fine_size: 28.0, glow: 3.5
         }
         STUFF_PAINT => Recipe { fine: 0.1, mid: 0.3, coarse: 0.3, seam: 0.5, bump: 0.8, relief: 0.5, rough: 0.72, delight: 0.0, delight_wide: 0.0, fine_kind: 1, fine_strength: 0.3 }
         STUFF_WATER => Recipe { fine: 0.1, mid: 0.4, coarse: 0.8, seam: 0.0, bump: 1.4, relief: 0.0, rough: 0.12, rough_dark: 0.0, rough_light: 0.0, grain: 0.0, delight: 0.1, cavity: 0.0, rough_min: 0.05, fine_strength: 0.0, reflectance: 0.02 }
         STUFF_SLIME => Recipe { fine: 0.1, mid: 0.5, coarse: 0.8, seam: 0.0, bump: 1.8, relief: 0.0, rough: 0.28, rough_light: 0.05, grain: 0.0, delight: 0.1, cavity: 0.4, rough_min: 0.12, fine_strength: 0.0, reflectance: 0.03 }
-        STUFF_LAVA => Recipe { seam: 0.0, bump: 3.0, relief: 0.0, rough: 0.90, delight: 0.0, delight_wide: 0.0, cavity: 0.3, fine_strength: 0.0, glow: 24.0 }
+        STUFF_LAVA => Recipe { seam: 0.0, bump: 3.0, relief: 0.0, rough: 0.90, delight: 0.0, delight_wide: 0.0, cavity: 0.3, fine_strength: 0.0, glow: 5.0 }
         STUFF_TELEPORT => Recipe { fine: 0.0, mid: 0.2, coarse: 0.4, seam: 0.0, bump: 0.5, relief: 0.0, rough: 0.35, delight: 0.0, delight_wide: 0.0, cavity: 0.0, rough_min: 0.1, fine_strength: 0.0, glow: 4.0 }
         STUFF_SKY => Recipe { bump: 0.0, relief: 0.0, rough: 1.0, delight: 0.0, delight_wide: 0.0, cavity: 0.0, fine_strength: 0.0, glow: 1.0 }
         STUFF_PLAIN => Recipe { bump: 0.0, relief: 0.0, rough: 0.9, delight: 0.0, delight_wide: 0.0, cavity: 0.0, fine_strength: 0.0 }
-        STUFF_ENERGY => Recipe { bump: 0.5, relief: 0.0, rough: 0.8, delight: 0.0, delight_wide: 0.0, cavity: 0.0, fine_strength: 0.0, glow: 14.0 }
+        STUFF_ENERGY => Recipe { bump: 0.5, relief: 0.0, rough: 0.8, delight: 0.0, delight_wide: 0.0, cavity: 0.0, fine_strength: 0.0, glow: 6.0 }
         STUFF_GUN => Recipe {
             fine: 0.15, mid: 0.45, coarse: 0.35, seam: 0.6, seam_at: 1.0, bump: 0.9, relief: 0.0
             rough: 0.46, rough_dark: 0.16, rough_light: 0.12, grain: 0.08, metal: 0.85, metal_colour: 1.0, metal_light: 0.25, metal_gain: 2.4
@@ -121,7 +121,7 @@ pub fn recipe(kind: u32) -> Recipe {
         }
         STUFF_GOLD => Recipe {
             fine: 0.1, mid: 0.4, coarse: 0.4, seam: 0.5, seam_at: 1.0, bump: 0.9, relief: 0.0
-            rough: 0.36, rough_dark: 0.18, rough_light: 0.08, grain: 0.05, metal: 0.95, metal_gain: 1.6
+            rough: 0.36, rough_dark: 0.18, rough_light: 0.08, grain: 0.05, metal: 0.95, metal_gain: 1.25
             delight: 0.2, cavity: 1.2, rough_min: 0.20, fine_kind: 2, fine_strength: 0.3, fine_size: 48.0
         }
         STUFF_ARMED => Recipe {
@@ -164,7 +164,7 @@ pub fn kind_of_wall(full: str) -> u32 {
         if says(name, ["tele", "soul_drain", "lasergrid"], STUFF_TELEPORT, mut k) { return k }
         return STUFF_WATER
     }
-    if says(name, ["water_f", "blood_f"], STUFF_WATER, mut k) { return k }
+    if says(name, ["water_f", "blood_f", "wfall"], STUFF_WATER, mut k) { return k }
     if says(name, ["^flat_16", "^blink", "^ablink"], STUFF_ENERGY, mut k) { return k }
     if says(name, ["^flat_", "^floor_", "^wall_", "^dot_", "^button", "^a_button"], STUFF_PAINT, mut k) { return k }
     // Things made of several materials: the frame decides.

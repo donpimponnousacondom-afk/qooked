@@ -123,7 +123,7 @@ fn scale_for(w: u32, h: u32, kind: u32, quality: u32) -> u32 {
     if kind == STUFF_SKY || kind == STUFF_PLAIN { return 1 }
     let most: u32 = std.num.max(w, h)
     let s: u32 = if most <= 128 { 4 } else if most <= 256 { 2 } else { 1 }
-    if kind == STUFF_WATER || kind == STUFF_SLIME || kind == STUFF_LAVA || kind == STUFF_TELEPORT { s = std.num.min(s, 2) }
+    if kind == STUFF_WATER || kind == STUFF_SLIME || kind == STUFF_TELEPORT { s = std.num.min(s, 2) }
     if quality <= 1 { 1 } else if quality <= 3 { std.num.min(s, 2) } else { s }
 }
 
