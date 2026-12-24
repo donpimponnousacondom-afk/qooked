@@ -1,0 +1,207 @@
+// PR_LoadProgs of pr_edict.c: from the bytes of a progs.dat to a machine without entities.
+namespace progs
+
+const EF_QEX_QUADLIGHT: i32 = 16
+const EF_QEX_PENTALIGHT: i32 = 32
+const EF_QEX_CANDLELIGHT: i32 = 64
+
+struct Lump { at: u64, n: u64 }
+
+/// One pair of `ofs_x`, `numx` in the header, checked against the file.
+priv fn lump(data: [u8], head: u64, size: u64, what: str) -> Lump fails { BadProgs } {
+    let at: u64 = std.bytes.load_u32_le(data, head).to_u64()
+    let n: u64 = std.bytes.load_u32_le(data, head + 4).to_u64()
+    if at + n * size > data.len() { fail BadProgs { why: "progs.dat $what go past end of file" } }
+    Lump { at, n }
+}
+
+/// PR_LoadProgs: a machine without entities.
+pub fn load(data: [u8]) -> Vm fails { BadProgs } {
+    if data.len() < 60 { fail BadProgs { why: "progs.dat is too short" } }
+    let version: i32 = std.bytes.load_i32_le(data, 0)
+    if version != PROG_VERSION { fail BadProgs { why: "progs.dat has wrong version number ($version should be $PROG_VERSION)" } }
+    if std.bytes.load_u32_le(data, 4) != PROGHEADER_CRC {
+        fail BadProgs { why: "progs.dat system vars have been modified, progdefs.h is out of date" }
+    }
+    let statements: Lump = lump(data, 8, 8, "statements")?
+    let globaldefs: Lump = lump(data, 16, 8, "global definitions")?
+    let fielddefs: Lump = lump(data, 24, 8, "field definitions")?
+    let functions: Lump = lump(data, 32, 36, "functions")?
+    let strings: Lump = lump(data, 40, 1, "strings")?
+    if strings.at + strings.n >= data.len() { fail BadProgs { why: "progs.dat strings go past end of file" } }
+    let globals: Lump = lump(data, 48, 4, "globals")?
+    let stride: u32 = std.bytes.load_u32_le(data, 56)
+    if globals.n < 92 || globals.n > 65536 { fail BadProgs { why: "progs.dat has ${globals.n} globals" } }
+    if stride < ENTVARS_CELLS || stride > 16384 { fail BadProgs { why: "progs.dat has $stride entity fields" } }
+
+    let vm: Vm = Vm {}
+    vm.stride = stride
+    vm.crc = q.crc16(data).to_u32()
+    vm.num_globals = globals.n.to_u32()
+    vm.globals = Vec.filled(GLOBAL_CELLS, 0)
+    for i in 0..globals.n { vm.globals[i] = std.bytes.load_u32_le(data, globals.at + i * 4) }
+
+    vm.strings.push_bytes(data[strings.at..strings.at + strings.n])
+    vm.strings.push(0)
+    vm.code.empty = vm.strings.len().to_i32()
+    vm.strings.push(0)
+    vm.code.temp_at = vm.strings.len()
+    vm.strings.resize_u8(vm.strings.len() + TEMP_BUFFERS * TEMP_LENGTH, 0)
+
+    vm.defs = read_defs(data, globaldefs, vm.strings)
+    vm.fields = read_defs(data, fielddefs, vm.strings)
+    for d in vm.fields {
+        if d.save { fail BadProgs { why: "PR_LoadProgs: pr_fielddefs[i].type & DEF_SAVEGLOBAL" } }
+    }
+    read_functions(mut vm, data, functions)
+    patch_rerelease_builtins(mut vm)
+    for f in vm.funcs { vm.code.fns.push(fn_rec(f, statements.n)) }
+    vm.code.prof = Vec.filled(vm.funcs.len(), 0)
+    vm.code.frames = Vec.filled(MAX_STACK_DEPTH.to_u64(), Frame {})
+    vm.code.locals = Vec.filled(LOCALSTACK_SIZE.to_u64(), 0)
+    vm.code.raw = read_statements(data, statements)
+    vm.code.st = fuse(vm.code.raw)
+    index_names(mut vm)
+    vm.opt = find_opt_fields(vm)
+    vm.effects_mask = supported_effects(vm)
+    vm
+}
+
+priv fn read_defs(data: [u8], l: Lump, strings: [u8]) -> Vec<Def> {
+    let out: Vec<Def> = Vec.with_capacity(l.n)
+    for i in 0..l.n {
+        let at: u64 = l.at + i * 8
+        let kind: u32 = std.bytes.load_u16_le(data, at).to_u32()
+        let ofs: u32 = std.bytes.load_u16_le(data, at + 2).to_u32()
+        let name: str = q.cstr(strings, std.bytes.load_u32_le(data, at + 4).to_u64())
+        out.push(Def { kind: kind & (DEF_SAVEGLOBAL - 1), save: kind & DEF_SAVEGLOBAL != 0, ofs, name })
+    }
+    out
+}
+
+priv fn read_functions(mut vm: Vm, data: [u8], l: Lump) {
+    for i in 0..l.n {
+        let at: u64 = l.at + i * 36
+        let sizes: [u8; 8] = [0; 8]
+        for j in 0u64..8 { sizes[j] = data[at + 28 + j] }
+        vm.funcs.push(Func {
+            first: std.bytes.load_i32_le(data, at)
+            parm_start: std.bytes.load_u32_le(data, at + 4)
+            locals: std.bytes.load_u32_le(data, at + 8)
+            name: q.cstr(vm.strings, std.bytes.load_u32_le(data, at + 16).to_u64())
+            file: q.cstr(vm.strings, std.bytes.load_u32_le(data, at + 20).to_u64())
+            numparms: std.bytes.load_u32_le(data, at + 24)
+            parm_size: sizes
+        })
+    }
+}
+
+/// `first` becomes BAD_FN when a call would leave the globals or the program.
+const BAD_FN: i32 = 0x7fffffff
+priv fn fn_rec(f: Func, statements: u64) -> FnRec {
+    let sizes: u64 = 0
+    let total: u64 = 0
+    for j in 0u64..8 {
+        sizes = sizes | (f.parm_size[j].to_u64() << (j * 8))
+        if j < f.numparms.to_u64() { total += f.parm_size[j].to_u64() }
+    }
+    let top: u64 = f.parm_start.to_u64() + std.num.max(f.locals.to_u64(), total)
+    let bad: bool = f.first >= 0 && (f.first.to_u64() >= statements || f.numparms > 8 || top > 65536)
+    FnRec { first: if bad { BAD_FN } else { f.first }, parm_start: f.parm_start, locals: f.locals, numparms: f.numparms, sizes }
+}
+
+priv fn read_statements(data: [u8], l: Lump) -> Vec<Stmt> {
+    let out: Vec<Stmt> = Vec.with_capacity(l.n)
+    for i in 0..l.n {
+        let at: u64 = l.at + i * 8
+        let op: u16 = std.bytes.load_u16_le(data, at)
+        let a: u16 = std.bytes.load_u16_le(data, at + 2)
+        out.push(Stmt {
+            op: if op < NUM_OPS { op } else { OP_BAD }
+            a: if op < NUM_OPS { a } else { op }
+            b: std.bytes.load_u16_le(data, at + 4)
+            c: std.bytes.load_u16_le(data, at + 6)
+        })
+    }
+    out
+}
+
+priv fn index_names(mut vm: Vm) {
+    for i in 0..vm.fields.len() {
+        if !vm.code.field_at.contains(vm.fields[i].name) { vm.code.field_at.insert(vm.fields[i].name.clone(), i.to_u32()) }
+    }
+    for i in 0..vm.defs.len() {
+        if !vm.code.global_at.contains(vm.defs[i].name) { vm.code.global_at.insert(vm.defs[i].name.clone(), i.to_u32()) }
+    }
+    for i in 0..vm.funcs.len() {
+        if !vm.code.func_at.contains(vm.funcs[i].name) { vm.code.func_at.insert(vm.funcs[i].name.clone(), i.to_u32()) }
+    }
+}
+
+priv fn find_opt_fields(vm: Vm) -> OptFields {
+    OptFields {
+        alpha: vm.field("alpha")
+        scale: vm.field("scale")
+        gravity: vm.field("gravity")
+        items2: vm.field("items2")
+        ammo_shells1: vm.field("ammo_shells1")
+        ammo_nails1: vm.field("ammo_nails1")
+        ammo_lava_nails: vm.field("ammo_lava_nails")
+        ammo_rockets1: vm.field("ammo_rockets1")
+        ammo_multi_rockets: vm.field("ammo_multi_rockets")
+        ammo_cells1: vm.field("ammo_cells1")
+        ammo_plasma: vm.field("ammo_plasma")
+    }
+}
+
+/// PR_HasGlobal
+priv fn has_global(vm: Vm, name: str, value: i32) -> bool {
+    let .Some(i) = vm.code.global_at.lookup(name) else { return false }
+    vm.defs[i].kind == EV_FLOAT && vm.gf(vm.defs[i].ofs) == value.to_f32()
+}
+
+/// PR_FindSupportedEffects: the lights of the 2021 release, only for progs that know them.
+priv fn supported_effects(vm: Vm) -> i32 {
+    let quad: bool = has_global(vm, "EF_QUADLIGHT", EF_QEX_QUADLIGHT)
+    let pent: bool = has_global(vm, "EF_PENTLIGHT", EF_QEX_PENTALIGHT) || has_global(vm, "EF_PENTALIGHT", EF_QEX_PENTALIGHT)
+    if quad && pent { return -1 }
+    (EF_QEX_QUADLIGHT | EF_QEX_PENTALIGHT | EF_QEX_CANDLELIGHT) ^ -1
+}
+
+/// A builtin of the 2021 release: the number in the progs, and the one QuakeSpasm uses for it.
+struct ExBuiltin { name: str, first: i32, patch: i32 }
+const EX_BUILTINS: [ExBuiltin; 21] = [
+    ExBuiltin { name: "centerprint", first: -90, patch: -73 }
+    ExBuiltin { name: "bprint", first: -91, patch: -23 }
+    ExBuiltin { name: "sprint", first: -92, patch: -24 }
+    ExBuiltin { name: "ex_centerprint", first: 0, patch: -73 }
+    ExBuiltin { name: "ex_bprint", first: 0, patch: -23 }
+    ExBuiltin { name: "ex_sprint", first: 0, patch: -24 }
+    ExBuiltin { name: "ex_finaleFinished", first: 0, patch: -79 }
+    ExBuiltin { name: "ex_localsound", first: 0, patch: -80 }
+    ExBuiltin { name: "ex_draw_point", first: 0, patch: -81 }
+    ExBuiltin { name: "ex_draw_line", first: 0, patch: -82 }
+    ExBuiltin { name: "ex_draw_arrow", first: 0, patch: -83 }
+    ExBuiltin { name: "ex_draw_ray", first: 0, patch: -84 }
+    ExBuiltin { name: "ex_draw_circle", first: 0, patch: -85 }
+    ExBuiltin { name: "ex_draw_bounds", first: 0, patch: -86 }
+    ExBuiltin { name: "ex_draw_worldtext", first: 0, patch: -87 }
+    ExBuiltin { name: "ex_draw_sphere", first: 0, patch: -88 }
+    ExBuiltin { name: "ex_draw_cylinder", first: 0, patch: -89 }
+    ExBuiltin { name: "ex_CheckPlayerEXFlags", first: 0, patch: -90 }
+    ExBuiltin { name: "ex_walkpathtogoal", first: 0, patch: -91 }
+    ExBuiltin { name: "ex_bot_movetopoint", first: 0, patch: -92 }
+    ExBuiltin { name: "ex_bot_followentity", first: 0, patch: -92 }
+]
+
+/// PR_PatchRereleaseBuiltins
+priv fn patch_rerelease_builtins(mut vm: Vm) {
+    for x in EX_BUILTINS {
+        for i in 0..vm.funcs.len() {
+            if vm.funcs[i].name == x.name {
+                if vm.funcs[i].first == x.first { vm.funcs[i].first = x.patch }
+                break
+            }
+        }
+    }
+}
