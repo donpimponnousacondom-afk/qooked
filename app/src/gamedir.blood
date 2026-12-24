@@ -189,7 +189,16 @@ pub fn serve(mut g: host.Game, mut s: Setup) -> Left needs { std.sys.Fs } {
 }
 
 /// Writes a file into the folder of the game. False if that failed; the console says so.
-pub fn write(mut g: host.Game, path: str, data: Vec<u8>) -> bool needs { std.sys.Fs } { write_to(mut g, "${g.cx.files.save_dir}/$path", data) }
+pub fn write(mut g: host.Game, path: str, data: Vec<u8>) -> bool needs { std.sys.Fs } {
+    inside(mut g, path) && write_to(mut g, "${g.cx.files.save_dir}/$path", data)
+}
+/// The second look at a name, after the one in pkg/host. A stranger who gets past the first must not get a file anywhere else.
+priv fn inside(mut g: host.Game, path: str) -> bool {
+    let ok: bool = q.good_path(path)
+    if !ok { g.cx.print("ERROR: $path would lie outside of the game folder\n") }
+    ok
+}
+/// Writes a file anywhere, for the program itself.
 pub fn write_to(mut g: host.Game, to: str, data: Vec<u8>) -> bool needs { std.sys.Fs } {
     let ok: bool = try {
         std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
@@ -216,6 +225,7 @@ priv fn settle(path: str) needs { std.sys.Fs } {
 
 /// A file that grows while the game runs.
 priv fn append(mut g: host.Game, path: str, data: Vec<u8>, first: bool) needs { std.sys.Fs } {
+    if !inside(mut g, path) { g.pieces_failed(); return }
     let to: str = "${g.cx.files.save_dir}/$path"
     let ok: bool = try {
         if first {

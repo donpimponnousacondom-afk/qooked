@@ -5,6 +5,10 @@ pub struct Alias { pub name: str, pub text: str }
 
 pub struct CmdBuf {
     pub text: str = ""
+    /// What strangers send, a server on another machine or a demo, and how much of it has run. It never gets into `text`: the host lets
+    /// a stranger do very little (pkg/host/src/strangers.blood).
+    pub foreign: str = ""
+    pub foreign_at: u64 = 0
     /// `wait` was read: the rest of the text runs next frame.
     pub wait: bool = false
     pub aliases: Vec<Alias> = []
@@ -29,18 +33,40 @@ pub fn CmdBuf.insert(mut b: CmdBuf, text: str) {
     b.text.push(old)
 }
 
-/// The next command: up to a newline, or a `;` outside quotes. `.None` when the text is empty.
-pub fn CmdBuf.next_line(mut b: CmdBuf) -> Option<str> {
-    if b.text.is_empty() { return .None }
+/// Text of a stranger. What does not fit is dropped.
+pub fn CmdBuf.add_foreign(mut b: CmdBuf, text: str) { if b.foreign.len() + text.len() < MAX_TEXT { b.foreign.push(text) } }
+/// Nothing of it runs any more: the connection has ended.
+pub fn CmdBuf.forget_foreign(mut b: CmdBuf) {
+    b.foreign = ""
+    b.foreign_at = 0
+}
+/// The next command of a stranger.
+pub fn CmdBuf.next_foreign(mut b: CmdBuf) -> Option<str> {
+    if b.foreign_at >= b.foreign.len() { b.forget_foreign(); return .None }
+    let end: u64 = command_end(b.foreign, b.foreign_at)
+    let line: str = b.foreign[b.foreign_at..end].clone()
+    b.foreign_at = end + 1
+    .Some(line)
+}
+
+/// Where the command that begins at `from` ends: at a newline, or a `;` outside quotes.
+priv fn command_end(text: str, from: u64) -> u64 {
     let quotes: u64 = 0
-    let end: u64 = 0
-    let n: u64 = b.text.len()
-    while end < n {
-        let c: u8 = b.text.byte(end)
+    let end: u64 = from
+    while end < text.len() {
+        let c: u8 = text.byte(end)
         if c == '"' { quotes += 1 }
         if (c == ';' && quotes % 2 == 0) || c == '\n' { break }
         end += 1
     }
+    end
+}
+
+/// The next command of the player. `.None` when the text is empty.
+pub fn CmdBuf.next_line(mut b: CmdBuf) -> Option<str> {
+    if b.text.is_empty() { return .None }
+    let end: u64 = command_end(b.text, 0)
+    let n: u64 = b.text.len()
     let line: str = b.text[0..end].clone()
     let rest: str = if end + 1 < n { b.text[end + 1..n].clone() } else { "" }
     b.text = rest
@@ -70,10 +96,10 @@ pub fn Args.len(a: Args) -> u64 { a.argv.len() }
 /// Cmd_Argv: empty past the end.
 pub fn Args.at(a: Args, i: u64) -> str { if i < a.argv.len() { a.argv[i].clone() } else { "" } }
 
-/// Sets or replaces an alias.
+/// Sets or replaces an alias. Capitals do not count, as when it runs.
 pub fn CmdBuf.set_alias(mut b: CmdBuf, name: str, text: str) {
     for a in mut b.aliases {
-        if a.name == name { a.text = text.clone(); return }
+        if same_nocase(a.name, name) { a.text = text.clone(); return }
     }
     b.aliases.push(Alias { name: name.clone(), text: text.clone() })
 }

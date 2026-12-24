@@ -14,13 +14,27 @@ fn get_message(mut cx: q.Ctx, mut c: Client) -> Option<Vec<u8>> fails { q.Stop }
         if c.cls.recording { write_message(mut c.p.rec, c.st.viewangles, p.data) }
         if c.cls.signon < 2 {
             // The signon began again, whoever set the number back: the last level's messages are of no use.
-            if c.cls.signon < c.p.head_signon { c.p.head.clear() }
+            if c.cls.signon < c.p.head_signon { clear_head(mut c) }
             c.p.head_signon = c.cls.signon
-            c.p.head.push(p.data.clone())
+            keep_head(mut c, p.data)
         }
         return .Some(p.data)
     }
     .None
+}
+
+/// What a connection may send before it is complete, for a recording that begins later. The largest maps need less than a megabyte, but a
+/// server that never comes to an end would fill the memory.
+const MAX_HEAD: u64 = 16_000_000
+
+fn clear_head(mut c: Client) {
+    c.p.head.clear()
+    c.p.head_size = 0
+}
+fn keep_head(mut c: Client, data: Vec<u8>) {
+    // A short message takes more than its bytes.
+    c.p.head_size += data.len() + 64
+    if c.p.head_size > MAX_HEAD { c.p.head.clear() } else { c.p.head.push(data.clone()) }
 }
 
 /// CL_GetDemoMessage
@@ -124,15 +138,20 @@ fn record(mut cx: q.Ctx, mut c: Client, a: q.Args) {
     if c.cls.playing { cx.print("Can't record during demo playback\n"); return }
     if c.cls.recording { stop_recording(mut cx, mut c) }
     if a.len() < 2 || a.len() > 4 { cx.print("record <demoname> [<map> [cd track]]\n"); return }
-    if a.argv[1].contains("..") { cx.print("Relative pathnames are not allowed.\n"); return }
+    if !q.good_path(a.argv[1]) { cx.print("Relative pathnames are not allowed.\n"); return }
     if a.len() > 2 {
         // The map starts first. Whatever the host puts into the buffer for it runs before the second command.
         let track: i32 = if a.len() == 4 { q.atoi(a.argv[3]) } else { 0 - 1 }
         if a.len() == 4 { cx.print("Forcing CD track to $track\n") }
-        cx.cmd.insert("map \"${a.argv[2]}\"\nrecord_now \"${a.argv[1]}\" $track\n")
+        c.p.rec_next = .Some((a.argv[1].clone(), track))
+        cx.cmd.insert("map \"${a.argv[2]}\"\nrecord_now\n")
         return
     }
     if c.cls.state == .Connected && c.cls.signon < 2 { cx.print("Can't record - try again when connected\n"); return }
+    if c.cls.state == .Connected && c.p.head_size > MAX_HEAD {
+        cx.print("Can't record this connection: the server sent too much before the game began\n")
+        return
+    }
     start_recording(mut cx, mut c, a.argv[1], 0 - 1)
 }
 
@@ -304,11 +323,11 @@ pub fn demo_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool fails { q.S
     let name: str = std.text.ascii_lower_str(a.argv[0])
     match name {
         "record" => record(mut cx, mut c, a)
-        // Private: the second half of "record name map".
+        // The second half of "record name map". Without the first half it does nothing.
         "record_now" => {
-            if a.len() == 3 && c.cls.state == .Connected {
+            if std.mem.take(mut c.p.rec_next) is .Some(next) && c.cls.state == .Connected {
                 end_recording(mut cx, mut c)
-                start_recording(mut cx, mut c, a.argv[1], q.atoi(a.argv[2]))
+                start_recording(mut cx, mut c, next.0, next.1)
             }
         }
         "stop" => { if c.cls.recording { stop_recording(mut cx, mut c) } else { cx.print("Not recording a demo.\n") } }
