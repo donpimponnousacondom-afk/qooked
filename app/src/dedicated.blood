@@ -1,0 +1,7 @@
+// `qooked -dedicated`: a server on a terminal. No window, no sound, no Vulkan.
+namespace qooked.dedicated
+
+pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
+    std.sys.Stdio.eprintln("qooked: the dedicated server is not ready yet")
+    1
+}

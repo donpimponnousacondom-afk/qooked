@@ -12,6 +12,8 @@ pub enum Want {
     Saves
     /// Keep a picture of the window under this name, after this frame was drawn.
     Shot { path: str }
+    /// VID_Restart: give the window the size and mode of the vid_ settings.
+    Video
     /// COM_Game_f: read the files of this game (id1 stays beneath) and answer with `change_game`.
     Game { name: str }
 }
@@ -50,6 +52,9 @@ pub struct Game {
 
     /// For comparing with the C reference.
     pub trace: Trace = Trace {}
+
+    /// The program outside limits the rate itself, exactly: every call of `frame` is a frame.
+    pub paced: bool = false
 
     oldrealtime: f64 = 0.0
     /// Time that the server has not simulated yet (host_netinterval of vkQuake).

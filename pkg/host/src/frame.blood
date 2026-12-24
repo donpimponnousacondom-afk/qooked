@@ -39,7 +39,7 @@ priv fn Game.filter_time(mut g: Game, dt: f64) -> bool {
     }
     g.cx.realtime += dt.to_f32().to_f64()
     let fps: f32 = std.num.clamp(g.cx.cv.f(.HostMaxfps), 10.0f32, 1000.0f32)
-    if !g.cl.cls.timedemo && g.cx.realtime - g.oldrealtime < 1.0 / fps.to_f64() { return false }
+    if !g.paced && !g.cl.cls.timedemo && g.cx.realtime - g.oldrealtime < 1.0 / fps.to_f64() { return false }
     let past: f64 = g.cx.realtime - g.oldrealtime
     g.oldrealtime = g.cx.realtime
     g.cx.frametime = g.scaled(past)
