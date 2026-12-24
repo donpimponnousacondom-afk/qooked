@@ -183,8 +183,11 @@ pub fn Net.resolved(mut n: Net, now: f64, c: u32, ip: Option<u32>) {
 }
 
 /// NET_Slist_f: looks for servers in the local network for a second and a half.
-pub fn Net.search(mut n: Net, now: f64) {
-    if n.searching(now) { return }
+pub fn Net.search(mut n: Net, now: f64) { n.search_at(now, n.port) }
+/// The same on another port than our own, as the page Join Game allows.
+pub fn Net.search_at(mut n: Net, now: f64, port: u16) {
+    if n.searching(now) && port == n.search_port { return }
+    n.search_port = port
     n.found.clear()
     if !n.map.is_empty() {
         // Loop_SearchForHosts
@@ -218,7 +221,7 @@ priv fn Net.shout(mut n: Net) {
     let m: q.Msg = ctl(REQ_SERVER_INFO)
     m.string("QUAKE")
     m.byte(PROTOCOL)
-    let to: Addr = Addr { ip: BROADCAST, port: n.port }
+    let to: Addr = Addr { ip: BROADCAST, port: n.search_port }
     n.reply(VIA_CONTROL, to, move m)
 }
 fn Net.tick_search(mut n: Net, now: f64) {

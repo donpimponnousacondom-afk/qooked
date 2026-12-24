@@ -116,6 +116,7 @@ pub struct Net {
     priv found: Vec<ServerInfo> = []
     priv search_start: f64 = -1000.0
     priv search_sends: u32 = 0
+    priv search_port: u16 = 0
     priv query: Addr = Addr { ip: 0, port: 0 }
     priv query_until: f64 = -1000.0
 }

@@ -248,6 +248,8 @@ fn intermission(mut c: Client, kind: i32) {
 
 /// Text from the server for the command buffer. Lines that start with "//" are hints for other engines.
 fn stuff_text(mut cx: q.Ctx, s: str) {
+    // SV_SendReconnect: a new signon is on its way. `reconnect` typed by hand is something else (pkg/host).
+    if s == "reconnect\n" { cx.cmd.add("reconnect_now\n"); return }
     if !s.contains("//") {
         cx.cmd.add(s)
         return

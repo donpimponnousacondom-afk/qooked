@@ -76,6 +76,10 @@ pub struct Game {
     answer: Option<Answer> = .None
     /// A connection over the network that is not open yet, 0 for none.
     dialing: u32 = 0
+    /// The last server on another machine, for `reconnect`.
+    last_server: str = ""
+    /// The game appeared in this frame (the last signon).
+    arrived: bool = false
     /// Every connection that a client of our server has.
     guests: Vec<u32> = []
     searching: bool = false
@@ -219,13 +223,10 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     g.cx.cv.serial += 1
     g.check_registered()
     if seats > 1 { g.cx.cv.set(.Deathmatch, "1") }
-    let w: f32 = g.ui.w
-    let h: f32 = g.ui.h
-    let typed: str = ui.history_text(g.ui)
-    g.ui = ui.Ui.new(mut g.cx)
-    ui.resize(mut g.cx, mut g.ui, w, h)
-    // What the player typed is his, not the game's.
-    ui.load_history(mut g.ui, typed)
+    let fresh: ui.Ui = ui.Ui.new(mut g.cx)
+    let old: ui.Ui = std.mem.replace(mut g.ui, move fresh)
+    ui.keep_console(mut g.ui, old)
+    ui.resize(mut g.cx, mut g.ui, old.w, old.h)
     g.cx.print("\"game\" is now \"${g.cx.files.game}\"\n")
     // After what was typed behind `game`, as in C: "game mod; map start" starts the map.
     g.cx.cmd.add(if g.dedicated { "exec autoexec.cfg\n" } else { "exec quake.rc\n" })

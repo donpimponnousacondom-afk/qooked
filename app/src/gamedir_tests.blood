@@ -28,7 +28,7 @@ test "a game whose folder is missing, went away or is broken leaves the old one 
         put("$root/good/there.cfg", "echo it is there\n")?
         let s: Setup = Setup { base: root.clone() }
         let g: host.Game = host.Game.new(load(s)?, [])
-        g.mods = qooked.folders.games(root)
+        g.mods = qooked.folders.games(root, "")
         for name in ["nosuch", "..", "../id1", "a/b", "", "\"\"", "con:", "good;game nosuch"] {
             let _ = say(mut g, mut s, "game $name")
             if name.starts_with("good") { let _ = say(mut g, mut s, "game id1") }
@@ -60,7 +60,7 @@ test "settings of id1 count in a mod until it has its own" {
         put("$root/mine/three/config.cfg", "sensitivity 5\n")?
         let s: Setup = Setup { base: "$root/base", save: "$root/mine/id1", share: "$root/mine" }
         let g: host.Game = host.Game.new(load(s)?, [])
-        g.mods = qooked.folders.games("$root/base")
+        g.mods = qooked.folders.games("$root/base", "")
         for step in [("id1", 7.0f32), ("one", 7.0), ("two", 9.0), ("one", 7.0), ("id1", 7.0)] {
             let (name, want): (str, f32) = step
             let _ = say(mut g, mut s, "game $name")
@@ -102,7 +102,7 @@ test "a mission pack is one whatever its capitals and also under another mod" {
         defer std.r#test.TempDir.close_quiet(move t)
         let s: Setup = player(t.path())?
         let g: host.Game = host.Game.new(load(s)?, [])
-        g.mods = qooked.folders.games(s.base)
+        g.mods = qooked.folders.games(s.base, s.share)
         assert say(mut g, mut s, "game good -hipnosis").contains("invalid mission pack argument")
         assert say(mut g, mut s, "game id1 -hipnotic").contains("no mission pack arguments")
         assert say(mut g, mut s, "game good -rogue").contains("No such game directory \"rogue\"")

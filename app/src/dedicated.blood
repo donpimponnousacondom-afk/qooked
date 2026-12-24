@@ -16,7 +16,7 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
     let qooked.Ready { o, setup, files } = move r
     let args: Vec<str> = o.args.clone()
     let g: host.Game = host.Game.new(move files, args)
-    g.mods = qooked.folders.games(base)
+    g.mods = qooked.folders.games(base, setup.share)
     g.paced = true
     // Without this a signal would end the program in the middle of a frame, and nobody would say goodbye to the players.
     let watch: std.sys.SignalWatcher = std.sys.Signals.open([.Int, .Term, .Hup]) catch {
