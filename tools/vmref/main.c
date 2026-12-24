@@ -2,6 +2,7 @@
  *
  *   vmref PROGS grid              one line for each opcode: hashes of the globals over a grid of operands
  *   vmref PROGS diff ROUNDS       runs every function with made-up builtins, hashes what each one leaves (LINES=1: one line each)
+ *   vmref PROGS fuzz ROUNDS       runs random programs of all opcodes, hashes what they leave (LINES=1: one line each)
  *   vmref PROGS trace OUT T F...  console text of functions F; T=1: every builtin switches tracing on
  *   vmref PROGS ents IN OUT OUT2  reads the entity text IN, writes a saved game and what ED_Print says
  *   vmref PROGS save OUT OUT2     the same for entities with a value of the right type in every field
@@ -238,6 +239,102 @@ static void diff (int rounds)
 	printf ("diff %08x calls %u faults %d\n", acc, calls, faults);
 }
 
+/* The same as random_program in fuzz_tests.blood. */
+/* A jump from statement I that stays in the program. */
+static int target (int i, int r)
+{
+	int d = r % 12 ? 1 + r % 7 : -(r % 5);
+	return i + d < 1 ? 1 - i : i + d > 60 ? 60 - i : d;
+}
+#define ADDR(e, f) ((int)((byte *)((int *)&EDICT_NUM (e)->v + (f)) - (byte *)sv.edicts))
+static void random_program (void)
+{
+	for (int i = 1; i < 60; i++)
+	{
+		int op = rnd () % 66, a = 100 + rnd () % 17, b = 100 + rnd () % 17, c = 100 + rnd () % 17, r = rnd ();
+		if (op == OP_IF || op == OP_IFNOT) b = target (i, r);
+		else if (op == OP_GOTO) a = target (i, r);
+		else if (op >= OP_CALL0 && op <= OP_CALL8) a = 130 + r % 6;
+		else if (op >= OP_LOAD_F && op <= OP_ADDRESS)
+		{
+			a = 120 + r % 4;
+			b = 124 + (r >> 4) % 4;
+			if (op == OP_ADDRESS) c = 140 + (r >> 8) % 4;
+		}
+		else if (op >= OP_STOREP_F && op <= OP_STOREP_FNC) b = 140 + r % 4;
+		else if (op == OP_EQ_S || op == OP_NE_S || op == OP_NOT_S) { a = 150 + r % 4; b = 150 + (r >> 4) % 4; }
+		/* Most programs go on: few statements end one. */
+		else if ((op == OP_DONE || op == OP_RETURN) && r % 2) op = OP_ADD_F;
+		if (r % 5 == 0 && i > 1 && pr_statements[i - 1].op != OP_GOTO)
+		{	/* A test of what the statement before has stored. */
+			op = OP_IFNOT;
+			a = (unsigned short)pr_statements[i - 1].c;
+			b = target (i, r >> 5);
+			if (a < 100 || a > 116) a = 100;
+		}
+		pr_statements[i] = (dstatement_t){op, a, b, c};
+	}
+	pr_statements[60] = (dstatement_t){OP_RETURN, 100, 0, 0};
+	for (int i = 1; i < 6; i++)
+	{
+		dfunction_t *f = &pr_functions[i];
+		f->first_statement = i == 1 ? 1 : 1 + rnd () % 59;
+		f->parm_start = 100 + rnd () % 6;
+		f->locals = rnd () % 12 + (i == 5 ? 40 : 0);
+		f->numparms = rnd () % 5;
+		for (int k = 0; k < 8; k++) f->parm_size[k] = 1 + rnd () % 3;
+		f->profile = 0;
+	}
+	pr_functions[6].first_statement = -5;
+	for (int i = 95; i < 160; i++) G[i] = vals[rnd () % NV];
+	for (int i = 0; i < 4; i++)
+	{
+		int r = rnd ();
+		G[120 + i] = r % 8;
+		G[124 + i] = (r >> 4) % 190;
+		G[140 + i] = ADDR (1 + r % 7, (r >> 5) % 190);
+		G[150 + i] = r % 3 ? 2000 + r % 3 : 0;
+	}
+	for (int i = 0; i < 6; i++) { int r = rnd (); G[130 + i] = r % 3 ? 6 : r % 5; }
+	pr_global_struct->self = 1 + rnd () % 7;
+	pr_global_struct->time = 10;
+}
+
+static void fuzz (int rounds)
+{
+	unsigned acc = 2166136261u;
+	made_up = 1;
+	edicts (8, 8);
+	/* PR_RunError prints globals, and reads wild pointers where a function or field number is random. */
+	for (int i = 0; i < progs->numglobaldefs; i++) ((ddef_t *)((byte *)progs + progs->ofs_globaldefs))[i].type = ev_float;
+	for (volatile int r = 0; r < rounds; r++)
+	{
+		volatile int bad = 0;
+		random_program ();
+		if (setjmp (host_jmp)) bad = 1;
+		else PR_ExecuteProgram (1);
+		h = 2166136261u;
+		if (bad)
+		{
+			for (char *c = host_err; *c; c++) hash (*c);
+			hash (pr_xstatement);
+			hash (pr_xfunction - pr_functions);
+			hash (pr_argc);
+			PR_Reset ();
+		}
+		for (int i = 1; i < 4; i++) hash (canon (G[i]));
+		for (int i = 95; i < 160; i++) if (i < 140 || i > 143) hash (canon (G[i]));
+		for (int i = 1; i < 7; i++) hash (pr_functions[i].profile);
+		for (int e = 0; e < 8; e++) for (int i = 0; i < progs->entityfields; i++) hash (canon (((unsigned *)&EDICT_NUM (e)->v)[i]));
+		unsigned state = h;
+		h = acc;
+		hash (state);
+		acc = h;
+		if (getenv ("LINES")) printf ("%d %08x %u %s\n", r, state, calls, bad ? host_err : "");
+	}
+	printf ("fuzz %08x calls %u\n", acc, calls);
+}
+
 static void write_all (const char *saved, const char *printed)
 {
 	FILE *f = fopen (saved, "wb");
@@ -350,6 +447,7 @@ int main (int c, char **v)
 	const char *m = v[2];
 	if (!strcmp (m, "grid")) grid ();
 	else if (!strcmp (m, "diff") && c > 3) diff (atoi (v[3]));
+	else if (!strcmp (m, "fuzz") && c > 3) fuzz (atoi (v[3]));
 	else if (!strcmp (m, "ents") && c > 5) ents (v[3], v[4], v[5]);
 	else if (!strcmp (m, "save") && c > 4) save (v[3], v[4]);
 	else if (!strcmp (m, "mix") && c > 4) mix (atoi (v[3]), v[4]);

@@ -581,7 +581,8 @@ priv fn Vm.finish(mut vm: Vm, code: u32) -> Step {
         return .Done
     }
     vm.xstatement = r.pc.to_i32()
-    vm.code.regs.pc = r.pc + 1
+    // A bad jump may have gone to -1.
+    vm.code.regs.pc = r.pc.wrapping_add(1)
     if code == X_BUILTIN { return .Builtin(r.arg) }
     vm.code.regs.fault = code
     .Fault(vm.fault_text(code, r.arg))
