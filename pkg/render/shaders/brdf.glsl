@@ -19,6 +19,26 @@ vec2 env_brdf(float rough, float nov) {
   float a004 = min(r.x * r.x, exp2(-9.28 * nov)) * r.x + r.y;
   return vec2(-1.04, 1.04) * a004 + r.zw;
 }
+// The same for f_schlick() above, whose edge shine fades with f0, and right for rough surfaces seen at a flat angle too: there env_brdf()
+// gives a third of the truth, and for dark stone several times too much. Fitted to sums over sample_vndf(), 9 % off on average.
+// Columns: powers of the roughness, rows: powers of sqrt(nov).
+vec2 env_parts(float rough, float nov) {   // x: share of f0, y: share of the edge shine
+  const mat4 X = mat4(-0.7461, 4.7121, -3.8287, 0.792,
+                      6.2944, -30.381, 45.7097, -20.9834,
+                      -7.6117, 50.372, -92.2436, 47.8993,
+                      3.0661, -25.7425, 50.8221, -27.8477);
+  const mat4 Y = mat4(2.0749, -6.1622, 5.9769, -1.8856,
+                      -7.2027, 26.8363, -32.6249, 12.9969,
+                      8.839, -38.3569, 52.0054, -22.5165,
+                      -3.6606, 17.607, -25.3718, 11.4452);
+  float s = sqrt(clamp(nov, 0.0, 1.0));
+  vec4 t = vec4(1.0, s, s * s, s * s * s), r = vec4(1.0, rough, rough * rough, rough * rough * rough);
+  return max(vec2(dot(t, X * r), dot(t, Y * r)), 0.0);
+}
+vec3 env_share(vec3 f0, float rough, float nov) {
+  vec2 e = env_parts(rough, nov);
+  return f0 * e.x + max(vec3(min(50.0 * f0.g, 1.0)), f0) * e.y;
+}
 // A microfacet normal as seen from v (Heitz 2018). v and the result in the space of the surface (z = normal).
 vec3 sample_vndf(vec3 v, float a, vec2 u) {
   vec3 vh = normalize(vec3(a * v.xy, v.z));

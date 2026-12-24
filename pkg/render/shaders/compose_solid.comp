@@ -45,15 +45,15 @@ void main() {
   // a of direct_diff: the part that comes from all sides.
   direct = lamps.rgb * mix(1.0, clamp(indirect.a, 0.0, 1.0) * p.cavity, lamps.a);
   if (!lit) indirect.rgb = plain_light(p, ray);
+  // R_DrawViewModel: the gun always gets a light of 24, so that one sees in the darkest hole what one holds.
+  if ((p.flags & GB_GUN) != 0) indirect.rgb += vec3(0.026) * max(0.0, 1.0 - luminance(direct + indirect.rgb) / 0.052);
 
   float nov = max(dot(p.n, p.v), 0.02);
-  vec2 k = env_brdf(p.rough, nov);
   vec3 mirror = F.img.indirect_spec != 0 ? FETCH(F.img.indirect_spec, px).rgb : (direct + indirect.rgb) * 0.5;
-  // Narrow places are dark in mirror images too, the rougher the more (Lagarde and de Rousiers 2014).
-  float open = clamp(indirect.a, 0.0, 1.0);
-  float occ = clamp(pow(nov + open, exp2(-16.0 * p.rough - 1.0)) - 1.0 + open, 0.0, 1.0) * mix(1.0, p.cavity, 0.5);
+  // indirect_spec knows what stands in the way of a mirror ray; only the cavities of the relief are missing there.
+  float occ = mix(1.0, p.cavity, 0.5);
 
-  vec3 c = diffuse_color(p) * (direct + indirect.rgb * p.cavity) + shine + mirror * (specular_color(p) * k.x + k.y) * occ;
+  vec3 c = diffuse_color(p) * (direct + indirect.rgb * p.cavity) + shine + mirror * env_share(specular_color(p), p.rough, nov) * occ;
   float moves = 0.0;
   if (F.img.gb_glow != 0) {
     vec3 glow = FETCH(F.img.gb_glow, px).rgb;

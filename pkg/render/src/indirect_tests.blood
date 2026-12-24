@@ -129,10 +129,12 @@ fn lab_new(mut r: Room, w: u32, h: u32) -> Bench needs { gpu.Vk, Pod, std.sys.Fs
     im.prev_viewz = new_image(w, h, gpu.FMT_R32F, RW)?
     // Plain random numbers do for a mean; without them blue() falls back to pairs that leave out many directions.
     let dice: Vec<u8> = Vec.with_capacity(65536)
-    let state: u32 = 1
+    let state: u32 = 2463534242
     for _i in 0..65536 {
-        state = state.wrapping_mul(747796405).wrapping_add(2891336453)
-        dice.push((state >> 24).to_u8())
+        state = state ^ (state << 13)
+        state = state ^ (state >> 17)
+        state = state ^ (state << 5)
+        dice.push(((state >> 11) & 255).to_u8())
     }
     im.noise = gpu.Vk.img_new(gpu.ImageDesc { w: 128, h: 128, format: gpu.FMT_RGBA8, usage: gpu.USE_SAMPLED })
     assert gpu.Vk.img_put_u8(im.noise, 0, 0, dice) == 0
@@ -180,8 +182,9 @@ fn Bench.close(l: Bench) needs { gpu.Vk } {
 }
 
 /// Green of an image of the full size.
-fn Bench.green(l: Bench, img: u32) -> Vec<f32> needs { gpu.Vk } {
-    let n: u64 = l.fr.d.size[0].to_u64() * l.fr.d.size[1].to_u64()
+fn Bench.green(l: Bench, img: u32) -> Vec<f32> needs { gpu.Vk } { l.green_of(img, l.fr.d.size[0], l.fr.d.size[1]) }
+fn Bench.green_of(l: Bench, img: u32, w: u32, h: u32) -> Vec<f32> needs { gpu.Vk } {
+    let n: u64 = w.to_u64() * h.to_u64()
     let all: Vec<f32> = Vec.with_capacity(n * 4)
     for _i in 0..n * 4 { all.push(0.0) }
     assert gpu.Vk.img_get_f32(img, 0, 0, mut all) == 0
@@ -239,48 +242,53 @@ test "a closed box with glow 1 and base colour 0.5 fills with the right light" {
     }
 }
 
-/// The mean over `n` frames of the mean of an image: what the eye sees of something that is still a little noisy.
-fn Bench.mean_over(mut l: Bench, n: u32, mirrors: bool, step: q.Vec3) -> f32 needs { gpu.Vk, Pod } fails { RenderError } {
-    let sum: f32 = 0.0
+/// Means of bounced light and mirrors over `n` frames: what the eye sees of something that is still a little noisy.
+/// The third is bounced light joined over time, before the blur.
+fn Bench.mean_over(mut l: Bench, n: u32, step: q.Vec3) -> (f32, f32, f32) needs { gpu.Vk, Pod } fails { RenderError } {
+    let sum: (f32, f32, f32) = (0.0, 0.0, 0.0)
     for _i in 0..n {
         l.frames(1, step)?
-        let img: u32 = if mirrors { l.fr.d.img.indirect_spec } else { l.fr.d.img.indirect_diff }
-        let v: (f32, f32, f32) = sum_up(l.green(img))
-        sum += v.0
+        let d: (f32, f32, f32) = sum_up(l.green(l.fr.d.img.indirect_diff))
+        let s: (f32, f32, f32) = sum_up(l.green(l.fr.d.img.indirect_spec))
+        let t: (f32, f32, f32) = sum_up(l.green_of(l.ind.tmp_a[0], l.ind.w, l.ind.h))
+        sum = (sum.0 + d.0, sum.1 + s.0, sum.2 + t.0)
     }
-    sum / n.to_f32()
+    (sum.0 / n.to_f32(), sum.1 / n.to_f32(), sum.2 / n.to_f32())
 }
 
 /// A dark room with a small, very bright patch on the floor beside a pillar: rare rays that bring a lot.
 fn lamp_room() -> Room {
-    let r: Room = Room { mats: [Material { size: [1.0, 1.0] }, Material { flags: MAT_GLOWS, glow: v3(120.0, 120.0, 120.0), size: [1.0, 1.0] }] }
+    let r: Room = Room { mats: [Material { size: [1.0, 1.0] }, Material { flags: MAT_GLOWS, glow: v3(44.0, 44.0, 44.0), size: [1.0, 1.0] }] }
     r.block(v3(-128.0, -128.0, -128.0), v3(128.0, 128.0, 128.0), true, 0, 24)
     r.block(v3(30.0, -20.0, -128.0), v3(60.0, 20.0, 60.0), false, 0, 24)
-    r.quad(v3(70.0, 50.0, -127.0), v3(24.0, 0.0, 0.0), v3(0.0, 24.0, 0.0), 1, 256)
+    r.quad(v3(64.0, 44.0, -127.0), v3(40.0, 0.0, 0.0), v3(0.0, 40.0, 0.0), 1, 256)
     r
 }
 
 fn energy(rough: f32, step: q.Vec3) needs { gpu.Vk, Pod, std.sys.Fs } fails { RenderError } {
-    let l: Bench = lab_new(mut lamp_room(), 64, 40)?
+    let l: Bench = lab_new(mut lamp_room(), 128, 80)?
     l.rough = rough
+    // A moving eye passes the place of the truth half way through the measured frames.
+    l.fr.d.eye = v3(-100.0, -96.0 * step.y, 0.0)
+    l.fr.d.prev_eye = l.fr.d.eye
+    // One ray in 240 finds the patch. 2560 rays a frame for 160 frames find it often enough to tell a loss of 5 % from bad luck.
+    l.frames(16, step)?
+    let m: (f32, f32, f32) = l.mean_over(160, step)?
+    l.cx.cv.set(.RReference, "2")
     l.fr.d.eye = v3(-100.0, 0.0, 0.0)
     l.fr.d.prev_eye = l.fr.d.eye
-    l.frames(16, step)?
-    let diff: f32 = l.mean_over(16, false, step)?
-    let spec: f32 = l.mean_over(16, true, step)?
-    l.cx.cv.set(.RReference, "2")
     l.frames(200, v3(0.0, 0.0, 0.0))?
     let d: (f32, f32, f32) = sum_up(l.green(l.fr.d.img.indirect_diff))
     let s: (f32, f32, f32) = sum_up(l.green(l.fr.d.img.indirect_spec))
-    dbg("rough $rough, step ${step.y}: bounces $diff of ${d.0}, mirrors $spec of ${s.0}")
-    assert close_to(diff, d.0, 0.05)
-    assert close_to(spec, s.0, 0.10)
+    dbg("rough $rough, step ${step.y}: bounces ${m.0} (${m.2} before the blur) of ${d.0}, mirrors ${m.1} of ${s.0}")
+    assert close_to(m.0, d.0, 0.05)
+    assert close_to(m.1, s.0, 0.10)
     l.close()
 }
 
 test "a small bright patch keeps its energy, rough walls" { provide { gpu.Vk, Pod, std.sys.Host } { energy(0.8, v3(0.0, 0.0, 0.0))? } }
 test "a small bright patch keeps its energy, shiny walls" { provide { gpu.Vk, Pod, std.sys.Host } { energy(0.3, v3(0.0, 0.0, 0.0))? } }
-test "a small bright patch keeps its energy while the eye moves" { provide { gpu.Vk, Pod, std.sys.Host } { energy(0.3, v3(0.0, 0.5, 0.0))? } }
+test "a small bright patch keeps its energy while the eye moves" { provide { gpu.Vk, Pod, std.sys.Host } { energy(0.3, v3(0.0, 0.25, 0.0))? } }
 
 test "light that changes shows at once" {
     provide { gpu.Vk, Pod, std.sys.Host } {

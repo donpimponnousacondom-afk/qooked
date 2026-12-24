@@ -105,8 +105,34 @@ water costs a ray through it (from r_quality 2 on; else it searches the picture)
 if that is below 1, else the map's `_wateralpha`, `_slimealpha`, else 0.6 and 0.85. In maps whose visibility data was not made for clear water it is opaque and belongs to the
 solid surfaces. Lava glows and lights its room: its glow is changed by a drifting crust. Slime is thick and slow, teleporters are windows into a deep place.
 
-**Post** keeps Quake's darkness: exposure moves within narrow limits, bloom only comes from what is really bright, motion blur is short and never touches the gun
+**Post** keeps Quake's darkness: exposure moves within narrow limits (see Balance), bloom only comes from what is really bright, motion blur is short and never touches the gun
 while the camera rests. Settings can turn each part off. With HDR output, paper white stays at `r_sdr_white` nits and only highlights go up to `r_hdr_peak`.
+
+## Balance
+
+The numbers that decide how everything looks together, and why they are what they are. The yardstick was the original game from the same places:
+mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, black where it is black.
+
+- **Exposure** (`post_exposure.comp`) leaves the picture as the mapper lit it while its middle brightness lies between 2^-7 (a dim hall) and 2^-4.5
+  (a lit base). Darker places are opened, a cave at 2^-10 by one stop: one has to see the floor. Daylight is taken back by half a stop at most.
+- **Toe** (`post_curve.glsl`): what is nearly black gets blacker, but a wall at a thousandth of white stays a wall.
+- **Haze** (`fog_sum.comp`) shows as halos and shafts where light is strong and leaves the dark alone. Quake's walls send back one to five hundredths of
+  the light; an even haze is as bright as they are and turns every dim room grey. It ends after about 900 units, so that a night sky stays black.
+- **A map's fog** takes the brightness of the sky one sees, not of the light the mapper gave the sky: that can be many times stronger, and the mist became a
+  white sheet. Above the horizon most of the fog leaves the clouds alone.
+- **Sky** (`sky_look.blood`, `sky.glsl`): the light it gives is the mapper's, the picture stays near the texture. Soft edges and noise cost half of the
+  clouds' contrast, so the shader gives it back. A black sky stays black: only its stars shine.
+- **Lamps** (`lights_fit.blood`) are fitted to 40,000 places of the light map. A lamp starts with the strength of its entity and the colour of the light map
+  around it and leaves that only as far as the places demand (`TRUST`), so that torches of one kind stay alike and none dies because the only place that knows it lies in
+  the shadow of its own bowl. Spots without `_softangle` have soft edges, as in the light maps.
+- **Lamps near glowing textures** (`lights_color.blood`) take a part of the texture's colour only when the texture is a light: a third of it glows, or its name says
+  so. Buttons and screens with a few bright pixels tint nothing.
+- **Explosions and flashes** (`moving_entry`) are as strong as in Quake and care little for angles: they light the whole room, not a spot below them.
+- **Metal** (`mat_make.comp`) mirrors in the hue of its picture. A grey share, however small, is more than the colour of Quake's dark brown and green iron.
+  Tiles are polished stone: as metal the floors of the base lost their brown.
+- **Lava** is shown at 3.3 times white, so that its crust still has a pattern, but what bounces off its surroundings gets one and a half times that (`LAVA_HEAT`).
+- **Liquids** keep a trace of light of their own, because Quake never lit them; slime more, with scum that drifts on it.
+- **The gun** never gets less light than Quake gives it (24 of 255), or it is a black shape in a dark room.
 
 ## Settings
 
@@ -139,6 +165,16 @@ build/shot --map lq_e1m1 --at "177 -471 217" --angles "26 269 0" --size 640x360 
 build/shot --play --map lq_e1m1 --script "10 god; 20 impulse 9; 34 +attack" --pics "40 60" --out out/play.png    # the running game
 blood test pkg/render -k "scene:"                  # rays meet what is drawn, maps leave nothing behind
 ```
+
+How a shader fares on a real card can be seen without one: Mesa's driver for AMD compiles for any of its chips and tells how many instructions and registers it took. No
+shader may use scratch memory or more than 132 vector registers.
+
+```sh
+blood build pipelines.main -o build/pipelines
+RADV_FORCE_FAMILY=navi22 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json build/pipelines    # also navi21, navi31, navi33, navi10, polaris10
+```
+
+Which cards the game runs on, and what it does on those that lack something: [hardware.md](hardware.md).
 
 `shot` lies in `pkg/shot`, with `lab.main` (bounced light against the truth) and `proof.main` (lamp light against the truth), which take the same options.
 `--validate` fails on any message of the validation layer, `--also "lq_e2m4 lq_e2m5"` loads maps one after the other and tells what stays in memory, `--dump FILE`

@@ -50,7 +50,7 @@ priv fn free_radius(b: model.Bsp, l: Lamp) -> f32 {
 pub fn lamps_of(b: model.Bsp, pal: [u8], colors: bool, mut m: MapLamps, mut fit: Fit) -> Vec<Lamp> {
     m = parse_lamps(b)
     fit = fit_lamps(b, mut m)
-    if colors { tint_by_textures(b, pal, mut m.list) } else { for i in 0..m.list.len() { m.list[i].tint = q.v3(1.0, 1.0, 1.0) } }
+    if colors { tint_by_textures(b, pal, mut m.list) } else { for x in mut m.list { x.tint = q.v3(1.0, 1.0, 1.0) } }
     let out: Vec<Lamp> = []
     for l in m.list {
         if l.hidden || std.f32.max(l.color.x, std.f32.max(l.color.y, l.color.z)) < 0.002 { continue }
@@ -85,7 +85,7 @@ pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: mode
     }
     l.grid.add_rest(l.fit.rest)
     l.fit.rest.clear()
-    for i in 0..l.lamps.len() { l.lamps[i].color = l.lamps[i].color.mul(l.lamps[i].tint) }
+    for x in mut l.lamps { x.color = x.color.mul(x.tint) }
     for b in [l.buf, l.cells, l.items] { if b != 0 { gpu.Vk.buf_free(b) } }
     l.own_sun = if l.lamps.len() > 0 && l.lamps[l.lamps.len() - 1].sun { .Some(l.lamps[l.lamps.len() - 1]) } else { .None }
     // One more: a photographed sky may bring a sun to a map without one.
@@ -141,12 +141,13 @@ priv fn pack_falloff(core: f32, angle: f32, steep: bool, soft: f32) -> u32 {
     std.f32.clamp(core + 0.5, 1.0, 4095.0).to_u32() | (angle * 4.0 + 0.5).to_u32() << 12 | (if steep { 0x8000u32 } else { 0u32 }) | std.f32.clamp((soft + 1.0) * 32767.5, 0.0, 65535.0).to_u32() << 16
 }
 
-/// Muzzle flash, rocket, explosion. Twice a lamp of that level (Hexenlicht, R81), rounded off near the light, gone at 1.5 times its reach.
+/// Muzzle flash, rocket, explosion: gone at 1.5 times its reach. A ball of fire is as wide as a man, so its light is round near it and cares little
+/// for angles. The strength is Quake's own: an explosion of 350 gives a floor 100 units away the light that `R_AddDynamicLights` gives it.
 priv fn moving_entry(d: q.DynLight, was: f32) -> Light {
     let x: f32 = d.radius / 300.0
-    let color: q.Vec3 = d.color.scale(2.0 * 630.0 * x * x * x)
+    let color: q.Vec3 = d.color.scale(3.2 * 630.0 * x * x * x)
     let now: f32 = std.f32.max(d.radius, 1.0)
-    Light { org: d.org, radius: 8.0, color, range: d.radius * 1.5, kind: LIGHT_MOVING, falloff: pack_falloff(d.radius * 0.15, 1.0, false, 1.0), pad: std.f32.pow(was / now, 3.0) }
+    Light { org: d.org, radius: 8.0, color, range: d.radius * 1.5, kind: LIGHT_MOVING, falloff: pack_falloff(d.radius * 0.25, 0.25, false, 1.0), pad: std.f32.pow(was / now, 3.0) }
 }
 
 /// Brightness of this frame (light styles) and the moving lights. Sets the light fields of `fr.d`.

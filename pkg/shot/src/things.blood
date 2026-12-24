@@ -202,7 +202,8 @@ fn place_things(mut cx: q.Ctx, mut models: model.Models, bsp: u32, things: Vec<T
 fn animate_thing(models: model.Models, mut e: q.DrawEnt, time: f64) {
     let .Alias { at } = models.list[e.model].what else { return }
     let a: view model.Alias = models.alias[at]
-    if e.effects == 0 { e.effects = (e.pose_a + 1) << 16 }
+    // The lower bits are the flags of the game, such as a flash in a demo of an effect.
+    if e.effects >> 16 == 0 { e.effects |= (e.pose_a + 1) << 16 }
     let frame: u64 = (e.effects >> 16).to_u64() - 1
     if a.flags & model.MF_ROTATE != 0 { e.angles.y = q.anglemod((time * 100.0).to_f32()) }
     if frame >= a.frames.len() { return }

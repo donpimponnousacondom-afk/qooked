@@ -79,6 +79,7 @@ Hit trace(vec3 org, vec3 dir, float tmin, float tmax, uint mask) {
   h.hit = false;
   h.t = tmax;
 #ifdef RAYS
+  if (F.tlas == 0) return h;   // rays are switched off: a query without a structure would hang a real card
   rayQueryEXT q;
   rayQueryInitializeEXT(q, accel[F.tlas], gl_RayFlagsNoneEXT, mask, org, tmin, dir, tmax);
   while (rayQueryProceedEXT(q)) {
@@ -102,6 +103,7 @@ Hit trace(vec3 org, vec3 dir, float tmin, float tmax, uint mask) {
 // Is anything in the way? Faster than trace().
 bool occluded(vec3 org, vec3 dir, float tmin, float tmax, uint mask) {
 #ifdef RAYS
+  if (F.tlas == 0) return false;
   rayQueryEXT q;
   rayQueryInitializeEXT(q, accel[F.tlas], gl_RayFlagsTerminateOnFirstHitEXT, mask, org, tmin, dir, tmax);
   while (rayQueryProceedEXT(q)) {
@@ -113,6 +115,26 @@ bool occluded(vec3 org, vec3 dir, float tmin, float tmax, uint mask) {
   return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
 #else
   return false;
+#endif
+}
+
+// Does the light of a lamp (up to tmax), or of the sun, get here? The sun's rays end at the first face of the sky, whatever the map has
+// behind it. One loop for both: every copy of it is some 8 KB of code and takes registers.
+bool light_gets(vec3 org, vec3 dir, float tmax, bool sun) {
+#ifdef RAYS
+  if (F.tlas == 0) return true;
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, accel[F.tlas], sun ? gl_RayFlagsNoneEXT : gl_RayFlagsTerminateOnFirstHitEXT,
+                        sun ? MASK_SHADOW | MASK_SKY : MASK_SHADOW, org, 0.0, dir, tmax);
+  while (rayQueryProceedEXT(q)) {
+    if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+        hit_is_solid(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), PART_OF(q, false),
+                     rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionBarycentricsEXT(q, false)))
+      rayQueryConfirmIntersectionEXT(q);
+  }
+  return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT || (sun && PART_OF(q, true) == PART_SKY);
+#else
+  return true;
 #endif
 }
 

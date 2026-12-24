@@ -265,8 +265,13 @@ test "rows that are more than one setting" {
         assert commands(mut cx) == "vid_restart\n"
         // Presets switch the switches; one changed by hand shows.
         assert menu_open(mut cx, mut u, c, "menu_graphics")
-        keys(mut cx, mut u, c, [q.K_LEFTARROW, q.K_LEFTARROW])
+        assert page_text(mut cx, mut u, c).contains("auto (high)")
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW])
+        assert !cx.cv.on(.RAutoquality)
         assert cx.cv.i(.RQuality) == 0 && !cx.cv.on(.RRt) && !cx.cv.on(.RGi) && cx.cv.on(.RShadows)
+        cx.cv.set(.RMeasured, "a card")
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert cx.cv.on(.RAutoquality) && cx.cv.text(.RMeasured).is_empty() && page_text(mut cx, mut u, c).contains("auto (low)")
         keys(mut cx, mut u, c, [q.K_LEFTARROW])
         assert cx.cv.i(.RQuality) == 4 && cx.cv.on(.RGi) && !preset_changed(cx)
         assert page_text(mut cx, mut u, c).contains("insane\n")

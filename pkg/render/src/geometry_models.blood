@@ -90,7 +90,12 @@ pub fn Geometry.add_model(mut g: Geometry, mut cx: q.Ctx, models: model.Models, 
     let i: Inst = Inst { xform: place(e.org, e.angles, e.scale, false), flags: INST_MODEL, first_vert: g.dyn_used, alpha: e.alpha, glow: e.glow, id: e.id }
     i.part = [m.first_index; 4]
     i.material = mats.skin(mut cx, models.alias[alias], e.skin, sc.time, team)
-    if gun { i.flags = i.flags | INST_GUN }
+    if gun {
+        i.flags = i.flags | INST_GUN
+        // At wide fields of view guns are stretched to the sides.
+        for k in 3..9u64 { i.xform[k] *= e.side_scale }
+        saw_inst(mut i, mut cx, models.alias[alias], sc, mut mats)
+    }
     if m.lamp { i.flags = i.flags | INST_NOSHADOW }
     if m.holey { i.flags = i.flags | INST_FENCE }
     if models.world is .Some(w) {

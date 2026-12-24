@@ -1,0 +1,61 @@
+// r_autoquality: the first start finds a quality that the graphics card can keep up with (autoquality.blood decides).
+namespace qooked.play
+
+/// Before the first picture on a card that was never measured: a level by the kind of the card.
+fn Desk.guess_quality(mut d: Desk) {
+    if !d.g.cx.cv.on(.RAutoquality) || d.o.bench || !d.g.cx.cv.text(.RMeasured).is_empty() || ui.quality_changed(d.g.cx) { return }
+    let s: qooked.autoquality.Step = qooked.autoquality.first_step(d.r.info.device_type, d.r.info.ray_query != 0)
+    ui.set_quality(mut d.g.cx, s.level, s.scale)
+}
+
+/// Somebody plays, and what is drawn is what a level costs.
+priv fn Desk.in_play(d: Desk) -> bool {
+    d.g.cl.cls.signon == 4 && !d.g.cl.cls.playing && !d.g.ui.loading && d.g.ui.dest == .Game && d.input.focused && !d.input.hidden && !d.input.resized
+}
+
+/// After every picture; `past` is the time since the last one. `gpu_ms` is what the card needed for it, 0 if it cannot tell.
+fn Desk.watch_quality(mut d: Desk, past: u64, gpu_ms: f64) {
+    if !d.g.cx.cv.on(.RAutoquality) || d.g.cl.cls.timedemo || d.o.bench { d.auto.on = false; return }
+    if !d.in_play() { d.auto.rest(); return }
+    let fps: f32 = d.g.cx.cv.f(.RTargetfps)
+    let key: str = qooked.autoquality.key(text_of(d.r.info.name), d.w, d.h, fps, ui.VERSION)
+    let known: str = d.g.cx.cv.text(.RMeasured)
+    if known == key { d.auto.on = false; return }
+    if !d.auto.on || d.auto_key != key {
+        // Whoever changed single switches has chosen, too.
+        if ui.quality_changed(d.g.cx) { d.g.cx.cv.set(.RAutoquality, "0"); return }
+        // "auto" in the menu forgets the result, and then the card decides where to begin.
+        if known.is_empty() && !d.auto.on { d.guess_quality() }
+        d.auto = qooked.autoquality.Auto.start(qooked.autoquality.Step { level: d.g.cx.cv.i(.RQuality), scale: d.g.cx.cv.f(.RScale) })
+        d.auto_key = key
+        return
+    }
+    let ms: f64 = if d.r.info.timestamps != 0 { gpu_ms } else { past.to_f64() / 1.0e6 }
+    match d.auto.add(past.to_f64() / 1.0e9, ms, qooked.autoquality.budget(fps)) {
+        .Measuring => {}
+        .Changed => {
+            let s: qooked.autoquality.Step = d.auto.step()
+            ui.set_quality(mut d.g.cx, s.level, s.scale)
+        }
+        .Found => {
+            d.g.cx.cv.set(.RMeasured, key)
+            let scale: f32 = d.g.cx.cv.f(.RScale)
+            let size: str = if scale > 0.0 { " with ${(scale * 100.0).round().to_i32()} % of the size" } else { "" }
+            d.g.cx.print("Picture quality: ${ui.quality_name(d.g.cx)}$size. Your card needs ${q.fmt_f(d.auto.ms, 0, 1)} ms for a frame.\n")
+        }
+    }
+}
+
+/// The vid_vsync that counts now. A card that waits for the screen saves power and looks slower than it is, so while its speed is
+/// measured the newest finished picture is shown.
+fn Desk.vsync_now(d: Desk) -> i32 {
+    let v: i32 = d.g.cx.cv.i(.VidVsync)
+    if !d.auto.on || v == 0 { v } else if d.r.info.timestamps != 0 { -1 } else { 0 }
+}
+
+/// Milliseconds of the graphics card for the last finished picture.
+priv fn gpu_time() -> f64 needs { gpu.Vk } {
+    let one: qooked.bench.Speeds = qooked.bench.Speeds {}
+    one.add()
+    one.total()
+}

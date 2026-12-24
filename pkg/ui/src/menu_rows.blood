@@ -43,7 +43,7 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             switch_row("Show frame rate", .ScrShowfps, "Frames per second in the corner.")
         ]
         .Graphics => [
-            special("Quality", .Quality, "Sets the switches below for slow or fast graphics cards.")
+            special("Quality", .Quality, "Auto finds out in the first seconds of play what your graphics card can do.")
             choice("Render scale", .RScale, ["0", "0.5", "0.58", "0.67", "0.77", "1", "1.5", "2"]
                 ["by quality", "50 %", "58 %", "67 %", "77 %", "100 %", "150 %", "200 %"]
                 "Part of the pixels that is computed. The rest comes from past frames.")
@@ -150,6 +150,19 @@ priv fn use_preset(mut cx: q.Ctx) {
     for (id, want) in preset(cx.cv.i(.RQuality), cx.cv.on(.RClassic)) { cx.cv.set(id, want) }
 }
 
+/// For the search of r_autoquality: a level with its switches, and the part of the pixels, 0 for what belongs to the level.
+pub fn set_quality(mut cx: q.Ctx, level: i32, scale: f32) {
+    cx.cv.set(.RQuality, "$level")
+    cx.cv.set_f(.RScale, scale)
+    use_preset(mut cx)
+}
+/// Single switches were changed by hand.
+pub fn quality_changed(cx: q.Ctx) -> bool { preset_changed(cx) }
+pub fn quality_name(cx: q.Ctx) -> str {
+    let names = QUALITY
+    names[std.num.clamp(cx.cv.i(.RQuality), 0, 4).to_u64()].s.clone()
+}
+
 /// The photographed skies that are there: gfx/env/NAME.hdr.
 priv fn sky_photos(cx: q.Ctx) -> Vec<str> {
     let out: Vec<str> = []
@@ -195,8 +208,15 @@ priv fn change_special(mut cx: q.Ctx, mut u: Ui, what: Special, dir: i32) {
             cx.cv.set_f(.MPitch, -v)
         }
         .Quality => {
-            let v: i32 = (std.num.clamp(cx.cv.i(.RQuality), 0, 4) + dir + 5) % 5
-            cx.cv.set(.RQuality, "$v")
+            // "auto" stands before "low".
+            let old: i32 = if cx.cv.on(.RAutoquality) { 0 } else { std.num.clamp(cx.cv.i(.RQuality), 0, 4) + 1 }
+            let v: i32 = (old + dir + 6) % 6
+            cx.cv.set(.RAutoquality, if v == 0 { "1" } else { "0" })
+            if v == 0 {
+                // Measured again from the start.
+                cx.cv.set(.RMeasured, "")
+                cx.cv.set(.RScale, "0")
+            } else { cx.cv.set(.RQuality, "${v - 1}") }
             use_preset(mut cx)
         }
         .Sky => {
@@ -235,11 +255,9 @@ priv fn special_value(cx: q.Ctx, u: Ui, what: Special) -> str {
         .AlwaysRun => match run_mode(cx) { 0 => "off", 1 => "classic", _ => "on" }
         .Invert => if cx.cv.f(.MPitch) < 0.0 { "on" } else { "off" }
         .Quality => {
-            let names = QUALITY
-            let i: i32 = std.num.clamp(cx.cv.i(.RQuality), 0, 4)
-            let name: str = names[i.to_u64()].s.clone()
+            let name: str = quality_name(cx)
             if preset_changed(cx) { name.push(", changed") }
-            name
+            if cx.cv.on(.RAutoquality) { "auto ($name)" } else { name }
         }
         .Sky => {
             let photos: Vec<str> = sky_photos(cx)

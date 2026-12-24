@@ -114,18 +114,22 @@ def loop(s):
 
 
 LOOP_L = 2 * BAR_L + np.pi * NOSE
-TEETH = 22
+TEETH = 22                  # that one sees
+HIDDEN = 2
 PITCH = (LOOP_L + 1.0) / TEETH
 
 
 def tooth(i, phase):
-    """Four corners of tooth i; phase 0..1 moves the chain by one tooth."""
-    s = -0.5 + (i + phase) * PITCH
+    """Four corners of tooth i; phase 0..2 moves the chain by two teeth, and then it looks as at the start: teeth lean left and
+    right in turn. The first and the last two hide in the housing; there they shrink to nothing."""
+    s = -0.5 + (i - HIDDEN + phase) * PITCH
+    ramp = lambda x: float(np.clip(x, 0, 1) ** 2 * (3 - 2 * np.clip(x, 0, 1)))
+    k = ramp((s + 2.2) / 2.4) * ramp((LOOP_L + 2.2 - s) / 2.4)
     x0, z0, nx, nz = (float(v) for v in loop(s))
     t, n = V(nz, 0, -nx), V(nx, 0, nz)
     lean = 0.42 if i % 2 else -0.42
     c = V(x0, 0, z0)
-    at = lambda along, up, y: c + t * along + n * up + V(0, y, 0)
+    at = lambda along, up, y: c + (t * along + n * up + V(0, y, 0)) * k
     return np.array([at(-1.0, 0.3, 0.62), at(-1.0, 0.3, -0.62), at(0.95, 0.3, -lean), at(0.8, 1.8, lean)])
 
 
@@ -151,8 +155,8 @@ def bar(m, detail):
     n = np.cross(g[2, 0] - g[1, 0], g[1, 1] - g[1, 0])
     if n @ V(0, 0, 1) < 0:
         p.grid = g[:, ::-1]
-    for i in range(TEETH if detail else 0):
-        t = tooth(i, 0)
+    for i in range(TEETH + HIDDEN if detail else 0):
+        t = tooth(i, 1)
         spike(m, t[:3], t[3], loop_dir(i), "tooth%d" % i)
 
 
@@ -171,7 +175,7 @@ def spike(m, base, tip, up, bone="saw"):
 
 
 def loop_dir(i):
-    _, _, nx, nz = loop(-0.5 + i * PITCH)
+    _, _, nx, nz = loop(-0.5 + (i - HIDDEN + 1) * PITCH)
     return V(float(nx), 0, float(nz))
 
 
@@ -223,7 +227,7 @@ def engine(m, detail):
         k = 8 if detail else 5
         m.cap([p + 0.90 * (np.cos(a) * u + np.sin(a) * w) for a in np.arange(k) * 2 * np.pi / k], "glow", t, share="glow", density=1.6)
     # carburettor and fuel tank between and behind the cylinders
-    m.tube([V(-7.3, 0, 3.0), V(-7.3, 0, 5.3)], [1.25, 1.05], "bronze", 6, ends=(False, "iron"), density=0.9, smooth=False)
+    m.tube([V(-7.3, 0, 3.0), V(-7.3, 0, 5.3)], [1.25, 1.05], "bronze", 5, ends=(False, "iron"), density=0.9, smooth=False)
     m.tube([V(-8.0, 0, 3.4), V(-9.0, 0, 4.0), V(-11.4, 0, 3.6), V(-12.2, 0, 2.6)], [1.1, 1.7, 1.6, 0.8], "tank", 8 if detail else 6, flat=0.8,
            ends=(True, True), density=0.9)
 
@@ -239,7 +243,7 @@ def handles(m, detail):
     rear = [V(-10.6, 0, 1.9), V(-13.4, 0, 2.6), V(-16.4, 0, 1.4), V(-17.4, 0, -1.2), V(-15.4, 0, -3.0), V(-10.8, 0, -2.4)]
     if not detail:
         rear = rear[:1] + rear[2:4] + rear[5:]
-    m.tube(rear, 0.78, "leather", s, density=0.8)
+    m.tube(rear, 0.78, "leather", 5, density=0.8)
 
 
 CORD0 = V(-4.6, 4.0, 2.4)

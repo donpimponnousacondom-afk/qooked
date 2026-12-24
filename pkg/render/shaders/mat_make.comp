@@ -17,7 +17,7 @@ void main() {
   vec2 uv = (vec2(p) + 0.5) / vec2(size);
   bool cl = (j.flags & JOB_CLAMP) != 0u;
   float s = log2(float(j.scale)), c = j.contrast;
-  vec4 col = imageLoad(w_img[j.albedo], p), work = texelFetch(w_tex[j.work], p, 0);
+  vec4 col = texelFetch(w_tex[j.albedo], p, 0), work = texelFetch(w_tex[j.work], p, 0);
 
   // Slope: Scharr's operator, in texels of height over texels of way.
   float h00 = height_at(j, p + ivec2(-1, -1), size), h10 = height_at(j, p + ivec2(0, -1), size), h20 = height_at(j, p + ivec2(1, -1), size);
@@ -58,8 +58,9 @@ void main() {
   vec3 rgb = col.rgb;
   if (work.z < 0.5) {
     vec3 lin = pow(rgb, vec3(2.2)) * pow(even, 2.2);
-    // Metal is painted nearly black here. It has no colour but what it mirrors, so it needs more, and even dark iron mirrors a little.
-    lin = mix(lin, lin * j.metal_gain + 0.02, metal);
+    // Metal is painted nearly black here. It has no colour but what it mirrors, so it needs more, and even dark iron mirrors a little, in
+    // its own hue: brown and green iron must not turn grey.
+    lin = mix(lin, lin * j.metal_gain + 0.010 * clamp(lin / max(dot(lin, vec3(0.2126, 0.7152, 0.0722)), 1e-3), 0.0, 2.5), metal);
     lin = lin / (1.0 + max(lin - 0.6, 0.0));
     rgb = pow(clamp(lin, 0.0, 1.0), vec3(1.0 / 2.2));
   }
