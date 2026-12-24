@@ -137,9 +137,12 @@ pub fn Post.resize(mut p: Post, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Po
     }
 }
 
+/// Whether `result` has the format that the window's kind needs.
+pub fn Post.fits(p: Post, fr: Frame) -> bool { p.made_for == fr.screen && p.img.toned != 0 }
+
 /// From `hdr` to `result`.
 pub fn Post.run(mut p: Post, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { gpu.Vk, Pod } fails { RenderError } {
-    if p.made_for != fr.screen || p.img.toned == 0 { p.resize(mut cx, mut fr)? }
+    if !p.fits(fr) { p.resize(mut cx, mut fr)? }
     let w: u32 = fr.d.out_size[0]
     let h: u32 = fr.d.out_size[1]
     if fr.d.img.hdr == 0 {
