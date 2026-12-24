@@ -7,7 +7,7 @@ Package {
     ffi: Ffi {
         symbols: ["qvk_*"]
         common: Link {
-            c_sources: ["c/device.c", "c/memory.c", "c/image.c", "c/pipe.c", "c/record.c", "c/frame.c", "c/accel.c", "c/testkit.c"]
+            c_sources: ["c/device.c", "c/memory.c", "c/image.c", "c/pipe.c", "c/record.c", "c/frame.c", "c/show.c", "c/accel.c", "c/testkit.c"]
             include_dirs: [".deps/vulkan/include"]
             c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra"]
         }

@@ -151,6 +151,8 @@ pub struct Config {
     pub device: i32 = -1
     /// Frames in flight, 1 to 3.
     pub frames: u32 = 2
+    /// 1: a barrier before every dispatch. If that cures a fault, a `barrier()` is missing; the validation layer cannot tell.
+    pub careful: u32 = 0
 }
 
 /// What was started.
@@ -334,6 +336,10 @@ pub extern service Vk {
     fn img_put_u32(img: u32, mip: u32, layer: u32, data: [u32]) -> u32 = "qvk_img_put_u32"
     /// For the F formats. Half-float images convert.
     fn img_put_f32(img: u32, mip: u32, layer: u32, data: [f32]) -> u32 = "qvk_img_put_f32"
+    /// A rectangle of a mip, for atlases and lightmaps. Not for 3D and compressed images.
+    fn img_put_rect_u8(img: u32, mip: u32, layer: u32, x: u32, y: u32, w: u32, h: u32, data: [u8]) -> u32 = "qvk_img_put_rect_u8"
+    fn img_put_rect_u32(img: u32, mip: u32, layer: u32, x: u32, y: u32, w: u32, h: u32, data: [u32]) -> u32 = "qvk_img_put_rect_u32"
+    fn img_put_rect_f32(img: u32, mip: u32, layer: u32, x: u32, y: u32, w: u32, h: u32, data: [f32]) -> u32 = "qvk_img_put_rect_f32"
     /// Fills mips 1 and up from mip 0.
     fn img_mips(img: u32) = "qvk_img_mips"
     fn img_get_u8(img: u32, mip: u32, layer: u32, mut out: [u8]) -> u32 = "qvk_img_get_u8"
