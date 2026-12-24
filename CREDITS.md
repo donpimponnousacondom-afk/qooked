@@ -44,7 +44,7 @@ Ideas came from these papers and talks:
 
 ### Photographed skies
 
-`tools/get-skies.sh` fetches them from [Poly Haven](https://polyhaven.com); they are not in this repository. Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+They come from [Poly Haven](https://polyhaven.com) and are in the downloads, but not in this repository; `tools/get-skies.sh` fetches them. Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 | Name in the game | Panorama | By |
 |---|---|---|

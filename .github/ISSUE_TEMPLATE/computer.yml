@@ -1,5 +1,5 @@
 name: How it runs on your computer
-description: Good or bad. Until now only a driver for the CPU has drawn the picture, so every report from a real graphics card counts.
+description: Good or bad. So far a single graphics card has drawn the picture, an NVIDIA L4 without a screen, so every report counts.
 body:
   - type: textarea
     id: bench

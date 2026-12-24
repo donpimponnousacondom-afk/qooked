@@ -61,7 +61,7 @@ A tag is the number with a `v` in front: `v0.1.0`.
 |---|---|
 | Tests | all that CI does on every push: types, tests, the comparison with the C program, network games with it, real keys in a window, pictures |
 | Build | first compares three numbers: tag, `VERSION` and the changelog, which must have a date for it. Then compiles the game from nothing on Debian 11, for any 64-bit PC. A program built there starts on every Linux since 2020 (glibc 2.31). A script checks that it needs nothing but the C library, and that no path of the building machine is in it |
-| Pack | compiles the shaders, fetches LibreQuake and compares its checksum, collects the licences, and makes two archives, one with LibreQuake and one without |
+| Pack | compiles the shaders, fetches LibreQuake and four photographed skies and compares their checksums, collects the licences, and makes two archives, one with LibreQuake and one without |
 | Try | unpacks both on a bare Ubuntu, 24.04 and 22.04. Fetches the data as a player would, adds the menu entry, plays three demos, runs a server. On 24.04 it also plays in a window, drawn by the CPU, and keeps a picture of it |
 | Draft | only for a tag: signs the archives and puts them with `SHA256SUMS` and the text into a draft |
 

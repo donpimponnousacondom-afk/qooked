@@ -203,7 +203,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_reference` | 0 | for still pictures: 1 follows the light along all its ways and gathers it while nothing moves and no lamp flickers (`pause` helps). Needs ray tracing, is slow |
 | `r_speeds` | 0 | 1 prints once a second how many milliseconds the graphics card needs for each part of the picture |
 
-**Photographed skies.** A panorama can take the place of the sky, and its sun or moon then lights the map. Put a file `NAME.hdr` (Radiance's format, twice as wide as high) into `~/.local/share/qooked/id1/gfx/env` and choose it under Options, Graphics, Sky. [Poly Haven](https://polyhaven.com/hdris) gives away many of them. In the source code, `tools/get-skies.sh` fetches four that we tried: moon, night clouds, storm and dusk.
+**Photographed skies.** A panorama can take the place of the sky, and its sun or moon then lights the map. The downloads bring four: moon, night clouds, storm and dusk. Choose one under Options, Graphics, Sky. For another one put a file `NAME.hdr` (Radiance's format, twice as wide as high) into `~/.local/share/qooked/id1/gfx/env`; [Poly Haven](https://polyhaven.com/hdris) gives away many of them. If you built Qooked yourself, `tools/get-skies.sh` fetches the four.
 
 These have a name, and some have a row in the menu, but they change nothing yet:
 

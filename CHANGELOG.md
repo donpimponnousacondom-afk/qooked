@@ -20,7 +20,7 @@ The first version: all of Quake, for Linux.
 
 ### Known limits
 
-- Nobody has tried it on a real graphics card, an HDR screen or with the original game data yet. Please [tell us](https://github.com/donpimponnousacondom-afk/qooked/issues) how it went.
+- Only one real graphics card has drawn it so far, an NVIDIA L4 without a screen. Nobody has tried it on an HDR screen or with the original game data. Please [tell us](https://github.com/donpimponnousacondom-afk/qooked/issues) how it went.
 - Linux first. For Windows 11 there is only an alpha, for trying it.
 - No replacement textures, no music as `.mp3`, `.flac` or `.opus`, no QuakeWorld.
 
