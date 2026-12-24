@@ -50,6 +50,7 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             switch_row("Global light", .RGi, "Light that bounces from wall to wall.")
             switch_row("Reflections", .RReflections, "Mirrors in water, metal and wet stone.")
             switch_row("Shadows", .RShadows, "Shadows of monsters, doors and flying rockets.")
+            switch_row("Own body", .RBody, "With ray tracing: your shadow, and your image in mirrors.")
             switch_row("Ambient occlusion", .RAo, "Darkness in corners and under things.")
             switch_row("Volumetric fog", .RFog, "Air that catches the light and shows its beams.")
             special("Sky", .Sky, "Drawn from the map, or a photo that lights it too (tools/get-skies.sh).")

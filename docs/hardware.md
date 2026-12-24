@@ -92,6 +92,9 @@ come on top. The views stand still, without sparks, smoke and
 monsters on the move, and none has water all over the picture: a fight costs more. Level 0 took 4.2 ms at start, more than 1, because it computes every pixel; it is meant for cards
 without rays. At 2560 x 1440 the same place took 9 ms at level 2, 14 at 3 and 26 at 4. After five maps the renderer held 0.6 GB of the card's memory at level 1 and 1.1 GB at 3.
 
+Six places of a running game at level 4, with the gun in the hands, took 15 to 18 ms. The player's own body is nearly free in them: with `r_body` 1 and 0 the same
+picture took between 0.2 ms less and 0.5 ms more.
+
 The NVIDIA RTX PRO 6000 (state ee8e0bc, 120 frames), all passes together in milliseconds of the card:
 
 | View and size | 0 | 1 | 2 | 3 | 4 |

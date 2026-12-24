@@ -49,7 +49,7 @@ These are the keys that LibreQuake sets. The original has keys of its own: Ctrl 
 ## What is special
 
 - **The rules of 1996.** Given the same input, the game does the same as QuakeSpasm, a well kept C version of Quake, down to the last bit.
-- **Light from its source.** Torches, lava, explosions and the sky light the room with traced rays: soft shadows, light that bounces, mirrors in water and metal.
+- **Light from its source.** Torches, lava, explosions and the sky light the room with traced rays: soft shadows, your own among them, light that bounces, mirrors in water and metal.
 - **The old textures as real materials.** Qooked works out relief, roughness and metal from Quake's 256 colours when a map loads, so you need no pack of new textures.
 - **It also runs without ray tracing.** Then the light comes from the maps as in 1996, with the same materials, sky, fog and effects.
 - **HDR.** On a screen and desktop that can show it, lava and explosions are brighter than white.

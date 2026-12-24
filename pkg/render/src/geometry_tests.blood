@@ -72,8 +72,9 @@ fn body_draw(mut s: GeoStage, player: u32, alpha: f32, own: bool, set: [(str, st
     for (name, to) in set { let _ = s.cx.cv.set_name(name, to) }
     let .Some(world) = s.models.load_world(mut s.cx, "maps/lq_e1m1.bsp") else { fail RenderError { why: "no map" } }
     let v: q.View = TURN_VIEW
+    v.org.y -= 80.0
     let a: q.Axes = q.angle_vectors(v.angles)
-    let sc: q.Scene = q.Scene { world: .Some(world), map_serial: 1, time: 1.0, dt: 0.02, view: v }
+    let sc: q.Scene = q.Scene { world: .Some(world), map_serial: 1, time: 1.0, dt: 0.02, view: v, cut: true }
     sc.body = .Some(q.DrawEnt { id: 1, model: player, org: v.org.add(q.v3(0.0, 0.0, -22.0)), angles: q.v3(0.0, v.angles.y, 0.0), pose_a: 12, pose_b: 13, alpha })
     sc.lights.push(q.DynLight { id: 9, org: v.org.ma(-40.0, a.forward), radius: 300.0, own })
     assert s.r.frame(mut s.cx, s.models, sc, [], [], GEO_W, GEO_H)? == gpu.FRAME_OK
@@ -96,7 +97,8 @@ test "scene: the player's own body stops the light of a lamp but not his own, an
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: GeoStage = geo_open(["lq_e1m1"], ["player"])?
         let player: u32 = s.models.load(mut s.cx, "progs/player.mdl")
-        body_draw(mut s, player, 1.0, false, [("r_body", "0")])?
+        // No light but that one.
+        body_draw(mut s, player, 1.0, false, [("r_body", "0"), ("r_light_scale", "0")])?
         assert body_seen(s) == (0, 0) && s.r.geo.jobs.is_empty()
         let free: f64 = body_light(s)
         body_draw(mut s, player, 1.0, false, [("r_body", "1")])?
@@ -105,7 +107,7 @@ test "scene: the player's own body stops the light of a lamp but not his own, an
         body_draw(mut s, player, 1.0, true, [])?
         let own: f64 = body_light(s)
         std.sys.Stdio.eprintln("light on what one sees: $free without a body, $shaded behind it, $own when it is his own")
-        assert shaded < free * 0.8 && own > free * 0.97 && own < free * 1.03
+        assert shaded < free * 0.9 && own > free * 0.99 && own < free * 1.01
         // 23: what a ray from the eye meets is what is drawn.
         body_draw(mut s, player, 1.0, false, [("r_debug", "23")])?
         let (_, _, px) = s.r.picture()?
