@@ -2,7 +2,7 @@
 # Builds the reference: QuakeSpasm's C code without window, sound and GPU. See docs/parity.md.
 #   tools/parity/build.sh [folder]      default: build/parity, result: <folder>/qsref
 # QS=<folder of quakespasm> (default /var/tmp/qooked-dev/ports/quakespasm) is only read.
-# OPT="-O0" builds with other compiler flags.
+# OPT="-O0" builds with other compiler flags, CC=clang with another compiler.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -23,10 +23,10 @@ flags="${OPT:--O2} -g -std=gnu11 -w -DNDEBUG -ffp-contract=off -fno-fast-math -f
   -ftrivial-auto-var-init=zero -fno-builtin-rand -Wno-implicit-function-declaration -I."
 [ -f lodepng.c ] || files=${files/lodepng/}
 grep -q 'include "lodepng.c"' image.c && files=${files/lodepng/}
-printf '%s\n' $files | xargs -P 4 -I{} sh -c "gcc $(echo $flags) -c {}.c -o ../obj/{}.o || exit 255"
+printf '%s\n' $files | xargs -P 4 -I{} sh -c "${CC:-gcc} $(echo $flags) -c {}.c -o ../obj/{}.o || exit 255"
 wrap=
 for f in rand NET_SendUnreliableMessage NET_SendMessage SV_SpawnServer SV_ClearDatagram SV_SendClientMessages CL_ReadFromServer; do
   wrap+=" -Wl,--wrap=$f"
 done
-gcc ${LINK:-} -o ../qsref ../obj/*.o $wrap -lm
+${CC:-gcc} ${LINK:-} -o ../qsref ../obj/*.o $wrap -lm
 echo "$to/qsref"

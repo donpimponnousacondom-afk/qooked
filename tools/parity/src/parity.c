@@ -72,7 +72,7 @@ static void find_kinds (void)
 		ddef_t *d = &GlobalDefs ()[i];
 		n = (d->type & ~DEF_SAVEGLOBAL) == ev_vector ? 3 : 1;
 		k = kind_of (d->type);
-		if ((d->type & ~DEF_SAVEGLOBAL) == ev_void || !*Parity_String (d->s_name)) continue;
+		if ((d->type & ~DEF_SAVEGLOBAL) == ev_void || (d->type & ~DEF_SAVEGLOBAL) >= ev_pointer || !*Parity_String (d->s_name)) continue;
 		for (j = d->ofs; j < d->ofs + n && j < progs->numglobals; j++)
 			global_kind[j] = global_kind[j] == 255 || global_kind[j] == k ? k : K_SKIP;
 	}
