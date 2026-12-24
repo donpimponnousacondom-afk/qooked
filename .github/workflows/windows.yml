@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 env:
-  VERSION: 0.1.0-alpha.4
+  VERSION: 0.2.0-alpha.5
 
 jobs:
   files:
@@ -160,5 +160,5 @@ jobs:
             gh release edit "$tag" --notes-file notes.md
           else
             gh release create "$tag" zip/*.zip zip/*.sha256 --prerelease --target "$GITHUB_SHA" \
-              --title "Qooked 0.1.0 alpha ${VERSION##*.} for Windows 11" --notes-file notes.md
+              --title "Qooked ${VERSION%-alpha.*} alpha ${VERSION##*.} for Windows 11" --notes-file notes.md
           fi

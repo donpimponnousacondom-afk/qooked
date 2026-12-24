@@ -2,14 +2,19 @@
 
 Qooked is Quake (1996), ported to the programming language [Blood](https://blood-lang.org), with ray traced light, HDR and a chainsaw. The zip holds everything: the game and the free game data of [LibreQuake](https://github.com/lavenderdotpet/LibreQuake).
 
-### New in alpha 4
+### New in alpha 5
+
+- You have a body: it throws a shadow and shows in mirrors, wet floors and water, with the chainsaw in its hands when you hold it. If you don't want one, type `r_body 0` in the console.
+- Menu, console and status bar fit the window from the first start on. They were small on 1440p and 4K screens. If you have chosen a size in the menu, it stays.
+
+Your settings and saved games of alpha 4 go on working.
+
+### What alpha 4 brought
 
 - More than 150 repairs from a review of the whole program: saved games, menus, key bindings, settings, demos, music, network games, mirrors and shadows after a change of settings, and the end of a program that is closed while it loads.
-- An even pace on fast screens: with 75, 144 or 240 pictures a second the game now keeps the best rhythm.
-- One sees more under water. Dark corners get more light from the walls around them, and rough metal mirrors as brightly as it should.
+- An even pace on fast screens: with 75, 144 or 240 pictures a second the game keeps the best rhythm.
 - A server or a demo from a stranger can no longer change your settings, keys and files.
-- `measure.bat` now also says how long your processor needs for a frame.
-- Since alpha 3 the game starts faster: several processor cores translate the shaders, and the result is kept in `shaders.bin` for the next start.
+- `measure.bat` also says how long your processor needs for a frame.
 
 ### What you need
 
