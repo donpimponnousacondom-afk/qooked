@@ -158,13 +158,16 @@ test "players start in empty space and stand in light" {
 test "points have the leaf, the view and the light that C finds" {
     provide { std.sys.Host } {
         let rows: Vec<Vec<str>> = table("points.txt")?
-        assert(rows.len() == 40)
+        assert(rows.len() == 41)
+        let dim: Vec<f32> = []
+        for i in 0u32..256 { dim.push(((i * 37 + 100) % 300).to_f32() / 256.0) }
         let ok: bool = true
         for row in rows {
             let log: Vec<str> = []
             let b: Bsp = open_map(row[0], mut log)?
             let leafs: Vec<u8> = []
             let colors: Vec<u8> = []
+            let dimmed: Vec<u8> = []
             let views: u32 = 0
             let lit: u64 = 0
             let fat: Vec<u8> = []
@@ -180,12 +183,17 @@ test "points have the leaf, the view and the light that C finds" {
                 colors.push_u32_le(c.x.to_u32())
                 colors.push_u32_le(c.y.to_u32())
                 colors.push_u32_le(c.z.to_u32())
+                let e: q.Vec3 = b.light_at(p, dim)
+                dimmed.push_u32_le(e.x.to_u32())
+                dimmed.push_u32_le(e.y.to_u32())
+                dimmed.push_u32_le(e.z.to_u32())
                 i += 7
             }
             if !same("leafs", row, 1, std.hash.crc32(leafs).to_u64())? { ok = false }
             if !same("fat_pvs", row, 2, views.to_u64())? { ok = false }
             if !same("points in light", row, 4, lit)? { ok = false }
             if !same("colours", row, 3, std.hash.crc32(colors).to_u64())? { ok = false }
+            if !same("dim colours", row, 5, std.hash.crc32(dimmed).to_u64())? { ok = false }
         }
         assert(ok)
     }
@@ -210,12 +218,30 @@ test "models have what another reader finds in them" {
             push_vec(mut box, a.maxs)
             box.push_u32_le(a.ymaxs.x.to_bits())
             box.push_u32_le(a.rmaxs.x.to_bits())
-            let got: [u64; 14] = [
+            let rest: Vec<u8> = []
+            push_vec(mut rest, a.scale)
+            push_vec(mut rest, a.scale_origin)
+            rest.push_u32_le(a.radius.to_bits())
+            push_vec(mut rest, a.eyepos)
+            rest.push_u32_le(a.size.to_bits())
+            for i in 0..a.st.len() {
+                rest.push_u32_le(if a.onseam[i] { 1 } else { 0 })
+                rest.push_u32_le(a.st[i][0].to_u32())
+                rest.push_u32_le(a.st[i][1].to_u32())
+            }
+            for front in a.tri_front { rest.push(if front { 1 } else { 0 }) }
+            for f in a.frames {
+                rest.push_u32_le(f.firstpose)
+                rest.push_u32_le(f.numposes)
+                rest.push_u32_le(f.interval.to_bits())
+                rest.push_bytes(q.to_bytes(f.name))
+            }
+            let got: [u64; 15] = [
                 a.skins.len(), pics, a.skin_w.to_u64(), a.skin_h.to_u64(), a.numverts.to_u64(), a.tris.len(), a.frames.len(), a.numposes.to_u64()
                 a.synctype.to_u64(), (a.flags & 0x40ff).to_u64(), std.hash.crc32(poses).to_u64(), std.hash.crc32(tris).to_u64()
-                std.hash.crc32(box).to_u64(), skins.to_u64()
+                std.hash.crc32(box).to_u64(), skins.to_u64(), std.hash.crc32(rest).to_u64()
             ]
-            for i in 0u64..14 { if !same("column $i", row, i + 1, got[i])? { ok = false } }
+            for i in 0u64..15 { if !same("column $i", row, i + 1, got[i])? { ok = false } }
             let pose: u32 = 0
             for f in a.frames {
                 assert(f.firstpose == pose && f.numposes > 0 && f.interval > 0.0)

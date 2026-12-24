@@ -6,10 +6,15 @@ namespace q
 @derive(Copy)
 pub struct FileAt { pub pack: u64, pub at: u64, pub len: u64 }
 
-pub struct Pack { pub name: str, pub data: Vec<u8>, pub count: u64 = 0 }
+/// `layer`: see `Files.layer`.
+pub struct Pack { pub name: str, pub data: Vec<u8>, pub count: u64 = 0, pub layer: u32 = 0 }
 
 pub struct Files {
     pub packs: Vec<Pack> = []
+    /// The game folder that packs and files are added for now, counted from 0 (path_id in the C source). Whoever adds
+    /// the files of a mod over those of id1 raises it by one in between: light and entity files count only if their
+    /// folder is not below that of the map.
+    pub layer: u32 = 0
     priv index: Map<str, FileAt> = Map.new()
     /// The game folder that saves, screenshots and config.cfg go to, without a slash at the end.
     pub save_dir: str = ""
@@ -44,18 +49,21 @@ pub fn Files.add_pack(mut f: Files, name: str, move data: Vec<u8>) fails { BadPa
         if at + len > data.len() { fail BadPack { why: "$file in $name is cut off" } }
         f.index.insert(file_key(file), FileAt { pack, at, len })
     }
-    f.packs.push(Pack { name: name.clone(), data: data, count })
+    f.packs.push(Pack { name: name.clone(), data: data, count, layer: f.layer })
 }
 
 /// Adds one loose file. It wins over everything added before.
 pub fn Files.add_file(mut f: Files, name: str, move data: Vec<u8>) {
     let len: u64 = data.len()
     f.index.insert(file_key(name), FileAt { pack: f.packs.len(), at: 0, len })
-    f.packs.push(Pack { name: name.clone(), data: data, count: 1 })
+    f.packs.push(Pack { name: name.clone(), data: data, count: 1, layer: f.layer })
 }
 
 pub fn Files.has(f: Files, name: str) -> bool { f.index.contains(file_key(name)) }
 pub fn Files.find(f: Files, name: str) -> Option<FileAt> { f.index.lookup(file_key(name)) }
+
+/// The game folder that a file came from, see `Files.layer`.
+pub fn Files.layer_of(f: Files, at: FileAt) -> u32 { f.packs[at.pack].layer }
 
 /// The bytes of a file that `find` returned.
 pub fn Files.view(f: Files, at: FileAt) -> [u8] from { f } { f.packs[at.pack].data.view_of()[at.at..at.at + at.len] }
