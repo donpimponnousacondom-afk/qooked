@@ -1,0 +1,64 @@
+// Pictures for the 2D layer, from gfx.wad and from gfx/*.lmp (wad.c, Draw_PicFromWad and Draw_CachePic in gl_draw.c).
+namespace model
+
+/// Where a lump of a WAD2 file is.
+@derive(Copy)
+pub struct WadLump { pub at: u64, pub size: u64, pub kind: u8 }
+
+/// W_GetLumpinfo: finds a lump by name, whatever the case of its letters. `.None` too if it lies outside of the file.
+pub fn wad_lump(d: [u8], name: str) -> Option<WadLump> {
+    if d.len() < 12 || d[0] != 'W' || d[1] != 'A' || d[2] != 'D' || d[3] != '2' { return .None }
+    let count: u64 = std.bytes.load_u32_le(d, 4).to_u64()
+    let table: u64 = std.bytes.load_u32_le(d, 8).to_u64()
+    if table + count * 32 > d.len() { return .None }
+    for i in 0..count {
+        let at: u64 = table + i * 32
+        if !q.same_nocase(q.fixed_name(d, at + 16, 16), name) { continue }
+        let from: u64 = std.bytes.load_u32_le(d, at).to_u64()
+        let size: u64 = std.bytes.load_u32_le(d, at + 8).to_u64()
+        if from + size > d.len() { return .None }
+        return .Some(WadLump { at: from, size, kind: d[at + 12] })
+    }
+    .None
+}
+
+/// qpic_t: width, height, then the pixels.
+priv fn read_pic(name: str, d: [u8]) -> Option<q.Pic> {
+    if d.len() < 8 { return .None }
+    let w: u64 = std.bytes.load_u32_le(d, 0).to_u64()
+    let h: u64 = std.bytes.load_u32_le(d, 4).to_u64()
+    if w == 0 || h == 0 || w > 16384 || h > 16384 || w * h > d.len() - 8 { return .None }
+    let pixels: Vec<u8> = Vec.with_capacity(w * h)
+    pixels.push_bytes(d[8..8 + w * h])
+    .Some(q.Pic { name: name.clone(), w: w.to_u32(), h: h.to_u32(), pixels })
+}
+
+/// The font: 16 by 16 letters of 8 by 8 pixels, without a size in front. Colour 0 is see-through in it, so it
+/// becomes 255 as in all other pictures.
+priv fn read_font(name: str, d: [u8]) -> Option<q.Pic> {
+    if d.len() < 128 * 128 { return .None }
+    let pixels: Vec<u8> = Vec.with_capacity(128 * 128)
+    for c in d[0..128 * 128] { pixels.push(if c == 0 { 255 } else { c }) }
+    .Some(q.Pic { name: name.clone(), w: 128, h: 128, pixels })
+}
+
+/// A picture from gfx.wad or a gfx/*.lmp file (W_GetLumpName, Draw_CachePic). "conchars" and
+/// "gfx/conback.lmp" work too. The result has w * h palette indices, 255 is see-through.
+/// Reads the file again every time: keep the result.
+pub fn load_pic(mut cx: q.Ctx, name: str) -> Option<q.Pic> {
+    let out: Option<q.Pic> = find_pic(cx.files, name)
+    if out.is_none() { cx.warn("picture $name is missing or broken\n") }
+    out
+}
+
+priv fn find_pic(files: q.Files, name: str) -> Option<q.Pic> {
+    if name.contains("/") || name.contains(".") {
+        let .Some(at) = files.find(name) else { return .None }
+        return read_pic(name, files.view(at))
+    }
+    let .Some(at) = files.find("gfx.wad") else { return .None }
+    let wad: [u8] = files.view(at)
+    let .Some(l) = wad_lump(wad, name) else { return .None }
+    let data: [u8] = wad[l.at..l.at + l.size]
+    if q.same_nocase(name, "conchars") { read_font(name, data) } else { read_pic(name, data) }
+}

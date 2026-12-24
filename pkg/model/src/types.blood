@@ -229,7 +229,12 @@ pub const MF_HOLEY: u32 = 16384
 /// mspriteframe_t: a picture with its edges relative to the origin.
 pub struct SpritePic { pub up: f32, pub down: f32, pub left: f32, pub right: f32, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
 /// A frame, or a group of them with the time when each one ends.
-pub struct SpriteFrame { pub pics: Vec<SpritePic>, pub ends: Vec<f32> }
+pub struct SpriteFrame {
+    pub pics: Vec<SpritePic>
+    pub ends: Vec<f32>
+    /// SPR_ANGLED: eight pictures of one thing seen from eight sides, not an animation.
+    pub angled: bool = false
+}
 
 /// msprite_t. `kind`: SPR_VP_PARALLEL_UPRIGHT 0, FACING_UPRIGHT 1, VP_PARALLEL 2, ORIENTED 3, VP_PARALLEL_ORIENTED 4.
 pub struct Sprite {
@@ -260,6 +265,8 @@ pub struct Model {
     pub maxs: q.Vec3 = q.Vec3 {}
     pub flags: u32 = 0
     pub synctype: i32 = 0
+    /// False after `Models.clear_maps` for what was dropped. `Models.load` reads it again.
+    pub loaded: bool = false
 }
 
 /// Everything loaded so far. Entities, client and renderer refer to a model by its index here. Loading a new map
@@ -271,4 +278,6 @@ pub struct Models {
     pub sprites: Vec<Sprite> = []
     /// Goes up when an entry is added or replaced, so that the renderer knows it has to look.
     pub serial: u64 = 0
+    /// The entry of the map that `load_world` loaded.
+    pub world: Option<u32> = .None
 }
