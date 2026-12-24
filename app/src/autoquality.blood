@@ -1,0 +1,104 @@
+// Finds the picture quality that a graphics card can keep up with: arithmetic only, play_quality.blood feeds it with what was measured.
+namespace qooked.autoquality
+
+/// One rung of the ladder: r_quality, and r_renderscale for cards that are too slow even for the lowest level.
+@derive(Copy, Eq, Show)
+pub struct Step { pub level: i32, pub scale: f32 = 0.0 }
+
+/// From cheap to dear. "insane" is not here: it costs far more than one sees, so only the player chooses it.
+const STEPS: [Step; 7] = [
+    Step { level: 0, scale: 0.5 }, Step { level: 0, scale: 0.59 }, Step { level: 0, scale: 0.77 }, Step { level: 0 }
+    Step { level: 1 }, Step { level: 2 }, Step { level: 3 }
+]
+const COUNT: u64 = 7
+
+/// Nothing counts for so long after a change or an interruption, in seconds: images are new, the driver translates shaders.
+const REST: f64 = 1.0
+/// A level that held for so long is the answer.
+const HOLD: f64 = 5.0
+
+@derive(Copy, Eq, Show)
+pub enum Verdict { Measuring, Changed, Found }
+
+pub struct Auto {
+    pub on: bool = false
+    at: u64 = 3
+    /// The cheapest rung that was too slow. It is never tried again, so the search always ends.
+    too_slow: u64 = COUNT
+    /// Milliseconds a frame, since `from`.
+    frames: Vec<f64> = []
+    /// Seconds of play so far, when counting began, and since when the level is the same.
+    clock: f64 = 0.0
+    from: f64 = REST
+    since: f64 = 0.0
+    /// The median of the last measurement.
+    pub ms: f64 = 0.0
+}
+
+/// Where to begin on a card nobody has measured. `kind` is gpu.Info.device_type.
+pub fn first_step(kind: u32, rays: bool) -> Step {
+    if kind == 4 { return STEPS[0] }
+    if !rays { return STEPS[3] }
+    if kind == 2 { STEPS[5] } else { STEPS[4] }
+}
+
+pub fn Auto.start(from: Step) -> Auto {
+    let at: u64 = 0
+    for i in 0..COUNT { if STEPS[i].level < from.level || (STEPS[i].level == from.level && (from.scale == 0.0 || STEPS[i].scale == from.scale)) { at = i } }
+    // The full size is the last of the rungs with a level's number, a smaller one is met exactly or not at all.
+    Auto { on: true, at }
+}
+pub fn Auto.step(a: Auto) -> Step { STEPS[a.at] }
+
+/// What a frame may cost in milliseconds: a tenth is kept in reserve, for fights are dearer than corridors.
+pub fn budget(fps: f32) -> f64 { 900.0 / std.f32.clamp(fps, 20.0, 1000.0).to_f64() }
+
+/// The game was not played for a moment: a menu, a loading map, a window without focus.
+pub fn Auto.rest(mut a: Auto) {
+    a.frames.clear()
+    a.from = a.clock + REST
+}
+
+/// One more frame of play: it took `past` seconds, and `ms` of the time that is to be judged.
+pub fn Auto.add(mut a: Auto, past: f64, ms: f64, budget: f64) -> Verdict {
+    a.clock += past
+    if a.clock < a.from { return .Measuring }
+    a.frames.push(ms)
+    let took: f64 = a.clock - a.from
+    let n: u64 = a.frames.len()
+    // A second of frames; on a very slow card three seconds, or it would suffer for half a minute.
+    if !(n >= 60 && took >= 1.0) && !(n >= 8 && took >= 3.0) { return .Measuring }
+    // One hitch changes an average, but not the median.
+    a.frames.sort_by { x, y => if x < y { .Less } else if x > y { .Greater } else { .Equal } }
+    a.ms = a.frames[n / 2]
+    a.frames.clear()
+    a.from = a.clock
+    if a.ms > budget {
+        a.too_slow = std.num.min(a.too_slow, a.at)
+        if a.at == 0 { a.on = false; return .Found }
+        a.at -= 1
+        a.move_on()
+        return .Changed
+    }
+    if a.ms < budget * 0.45 && a.at + 1 < a.too_slow {
+        a.at += 1
+        a.move_on()
+        return .Changed
+    }
+    if a.clock - a.since < HOLD { return .Measuring }
+    a.on = false
+    .Found
+}
+priv fn Auto.move_on(mut a: Auto) {
+    a.since = a.clock
+    a.rest()
+}
+
+/// For what a result counts: another card, version, goal or class of window size is measured again.
+pub fn key(card: str, w: u32, h: u32, fps: f32, version: str) -> str {
+    let pixels: u64 = w.to_u64() * h.to_u64()
+    let size: u64 = 0
+    // Between 720p, 1080p, 1440p and 4K.
+    for most in [1_300_000u64, 2_800_000, 5_000_000, 9_000_000] { if pixels > most { size += 1 } }
+    "${card.replace("\"", "")}|size $size|${fps.to_i32()} fps|$version"
+}

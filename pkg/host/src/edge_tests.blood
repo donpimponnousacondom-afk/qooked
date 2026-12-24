@@ -71,3 +71,22 @@ test "the r_scale of other engines, which LibreQuake sets, does not touch how ma
         assert g.cx.cv.f(.RScale) == 0.0 && !g.log.contains("Unknown")
     }
 }
+
+test "setting the quality by command is a choice, and config.cfg brings back what was found" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        assert g.cx.cv.on(.RAutoquality)
+        g.cx.cmd.add("r_quality\n")
+        settle(mut g, 1)
+        assert g.cx.cv.on(.RAutoquality)
+        g.cx.cv.set(.RQuality, "1")
+        g.cx.cv.set(.RMeasured, "Card (X)|size 1")
+        let file: str = g.cx.cv.config()
+        g.cx.cmd.add("r_quality 3\n")
+        settle(mut g, 1)
+        assert !g.cx.cv.on(.RAutoquality) && g.cx.cv.i(.RQuality) == 3
+        g.cx.cmd.add(file)
+        settle(mut g, 1)
+        assert g.cx.cv.on(.RAutoquality) && g.cx.cv.i(.RQuality) == 1 && g.cx.cv.text(.RMeasured) == "Card (X)|size 1"
+    }
+}

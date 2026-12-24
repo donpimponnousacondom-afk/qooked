@@ -64,7 +64,7 @@ await() { # TEXT [SECONDS]: until a new line of the log has it, which is then in
   return 1
 }
 drawn() { # until there is more than a black window: lavapipe compiles every shader when it is first used, for up to a minute
-  local end=$((SECONDS + ${2:-120}))
+  local end=$((SECONDS + ${2:-240}))
   while [ $SECONDS -lt $end ]; do
     snap "$1"
     [ "$(stat -c %s "$here/$1.png" 2>/dev/null || echo 0)" -gt 25000 ] && return 0
@@ -201,14 +201,14 @@ net() {
   desk 482
   export XDG_DATA_HOME=$here/server
   mkfifo "$here/keys" 2>/dev/null
-  timeout 300 "$bin" -dedicated 4 -port 27555 +map $map < "$here/keys" > "$here/server.txt" 2>&1 & local server=$!
+  timeout 900 "$bin" -dedicated 4 -port 27555 +map $map < "$here/keys" > "$here/server.txt" 2>&1 & local server=$!
   pids+=($server)
   exec 8> "$here/keys"
   export XDG_DATA_HOME=$here/player SDL_AUDIO_DRIVER=dummy
   settings 'r_quality "0"' 'name "Tester"'
   start player -width 480 -height 300 --validate +connect 127.0.0.1:27555
   window
-  await 'Using protocol' && { drawn 01_joined 150; line "say I am here"; await "I am here" 150; snap 01_joined; }
+  await 'Using protocol' && { drawn 01_joined; line "say I am here"; await "I am here" 150; snap 01_joined; }
   echo status >&8; sleep 1
   grep -q 'Tester' "$here/server.txt" && ok "the server lists the player" || wrong "the server does not know the player"
   echo 'say hello from the terminal' >&8
@@ -239,7 +239,7 @@ menus() { # what the first part leaves out, on a map from the command line
   start menus -condebug --validate +map "$map"
   window || return
   await 'Using protocol' || return
-  save 150 || return; snap 01_level                  # a game that can be saved is one that is drawn
+  save 240 || return; snap 01_level                  # a game that can be saved is one that is drawn
   keys Escape Down Down Return; sleep 1; snap 02_options
   keys Down Down Down Down Down Return; sleep 1; snap 03_controls
   keys Return k; sleep 1; snap 04_key_bound          # the first command gets the key K
@@ -277,10 +277,10 @@ restart() { # the renderer closes and starts again in the middle of a game, as a
   start restart --validate +map "$map"
   window || return
   await 'Using protocol' || return
-  save 150 || return; snap 01_before
+  save 240 || return; snap 01_before
   line 'vid_hdr 2'                                   # another format of the picture needs a new renderer
   await 'ray tracing' || return
-  save 150; snap 02_after
+  save 240; snap 02_after
   line quit
   finish 0
   quiet
@@ -308,8 +308,8 @@ print("there" if away == 0 else "more" if at < low else "less", 0.6 if away > 15
 }
 fresh() { # somebody who has never seen it: from the title to the first shot in the first level, on foot
   export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
-  # Nothing but what a processor needs to play the part of a graphics card.
-  rm -rf "$here/data"; settings 'r_quality "0"' 'vid_width "480"' 'vid_height "270"'
+  # Only a small window: the quality finds itself.
+  rm -rf "$here/data"; settings 'vid_width "480"' 'vid_height "270"'
   desk 485
   start fresh
   window || return
@@ -323,7 +323,8 @@ fresh() { # somebody who has never seen it: from the title to the first shot in 
   local shells=$(saved ammo_shells)
   xd mousedown 1; turn; sleep 1.5; snap 06_shot; xd mouseup 1; save
   less "$(saved ammo_shells)" "$shells" && ok "the first shot in $(sed -n 5p "$(newest)" | tr -d '\r'), $(grep -m1 -oE '^(lq_)?e[0-9]m[0-9]' "$(newest)")" || wrong "no shot"
-  keys Escape Up Return Left Return
+  seen=0; await 'Picture quality: low' && ok "$said"   # it may have said so long ago
+  keys Escape; sleep 1; keys Up Return; sleep 1; keys Left Return
   finish 0
 }
 
