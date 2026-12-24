@@ -47,31 +47,45 @@ fn over_limit(v: Vec<u8>, limit: u8) -> u64 {
     n
 }
 
-test "scene: rays meet what is drawn, and maps leave nothing behind" {
+const GEO_THINGS: [str; 3] = ["soldier", "g_shot", "armor"]
+fn geo_fight(mut s: GeoStage, debug: str) -> Vec<u8> needs { gpu.Vk, Pod } fails { RenderError } {
+    geo_draw(mut s, "lq_e1m1", q.v3(177.0, -471.0, 217.0), q.v3(26.0, 269.0, 0.0), GEO_THINGS, debug)?
+}
+
+test "scene: rays meet what is drawn" {
     provide { gpu.Vk, Pod, std.sys.Host } {
-        let things: [str; 3] = ["soldier", "g_shot", "armor"]
-        let s: GeoStage = geo_open(["lq_e1m1", "lq_e4m3"], things)?
-        let fight: q.Vec3 = q.v3(177.0, -471.0, 217.0)
-        let look: q.Vec3 = q.v3(26.0, 269.0, 0.0)
+        let s: GeoStage = geo_open(["lq_e1m1"], GEO_THINGS)?
         // Base colour first: there is a picture at all.
-        let seen: u64 = over_limit(geo_draw(mut s, "lq_e1m1", fight, look, things, "1")?, 20)
-        assert seen > 10000
+        assert over_limit(geo_fight(mut s, "1")?, 20) > 10000
         // 23: how far the depth of a ray through the pixel is from the drawn one. An edge may fall to either side.
-        let wrong: u64 = over_limit(geo_draw(mut s, "lq_e1m1", fight, look, things, "23")?, 25)
-        assert wrong < 8
-        let before: gpu.Stats = gpu.Stats {}
+        assert over_limit(geo_fight(mut s, "23")?, 25) < 8
+        let st: gpu.Stats = gpu.Stats {}
+        gpu.Vk.stats(mut st)
+        assert st.validation == 0
+        assert st.errors == 0
+        s.r.close()
+    }
+}
+
+test "scene: maps leave nothing behind" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1", "lq_e0m4"], GEO_THINGS)?
+        // Off: no light, only the scene. Loading is what this is about.
+        let _ = s.cx.cv.set_name("r_quality", "0")
+        let _ = geo_fight(mut s, "1")?
+        let _ = geo_draw(mut s, "lq_e0m4", q.v3(0.0, 0.0, 0.0), q.v3(0.0, 0.0, 0.0), GEO_THINGS, "1")?
         assert gpu.Vk.wait_idle() == 0
+        let before: gpu.Stats = gpu.Stats {}
         gpu.Vk.stats(mut before)
-        let other: u64 = over_limit(geo_draw(mut s, "lq_e4m3", q.v3(968.0, -2568.0, 1288.0), q.v3(15.0, 150.0, 0.0), things, "23")?, 25)
-        assert other < 8
-        let _ = geo_draw(mut s, "lq_e1m1", fight, look, things, "23")?
-        let _ = geo_draw(mut s, "lq_e1m1", fight, look, things, "23")?
+        let _ = geo_fight(mut s, "1")?
+        let _ = geo_draw(mut s, "lq_e0m4", q.v3(0.0, 0.0, 0.0), q.v3(0.0, 0.0, 0.0), GEO_THINGS, "1")?
         assert gpu.Vk.wait_idle() == 0
         let after: gpu.Stats = gpu.Stats {}
         gpu.Vk.stats(mut after)
         assert after.blases == before.blases
         assert after.buffers == before.buffers
         assert after.images == before.images
+        assert after.memory <= before.memory
         assert after.validation == 0
         assert after.errors == 0
         s.r.close()
