@@ -172,8 +172,19 @@ fn Rig.press(mut r: Rig, target: str) needs { std.sys.Stdio } {
     for e in r.all("func_button") {
         if !r.playing() || r.g.sv.vm.s(e, progs.E_TARGET) != target { continue }
         let m: q.Vec3 = r.middle(e)
-        // Ten frames: the player has to fall those last units.
-        for _ in 0..36 { if r.playing() { r.put(q.v3(m.x, m.y, r.hi(e).z + 26.0)); r.steps(10) } }
+        // From above the plate that may cover it, 8 units higher: a player inside of a moving door turns it round, and then the map is out of step.
+        for _ in 0..18 { if r.playing() { r.put(q.v3(m.x, m.y, r.hi(e).z + 38.0)); r.steps(20) } }
+    }
+}
+
+/// The rune before anything else and without a walk: some exits are so near that the player would fall into them.
+fn Rig.take_rune(mut r: Rig) needs { std.sys.Stdio } {
+    for e in r.all("item_sigil") {
+        let bit: i32 = r.g.sv.vm.f(e, progs.E_SPAWNFLAGS).to_i32() & 15
+        let m: q.Vec3 = r.middle(e)
+        r.put(m)
+        r.steps(6)
+        if (r.g.sv.vm.gf(progs.G_SERVERFLAGS).to_i32() & bit) != bit { r.fault("the rune $bit of ${r.g.sv.name} is not given") }
     }
 }
 
@@ -184,7 +195,7 @@ fn Rig.fight_boss(mut r: Rig) -> str needs { std.sys.Stdio } {
     for round in 0..8 {
         for name in ["pillar1", "pillar2", "shock"] { r.press(name) }
         r.steps(400)
-        if round == 0 { for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }; r.steps(300) }
+        if round == 0 { r.take_rune(); r.steps(300) }
         let left: Vec<u32> = r.all("monster_boss")
         if left.len() == 0 || r.g.sv.vm.f(left[0], progs.E_HEALTH) <= 0.0 { return "boss dead after $round strikes" }
     }
@@ -244,8 +255,7 @@ pub fn Rig.visit(mut r: Rig, map: str, to: str, tour: bool) -> Visit needs { std
     let v = Visit { map: map.clone(), exit: to.clone() }
     let from: f64 = r.played
     if r.all("monster_boss").len() > 0 { v.note = r.fight_boss() }
-    // The rune first: some exits are so near that the tour falls into them.
-    for e in r.all("item_sigil") { if r.playing() { let _ = r.touch(e) } }
+    r.take_rune()
     let exits: Vec<str> = r.exits()
     if tour { r.tour() }
     // The way through the map may lead into an exit, not always into this one.
