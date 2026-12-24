@@ -80,8 +80,9 @@ GAMES = {
     "rules-restart": Game("q", "qqc", seconds=20, extra={"server": [(6, "restart"), (10, "restart"), (14, "map lqdm3")]}),
     # bad lines
     "line-delay": Game("q", "qqc", relay="--delay 50 --jitter 10", smooth=True),
-    "line-loss": Game("q", "qqc", relay="--delay 30 --jitter 30 --loss 10 --dup 5", smooth=True, seconds=20, lag=6),
-    "line-loss-c": Game("c", "qqc", relay="--delay 30 --jitter 30 --loss 10 --dup 5", smooth=True, seconds=20, lag=6),
+    # QuakeSpasm asks a server three times and gives up, so what a player says to get in always arrives here. "saw-loss" loses that too.
+    "line-loss": Game("q", "qqc", relay="--delay 30 --jitter 30 --loss 10 --dup 5 --quiet-connect", smooth=True, seconds=20, lag=6),
+    "line-loss-c": Game("c", "qqc", relay="--delay 30 --jitter 30 --loss 10 --dup 5 --quiet-connect", smooth=True, seconds=20, lag=6),
     "line-cut": Game("q", "qqc", relay="--delay 10 --cut 6 9", seconds=18, lag=6),
     # a fast screen, and the 20 messages a second of a real dedicated server
     "line-fast": Game("q", "qqc", smooth=True, fps=200, args={"server": ["-fps", "72"]}, extra={i: [(0, "host_maxfps 250")] for i in range(3)}),
