@@ -1,0 +1,74 @@
+// docs/playing.md names only settings and commands that exist, with their real defaults, and every setting that has a row in the menu.
+namespace ui
+
+/// The words between backticks of one cell.
+priv fn docs_names(cell: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts: Vec<str> = cell.split("`")
+    let i: u64 = 1
+    while i < parts.len() {
+        out.push(parts[i].clone())
+        i += 2
+    }
+    out
+}
+
+/// The cells of each row below a header that starts with `head`.
+priv fn docs_rows(text: str, head: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let inside: bool = false
+    for l in text.lines() {
+        if !l.starts_with("|") { inside = false; continue }
+        if l.starts_with("| $head |") { inside = true; continue }
+        if !inside || l.starts_with("|---") { continue }
+        let cells: Vec<str> = []
+        for c in l.split("|") { cells.push(c.trim().clone()) }
+        out.push(cells)
+    }
+    out
+}
+
+test "docs/playing.md: settings and their defaults" {
+    provide { std.sys.Host } {
+        let text: str = std.sys.Fs.read_text("docs/playing.md")?
+        let cx: q.Ctx = q.Ctx.new()
+        let _ = Ui.new(mut cx)
+        let named: Vec<str> = []
+        let wrong: str = ""
+        for row in docs_rows(text, "Setting | Default") {
+            for name in docs_names(row[1]) {
+                named.push(name.clone())
+                let .Some(at) = cx.cv.find(name) else { wrong.push("no setting $name\n"); continue }
+                let want: str = cx.cv.list[at].reset.clone()
+                if q.atof(row[2]) != q.atof(want) { wrong.push("$name is $want and not ${row[2]}\n") }
+            }
+        }
+        assert named.len() > 90
+        for page in [Page.Video, .Graphics, .Sound, .Game, .Mouse] {
+            for r in page_rows(page) {
+                let has_cvar: bool = match r.kind { .Slider | .Switch | .Choice => true, _ => false }
+                if has_cvar && !named.contains(cx.cv.list[r.cv.tag()].name) { wrong.push("${cx.cv.list[r.cv.tag()].name} is in the menu only\n") }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), wrong)
+    }
+}
+
+test "docs/playing.md: commands" {
+    provide { std.sys.Host } {
+        let text: str = std.sys.Fs.read_text("docs/playing.md")?
+        let cx: q.Ctx = q.Ctx.new()
+        let known: Vec<str> = []
+        for c in q.cmd_names() { known.push(c.name.clone()) }
+        let rows: Vec<Vec<str>> = docs_rows(text, "Command")
+        assert rows.len() > 15
+        let wrong: str = ""
+        for row in rows {
+            for line in docs_names(row[1]) {
+                let word: str = line.split(" ")[0].clone()
+                if !known.contains(word) && cx.cv.find(word).is_none() { wrong.push("no command $word\n") }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), wrong)
+    }
+}

@@ -1,0 +1,100 @@
+// The spellings that docs/blood.md warns about do what it says. When a new compiler cures one, its test fails here:
+// then take it out of docs/blood.md and docs/porting.md.
+namespace q
+
+@derive(Copy)
+struct LangEnt { hp: i32 }
+
+test "blood.md: let copies an element" {
+    let ents: Vec<LangEnt> = [LangEnt { hp: 100 }]
+    let e = ents[0]
+    e.hp -= 10
+    assert ents[0].hp == 100
+    ents[0].hp -= 10
+    assert ents[0].hp == 90
+    for x in mut ents { x.hp -= 10 }
+    assert ents[0].hp == 80
+}
+
+priv fn lang_read(mut at: u64) -> u64 {
+    at += 1
+    10
+}
+test "blood.md: x += f(mut x) loses what f wrote" {
+    let at: u64 = 0
+    at += lang_read(mut at)
+    assert at == 10
+    at = 0
+    let n = lang_read(mut at)
+    at += n
+    assert at == 11
+}
+
+priv fn lang_add(mut v: Vec<u64>) -> u64 {
+    v.push(7)
+    v.len()
+}
+priv fn lang_length(v: Vec<u64>, _added: u64) -> u64 { v.len() }
+test "blood.md: f(v, g(mut v)) sees v after g" {
+    let v: Vec<u64> = []
+    assert lang_length(v, lang_add(mut v)) == 1
+}
+
+test "blood.md: f(mut if ..) fills a copy" {
+    let a: Vec<u64> = []
+    let b: Vec<u64> = []
+    let left: bool = true
+    let _ = lang_add(mut if left { a } else { b })
+    assert a.len() == 0
+}
+
+struct LangBad {}
+priv fn lang_fails() -> u64 fails { LangBad } { fail LangBad {} }
+priv fn lang_sum(v: Vec<u64>, i: u64) -> u64 fails { LangBad } { v[i] + lang_fails()? }
+test "blood.md: v[i] + f()? hides a bad index" { assert (lang_sum([1], 5) ?? 99) == 99 }
+
+priv fn lang_rounds() -> u64 {
+    let n: u64 = 0
+    loop {
+        if n == 3 { return n }
+        n += 1
+        lang_length([], n)
+    }
+    n + 100
+}
+test "blood.md: a loop that ends in a value runs once" { assert lang_rounds() == 101 }
+
+priv fn lang_minutes(hours: Option<i64>, unit: i64) -> i64 { hours ?? (return -1) * unit }
+test "blood.md: ?? (return ..) * c drops the factor" { assert lang_minutes(.Some(2), 60) == 2 }
+
+test "blood.md: a minus belongs to the number" { assert -5i64.abs() == 5 }
+
+test "blood.md: an index in a text needs braces" {
+    let args: Vec<u64> = [7, 8]
+    assert "$args[0]" == "[7, 8][0]"
+    assert "${args[0]}" == "7"
+}
+
+test "blood.md: an f32 literal without suffix is rounded twice" {
+    let a: f32 = 7.038531e-26
+    let b = 7.038531e-26f32
+    assert a.to_bits() != b.to_bits()
+}
+
+test "blood.md: what differs from C on purpose" {
+    let big: f32 = 1.0e20
+    let zero: f32 = 0.0
+    let nan: f32 = zero / zero.black_box()
+    assert big.to_i32() == 2147483647
+    assert nan.to_i32() == 0
+    assert (0.0 - zero).to_bits() == 0u32
+    assert (-zero).to_bits() == 0x8000_0000u32
+    let v: Vec<u64> = [1, 2]
+    let rounds: u64 = 0
+    for i in 0..v.len() {
+        if i < 2 { v.push(i) }
+        rounds += 1
+    }
+    assert rounds == 2
+    assert v.len() == 4
+}
