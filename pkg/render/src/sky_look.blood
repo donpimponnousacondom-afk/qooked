@@ -59,7 +59,8 @@ pub fn look_of(mut b: SkyLayer, f: SkyLayer, k: SkyKeys, ground: q.Vec3) -> SkyL
     // Bright parts leave the range of paper, more so the more a picture has to say.
     o.bright = std.f32.max(0.002, std.f32.max(b.high, if front > 0.0 { f.high } else { 0.0 }) * 0.8)
     o.boost = std.f32.clamp(contrast * 3.0, 0.0, 1.5)
-    if n > 0 {
+    // By day the single bright pixels are only the grain of the picture.
+    if n > 20 && lum(all) < 0.04 {
         let light: q.Vec3 = b.star_light.add(f.star_light)
         o.star_color = light.scale(1.0 / std.f32.max(0.0001, lum(light)))
         // Stars per pixel of the picture; a quarter of the grid at most.

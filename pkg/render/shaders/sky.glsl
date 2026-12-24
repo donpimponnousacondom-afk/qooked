@@ -49,7 +49,7 @@ vec4 sky_tex(uint img, vec2 p, float spread, float size) {
 vec3 sky_back(SkyRef s, vec2 p, float spread) {
   vec4 n = sky_tex(s.noise, p * 0.37 + s.back_shift.zw, spread * 0.37, 512.0);
   vec4 f = sky_tex(s.noise, p * 1.9 + s.fine_shift.xy, spread * 1.9, 512.0);
-  vec4 c = sky_tex(s.back, p + s.back_shift.xy + (n.xy - 0.5) * 0.35 + (f.xy - 0.5) * 0.05, spread, 512.0);
+  vec4 c = sky_tex(s.back, p + s.back_shift.xy + (n.xy - 0.5) * 0.10 + (f.xy - 0.5) * 0.03, spread, 512.0);
   float k = 1.0 + s.detail * ((f.z - 0.5) * 1.5 + (n.z - 0.5) * 0.9);
   return c.rgb * max(k, 0.1);
 }
@@ -57,9 +57,9 @@ vec3 sky_back(SkyRef s, vec2 p, float spread) {
 vec4 sky_front(SkyRef s, vec2 p, float spread) {
   vec4 n = sky_tex(s.noise, p * 0.43 + s.front_shift.zw, spread * 0.43, 512.0);
   vec4 f = sky_tex(s.noise, p * 2.3 + s.fine_shift.zw, spread * 2.3, 512.0);
-  vec4 c = sky_tex(s.front, p + s.front_shift.xy + (n.xy - 0.5) * 0.4 + (f.xy - 0.5) * 0.06, spread, 512.0);
+  vec4 c = sky_tex(s.front, p + s.front_shift.xy + (n.xy - 0.5) * 0.12 + (f.xy - 0.5) * 0.035, spread, 512.0);
   float d = c.a + (f.z - 0.5) * 0.55 + (n.z - 0.5) * 0.3 + (f.w - 0.5) * 0.12;
-  return vec4(c.rgb, smoothstep(0.32, 0.95, d));
+  return vec4(c.rgb, smoothstep(0.3, 1.0, d));
 }
 
 uint sky_hash(uvec3 v) {
@@ -74,7 +74,7 @@ vec3 sky_stars(SkyRef s, vec3 d, float pixel) {
   vec3 a = abs(d);
   uint side = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0u : 1u) : a.y >= a.z ? (d.y > 0.0 ? 2u : 3u) : (d.z > 0.0 ? 4u : 5u);
   vec3 q = side < 2u ? vec3(d.yz, a.x) : side < 4u ? vec3(d.xz, a.y) : vec3(d.xy, a.z);
-  vec2 g = (q.xy / q.z * 0.5 + 0.5) * 72.0;
+  vec2 g = (atan(q.xy / q.z) * (2.0 / PI) + 0.5) * 72.0;       // cells of nearly the same size everywhere
   vec3 sum = vec3(0);
   for (int i = 0; i < 4; i++) {
     ivec2 cell = ivec2(floor(g - 0.5)) + ivec2(i & 1, i >> 1);
@@ -82,7 +82,7 @@ vec3 sky_stars(SkyRef s, vec3 d, float pixel) {
     uint h = sky_hash(uvec3(cell, side));
     if (float(h & 1023u) / 1023.0 > s.stars) continue;
     vec2 at = vec2(cell) + 0.15 + 0.7 * vec2((h >> 10) & 255u, (h >> 18) & 255u) / 255.0;
-    vec2 u = at / 36.0 - 1.0;
+    vec2 u = tan((at / 36.0 - 1.0) * (PI / 4.0));
     vec3 v = side < 2u ? vec3(side == 0u ? 1.0 : -1.0, u) : side < 4u ? vec3(u.x, side == 2u ? 1.0 : -1.0, u.y) : vec3(u, side == 4u ? 1.0 : -1.0);
     vec3 off = d - normalize(v);
     float size = 0.00055, w = max(size, pixel * 0.6), mag = float(h >> 26) / 63.0;
@@ -125,7 +125,7 @@ vec3 sky_draw(SkyRef s, vec3 d, float pixel, float sharp) {
   }
   c += c * s.boost * smoothstep(s.bright, s.bright * 3.0, luminance(c));
   c += s.sun_color * thin * (0.03 * pow(toward, 12.0) + 0.12 * pow(toward, 180.0));
-  c = mix(c, s.haze, 0.8 * exp(-up * 7.0));
+  c = mix(c, s.haze, exp(-up * 9.0));
   if (sharp > 0.0) {
     if (s.stars > 0.0) c += sky_stars(s, d, pixel) * thin * smoothstep(0.0, 0.25, up);
     // Half a degree wide, soft at its edge.
