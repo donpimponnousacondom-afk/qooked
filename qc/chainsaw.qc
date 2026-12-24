@@ -429,7 +429,7 @@ THE PLAYER
 */
 
 // Poses of player.mdl, counted from the $frame list in player.qc.
-#define POSE_HOLD	17		// axstnd1
+#define POSE_HOLD	12		// stand1: with both hands, and no axe to be seen
 #define POSE_CUT1	103		// nailatt1: both arms forward, shaking
 #define POSE_CUT2	104		// nailatt2
 
