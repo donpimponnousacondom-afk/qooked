@@ -1,0 +1,112 @@
+// The scenes that a real game gives the renderer: server, client and view together.
+namespace host
+
+fn play(map: str) -> Game needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f: q.Files = q.Ctx.new().files
+    f.add_file("progs.dat", std.sys.Fs.read("data/progs.dat")?)
+    f.add_file("gfx.wad", std.sys.Fs.read("data/gfx.wad")?)
+    for dir in ["progs", "gfx"] {
+        for e in std.sys.Fs.list("data/$dir")? { f.add_file("$dir/${e.name}", std.sys.Fs.read("data/$dir/${e.name}")?) }
+    }
+    for e in std.sys.Fs.list("data/maps")? {
+        if e.name.starts_with("b_") || e.name.starts_with("$map.") { f.add_file("maps/${e.name}", std.sys.Fs.read("data/maps/${e.name}")?) }
+    }
+    let g: Game = Game.new(move f, [])
+    g.exact = true
+    g.cx.cmd.text = ""
+    g.cl.cls.demonum = -1
+    g.ui.dest = .Game
+    g.cx.cmd.add("map $map\n")
+    g
+}
+
+/// What was seen since the start.
+struct Seen { parts: u64 = 0, lights: u64 = 0, blue: u64 = 0, warm: u64 = 0, cuts: u64 = 0, bolts: u64 = 0, blends: u64 = 0, kinds: [u64; 9] = [0; 9], tail: f32 = 0.0, hurt: f32 = 0.0, bad: u64 = 0, guns: u64 = 0, far: f32 = 0.0 }
+
+fn run(mut g: Game, frames: u64, mut s: Seen) {
+    let eye: q.Vec3 = g.scene.view.org
+    for _ in 0..frames {
+        let _ = g.frame(1.0 / 72.0)
+        s.parts = std.num.max(s.parts, g.scene.parts.len())
+        s.lights = std.num.max(s.lights, g.scene.lights.len())
+        for l in g.scene.lights { if l.color.z > l.color.x { s.blue += 1 } else { s.warm += 1 } }
+        for p in g.scene.parts { s.kinds[p.kind.tag()] += 1 }
+        for d in g.scene.ents {
+            if d.glow == 1.0 { s.bolts += 1 }
+            if d.lerp > 0.0 && d.lerp < 1.0 { s.blends += 1 }
+            if !std.f32.is_finite(d.org.x) || !std.f32.is_finite(d.angles.y) { s.bad += 1 }
+        }
+        if g.scene.cut { s.cuts += 1 } else { s.far = std.f32.max(s.far, g.scene.view.org.sub(eye).length()) }
+        eye = g.scene.view.org
+        if g.scene.gun.is_some() { s.guns += 1 }
+        s.hurt = std.f32.max(s.hurt, g.scene.hurt)
+    }
+}
+
+/// Turns the player to where the view is longest.
+fn face_the_open(mut g: Game) {
+    let best: f32 = 0.0
+    for i in 0..72 {
+        let yaw: f32 = i.to_f32() * 5.0
+        let dir: q.Vec3 = q.angle_vectors(q.v3(0.0, yaw, 0.0)).forward
+        let len: f32 = cl.trace_line(g.cl, g.cl.eye, g.cl.eye.ma(4000.0, dir)).sub(g.cl.eye).length()
+        if len > best { best = len; g.cl.st.viewangles.y = yaw }
+    }
+    g.cl.st.viewangles.x = 0.0
+}
+
+fn say(name: str, s: Seen) needs { std.sys.Stdio } {
+    let k: str = ""
+    for n in s.kinds { k.push(" $n") }
+    std.sys.Stdio.eprintln("$name: most ${s.parts} particles, ${s.lights} lights (${s.blue} blue, ${s.warm} warm), ${s.cuts} cuts, ${s.bolts} bolts, ${s.blends} blends, ${s.guns} guns, hurt ${s.hurt}, fastest ${s.far}, kinds$k")
+}
+
+test "a game shows its weapons as they are" {
+    provide { std.sys.Host } {
+        let g: Game = play("lq_e1m1")?
+        let s = Seen {}
+        run(mut g, 40, mut s)
+        say("start", s)
+        assert g.errors == 0 && g.scene.world.is_some() && g.scene.map_serial == 1
+        assert s.cuts >= 1 && s.guns > 0
+        assert g.scene.ents.len() > 5
+        let still: q.Vec3 = g.scene.view.org
+
+        s = Seen {}
+        g.cx.cmd.add("+forward\n")
+        run(mut g, 40, mut s)
+        g.cx.cmd.add("-forward\n")
+        say("walk", s)
+        assert s.cuts == 0 && s.far > 1.0 && s.far < 12.0
+        assert g.scene.view.org.sub(still).length() > 50.0
+
+        s = Seen {}
+        face_the_open(mut g)
+        g.cx.cmd.add("god\ngive 7\nimpulse 9\n+attack\n")
+        run(mut g, 100, mut s)
+        say("rockets", s)
+        assert s.kinds[q.PartKind.Fire.tag()] > 100 && s.warm > 5 && s.parts > 100
+        assert s.kinds[q.PartKind.Smoke.tag()] > 10
+
+        s = Seen {}
+        g.cx.cmd.add("impulse 8\n")
+        run(mut g, 150, mut s)
+        say("lightning", s)
+        assert s.bolts > 20 && s.blue > 20
+
+        s = Seen {}
+        g.cx.cmd.add("-attack\n")
+        run(mut g, 20, mut s)
+        g.cx.cmd.add("impulse 2\n+attack\n")
+        run(mut g, 100, mut s)
+        say("shotgun", s)
+        assert s.kinds[q.PartKind.Spark.tag()] > 50
+        g.cx.cmd.add("-attack\n")
+
+        // Another map, and the same one again.
+        g.cx.cmd.add("restart\n")
+        s = Seen {}
+        run(mut g, 40, mut s)
+        assert g.errors == 0 && g.scene.map_serial == 2 && s.cuts >= 1
+    }
+}
