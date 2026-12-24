@@ -201,7 +201,7 @@ net() {
   mkdir -p "$(game)"; printf 'r_quality "0"\nname "Tester"\n' > "$(game)/config.cfg"
   start player -width 480 -height 300 --validate +connect 127.0.0.1:27555
   window
-  await 'Using protocol' 60 && drawn 01_joined 150
+  await 'Using protocol' 60 && { drawn 01_joined 150; line "say I am here"; await "I am here" 150; snap 01_joined; }
   echo status >&8; sleep 1
   grep -q 'Tester' "$here/server.txt" && ok "the server lists the player" || wrong "the server does not know the player"
   echo 'say hello from the terminal' >&8
@@ -233,7 +233,7 @@ menus() { # what the first part leaves out, on a map from the command line
   start menus -condebug --validate +map "$map"
   window || return
   await 'Using protocol' 60 || return
-  drawn 01_level || return
+  save 150 || return; snap 01_level                  # a game that can be saved is one that is drawn
   keys Escape Down Down Return; sleep 1; snap 02_options
   keys Down Down Down Down Down Return; sleep 1; snap 03_controls
   keys Return k; sleep 1; snap 04_key_bound          # the first command gets the key K
@@ -270,11 +270,11 @@ restart() { # the renderer closes and starts again in the middle of a game, as a
   desk 486
   start restart --validate +map "$map"
   window || return
-  drawn 01_before || return
-  await 'Using protocol' 1
+  await 'Using protocol' 60 || return
+  save 150 || return; snap 01_before
   line 'vid_hdr 2'                                   # another format of the picture needs a new renderer
   await 'ray tracing' 60 || return
-  sleep 2; drawn 02_after
+  save 150; snap 02_after
   line quit
   finish 0
   quiet

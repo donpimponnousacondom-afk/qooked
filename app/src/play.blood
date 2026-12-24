@@ -253,6 +253,7 @@ fn Desk.take_input(mut d: Desk) needs { plat.Host } {
     if d.input.mouse_x != x || d.input.mouse_y != y { d.moved = plat.Host.now_ns() }
     let held: bool = d.input.is_down(q.K_MOUSE1)
     // First the place, then the click that means it.
+    if d.input.resized || plat.Host.now_ns() < d.settle { ui.mouse_rests(mut d.g.ui, d.input.mouse_x, d.input.mouse_y) }
     if !d.grab { ui.menu_mouse(mut d.g.cx, mut d.g.ui, d.input.mouse_x, d.input.mouse_y, held) }
     let acts: Vec<plat.Action> = std.mem.take(mut d.input.acts)
     for a in acts {
