@@ -125,6 +125,10 @@ fn Conn.ask(mut k: Conn, mut out: Vec<Datagram>) {
 
 /// The waiting of _Datagram_Connect: three requests, 2.5 seconds for each.
 fn Net.tick_connect(mut n: Net, now: f64, i: u64) {
+    if n.conns[i].seek.is_some() {
+        if !n.searching(now) { n.sought(now, i) }
+        return
+    }
     if !n.conns[i].host.is_empty() || now - n.conns[i].last_message < 2.5 { return }
     if n.conns[i].tries >= 3 {
         n.text.push("No Response\n")
@@ -134,6 +138,26 @@ fn Net.tick_connect(mut n: Net, now: f64, i: u64) {
     n.text.push("still trying...\n")
     n.conns[i].last_message = now
     n.conns[i].ask(mut n.out)
+}
+
+/// The second half of NET_Connect: the servers nearby have answered.
+priv fn Net.sought(mut n: Net, now: f64, i: u64) {
+    let want: str = n.conns[i].seek.clone() ?? ""
+    n.conns[i].seek = .None
+    n.conns[i].last_message = now
+    if want.is_empty() && n.found.len() != 1 {
+        n.text.push(n.found_text())
+        n.lose(i, if n.found.len() == 0 { "No server found" } else { "More than one server found" })
+        return
+    }
+    let at: str = if want.is_empty() { n.found[0].address.clone() } else { n.listed(want) ?? want }
+    let .Some(to) = n.destination(at) else {
+        n.text.push("Could not resolve $at\n")
+        n.lose(i, "Could not resolve $at")
+        return
+    }
+    n.text.push("trying...\n")
+    n.conns[i].go(mut n.out, to)
 }
 
 /// The answer to CCREQ_CONNECT.
@@ -196,6 +220,22 @@ pub fn Net.search(mut n: Net, now: f64) {
     n.shout()
 }
 pub fn Net.searching(n: Net, now: f64) -> bool { now >= n.search_start && now - n.search_start < SEARCH_TIME }
+/// The address of a server in the list.
+fn Net.listed(n: Net, name: str) -> Option<str> {
+    for f in n.found { if q.same_nocase(f.name.trim(), name.trim()) { return .Some(f.address.clone()) } }
+    .None
+}
+/// A name for the list. As in C equal ones get a number, or only the first could be chosen by its name. "local" is the server in this
+/// program.
+priv fn Net.listable(n: Net, name: str) -> str {
+    let out: str = name.clone()
+    let number: u32 = 0
+    while q.same_nocase(out.trim(), "local") || n.listed(out) is .Some {
+        out = "${short(name, 15 - "$number".len())}$number"
+        number += 1
+    }
+    out
+}
 /// The servers found so far, by name.
 pub fn Net.found(n: Net) -> Vec<ServerInfo> {
     let v: Vec<ServerInfo> = n.found.clone()
@@ -251,7 +291,7 @@ priv fn Net.ask_rule(mut n: Net, after: str) {
 }
 priv fn Net.query_start(mut n: Net, now: f64, host: str) -> bool {
     let want: str = host.trim().clone()
-    for f in n.found { if q.same_nocase(f.name.trim(), want) { want = f.address.clone(); break } }
+    if !want.is_empty() { want = n.listed(want) ?? want }
     let .Some(a) = n.host_address(want) else {
         n.text.push("Could not resolve $want\n")
         return false
@@ -280,7 +320,7 @@ priv fn Net.heard_control(mut n: Net, now: f64, from: Addr, mut r: q.MsgReader) 
         let version: i32 = r.byte()
         if r.bad { return }
         if version != PROTOCOL { name = "*$name" }
-        n.found.push(ServerInfo { name, map, users: users.to_u32(), max_users: most.to_u32(), address })
+        n.found.push(ServerInfo { name: n.listable(name), map, users: users.to_u32(), max_users: most.to_u32(), address })
     } else if command == REP_PLAYER_INFO && now < n.query_until && from == n.query {
         let _ = r.byte()
         let name: str = r.string()
