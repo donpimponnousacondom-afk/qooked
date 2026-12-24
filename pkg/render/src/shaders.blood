@@ -1,0 +1,69 @@
+// Loads compiled shaders from the game files and makes pipelines of them. tools/shaders.sh compiles them.
+namespace render
+
+pub struct Shaders {
+    /// The card traces rays: take the version of a shader that does.
+    pub rays: bool = false
+    /// Pipelines made so far, by name of the shader.
+    pub made: Map<str, u32> = Map.new()
+}
+
+/// The code of `shaders/<name>.spv`.
+pub fn Shaders.code(sh: Shaders, cx: q.Ctx, name: str) -> Vec<u32> fails { RenderError } {
+    let file: str = "shaders/$name.spv"
+    let plain: str = "shaders/$name.norays.spv"
+    if !sh.rays && cx.files.has(plain) { file = plain }
+    let .Some(at) = cx.files.find(file) else { fail RenderError { why: "$file is missing. Run tools/shaders.sh" } }
+    let d: [u8] = cx.files.view(at)
+    if d.len() < 20 || d.len() % 4 != 0 { fail RenderError { why: "$file is broken" } }
+    let out: Vec<u32> = Vec.with_capacity(d.len() / 4)
+    for i in 0..d.len() / 4 { out.push(std.bytes.load_u32_le(d, i * 4)) }
+    out
+}
+
+/// The pipeline of a compute shader, for instance "post_bloom.comp". Made once.
+pub fn Shaders.compute(mut sh: Shaders, cx: q.Ctx, name: str) -> u32 needs { gpu.Vk } fails { RenderError } {
+    if sh.made.lookup(name) is .Some(p) { return p }
+    let code: Vec<u32> = sh.code(cx, name)?
+    let pipe: u32 = gpu.Vk.compute_new(code.view_of())
+    if pipe == 0 { fail RenderError { why: "$name: ${gpu.error_text()}" } }
+    sh.made.set(name.clone(), pipe)
+    pipe
+}
+
+/// A pipeline that draws. The caller keeps it.
+pub fn Shaders.raster(sh: Shaders, cx: q.Ctx, desc: gpu.RasterDesc, vs: str, fs: str) -> u32 needs { gpu.Vk } fails { RenderError } {
+    let v: Vec<u32> = sh.code(cx, vs)?
+    let f: Vec<u32> = sh.code(cx, fs)?
+    let pipe: u32 = gpu.Vk.raster_new(desc, v.view_of(), f.view_of())
+    if pipe == 0 { fail RenderError { why: "$vs, $fs: ${gpu.error_text()}" } }
+    pipe
+}
+
+/// Push constants: the address of the frame, then the numbers of the pass.
+pub fn push(fr: Frame, nums: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(nums.len() + 2)
+    out.push((fr.addr & 0xffff_ffff).to_u32())
+    out.push((fr.addr >> 32).to_u32())
+    for n in nums { out.push(n) }
+    out
+}
+
+/// Runs a compute shader over a picture of w x h pixels in groups of 8 x 8, then waits for its results.
+pub fn over(fr: Frame, pipe: u32, w: u32, h: u32, nums: [u32]) needs { gpu.Vk } {
+    let p: Vec<u32> = push(fr, nums)
+    gpu.Vk.dispatch(pipe, (w + 7) / 8, (h + 7) / 8, 1, p.view_of())
+    gpu.Vk.barrier()
+}
+
+/// A number with a fraction for push constants.
+@inline
+pub fn bits(f: f32) -> u32 { f.to_bits() }
+
+/// An image of the rendered or finished size, to be written by compute shaders and read by all.
+pub fn new_image(w: u32, h: u32, format: u32, usage: u32) -> u32 needs { gpu.Vk } fails { RenderError } {
+    let i: u32 = gpu.Vk.img_new(gpu.ImageDesc { w, h, format, usage })
+    if i == 0 { fail RenderError { why: "no image of $w x $h: ${gpu.error_text()}" } }
+    i
+}
+pub const RW: u32 = 3

@@ -1,0 +1,8 @@
+// The renderer: what the client's scene looks like on the screen. Design and rules: docs/rendering.md.
+Package {
+    name: "render"
+    src: "src"
+    deps: [Dep { name: "q" }, Dep { name: "model" }, Dep { name: "gpu" }]
+    test_caps: [.Fs, .Env]
+    ffi: Ffi { symbols: ["qvk_*"] }
+}
