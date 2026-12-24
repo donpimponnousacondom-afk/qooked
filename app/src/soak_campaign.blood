@@ -140,7 +140,7 @@ fn Rig.shoot(mut r: Rig, e: u32) needs { std.sys.Stdio } {
 
 /// Everything on the map once: monsters, buttons, triggers, things to pick up. Leaves the exits, the skill and what kills.
 fn Rig.tour(mut r: Rig) needs { std.sys.Stdio } {
-    r.say("god")
+    r.say("god 1")
     r.say("impulse 9")
     r.steps(10)
     let map: str = r.g.sv.name.clone()
@@ -172,14 +172,15 @@ fn Rig.press(mut r: Rig, target: str) needs { std.sys.Stdio } {
     for e in r.all("func_button") {
         if !r.playing() || r.g.sv.vm.s(e, progs.E_TARGET) != target { continue }
         let m: q.Vec3 = r.middle(e)
-        for _ in 0..90 { if r.playing() { r.put(q.v3(m.x, m.y, r.hi(e).z + 26.0)); r.steps(4) } }
+        // Ten frames: the player has to fall those last units.
+        for _ in 0..36 { if r.playing() { r.put(q.v3(m.x, m.y, r.hi(e).z + 26.0)); r.steps(10) } }
     }
 }
 
 /// Chthon. The first lightning opens the cage of the rune, the rune wakes the boss, the next ones kill.
 /// Who takes the rune through the bars finds the buttons covered for good, so the order matters.
 fn Rig.fight_boss(mut r: Rig) -> str needs { std.sys.Stdio } {
-    r.say("god")
+    r.say("god 1")
     for round in 0..8 {
         for name in ["pillar1", "pillar2", "shock"] { r.press(name) }
         r.steps(400)
@@ -291,6 +292,14 @@ fn Rig.walls(r: Rig, class: str) -> i32 {
     out
 }
 
+/// One map alone, to look at it closely.
+pub fn one_map(mut r: Rig, map: str, to: str) -> Vec<Visit> needs { std.sys.Stdio } {
+    r.steps(1)
+    r.say("map $map")
+    if !r.arrive(map) { r.fault("$map does not start"); return [] }
+    [r.visit(map, to)]
+}
+
 /// The whole game on one skill: a table row for each map.
 pub fn campaign(mut r: Rig, skill: i32) -> Vec<Visit> needs { std.sys.Stdio } {
     let rows: Vec<Visit> = []
@@ -348,7 +357,7 @@ pub fn campaign(mut r: Rig, skill: i32) -> Vec<Visit> needs { std.sys.Stdio } {
 fn Rig.the_end(mut r: Rig) -> Visit needs { std.sys.Stdio } {
     let v = Visit { map: "lq_end", exit: "finale" }
     let from: f64 = r.played
-    r.say("god")
+    r.say("god 1")
     r.steps(600)
     for e in r.all("trigger_teleport") { v.how = r.touch(e) }
     for _ in 0..3000 {
