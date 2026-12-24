@@ -52,9 +52,9 @@ void main() {
   vec3 tint = p.color, glow = vec3(0);
   if (p.kind == SAW_SPARK) {
     // White-hot at first, then yellow, orange and dark red.
-    float hot = p.life * (p.a == 1u ? 1.15 : 0.95) + 0.12 * r1;
+    float hot = p.life * (p.a == 1u ? 1.05 : 0.88) + 0.12 * r1;
     vec3 c0 = fx_heat(hot);
-    if (p.a == 1u) c0 = mix(c0, vec3(1.0, 0.93, 0.82) * max3(c0), 0.65 * smoothstep(0.45, 1.0, hot));
+    if (p.a == 1u) c0 = mix(c0, vec3(1.0, 0.93, 0.82) * max3(c0), 0.55 * smoothstep(0.62, 1.05, hot));
     glow = c0 * p.glow;
     streak = p.a == 1u ? 0.020 : 0.015;
     hide = 0.0;
@@ -66,11 +66,21 @@ void main() {
     hide = uintBitsToFloat(p.a) * smoothstep(0.0, 0.6, p.life) * smoothstep(1.0, 0.90, p.life);
   }
   float z = max(dot(p.pos - F.eye, F.fwd), 0.01);
+  // What flies right past the eye would cover half of the picture: smaller and fainter there.
+  if (p.kind == SAW_DROP || p.kind == SAW_CHIP) {
+    size = min(size, (p.kind == SAW_DROP ? 0.013 : 0.024) * z);
+    hide *= smoothstep(4.0, 14.0, z);
+    streak *= smoothstep(4.0, 26.0, z);
+  } else if (p.kind == SAW_SPARK) {
+    size = min(size, 0.0045 * z);
+    streak *= smoothstep(2.0, 40.0, z);
+    glow *= smoothstep(3.0, 14.0, z);
+  }
   float px = 2.0 * F.tan_y * z / float(F.size.y);
-  float grown = max(size, (p.kind == SAW_SPARK ? 0.62 : 0.75) * px);
+  float grown = max(size, (p.kind == SAW_SPARK ? 1.05 : 0.8) * px);
   float thin = size / grown;
   // A spark keeps more of its light than its size says: that is what makes it sparkle.
-  hide *= thin * thin; glow *= p.kind == SAW_SPARK ? mix(thin, 1.0, 0.25) : thin * thin;
+  hide *= thin * thin; glow *= p.kind == SAW_SPARK ? mix(thin, 1.0, 0.12) : thin * thin;
   size = grown;
 
   vec3 back = p.dir * streak;

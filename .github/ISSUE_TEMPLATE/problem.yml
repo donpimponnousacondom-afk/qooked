@@ -1,0 +1,48 @@
+name: Something is wrong
+description: It does not start, it looks or sounds wrong, it plays differently from Quake
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what should have happened? A picture helps (F12 in the game takes one).
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How can we see it too?
+      placeholder: "Map, place, what you did. In the console, `viewpos` tells where you stand."
+  - type: dropdown
+    id: data
+    attributes:
+      label: Which game?
+      options:
+        - LibreQuake
+        - Quake, the original
+        - A mission pack or a mod (say which one above)
+        - It does not get that far
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      description: Linux distribution and desktop, or Windows; graphics card and driver
+      placeholder: Fedora 43, KDE on Wayland, Radeon RX 7800 XT, Mesa 26.2
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `./qooked --version` says, or the commit
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Text of the console
+      description: Start with `./qooked -condebug`, let it happen again and paste `~/.local/share/qooked/id1/qconsole.log`. On Windows paste `qooked.log` from `%APPDATA%\qooked`. A line with `blood trap:` is the most important one.
+      render: text

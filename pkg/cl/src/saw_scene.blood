@@ -92,8 +92,28 @@ priv fn hold_saw(mut c: Client, mut d: q.DrawEnt) {
     out.left = mapped[1]
     out.up = mapped[2]
     out.speed = c.st.velocity
+    if out.bites { meet(mut out, c.v.org) }
     out.wet = contents_at(c, out.place(0.0, 0.0, 0.0)) <= q.CONTENTS_WATER && c.eye_contents <= q.CONTENTS_WATER
     c.v.saw.all[0].now = out
+}
+
+/// The server says where its line hit. What one sees is the bar: there the work is done.
+priv fn meet(mut s: q.Saw, eye: q.Vec3) {
+    let long: f32 = std.f32.max(s.ahead.dot(s.ahead), 0.01)
+    let way: q.Vec3 = s.wall.sub(s.root)
+    let along: f32 = way.dot(s.ahead) / long
+    if s.stuff != .Flesh {
+        let slant: f32 = s.ahead.dot(s.normal)
+        along = if slant < -0.15 { way.dot(s.normal) / slant } else { q.SAW_BAR }
+    }
+    // Near a wall most of the bar is in it. The work is still done with its front half.
+    s.at = s.root.ma(std.f32.clamp(along, 19.0, q.SAW_BAR - 1.0), s.ahead)
+    if s.stuff == .Flesh { return }
+    // What is behind the surface would not be seen: to the place of the wall that hides it.
+    let deep: f32 = s.wall.sub(s.at).dot(s.normal)
+    let high: f32 = eye.sub(s.at).dot(s.normal)
+    if deep > 0.0 && high > deep + 0.5 { s.at = s.at.ma(std.f32.min(deep / high, 0.4), eye.sub(s.at)) }
+    s.wall = s.at.ma(s.wall.sub(s.at).dot(s.normal), s.normal)
 }
 
 /// The angles (as entities have them: positive pitch is up) of three directions at right angles: ahead, left, up.
@@ -120,8 +140,8 @@ priv fn show_saws(mut c: Client, chase: bool, mut out: q.Scene) {
     let dt: f32 = c.v.saw.dt
     let own: i32 = c.st.viewentity
     if c.v.saw.held && out.gun.is_some() { out.saws.push(c.v.saw.all[0].now) }
-    let model: Option<u32> = .None
-    for i in 0..c.st.model_precache.len() { if c.st.model_precache[i] == "progs/g_saw.mdl" && i < c.st.model_at.len() { model = .Some(c.st.model_at[i]) } }
+    // In another game the effect bit means something else.
+    let .Some(model) = c.st.saw_model else { return }
     let n: u64 = std.num.min(c.ents.len(), std.num.max(c.st.maxclients, 0).to_u64() + 1)
     for i in 1..n {
         let e: Ent = c.ents[i]
@@ -157,13 +177,11 @@ priv fn show_saws(mut c: Client, chase: bool, mut out: q.Scene) {
         s.wet = contents_at(c, where) <= q.CONTENTS_WATER
         c.v.saw.all[at].now = s
         out.saws.push(s)
-        if model is .Some(m) {
-            if m.to_u64() < c.models.list.len() {
-                if c.models.list[m.to_u64()].what is .Alias { at: x } {
-                    if c.models.alias[x].frames.len() > SAW_IN_HAND.to_u64() {
-                        let pose: u32 = c.models.alias[x].frames[SAW_IN_HAND].firstpose
-                        out.ents.push(q.DrawEnt { id: 600000 + i.to_u32(), model: m, org: where, angles: turn, pose_a: pose, pose_b: pose, scale: HAND_SIZE, jumped: !e.seen })
-                    }
+        if model.to_u64() < c.models.list.len() {
+            if c.models.list[model.to_u64()].what is .Alias { at: x } {
+                if c.models.alias[x].frames.len() > SAW_IN_HAND.to_u64() {
+                    let pose: u32 = c.models.alias[x].frames[SAW_IN_HAND].firstpose
+                    out.ents.push(q.DrawEnt { id: 600000 + i.to_u32(), model, org: where, angles: turn, pose_a: pose, pose_b: pose, scale: HAND_SIZE, jumped: !e.seen })
                 }
             }
         }
@@ -196,7 +214,7 @@ priv fn saw_lights(cx: q.Ctx, c: Client, saws: [q.Saw], mut out: Vec<q.DynLight>
             let flick: f32 = 0.72 + 0.28 * hum(time, 33.0, n + 101) + 0.12 * hum(time, 7.0, n + 102)
             let metal: bool = s.stuff == .Metal
             let color: q.Vec3 = if metal { q.v3(1.0, 0.80, 0.55) } else { q.v3(1.0, 0.58, 0.24) }
-            out.push(q.DynLight { id: id + 1, org: s.at.ma(7.0, s.normal), radius: (if metal { 190.0 } else { 150.0 }) * flick * (0.4 + 0.6 * s.load), color })
+            out.push(q.DynLight { id: id + 1, org: s.at.ma(7.0, s.normal), radius: (if metal { 250.0 } else { 215.0 }) * flick * (0.4 + 0.6 * s.load), color })
         }
     }
     for i in 1..c.ents.len() {

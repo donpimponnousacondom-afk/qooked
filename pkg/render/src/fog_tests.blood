@@ -18,6 +18,7 @@ fn fog_error(mut cx: q.Ctx, mut f: Fog, density: f32, thick: f32, contents: i32)
     let _ = put_frame(buf, 0, fr.d)
     fr.addr = gpu.Vk.buf_addr(buf)
     f.resize(mut cx, mut fr)?
+    f.look(cx, mut fr)
     f.run(mut cx, fr)?
     let dim: [u32; 3] = fog_size(1)
     let n: u64 = dim[0].to_u64() * dim[1].to_u64() * dim[2].to_u64() * 4
@@ -34,17 +35,18 @@ fn fog_error(mut cx: q.Ctx, mut f: Fog, density: f32, thick: f32, contents: i32)
                 let d: f32 = w * w * 4096.0 * std.f32.sqrt(1.0 + u * u + v * v)
                 let e: f32 = d * density / 64.0
                 let murk: f32 = if contents == q.CONTENTS_WATER { 0.0025 } else { 0.0 }
-                let want: f32 = std.f32.exp(0.0 - e * e - d * (HAZE * thick + murk))
+                let haze: f32 = if cx.cv.on(.RFog) { HAZE * thick * 900.0 * (1.0 - std.f32.exp(0.0 - d / 900.0)) } else { 0.0 }
+                let want: f32 = std.f32.exp(0.0 - e * e - haze - d * murk)
                 let i: u64 = ((z.to_u64() * dim[1].to_u64() + y.to_u64()) * dim[0].to_u64() + x.to_u64()) * 4
                 assert std.f32.is_finite(px[i]) && std.f32.is_finite(px[i + 1]) && std.f32.is_finite(px[i + 2])
                 // Light only goes up with the fog, and never beyond what its colour allows.
                 assert px[i] >= 0.0 && px[i] <= (1.0 - px[i + 3]) * 0.8 + 0.001
                 worst = std.f32.max(worst, std.f32.abs(px[i + 3] - want))
                 // Quakespasm mixes display values: fog over black shows as (share of fog) * (its colour), here in light. Without rays
-                // and lamps the fog itself is lit half.
+                // and lamps the fog itself is lit a little.
                 if thick == 0.0 && murk == 0.0 {
                     let shown: f32 = std.f32.pow(1.0 - std.f32.exp(0.0 - e * e), 2.2)
-                    worst = std.f32.max(worst, std.f32.abs(px[i] - 0.8 * 0.5 * shown))
+                    worst = std.f32.max(worst, std.f32.abs(px[i] - 0.8 * BLIND * shown))
                 }
             }
         }
@@ -57,13 +59,35 @@ test "a map's fog leaves as much of a surface as the formula of Quakespasm says"
     provide { gpu.Vk, Pod, std.sys.Host } { check_fog([[0.0, 0.0], [0.01, 0.0], [0.04, 0.0], [0.05, 0.0]], q.CONTENTS_EMPTY)? }
 }
 
-test "haze and murky water take away the same share of every unit" {
+test "murky water takes away the same share of every unit, haze thins out" {
     provide { gpu.Vk, Pod, std.sys.Host } { check_fog([[0.0, 1.0], [0.02, 2.0]], q.CONTENTS_WATER)? }
 }
 
+test "r_fog 0 takes away the haze, not the fog of a map or the colour of water" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        check_fog([[0.04, 1.0]], q.CONTENTS_EMPTY, "0")?
+        check_fog([[0.0, 1.0]], q.CONTENTS_WATER, "0")?
+    }
+    let cx: q.Ctx = q.Ctx.new()
+    cx.cv.set(.RFog, "0")
+    assert quality_of(cx, true).fog == 1
+    let f: Fog = Fog { fog: 7 }
+    let fr: Frame = Frame {}
+    for (contents, density, haze, want) in [
+        (q.CONTENTS_EMPTY, 0.0f32, "0", 0u32), (q.CONTENTS_EMPTY, 0.01, "0", 7), (q.CONTENTS_SLIME, 0.0, "0", 7), (q.CONTENTS_SKY, 0.0, "0", 0), (q.CONTENTS_EMPTY, 0.0, "1", 7)
+    ] {
+        cx.cv.set(.RFog, haze)
+        fr.d.contents = contents
+        fr.d.fog[3] = density
+        f.look(cx, mut fr)
+        assert fr.d.img.fog == want
+    }
+}
+
 /// Pairs of a map's density and r_fog_density.
-fn check_fog(cases: [[f32; 2]], contents: i32) needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys.IoError, RenderError } {
+fn check_fog(cases: [[f32; 2]], contents: i32, haze: str = "1") needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys.IoError, RenderError } {
     let cx: q.Ctx = test_cx("fog_")?
+    cx.cv.set(.RFog, haze)
     let sh: Shaders = Shaders {}
     test_start(mut sh)
     let f: Fog = Fog.new(mut cx, mut sh)?

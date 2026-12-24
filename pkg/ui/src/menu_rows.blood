@@ -24,7 +24,7 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             special("Reset to defaults", .Reset, "All keys and settings as they came.")
         ]
         .Video => [
-            special("Resolution", .Size, "Size of the window or the picture. Takes effect with \"Apply\".")
+            special("Resolution", .Size, "Size of the window, with \"Apply\". The whole screen has that of the desktop.")
             special("Mode", .Window, "In a window or on the whole screen. Takes effect with \"Apply\".")
             special("Apply", .Apply, "Changes to the resolution and mode above.")
             choice("Vertical sync", .VidVsync, ["0", "1", "-1"], ["off", "on", "adaptive"], "Waits for the screen, so that the picture never tears.")
@@ -43,9 +43,8 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             switch_row("Show frame rate", .ScrShowfps, "Frames per second in the corner.")
         ]
         .Graphics => [
-            special("Quality", .Quality, "Sets the switches below for slow or fast graphics cards.")
-            choice("Render scale", .RScale, ["0", "0.5", "0.58", "0.67", "0.77", "1", "1.5", "2"]
-                ["by quality", "50 %", "58 %", "67 %", "77 %", "100 %", "150 %", "200 %"]
+            special("Quality", .Quality, "Auto finds out in the first seconds of play what your graphics card can do.")
+            choice("Render scale", .RScale, ["0", "0.5", "0.58", "0.67", "0.77", "1"], ["by quality", "50 %", "58 %", "67 %", "77 %", "100 %"]
                 "Part of the pixels that is computed. The rest comes from past frames.")
             switch_row("Ray tracing", .RRt, "Light that follows real rays. Off uses the light stored in the map.")
             switch_row("Global light", .RGi, "Light that bounces from wall to wall.")
@@ -53,12 +52,12 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             switch_row("Shadows", .RShadows, "Shadows of monsters, doors and flying rockets.")
             switch_row("Ambient occlusion", .RAo, "Darkness in corners and under things.")
             switch_row("Volumetric fog", .RFog, "Air that catches the light and shows its beams.")
+            special("Sky", .Sky, "Drawn from the map, or a photo that lights it too (tools/get-skies.sh).")
             slider("Motion blur", .RMotionblur, 0.0, 1.0, 0.1, 1, "Smears what moves fast. 0 is off.")
             slider("Bloom", .RBloom, 0.0, 1.0, 0.05, 2, "Glow around bright things. 0 is off.")
             switch_row("Temporal smoothing", .RTaa, "Clean edges from several frames (TAA).")
             slider("Film grain", .RGrain, 0.0, 1.0, 0.05, 2, "Fine noise like on film. 0 is off.")
-            switch_row("Texture detail", .RDetail, "Fine structure that walls get when you stand close.")
-            special("Classic look", .Classic, "Big pixels and flat light as in 1996.")
+            special("Classic look", .Classic, "Flat light as in 1996, without rays and effects.")
             switch_row("Texture depth", .RPom, "Gaps between stones look deep.")
             slider("Sharpness", .RSharpen, 0.0, 1.0, 0.1, 1, "Makes up for the softness of smoothing.")
             slider("Vignette", .RVignette, 0.0, 1.0, 0.1, 1, "Darker corners of the picture. 0 is off.")
@@ -66,8 +65,9 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             switch_row("Depth of field", .RDof, "Blurs what you do not look at.")
             switch_row("Eye adaptation", .RAutoexposure, "Eyes get used to dark and bright rooms.")
             slider("Exposure", .RExposure, 0.25, 4.0, 0.25, 2, "How much light the camera takes in.")
-            slider("Particle size", .RParticleScale, 0.5, 3.0, 0.5, 1, "Size of sparks, smoke and blood.")
-            slider("Water opacity", .RWateralpha, 0.2, 1.0, 0.1, 1, "Lower and you see through the surface.")
+            slider("Particles", .RParticleScale, 0.5, 3.0, 0.5, 1, "How many sparks, how much smoke and blood.")
+            choice("Water", .RWateralpha, ["1", "0.2", "0.4", "0.6", "0.8", "0.99"], ["as the map says", "20 %", "40 %", "60 %", "80 %", "opaque"]
+                "How much the surface hides of what lies below.")
         ]
         .Sound => [
             slider("Effects", .Volume, 0.0, 1.0, 0.1, 1, "Volume of weapons, monsters and doors.")
@@ -134,7 +134,6 @@ priv fn preset(quality: i32, classic: bool) -> Vec<(q.Cv, str)> {
         (.RContact, mid.clone())
         (.RFog, mid.clone())
         (.RIbl, mid.clone())
-        (.RDetail, mid.clone())
         (.RGi, high.clone())
         (.RReflections, high.clone())
         (.RPom, high.clone())
@@ -147,6 +146,32 @@ priv fn preset_changed(cx: q.Ctx) -> bool {
 }
 priv fn use_preset(mut cx: q.Ctx) {
     for (id, want) in preset(cx.cv.i(.RQuality), cx.cv.on(.RClassic)) { cx.cv.set(id, want) }
+}
+
+/// For the search of r_autoquality: a level with its switches, and the part of the pixels, 0 for what belongs to the level.
+pub fn set_quality(mut cx: q.Ctx, level: i32, scale: f32) {
+    cx.cv.set(.RQuality, "$level")
+    cx.cv.set_f(.RScale, scale)
+    use_preset(mut cx)
+}
+/// Single switches were changed by hand.
+pub fn quality_changed(cx: q.Ctx) -> bool { preset_changed(cx) }
+pub fn quality_name(cx: q.Ctx) -> str {
+    let names = QUALITY
+    names[std.num.clamp(cx.cv.i(.RQuality), 0, 4).to_u64()].s.clone()
+}
+
+/// The photographed skies that are there: gfx/env/NAME.hdr.
+priv fn sky_photos(cx: q.Ctx) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in cx.files.list("gfx/env/", ".hdr") { out.push(f[8..f.len() - 4].clone()) }
+    out
+}
+/// Which of them is set, counted from 1; 0 is the drawn sky, also when the photo is gone.
+priv fn sky_choice(cx: q.Ctx, photos: [str]) -> u64 {
+    let now: str = std.text.ascii_lower_str(cx.cv.text(.RSkyhdr))
+    for i in 0..photos.len() { if photos[i] == now { return i + 1 } }
+    0
 }
 
 /// 0 off, 1 classic (faster walking), 2 on (cl_alwaysrun).
@@ -181,9 +206,22 @@ priv fn change_special(mut cx: q.Ctx, mut u: Ui, what: Special, dir: i32) {
             cx.cv.set_f(.MPitch, -v)
         }
         .Quality => {
-            let v: i32 = (std.num.clamp(cx.cv.i(.RQuality), 0, 4) + dir + 5) % 5
-            cx.cv.set(.RQuality, "$v")
+            // "auto" stands before "low".
+            let old: i32 = if cx.cv.on(.RAutoquality) { 0 } else { std.num.clamp(cx.cv.i(.RQuality), 0, 4) + 1 }
+            let v: i32 = (old + dir + 6) % 6
+            cx.cv.set(.RAutoquality, if v == 0 { "1" } else { "0" })
+            if v == 0 {
+                // Measured again from the start.
+                cx.cv.set(.RMeasured, "")
+                cx.cv.set(.RScale, "0")
+            } else { cx.cv.set(.RQuality, "${v - 1}") }
             use_preset(mut cx)
+        }
+        .Sky => {
+            let photos: Vec<str> = sky_photos(cx)
+            let n: i32 = photos.len().to_i32() + 1
+            let i: u64 = ((sky_choice(cx, photos).to_i32() + dir + n) % n).to_u64()
+            cx.cv.set(.RSkyhdr, if i == 0 { "0" } else { photos[i - 1].clone() })
         }
         .Classic => {
             cx.cv.set(.RClassic, if cx.cv.on(.RClassic) { "0" } else { "1" })
@@ -215,11 +253,16 @@ priv fn special_value(cx: q.Ctx, u: Ui, what: Special) -> str {
         .AlwaysRun => match run_mode(cx) { 0 => "off", 1 => "classic", _ => "on" }
         .Invert => if cx.cv.f(.MPitch) < 0.0 { "on" } else { "off" }
         .Quality => {
-            let names = QUALITY
-            let i: i32 = std.num.clamp(cx.cv.i(.RQuality), 0, 4)
-            let name: str = names[i.to_u64()].s.clone()
+            let name: str = quality_name(cx)
             if preset_changed(cx) { name.push(", changed") }
-            name
+            if cx.cv.on(.RAutoquality) { "auto ($name)" } else { name }
+        }
+        .Sky => {
+            let photos: Vec<str> = sky_photos(cx)
+            let i: u64 = sky_choice(cx, photos)
+            // Seventeen letters fit.
+            let name: str = if i == 0 { "drawn" } else { photos[i - 1].replace("_", " ") }
+            if name.len() > 17 { name[0..name.floor_char_boundary(17)].clone() } else { name }
         }
         .Classic => if cx.cv.on(.RClassic) { "on" } else { "off" }
         .Scale => {

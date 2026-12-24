@@ -202,7 +202,7 @@ test "multiplayer: setup, join, search and new game" {
         let shown: str = page_text(mut cx, mut u, c)
         assert shown.contains("Cooperative") && shown.contains("60 minutes") && shown.contains("Episode 1") && shown.contains("lq_e1m2")
         keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_ENTER])
-        assert commands(mut cx) == "listen 0\nmaxplayers 9\nmap lq_e1m2\n"
+        assert commands(mut cx) == "listen 0\nmaxplayers 9\nmap \"lq_e1m2\"\n"
         assert first.len() > 0
     }
 }
@@ -265,8 +265,13 @@ test "rows that are more than one setting" {
         assert commands(mut cx) == "vid_restart\n"
         // Presets switch the switches; one changed by hand shows.
         assert menu_open(mut cx, mut u, c, "menu_graphics")
-        keys(mut cx, mut u, c, [q.K_LEFTARROW, q.K_LEFTARROW])
+        assert page_text(mut cx, mut u, c).contains("auto (high)")
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW])
+        assert !cx.cv.on(.RAutoquality)
         assert cx.cv.i(.RQuality) == 0 && !cx.cv.on(.RRt) && !cx.cv.on(.RGi) && cx.cv.on(.RShadows)
+        cx.cv.set(.RMeasured, "a card")
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert cx.cv.on(.RAutoquality) && cx.cv.text(.RMeasured).is_empty() && page_text(mut cx, mut u, c).contains("auto (low)")
         keys(mut cx, mut u, c, [q.K_LEFTARROW])
         assert cx.cv.i(.RQuality) == 4 && cx.cv.on(.RGi) && !preset_changed(cx)
         assert page_text(mut cx, mut u, c).contains("insane\n")
@@ -277,6 +282,22 @@ test "rows that are more than one setting" {
         assert cx.cv.on(.RClassic) && !cx.cv.on(.RTaa) && !cx.cv.on(.RRt)
         keys(mut cx, mut u, c, [q.K_ENTER])
         assert !cx.cv.on(.RClassic) && cx.cv.on(.RTaa) && cx.cv.on(.RGi)
+        // Skies: only what is there, and around the end.
+        for _ in 0..5 { press(mut cx, mut u, c, q.K_UPARROW) }
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW])
+        assert cx.cv.text(.RSkyhdr) == "0" && page_text(mut cx, mut u, c).contains("drawn")
+        cx.files.add_file("gfx/env/Night_Clouds.hdr", [1])
+        cx.files.add_file("gfx/env/a_sky_with_a_name_that_never_ends.hdr", [1])
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert cx.cv.text(.RSkyhdr) == "night_clouds" && page_text(mut cx, mut u, c).contains("night clouds")
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert page_text(mut cx, mut u, c).contains("a sky with a name") && !page_text(mut cx, mut u, c).contains("a sky with a name that")
+        keys(mut cx, mut u, c, [q.K_LEFTARROW])
+        assert cx.cv.text(.RSkyhdr) == "0"
+        cx.cv.set(.RSkyhdr, "gone")
+        assert page_text(mut cx, mut u, c).contains("drawn")
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW, q.K_RIGHTARROW, q.K_RIGHTARROW])
+        assert cx.cv.text(.RSkyhdr) == "0"
         // Always run: on, off, classic.
         assert menu_open(mut cx, mut u, c, "menu_game")
         keys(mut cx, mut u, c, [q.K_RIGHTARROW])
@@ -430,5 +451,31 @@ test "a menu that opens under the resting pointer starts on its first line" {
         assert at(u) == 0
         menu_mouse(mut cx, mut u, h.x + 3.0, h.y + 2.0, false)
         assert at(u) == h.item
+    }
+}
+
+test "the rows for quick saves know the keys of default.cfg, and a new key takes their name" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = offline()
+        let row: u64 = bind_rows().len() - 2
+        set_binding(mut u, q.K_F6, "echo Saving; wait; save lq_quick")
+        set_binding(mut u, q.K_F9, " echo Loading...; wait; load lq_quick ")
+        set_binding(mut u, 'x', "save")
+        set_binding(mut u, 'y', "savegame quick")
+        assert keys_for(u, "save quick") == [q.K_F6] && keys_for(u, "load quick") == [q.K_F9]
+        assert menu_open(mut cx, mut u, c, "menu_keys")
+        put_at(mut u, row.to_i32())
+        press(mut cx, mut u, c, q.K_ENTER)
+        press(mut cx, mut u, c, 'k')
+        assert commands(mut cx) == "bind \"k\" \"save lq_quick\"\n"
+        // Without the old keys the name is the usual one.
+        press(mut cx, mut u, c, q.K_BACKSPACE)
+        assert keys_for(u, "save quick").is_empty()
+        set_binding(mut u, q.K_F9, "")
+        press(mut cx, mut u, c, q.K_ENTER)
+        press(mut cx, mut u, c, 'k')
+        assert commands(mut cx) == "bind \"k\" \"save quick\"\n"
     }
 }

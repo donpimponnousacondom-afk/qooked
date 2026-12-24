@@ -223,3 +223,21 @@ test "film strips" {
         fx_silent()
     }
 }
+
+test "a thing that flies out of the world still finds its light" {
+    for v in [1.0e25f32, -1.0e25, 3.0e38, std.f32.from_bits(0x7f800000), std.f32.from_bits(0x7fc00000)] { assert still_cell(q.v3(v, v, v)) < 1u64 << 39 }
+    assert still_cell(q.v3(-1.0, 40.0, 0.0)) == (4095u64 | 4097u64 << 13 | 4096u64 << 26)
+}
+
+test "of too many particles the near ones show, not the oldest" {
+    let e: Effects = Effects { palette: Vec.filled(256, q.Vec3 {}) }
+    let sc: q.Scene = q.Scene {}
+    for i in 0..12000 { sc.parts.push(q.Particle { org: q.v3(if i < 11000 { 2000.0 } else { 50.0 }, 0.0, 0.0), size: 1.0 }) }
+    let fr: Frame = Frame {}
+    fr.d.fwd = q.v3(1.0, 0.0, 0.0)
+    e.add_particles(sc)
+    e.sort(fr)
+    let near: u64 = 0
+    for it in e.sorted { if it.pos.x < 100.0 { near += 1 } }
+    assert e.sorted.len() == FX_MAX && near == 1000
+}

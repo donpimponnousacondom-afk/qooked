@@ -30,7 +30,8 @@ def bot(seed, begin, end, fight=True, saw=False):
         lines += [(t + 0.5, "impulse 1"), (t + 1, "+attack")]
         for _ in range(int(end - begin) // 2):
             u = r.uniform(begin + 2, end)
-            lines += [(u, r.choice(["impulse 1", "impulse 2", "-attack", "-attack"])), (u + 1, "impulse 1"), (u + 1.1, "+attack")]
+            # "impulse 1" with the saw in the hands takes the axe, so back to it by way of the shotgun.
+            lines += [(u, r.choice(["impulse 1", "impulse 2", "-attack", "-attack"])), (u + 0.9, "impulse 2"), (u + 1, "impulse 1"), (u + 1.1, "+attack")]
         for _ in range(int(end - begin) // 5):
             u = r.uniform(begin, end)
             lines += [(u, "+moveleft"), (u + 0.6, "-moveleft"), (u + 0.8, "+jump"), (u + 1, "-jump")]
@@ -184,7 +185,7 @@ def judge(name, g, folder, problems):
     for i, kind in enumerate(g.players):
         who = f"client{i}"
         mine, frames = check.read(f"{folder}/{who}.report")
-        got = check.compare(server, mine, g.lag * g.speed)
+        got = check.compare(server, mine, g.lag * g.speed, "bot" if g.hostile else "")
         if g.check and i not in g.extra.get("unchecked", []):
             for k, n in got.errors.items():
                 problems.append(f"{who} ({kind}): {n} x {k}, first: {got.first[k]}")

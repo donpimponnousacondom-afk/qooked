@@ -15,7 +15,7 @@ enum RowKind {
 }
 /// Rows that are more than one setting.
 @derive(Copy, Eq, Show)
-enum Special { Size, Window, Apply, AlwaysRun, Invert, Quality, Classic, Scale, Console, Reset }
+enum Special { Size, Window, Apply, AlwaysRun, Invert, Quality, Sky, Classic, Scale, Console, Reset }
 
 struct Row {
     label: str
@@ -115,6 +115,7 @@ priv fn change(mut cx: q.Ctx, mut u: Ui, r: Row, dir: i32) {
             if i < 0 { i = n - 1 }
             if i >= n { i = 0 }
             cx.cv.set(r.cv, r.values[i.to_u64()])
+            if r.cv == .RScale { cx.cv.set(.RAutoquality, "0") }
         }
         .Do(what) => change_special(mut cx, mut u, what, dir)
         .Open(_) => {}
@@ -297,9 +298,27 @@ priv fn keys_for(u: Ui, command: str) -> Vec<i32> {
     let out: Vec<i32> = []
     for k in 0..q.MAX_KEYS {
         let key: i32 = k.to_i32()
-        if std.text.trim(binding(u, key)) == command { out.push(key) }
+        let bound: str = binding(u, key)
+        if std.text.trim(bound) == command || (command.ends_with(" quick") && quick(bound, command) is .Some(_)) { out.push(key) }
     }
     out
+}
+
+/// The name of the saved game, if a binding saves (or loads, as in `command`) at its end: default.cfg has "echo Saving; wait; save
+/// lq_quick" and id's "echo Quicksaving...; wait; save quick".
+priv fn quick(bound: str, command: str) -> Option<str> {
+    let last: str = bound.clone()
+    while last.contains(";") { last = last[(last.find(";") ?? 0) + 1..].clone() }
+    let a: q.Args = q.tokenize(last)
+    if a.len() == 2 && command.starts_with("${a.at(0)} ") { .Some(a.at(1)) } else { .None }
+}
+/// With the name that the keys use already, or a new key would load another game than the old one saves.
+priv fn named(u: Ui, command: str) -> str {
+    if !command.ends_with(" quick") { return command.clone() }
+    for c in [command.clone(), "save quick", "load quick"] {
+        for key in keys_for(u, c) { if quick(binding(u, key), c) is .Some(name) { return command.replace(" quick", " $name") } }
+    }
+    command.clone()
 }
 
 /// M_UnbindCommand
@@ -312,7 +331,7 @@ priv fn grab_key(mut cx: q.Ctx, mut u: Ui, k: i32) {
     local_sound(mut u, "misc/menu1.wav")
     u.menu.grab = false
     if k == q.K_ESCAPE || k == '`' { return }
-    let (command, _) = bind_rows()[at(u).to_u64()]
+    let command: str = named(u, bind_rows()[at(u).to_u64()].0)
     let key: str = q.keynum_to_string(k)
     cx.cmd.insert("bind \"$key\" \"$command\"\n")
 }

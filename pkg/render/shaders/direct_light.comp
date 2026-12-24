@@ -7,7 +7,7 @@
 //   share        rgb share of the diffuse light that arrives, for each colour, a the same for the shine
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint share; uint rays; uint test;)
+PUSH(uint share; uint rays;)
 #include "view.glsl"
 #include "brdf.glsl"
 #include "noise.glsl"
@@ -15,6 +15,7 @@ PUSH(uint share; uint rays; uint test;)
 #include "lights.glsl"
 #include "rays.glsl"
 #include "direct.glsl"
+#include "direct_rays.glsl"
 
 vec3 sum_diff, sum_spec;
 float sum_lum, sum_change;
@@ -42,29 +43,6 @@ void add_lamp(uint number, Pixel p, vec3 f0) {
   picked = mix(picked, uvec4(number), take);
 }
 
-// 1 if a ray to a random point of the ball gets there.
-float arrives(Light l, Pixel p, vec3 L, float d, vec2 u) {
-  vec3 from;
-  if ((p.flags & GB_GUN) != 0) from = mix(p.pos, F.eye, 0.5);
-  else {
-    from = ray_start(p.pos, p.ng, F.eye);
-    // Corners of models are smooth but their triangles are not: start higher where the lamp stands low over the triangle.
-    if ((p.flags & GB_MODEL) != 0) from += p.ng * (0.6 * (1.0 - clamp(dot(p.ng, L), 0.0, 1.0))) + p.n * 0.2;
-  }
-  vec3 t, b;
-  basis(L, t, b);
-  float r = sqrt(u.x), phi = 2.0 * PI * u.y;
-  vec3 disc = (t * cos(phi) + b * sin(phi)) * r;
-  if (l.kind == LIGHT_SUN) {
-    // Rays end at the first face of the sky: some maps have walls behind it.
-    Hit h = trace(from, normalize(L + disc * tan(l.radius)), 0.0, 3e4, MASK_SHADOW | MASK_SKY);
-    return !h.hit || h.part == PART_SKY ? 1.0 : 0.0;
-  }
-  vec3 to = l.org + disc * l.radius - from;
-  float len = length(to);
-  return occluded(from, to / len, 0.0, max(len - 0.5, 0.01), MASK_SHADOW) ? 0.0 : 1.0;
-}
-
 void main() {
   ivec2 px = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(px, ivec2(F.size)))) return;
@@ -84,9 +62,9 @@ void main() {
   dice = vec4(u.x);
 
   uvec2 list = light_list(p.pos, p.ng);
-  for (uint i = 0; i < list.y; i++) add_lamp(F.light_items.at[list.x + i], p, f0);
-  for (uint i = F.map_lights; i < F.num_lights; i++) add_lamp(i, p, f0);
-  if (F.sun != NONE) add_lamp(F.sun, p, f0);
+  // One loop for all kinds, or the compiler writes out all this three times.
+  uint lamps = lamp_count(list);
+  for (uint i = 0; i < lamps; i++) add_lamp(lamp_number(i, list), p, f0);
 
   // Shine gets rays as far as it is seen.
   vec4 share = vec4(1);
@@ -94,44 +72,28 @@ void main() {
   float ws = clamp(shine / max(seen + shine, 1e-9), 0.1, 0.5);
   vec4 mixing = vec4(vec3((1.0 - ws) / 3.0), ws) * vec4(greaterThan(sums, vec4(0)));
   mixing /= max(dot(mixing, vec4(1)), 1e-9);
-#ifdef RAYS
-  if (pc.rays > 0 && dot(sums, vec4(1)) > 0.0) {
-    if (pc.test == 1) {
-      // The truth to test against: one ray to every lamp.
-      vec4 got = vec4(0);
-      rnd_seed(uvec2(px), F.frame, 77u);
-      for (uint i = 0; i < list.y + (F.num_lights - F.map_lights) + (F.sun != NONE ? 1 : 0); i++) {
-        uint number = i < list.y ? F.light_items.at[list.x + i] : i - list.y < F.num_lights - F.map_lights ? F.map_lights + i - list.y : F.sun;
-        Light l = F.lights.at[number];
-        vec3 diff, spec, L;
-        float d;
-        lamp_on(l, p, f0, diff, spec, L, d);
-        vec4 c = vec4(diff, luminance(spec));
-        if (dot(c, vec4(1)) > 0.0) got += c * arrives(l, p, L, d, rnd2());
-      }
-      share = mix(vec4(1), got / max(sums, vec4(1e-12)), greaterThan(sums, vec4(0)));
-    } else {
-      share = vec4(0);
-      uvec4 first = picked;
-      for (uint k = 0; k < pc.rays; k++) {
-        vec4 v = k == 0 ? u : blue(px, 2u);
-        // More than one ray: the others take the choices of the other sums, turned round.
-        float x = fract(v.y + 0.5 * float(k));
-        uint which = x < mixing.x ? 0 : x < mixing.x + mixing.y ? 1 : x < mixing.x + mixing.y + mixing.z ? 2 : 3;
-        if (first[which] == NONE) continue;
-        Light l = F.lights.at[first[which]];
-        vec3 diff, spec, L;
-        float d;
-        lamp_on(l, p, f0, diff, spec, L, d);
-        vec4 part = vec4(diff, luminance(spec)) / max(sums, vec4(1e-12));
-        float chance = dot(mixing, part);
-        if (chance > 0.0) share += part / chance * arrives(l, p, L, d, v.zw);
-      }
-      share = mix(vec4(1), share / float(pc.rays), greaterThan(sums, vec4(0)));
-    }
-  }
-#endif
+  // Written before the rays, which need the registers.
   imageStore(img2d[F.img.direct_diff], px, vec4(sum_diff, clamp(sum_change / max(luminance(sum_diff), 1e-9), 0.0, 1.0)));
   imageStore(img2d[F.img.direct_spec], px, vec4(sum_spec, 0));
+#ifdef RAYS
+  if (pc.rays > 0 && dot(sums, vec4(1)) > 0.0) {
+    share = vec4(0);
+    for (uint k = 0; k < pc.rays; k++) {
+      vec4 v = k == 0 ? u : blue(px, 2u);
+      // More than one ray: the others take the choices of the other sums, turned round.
+      float x = fract(v.y + 0.5 * float(k));
+      uint which = x < mixing.x ? 0 : x < mixing.x + mixing.y ? 1 : x < mixing.x + mixing.y + mixing.z ? 2 : 3;
+      if (picked[which] == NONE) continue;
+      Light l = F.lights.at[picked[which]];
+      vec3 diff, spec, L;
+      float d;
+      lamp_on(l, p, f0, diff, spec, L, d);
+      vec4 part = vec4(diff, luminance(spec)) / max(sums, vec4(1e-12));
+      float chance = dot(mixing, part);
+      if (chance > 0.0) share += part / chance * arrives(l, p, L, d, v.zw);
+    }
+    share = mix(vec4(1), share / float(pc.rays), greaterThan(sums, vec4(0)));
+  }
+#endif
   imageStore(img2d[pc.share], px, share);
 }

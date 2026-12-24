@@ -1,0 +1,182 @@
+// What must not get lost: settings, recordings and the lines of the console, when the program ends or another game begins.
+namespace host
+
+/// What waits to be written, by name.
+priv fn all_written(mut g: Game) -> Map<str, Vec<u8>> {
+    let saved: Map<str, Vec<u8>> = Map.new()
+    answer(mut g, mut saved)
+    saved
+}
+priv fn mod_files(name: str) -> q.Files {
+    let f: q.Files = q.Files.new()
+    f.game = name.clone()
+    f.add_file("gfx/pop.lmp", [1])
+    f
+}
+
+test "settings that have not been read are not written back" {
+    provide { std.sys.Host } {
+        let g: Game = Game.new(q.Files.new(), [])
+        g.shutdown()
+        assert !all_written(mut g).contains("config.cfg")
+        // Nor by a game that has just been loaded, for its config.cfg is another one.
+        let h: Game = at_console()?
+        h.change_game(mod_files("other"))
+        h.shutdown()
+        assert !all_written(mut h).contains("config.cfg")
+        let i: Game = at_console()?
+        i.shutdown()
+        assert all_written(mut i).contains("config.cfg")
+        // A loop of aliases that waits is no reason to forget them.
+        let j: Game = Game.new(q.Files.new(), [])
+        j.cx.cmd.text = "alias again \"wait; again\"; exec config.cfg; again\n"
+        let _ = j.frame(1.0 / 72.0)
+        j.shutdown()
+        assert all_written(mut j).contains("config.cfg")
+    }
+}
+
+test "a recording is kept when the program ends or another game is loaded" {
+    provide { std.sys.Host } {
+        for by_quit in [true, false] {
+            let g: Game = game_with(["lq_e1m4"], [])?
+            g.cx.cmd.text = "map lq_e1m4\n"
+            let _ = frames(mut g, 10, false)
+            g.cx.cmd.add("record run\n")
+            let _ = frames(mut g, 10, false)
+            assert g.cl.cls.recording
+            if by_quit { g.shutdown() } else {
+                g.mods = ["other"]
+                g.cx.cmd.add("game other\n")
+                let _ = g.frame(1.0 / 72.0)
+                assert g.halted
+            }
+            // Before the request for the other game, so that it goes into the folder of this one.
+            let at: u64 = 0
+            while at < g.wants.len() {
+                match g.wants[at] {
+                    .Write { path, data } => { if path == "run.dem" { assert data.len() > 1000; break } }
+                    .Game { .. } => assert false
+                    _ => {}
+                }
+                at += 1
+            }
+            assert at < g.wants.len()
+        }
+    }
+}
+
+test "another game: what was typed behind it runs, the lines of the console stay, the music stops" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        ui.load_history(mut g.ui, "echo before\n")
+        g.mods = ["other"]
+        g.cx.cmd.add("alias mine \"echo alias\"; game other; echo after; mine\n")
+        let _ = g.frame(1.0 / 72.0)
+        assert g.halted
+        g.wants.clear()
+        g.change_game(mod_files("other"))
+        let text: str = frames(mut g, 2, false)
+        let after: u64 = text.find("after") ?? 1000000
+        assert after < 1000000 && text.contains("alias \n") && after < (text.find("exec quake.rc") ?? 1000000)
+        assert ui.history_text(g.ui) == "echo before\n"
+        // The mixer outlives the client whose sounds it plays, so a mod without music would go on with that of the old game.
+        g.mixer.music.playing = true
+        g.change_game(mod_files("third"))
+        assert !g.mixer.music.playing
+    }
+}
+
+test "registered is 0 for the shareware and cannot be changed" {
+    let g: Game = Game.new(q.Files.new(), [])
+    assert !g.cx.cv.on(.Registered)
+    g.cx.cv.set(.Registered, "1")
+    assert !g.cx.cv.on(.Registered)
+    g.change_game(mod_files("whole"))
+    assert g.cx.cv.on(.Registered)
+    g.change_game(q.Files.new())
+    assert !g.cx.cv.on(.Registered)
+}
+
+test "seta makes settings that config.cfg brings back" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        assert said(mut g, "seta my_own \"two words\"; set not_kept 1; seta sv_gravity 700; seta fov 100", 1) == "|"
+        for bad in ["\"two words\"", "a;b", "+attack", "quit", "Map"] {
+            let _ = said(mut g, "seta $bad 5", 1)
+            assert g.cx.cv.find("two words").is_none() && g.cx.cv.find("a").is_none() && g.cx.cv.find("+attack").is_none() && g.cx.cv.find("quit").is_none() && g.cx.cv.find("map").is_none()
+        }
+        let lines: str = g.config()
+        assert lines.contains("seta my_own \"two words\"\n") && !lines.contains("not_kept") && lines.contains("\nseta sv_gravity \"700\"\n") && lines.contains("\nfov \"100\"\n")
+        let h: Game = at_console()?
+        h.cx.files.add_file("config.cfg", q.to_bytes(lines))
+        assert !said(mut h, "exec config.cfg", 1).contains("Unknown")
+        assert h.cx.cv.text_of("my_own") == "two words" && h.config() == lines
+    }
+}
+
+test "a game without default.cfg has the keys of the original" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        let text: str = said(mut g, "exec default.cfg", 2)
+        assert text.starts_with("execing default.cfg") && !text.contains("Unknown") && !text.contains("valid key")
+        assert ui.binding(g.ui, q.string_to_keynum("w")) == "+forward" && ui.binding(g.ui, q.string_to_keynum("MOUSE1")) == "+attack"
+        assert said(mut g, "exec nothing.cfg", 1) == "couldn't exec nothing.cfg|"
+    }
+}
+
+test "every command that has a line of help is there" {
+    provide { std.sys.Host } {
+        for c in q.cmd_names() {
+            let g: Game = at_console()?
+            let text: str = said(mut g, c.name, 2)
+            if text.contains("Unknown command") { std.sys.Stdio.eprintln(text) }
+            assert !text.contains("Unknown command")
+        }
+    }
+}
+
+test "cycle and cycleback go through the values in both directions" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        for step in [("cycle", "80"), ("cycle", "90"), ("cycle", "100"), ("cycle", "80"), ("cycleback", "100"), ("cycleback", "90"), ("cycleback", "80"), ("cycleback", "100")] {
+            let (name, want): (str, str) = step
+            if step == ("cycle", "80") && g.cx.cv.i(.Fov) == 90 { g.cx.cv.set(.Fov, "70") }
+            let _ = said(mut g, "$name fov 80 90 100", 1)
+            assert g.cx.cv.text(.Fov) == want
+        }
+        assert said(mut g, "alias a b; unaliasall; alias", 1) == "no alias commands found|"
+        assert said(mut g, "net_stats", 1).contains("packetsSent")
+    }
+}
+
+test "the picture that says loading goes away, also when no server answers" {
+    provide { std.sys.Host } {
+        let g: Game = at_console()?
+        assert said(mut g, "reconnect", 1).contains("no server") && !g.ui.loading
+        let h: Game = at_console()?
+        h.ui.loading = true
+        let text: str = frames(mut h, 61 * 72, false)
+        assert !h.ui.loading && text.contains("load failed.")
+    }
+}
+
+test "a server without a screen starts its map again in another game, or the one that was typed" {
+    provide { std.sys.Host } {
+        for typed in ["", "; map lq_e0m4"] {
+            let g: Game = game_with(["start", "lq_e0m4"], ["-dedicated", "2"])?
+            let _ = frames(mut g, 3, false)
+            assert g.sv.active && g.sv.name == "start"
+            g.mods = ["other"]
+            let same: q.Files = g.cx.files.clone()
+            same.game = "other"
+            g.cx.cmd.add("changelevel lq_e0m4; game other$typed\n")
+            let _ = g.frame(1.0 / 72.0)
+            assert g.halted
+            g.wants.clear()
+            g.change_game(move same)
+            let _ = frames(mut g, 3, false)
+            assert g.sv.active && g.sv.name == (if typed.is_empty() { "start" } else { "lq_e0m4" }) && g.sv.maxclients == 2 && !g.quit
+        }
+    }
+}

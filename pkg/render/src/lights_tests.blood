@@ -35,6 +35,23 @@ test "grids of the largest maps" {
     }
 }
 
+test "a map whose box is nonsense gets a grid all the same" {
+    provide { std.sys.Host } {
+        let b: model.Bsp = open_test_map("lq_e0m4")?
+        let m: MapLamps = parse_lamps(b)
+        for size in [1.0e5f32, 1.0e9, 3.0e11, 3.0e38, std.f32.INFINITY] {
+            b.submodels[0].mins = q.v3(0.0 - size, 0.0 - size, 0.0 - size)
+            b.submodels[0].maxs = q.v3(size, size, size)
+            let g: LightGrid = build_grid(b, m.list)
+            assert g.cells.len() > 0 && g.cells.len() / 2 <= MAX_CELLS && g.items.len() > 0
+        }
+        // The wrong way round, as in a map without faces.
+        b.submodels[0].mins = q.v3(99999.0, 99999.0, 99999.0)
+        b.submodels[0].maxs = q.v3(-99999.0, -99999.0, -99999.0)
+        assert build_grid(b, m.list).cells.len() >= 2
+    }
+}
+
 test "lamps without a colour take that of what burns there, and nothing gets brighter" {
     for name in ["light_flame_large_yellow", "light_torch_small_walltorch", "light_flame_small_white", "light_fluoro", "light_globe", "light"] {
         let t: q.Vec3 = tint_of_class(name)
@@ -109,5 +126,25 @@ test "lamps fitted to the light maps of all maps" {
             // Usually 50 to 800 ms; shared machines are slow at times.
             assert took < 20000
         }
+    }
+}
+
+test "torches of one kind come out alike" {
+    provide { std.sys.Host } {
+        let b: model.Bsp = open_test_map("lq_e1m4")?
+        let m: MapLamps = parse_lamps(b)
+        let _ = fit_lamps(b, mut m)
+        // The three at the start of the map stand over bowls that throw shadows. With too few places looked at, one of them went out.
+        let lo: f32 = 1000.0
+        let hi: f32 = 0.0
+        let n: u64 = 0
+        for l in m.list {
+            let d: q.Vec3 = l.org.sub(q.v3(-2544.0, -3984.0, -114.0))
+            if d.dot(d) > 160000.0 { continue }
+            lo = std.f32.min(lo, lum(l.color))
+            hi = std.f32.max(hi, lum(l.color))
+            n += 1
+        }
+        assert n == 3 && hi < 1.6 * lo && lo > 1.5
     }
 }

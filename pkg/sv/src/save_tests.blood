@@ -1,0 +1,144 @@
+// Saved games that C cannot read back, and those of other programs.
+namespace sv
+
+/// A player in a game of his own on `map`, after `frames` frames.
+fn alone(mut cx: q.Ctx, map: str, name: str, frames: u32) -> Server fails { q.Stop, BadMessage } {
+    let sv = Server.new()
+    spawn_server(mut cx, mut sv, map)?
+    let who: Vec<FakeClient> = [join(mut cx, mut sv, name, true)?]
+    play(mut cx, mut sv, mut who, frames)?
+    sv
+}
+
+/// Another map from `start.bsp`, with other bytes at the place of the first `find`.
+fn start_with(cx: q.Ctx, find: str, put: [u8]) -> Vec<u8> {
+    let data: Vec<u8> = cx.files.load("maps/start.bsp") ?? []
+    let want: [u8] = find
+    let at: u64 = std.bytes.load_u32_le(data, 4).to_u64()
+    while at + want.len() < data.len() && data.view_of()[at..at + want.len()] != want { at += 1 }
+    for i in 0..put.len() { data[at + i] = put[i] }
+    data
+}
+
+test "any name of a player can be saved and loaded" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        for name in ["}bob", "}{unter", "he\"man", "\"", "a\"b\"c", "{", "//x", "/*", "x\\", "", "\u{8a}\u{90}}"] {
+            let sv: Server = alone(mut cx, "start", "ranger", 12)?
+            let _ = client_command(mut cx, mut sv, 0, "name $name")?
+            let kept: str = sv.vm.s(1, progs.E_NETNAME)
+            assert !kept.contains("\"")
+            let text: str = save_game(mut cx, mut sv) ?? "none"
+            let other = Server.new()
+            load_game(mut cx, mut other, text)?
+            assert other.vm.s(1, progs.E_NETNAME) == kept
+            assert (save_game(mut cx, mut other) ?? "") == text
+        }
+    }
+}
+
+test "a quotation mark in any text does not spoil a saved game, and a quoted brace ends nothing" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        let sv: Server = alone(mut cx, "start", "ranger", 12)?
+        let said: i32 = sv.vm.new_text("press \"fire\"")
+        sv.vm.set_i(1, progs.E_MESSAGE, said)
+        let brace: i32 = sv.vm.new_text("}")
+        let nextmap: u32 = sv.vm.global("nextmap") ?? 0
+        assert nextmap != 0
+        sv.vm.set_gi(nextmap, brace)
+        let text: str = save_game(mut cx, mut sv) ?? "none"
+        load_game(mut cx, mut sv, text)?
+        assert sv.vm.s(1, progs.E_MESSAGE) == "press 'fire'"
+        assert sv.vm.gs(nextmap) == "}"
+    }
+}
+
+test "a game on a map with golden letters in its title, or with a space in its name" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        cx.files.add_file("maps/golden.bsp", start_with(cx, "\"message\" \"", "\"message\" \"\u{10}\u{13}\u{11}\t\u{1}"))
+        cx.files.add_file("maps/my map.bsp", cx.files.load("maps/start.bsp") ?? [])
+        for map in ["golden", "my map"] {
+            let sv: Server = alone(mut cx, map, "ranger", 12)?
+            let text: str = save_game(mut cx, mut sv) ?? "none"
+            let shown: str = save_comment(text) ?? ""
+            assert shown.contains("kills:")
+            if map == "golden" { assert shown.starts_with("\u{10}\u{13}\u{11} \u{1}") }
+            let other = Server.new()
+            load_game(mut cx, mut other, text)?
+            assert other.name == map
+            assert (save_game(mut cx, mut other) ?? "") == text
+            // As Windows writes it
+            load_game(mut cx, mut other, text.replace("\n", "\r\n"))?
+            assert other.name == map
+        }
+    }
+}
+
+test "the runes belong to the saved game, not to the one before" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        let sv: Server = alone(mut cx, "start", "ranger", 12)?
+        let without: str = save_game(mut cx, mut sv) ?? "none"
+        sv.vm.set_gf(progs.G_SERVERFLAGS, 5.0)
+        let with: str = save_game(mut cx, mut sv) ?? "none"
+        // A fresh program
+        let other = Server.new()
+        load_game(mut cx, mut other, with)?
+        restart(mut cx, mut other)?
+        assert other.vm.gf(progs.G_SERVERFLAGS) == 5.0
+        // After a game that won some
+        load_game(mut cx, mut other, without)?
+        restart(mut cx, mut other)?
+        assert other.vm.gf(progs.G_SERVERFLAGS) == 0.0
+    }
+}
+
+/// Entities whose number does not fit the name beside it. A player with the ring is meant to have the number of the eyes.
+fn wrong_models(sv: Server) -> u32 {
+    let wrong: u32 = 0
+    for e in 0..sv.vm.num_edicts {
+        let name: str = sv.vm.s(e, progs.E_MODEL)
+        let at: u64 = sv.vm.f(e, progs.E_MODELINDEX).to_u64()
+        if !sv.vm.free[e] && at != 0 && name != "" && sv.model_precache[at] != name { wrong += 1 }
+    }
+    wrong
+}
+
+test "a game of QuakeSpasm keeps its models in our program, and ours in theirs" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["lq_e1m1"])?
+        let theirs: Vec<u8> = cx.files.load("progs.dat") ?? []
+        let ours: Vec<u8> = std.sys.Fs.read("assets/qooked/progs.dat")?
+        for d in std.sys.Fs.list("assets/qooked/progs")? { cx.files.add_file("progs/${d.name}", std.sys.Fs.read("assets/qooked/progs/${d.name}")?) }
+        let text: str = golden_text("tools/parity/golden/plays/saveload/parity.sav.gz")?
+        cx.files.add_file("progs.dat", ours)
+        let sv = Server.new()
+        load_game(mut cx, mut sv, text)?
+        assert sv.vm.num_edicts > 300
+        assert wrong_models(sv) == 0
+        assert sv.model_precache[sv.vm.gf(sv.vm.global("modelindex_eyes") ?? 0).to_u64()] == "progs/eyes.mdl"
+
+        // Saved by us, with the ring on, and back again
+        let eyes: f32 = sv.vm.gf(sv.vm.global("modelindex_eyes") ?? 0)
+        sv.vm.set_f(1, progs.E_MODELINDEX, eyes)
+        let mine: str = save_game(mut cx, mut sv) ?? "none"
+        load_game(mut cx, mut sv, mine)?
+        assert sv.vm.f(1, progs.E_MODELINDEX) == eyes && wrong_models(sv) == 1
+        assert (save_game(mut cx, mut sv) ?? "") == mine
+        cx.files.add_file("progs.dat", theirs)
+        load_game(mut cx, mut sv, mine)?
+        assert wrong_models(sv) == 1 && sv.model_precache[sv.vm.f(1, progs.E_MODELINDEX).to_u64()] == "progs/eyes.mdl"
+
+        // A number that means nothing ends the game, unless nobody can see the entity.
+        let got = try load_game(mut cx, mut sv, text.replace("\"model\" \"progs/soldier.mdl\"", "\"model\" \"x.mdl\"").replace("\"modelindex\" \"184.000000\"", "\"modelindex\" \"60000\""))
+        assert got is .Err(q.Stop.Error(_))
+        load_game(mut cx, mut sv, text.replace("\"model\" \"progs/soldier.mdl\"\n", "").replace("\"modelindex\" \"184.000000\"", "\"modelindex\" \"60000\""))?
+    }
+}

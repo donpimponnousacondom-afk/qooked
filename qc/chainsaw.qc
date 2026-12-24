@@ -111,7 +111,9 @@ void() Saw_Stop =
 // So the silence comes again a few times, unless another weapon is using the channel.
 void() Saw_Hush =
 {
-	if (!self.saw_hush || time < self.saw_until || self.button0 || time < self.attack_finished + 0.5)
+	if (!self.saw_hush || time < self.saw_until)
+		return;
+	if (self.health > 0 && (self.button0 || time < self.attack_finished + 0.5))
 		return;
 
 	self.saw_hush = self.saw_hush - 1;
@@ -157,7 +159,7 @@ void() Saw_Frame =
 	}
 
 	// Picking something up ends the frames of sawing (W_SetCurrentAmmo), and nobody else would see that the trigger is free.
-	if (self.saw_state == SAW_REV && !self.button0 && time > self.attack_finished)
+	if ((self.saw_state == SAW_REV || self.saw_state == SAW_LOAD) && !self.button0 && time > self.attack_finished)
 	{
 		Saw_Engine (SAW_DOWN, "weapons/saw_down.wav", 1, 0.75);
 		return;
@@ -351,6 +353,14 @@ float() Saw_Bite =
 		if (trace_fraction == 1)
 			return FALSE;
 
+		// Who has just died stands in the way for a moment longer. That is still meat, and no wall.
+		if (trace_ent.flags & (FL_MONSTER | FL_CLIENT))
+		{
+			Saw_Blood (trace_endpos - v_forward * 4, damage);
+			Saw_Grind ("weapons/saw_flesh.wav", 0.4);
+			return TRUE;
+		}
+
 		// wall, door, machine
 		Saw_Sparks (trace_endpos - v_forward * 2);
 
@@ -427,7 +437,7 @@ THE PLAYER
 */
 
 // Poses of player.mdl, counted from the $frame list in player.qc.
-#define POSE_HOLD	17		// axstnd1
+#define POSE_HOLD	12		// stand1: with both hands, and no axe to be seen
 #define POSE_CUT1	103		// nailatt1: both arms forward, shaking
 #define POSE_CUT2	104		// nailatt2
 

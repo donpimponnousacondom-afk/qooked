@@ -33,8 +33,9 @@ void main() {
     pc.st.focus = mix(z, pc.st.focus, exp(-pc.dt * 6.0));
   }
   pc.st.peak = top;
-  // Quake is dark on purpose, so the eye only goes a sixth of the way: half a stop down at most, a quarter up.
-  // -5.3: typical for the six views of docs/rendering.md.
-  float stops = clamp((-5.3 - pc.st.level) / 6.0, -0.5, 0.25);
+  // Quake is dark on purpose, so around -7 (a dim hall) the picture stays as the mapper lit it. What is darker is opened, a cave at -10 by a
+  // whole stop, a black duct by one and a half: one has to see the floor. In well lit places the shadows between things and in the relief take a quarter of the light that the
+  // light map has there: a third of a stop gives it back. Glaring light is taken back by half a stop at most.
+  float stops = clamp((-7.0 - pc.st.level) / 3.0, 0.0, 1.5) + 0.35 * smoothstep(-6.8, -5.0, pc.st.level) + clamp((-3.5 - pc.st.level) / 5.0, -0.5, 0.0);
   pc.st.exposure = exp2(stops * pc.on);
 }

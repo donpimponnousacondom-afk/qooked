@@ -1,0 +1,10 @@
+  Qooked needs the data of a game. LibreQuake is a free one with its own maps, monsters and music:
+
+      ./get-data.sh
+
+  fetches it from its makers (116 MB) and puts it into ~/.local/share/qooked, where Qooked finds it.
+
+  If you own Quake, you can play that instead. Qooked finds the one of Steam by itself, as long as there is no LibreQuake. For any
+  other copy name the folder that holds id1:
+
+      ./qooked -basedir FOLDER

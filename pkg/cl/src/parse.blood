@@ -200,7 +200,7 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
         q.SVC_SELLSCREEN => cx.cmd.insert("help\n")
         q.SVC_SKYBOX => {
             let s: str = r.string()
-            c.p.sky = .Some(s)
+            set_sky(mut c, s)
         }
         q.SVC_BF => bonus_flash(mut c)
         q.SVC_FOG => {
@@ -208,7 +208,7 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
             let v: [f32; 4] = [0.0; 4]
             for i in 0..4 { v[i] = (r.byte().to_f64() / 255.0).to_f32() }
             let time: f32 = std.f32.max(0.0, (r.short().to_f64() / 100.0).to_f32())
-            c.p.fog = .Some([v[0], v[1], v[2], v[3], time])
+            fog_update(mut c, v[0], v[1], v[2], v[3], time)
         }
         q.SVC_ACHIEVEMENT => {
             let s: str = r.string()
@@ -248,6 +248,8 @@ fn intermission(mut c: Client, kind: i32) {
 
 /// Text from the server for the command buffer. Lines that start with "//" are hints for other engines.
 fn stuff_text(mut cx: q.Ctx, s: str) {
+    // SV_SendReconnect: a new signon is on its way. `reconnect` typed by hand is something else (pkg/host).
+    if s == "reconnect\n" { cx.cmd.add("reconnect_now\n"); return }
     if !s.contains("//") {
         cx.cmd.add(s)
         return
@@ -298,6 +300,9 @@ fn name_list(c: Client, mut r: q.MsgReader, max: i32, what: str) -> Vec<str> fai
 fn parse_serverinfo(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) fails { q.Stop } {
     cx.dprint("Serverinfo packet received.\n")
     clear_state(mut c)
+    // SCR_BeginLoadingPlaque: a demo goes on in another map, and what hummed in the old one is no longer there. Without a demo the host
+    // does it, when it leaves the old map.
+    if c.cls.playing { c.sounds.push(.StopAll) }
     // Host_ClearMemory. In a demo nothing else says that a new level starts; `head` stays, it holds this message already.
     c.cls.signon = 0
     let protocol: i32 = r.long()
@@ -334,11 +339,13 @@ fn parse_serverinfo(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) fails { q.
         let at: u32 = c.models.load(mut cx, c.st.model_precache[i])
         c.st.model_at.push(at)
     }
+    for i in 2..c.st.model_precache.len() { if c.st.model_precache[i] == "progs/g_saw.mdl" { c.st.saw_model = .Some(c.st.model_at[i]) } }
     precache_tent_sounds(mut c)
     for i in 1..c.st.sound_precache.len() { c.sounds.push(.Precache { name: c.st.sound_precache[i].clone() }) }
     c.st.worldmodel = world
     c.ents[0].model = world
     c.p.warn_nehahra = true
+    read_map(cx, mut c)
 }
 
 /// COM_StripExtension of COM_SkipPath: "maps/start.bsp" is "start".
@@ -369,8 +376,12 @@ fn parse_sound(mut c: Client, mut r: q.MsgReader) fails { q.Stop } {
     let org: q.Vec3 = r.coord3()
     let name: str = sound_name(c, n)
     if name.is_empty() || r.bad { return }
-    if name.starts_with("weapons/saw_") { name = saw_sound(c, name) }
-    c.sounds.push(.Start { ent, channel, name, org, volume: (volume.to_f64() / 255.0).to_f32(), atten })
+    let gain: f32 = 1.0
+    if name.starts_with("weapons/saw_") {
+        name = saw_sound(c, name)
+        gain = SAW_GAIN
+    }
+    c.sounds.push(.Start { ent, channel, name, org, volume: (volume.to_f64() / 255.0).to_f32() * gain, atten })
 }
 
 /// CL_ParseStaticSound. Volume and attenuation leave as the bytes that they are, as the mixer wants them for these.

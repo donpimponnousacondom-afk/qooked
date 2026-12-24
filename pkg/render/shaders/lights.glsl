@@ -12,7 +12,7 @@ float light_window(float d, float range) { float x = d / range; x *= x; x = clam
 float light_core2(Light l) { return sq(float(l.falloff & 0xfffu)); }
 
 // What a face takes of the light of a lamp that it meets at an angle with this cosine. The tools that made the light maps give walls beside
-// a lamp more than the cosine (`_anglescale`, 0.5 as a rule), and so mappers placed their lamps. Moving lights keep the cosine.
+// a lamp more than the cosine (`_anglescale`, 0.5 as a rule), and so mappers placed their lamps. Moving lights do the same: they are balls of fire.
 float lamp_angle(Light l, float cosine) {
   float s = float(l.falloff >> 12 & 7u) * 0.25;
   return cosine <= 0.0 ? 0.0 : 1.0 - s + s * cosine;
@@ -38,8 +38,9 @@ vec3 moving_lights(vec3 p, vec3 n) {
   vec3 sum = vec3(0), L;
   float d;
   for (uint i = F.map_lights; i < F.num_lights; i++) {
-    vec3 e = light_arrives(F.lights.at[i], p, L, d);
-    sum += e * max(0.0, dot(n, L));
+    Light l = F.lights.at[i];
+    vec3 e = light_arrives(l, p, L, d);
+    sum += e * lamp_angle(l, dot(n, L));
   }
   return sum;
 }
@@ -55,7 +56,8 @@ uvec2 light_list(vec3 p, vec3 n) {
 // Light of the map that no lamp explains: the mapper's bounces and minimum light, irradiance / pi, smooth over the cells of the grid. It
 // makes the picture as bright as the light map. Everything that is there without rays has it in the light map already.
 vec3 light_rest(vec3 p, vec3 n) {
-  vec3 at = (p + n * 8.0 - F.light_min) / F.light_cell - 0.5;
+  // Half a cell away from the surface: what lies behind a wall or below a walkway does not light it.
+  vec3 at = (p + n * 28.0 - F.light_min) / F.light_cell - 0.5;
   ivec3 a = ivec3(floor(at)), top = ivec3(F.light_dim) - 1;
   vec3 k = at - vec3(a), sum = vec3(0);
   if (any(lessThan(top, ivec3(0)))) return sum;

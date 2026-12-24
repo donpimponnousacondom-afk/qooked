@@ -65,13 +65,16 @@ pub struct SawState {
 
 // --- What the server says --------------------------------------------------------------------------------------------------------------
 
-/// Takes the particles of a bite. False: these are none.
+/// Takes the particles of a bite. False: these are none, and in a game without our saw none ever is.
 priv fn saw_note(mut c: Client, org: q.Vec3, dir: q.Vec3, color: i32) -> bool {
-    if color != BITE_FLESH && color != BITE_HARD { return false }
+    if (color != BITE_FLESH && color != BITE_HARD) || c.st.saw_model.is_none() { return false }
     if c.v.saw.notes.len() < 32 { c.v.saw.notes.push(SawNote { org, dir, flesh: color == BITE_FLESH }) }
     true
 }
 
+/// The files are as loud as other weapons' at their peaks, but an engine that runs has to stand beside shots: 3.5 dB more, for all of
+/// the saw's sounds, so that idle, rev and cut keep their distances. The mixer's limiter has room for it.
+pub const SAW_GAIN: f32 = 1.5
 /// The server hears stone or metal; the wall's picture knows better. The bite comes right before its sound.
 priv fn saw_sound(c: Client, name: str) -> str {
     if name != "weapons/saw_stone.wav" && name != "weapons/saw_metal.wav" || c.v.saw.notes.is_empty() { return name.clone() }
@@ -248,6 +251,7 @@ priv fn take_notes(mut c: Client, held: bool) {
         let s: SawEngine = c.v.saw.all[best - 1]
         s.bit = time
         s.now.at = n.org
+        s.now.wall = n.org
         s.now.normal = if n.dir.is_zero() { q.v3(0.0, 0.0, 1.0) } else { n.dir.unit() }
         s.now.stuff = .Flesh
         if n.flesh { s.now.blood = std.f32.min(s.now.blood + 0.035, 1.0) } else {
@@ -256,6 +260,7 @@ priv fn take_notes(mut c: Client, held: bool) {
             if saw_touch(c, n.org.ma(6.0, s.now.normal), n.org.ma(-12.0, s.now.normal)) is .Some(t) {
                 s.now.stuff = t.1
                 s.now.at = t.0.at
+                s.now.wall = t.0.at
                 s.now.normal = t.0.normal
             }
         }

@@ -53,7 +53,8 @@ struct Seen { vec3 color; float t; bool hit; vec3 pos; float direct; };
 
 // How much of the light on the solid surface at a place of the picture comes straight from lamps: only that makes caustics.
 float share_of_direct(vec2 uv) {
-  if (F.img.direct_diff == 0) return 0.5;
+  // Without rays direct_diff only corrects the light map, often downwards: there is no share to tell.
+  if (F.img.direct_diff == 0 || !has_rays()) return 0.5;
   ivec2 at = clamp(ivec2(uv * vec2(F.size) + F.jitter), ivec2(0), ivec2(F.size) - 1);
   float d = luminance(FETCH(F.img.direct_diff, at).rgb);
   float i = F.img.indirect_diff != 0 ? luminance(FETCH(F.img.indirect_diff, at).rgb) : 0.0;
@@ -150,12 +151,12 @@ Seen look_mirror(vec3 p, vec3 n, vec3 dir, vec3 light) {
   return seen_by(h, p, dir, 1.0);
 }
 
-// Is a lamp hidden? The way to the sun ends at the sky, whatever the map has behind it.
-bool hidden(vec3 org, vec3 dir, float d) {
-  if (!has_rays()) return false;
-  if (d < 5e4) return occluded(org, dir, 0.0, max(d, 0.1), MASK_SHADOW);
-  Hit h = trace(org, dir, 0.0, 1e5, MASK_SHADOW | MASK_SKY);
-  return h.hit && h.part != PART_SKY;
+// Without rays only the picture can be asked. A lamp that it does not show may stand behind a wall, and a false glitter is worse than none.
+bool shown(vec3 org, vec3 dir, float d) {
+  vec3 at = project(org + dir * min(d, 1e4));
+  if (at.z < F.near || any(lessThan(at.xy, vec2(0))) || any(greaterThan(at.xy, vec2(1)))) return false;
+  uint flags;
+  return solid_z(at.xy, flags) >= at.z * 0.97;
 }
 
 // --- Shine of lamps -------------------------------------------------------------------------------------------------------------------
@@ -182,14 +183,27 @@ vec3 glints(vec3 p, vec3 ng, vec3 n, vec3 v, float a) {
     if (max3(c) > max3(best)) { next = best; next_l = best_l; next_d = best_d; best = c; best_l = L; best_d = d - l.radius; }
     else if (max3(c) > max3(next)) { next = c; next_l = L; next_d = d - l.radius; }
   }
-  vec3 org = p + ng * 0.2;
-  if (max3(best) > 0.003 && hidden(org, best_l, best_d - 1.0)) best = vec3(0);
-  if (max3(next) > 0.02 && hidden(org, next_l, next_d - 1.0)) next = vec3(0);
-  return best + next;
+  if (!has_rays()) return best * float(shown(p, best_l, best_d)) + next * float(shown(p, next_l, next_d));
+  vec3 sum = vec3(0);
+  for (int i = 0; i < 2; i++) {   // a loop, so that the code for a ray is there once
+    vec3 c = i == 0 ? best : next, l = i == 0 ? best_l : next_l;
+    float d = (i == 0 ? best_d : next_d) - 1.0;
+    bool sure = max3(c) <= (i == 0 ? 0.003 : 0.02), far = d >= 5e4;   // far: the sun
+    if (sure || light_gets(p + ng * 0.2, l, far ? 1e5 : max(d, 0.1), far)) sum += c;
+  }
+  return sum;
 }
 
 // --- Surfaces -------------------------------------------------------------------------------------------------------------------------
 struct Front { uint kind; vec3 p; vec3 ng; vec3 v; vec4 color; float viewz; float pixel; vec2 uv; };
+
+// What water() and glass() want added at the end: rays are long code, so it is there only once for both.
+struct Shine {
+  vec3 to; float mirror;         // which way the mirrored ray goes, and how much of it is seen
+  vec3 absorb, milk;             // of the liquid that ray goes through
+  bool lamps; vec3 n; float a;   // glints()
+  float wet;                     // darker where it wets a wall
+} shine;
 
 vec4 water(Front s, Around r) {
   bool inside = (F.flags & FRAME_UNDERWATER) != 0;
@@ -211,6 +225,20 @@ vec4 water(Front s, Around r) {
   float mirror = fresnel(nov, ior);
   vec3 bent = refract(-s.v, n, 1.0 / ior);
 
+  // Scum drifts on slime, thick here and thin there, and where it breaks the depth shines through, as Quake painted it. Without it a pool
+  // is one green sheet. The picture's own grain gets its contrast back too.
+  float scum = 1.0;
+  vec3 paint = to_linear(s.color.rgb);
+  if (s.kind == KIND_SLIME) {
+    vec2 at = quake_warp(vec2(dot(s.p, t), dot(s.p, b)), F.time * 0.5) / 30.0 + vec2(0.021, -0.014) * F.time;
+    float f = fbm(at + 1.5 * fbm(at * 0.6 + 7.3, 2), 4), g = fbm(at * 3.7 + 2.0 * f, 2), vein = 1.0 - smoothstep(0.0, 0.07, abs(f - 0.5));
+    scum = mix(0.35, 1.35, smoothstep(0.26, 0.70, f)) * mix(0.45, 1.6, smoothstep(0.25, 0.75, g)) + 0.5 * vein * vein;
+    scum = mix(scum, 1.1, smoothstep(5.0, 20.0, s.pixel));      // too fine to see from afar
+    q.milk *= scum;
+    q.glow *= scum;
+    paint *= clamp(luminance(paint) / max(luminance(r.average), 1e-3), 0.35, 2.0);
+  }
+
   // Behind the surface.
   vec3 behind = vec3(0);
   if (mirror < 0.995) {
@@ -229,22 +257,14 @@ vec4 water(Front s, Around r) {
   }
   // Quake's own picture of the water, as something thin that floats on it. All there is when the water is opaque.
   float film = pow(s.color.a, 4.0) * (inside ? 0.5 : 1.0);
-  behind = mix(behind, to_linear(s.color.rgb) * (0.7 + 0.3 * dot(n, vec3(0.4, 0.3, 0.86))) * r.light + q.glow, film);
+  behind = mix(behind, paint * scum * (0.7 + 0.3 * dot(n, vec3(0.4, 0.3, 0.86))) * r.light + q.glow, film);
 
   vec3 up = reflect(-s.v, n);
   float below = dot(up, s.ng);
   if (below < 0.02) up = normalize(up + s.ng * (0.02 - below));
-  vec3 image = vec3(0);
-  if (mirror > 0.004) {
-    Seen m = look_mirror(s.p, s.ng, up, r.light);
-    image = m.color;
-    if (inside) { vec3 left = exp(-q.absorb * m.t); image = image * left + q.milk * r.light / q.absorb * (1.0 - left); }
-  }
-  vec3 c = mix(behind, image, mirror);
-  if (!inside) c += glints(s.p, s.ng, n, s.v, alpha);
-  // Where it wets a wall.
-  if (!inside && flat_ > 0.5) c *= mix(0.62, 1.0, smoothstep(0.0, 5.0, r.shore + 14.0 * dot(w.grad, vec2(1.0))));
-  return vec4(c, 0.3);
+  float wet = !inside && flat_ > 0.5 ? mix(0.62, 1.0, smoothstep(0.0, 5.0, r.shore + 14.0 * dot(w.grad, vec2(1.0)))) : 1.0;
+  shine = Shine(up, mirror, inside ? q.absorb : vec3(0), inside ? q.milk * r.light / q.absorb : vec3(0), !inside, n, alpha, wet);
+  return vec4(behind, 0.3);
 }
 
 vec4 glass(Front s, Around r, vec3 behind) {
@@ -259,9 +279,7 @@ vec4 glass(Front s, Around r, vec3 behind) {
   // Two surfaces, one behind the other.
   float f = fresnel(nov, 1.5);
   f = 2.0 * f / (1.0 + f);
-  Seen m = look_mirror(s.p, s.ng, reflect(-s.v, n), r.light);
-  c = mix(c, m.color, f * (1.0 - 0.7 * rough));
-  c += glints(s.p, s.ng, n, s.v, max(rough * rough, 0.03));
+  shine = Shine(reflect(-s.v, n), f * (1.0 - 0.7 * rough), vec3(0), vec3(0), true, n, max(rough * rough, 0.03), 1.0);
   return vec4(c, 0.15);
 }
 
@@ -327,11 +345,23 @@ void main() {
     s.viewz = front;
     s.pixel = front * 2.0 * F.tan_y / float(F.size.y);
     s.uv = uv;
+    shine = Shine(s.ng, 0.0, vec3(0), vec3(0), false, s.ng, 0.0, 1.0);
     Around r = around(px, s.p, s.ng, to_linear(s.color.rgb));
     if (s.kind == KIND_WATER && r.open < -1.5) { s.color.a = own; c = light_fence(s, r, c.rgb); }
     else if (s.kind == KIND_TELEPORT || (s.kind == KIND_WATER && r.open < 0.0)) c = vec4(portal(s.p, s.ng, s.v, r.average, F.time, r.shore, s.pixel), 0.5);
     else if (s.kind == KIND_WATER || s.kind == KIND_SLIME) c = water(s, r);
     else c = glass(s, r, c.rgb);
+    if (shine.mirror > 0.0) {
+      vec3 image = vec3(0);
+      if (shine.mirror > 0.004) {
+        Seen m = look_mirror(s.p, s.ng, shine.to, r.light);
+        vec3 left = exp(-shine.absorb * m.t);
+        image = m.color * left + shine.milk * (1.0 - left);
+      }
+      c.rgb = mix(c.rgb, image, shine.mirror);
+    }
+    if (shine.lamps) c.rgb += glints(s.p, s.ng, shine.n, s.v, shine.a);
+    c.rgb *= shine.wet;
     viewz = front;
   } else if ((F.flags & FRAME_UNDERWATER) != 0 && viewz < SKY_Z * 0.5) {
     // The eye is in the water: its waves throw their light on everything around.

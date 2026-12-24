@@ -24,6 +24,8 @@ pub fn Game.frame(mut g: Game, dt: f64) -> bool {
         .Err(why) => g.stop(why)
     }
     if g.halted { return true }
+    // Config files may say `wait`; then their rest runs later.
+    if g.dedicated || g.cx.cmd.text.is_empty() { g.settled = true }
     g.show()
     g.cx.framecount += 1
     true
@@ -53,7 +55,7 @@ priv fn Game.scaled(g: Game, past: f64) -> f64 {
 
 priv fn Game.step(mut g: Game) fails { q.Stop } {
     let waiting: bool = g.asked
-    let first: bool = g.dedicated && g.cx.framecount == 0
+    let first: bool = g.dedicated && !g.settled
     g.run_commands()?
     if g.quit { return }
     if first && !g.sv.active { g.start_map("start")? }
@@ -203,9 +205,13 @@ priv fn Game.read_server(mut g: Game) fails { q.Stop } {
     // Moves without smoothing if a message from our own server comes with every picture.
     cl.set_local(mut g.cl, g.sv.active && !g.apart())
     g.cl.v.noclip = g.sv.active && g.sv.main.noclip
+    let signon: i32 = g.cl.cls.signon
     cl.read_from_server(mut g.cx, mut g.cl)?
     // SCR_EndLoadingPlaque
-    if g.cl.cls.signon >= 4 { g.ui.loading = false }
+    if g.cl.cls.signon >= 4 {
+        g.ui.loading = false
+        if signon < 4 { g.arrived = true }
+    }
 }
 
 /// A connection over the network opens some frames after `connect`.
@@ -239,17 +245,25 @@ priv fn Game.show(mut g: Game) {
         g.cx.print(g.net.found_text())
     }
     if g.sv.active == false { g.cx.cv.notices.clear() }
-    if cl.take_recording(mut g.cl) is .Some(rec) {
-        let (name, data): (str, Vec<u8>) = rec
-        g.write_bytes(name, move data)
+    // SCR_UpdateScreen: a server that never sends its map must not hide the game for ever.
+    if !g.ui.loading { g.load_time = g.cx.realtime } else if g.cx.realtime - g.load_time > 60.0 {
+        g.ui.loading = false
+        g.cx.print("load failed.\n")
     }
+    if cl.next_piece(mut g.cl, g.cx.realtime) is .Some(p) { g.wants.push(Want.Append { path: p.name.clone(), data: p.data.clone(), first: p.first }) }
     let text: str = g.cx.take_out()
     if text.len() > 0 { g.log.push(text) }
     if g.dedicated { return }
     if text.len() > 0 { ui.print(mut g.cx, mut g.ui, text) }
+    if g.arrived {
+        // What came while the map loaded is in the console, but not over the game that begins.
+        g.arrived = false
+        ui.clear_notify(mut g.ui.con)
+    }
     if g.cl.cls.signon >= 4 && g.cl.st.worldmodel.is_some() {
         let view: q.View = ui.view_of(g.cx, g.ui, g.cl)
         cl.build_scene(mut g.cx, mut g.cl, view, mut g.scene)
+        g.scene.covered = g.ui.dest != .Game || ui.asking(g.ui)
     } else {
         g.scene.world = .None
         g.scene.ents.clear()
@@ -267,7 +281,12 @@ priv fn Game.show(mut g: Game) {
     for f in ui.take_files(mut g.ui) { g.wants.push(Want.Write { path: f.name.clone(), data: f.data.clone() }) }
     if g.ui.wants_saves { g.ui.wants_saves = false; g.wants.push(Want.Saves) }
     if g.ui.wants_shot { g.ui.wants_shot = false; g.wants.push(Want.Shot { path: "" }) }
-    if g.ui.wants_servers { g.ui.wants_servers = false; g.net.search(g.cx.realtime); g.searching = true }
+    if g.ui.wants_servers {
+        g.ui.wants_servers = false
+        let port: i32 = q.atoi(g.ui.menu.port)
+        g.net.search_at(g.cx.realtime, if port > 0 && port < 65536 { port.to_u16() } else { g.net.port() })
+        g.searching = true
+    }
     if g.searching {
         g.ui.servers.clear()
         for s in g.net.found() { g.ui.servers.push([s.name.clone(), s.map.clone(), "${s.users}/${s.max_users}", s.address.clone()]) }

@@ -58,8 +58,9 @@ void main() {
   vec3 rgb = col.rgb;
   if (work.z < 0.5) {
     vec3 lin = pow(rgb, vec3(2.2)) * pow(even, 2.2);
-    // Metal is painted nearly black here. It has no colour but what it mirrors, so it needs more, and even dark iron mirrors a little.
-    lin = mix(lin, lin * j.metal_gain + 0.02, metal);
+    // Metal is painted nearly black here. It has no colour but what it mirrors, so it needs more, and even dark iron mirrors a little, in
+    // its own hue: brown and green iron must not turn grey.
+    lin = mix(lin, lin * j.metal_gain + 0.010 * clamp(lin / max(dot(lin, vec3(0.2126, 0.7152, 0.0722)), 1e-3), 0.0, 2.5), metal);
     lin = lin / (1.0 + max(lin - 0.6, 0.0));
     rgb = pow(clamp(lin, 0.0, 1.0), vec3(1.0 / 2.2));
   }

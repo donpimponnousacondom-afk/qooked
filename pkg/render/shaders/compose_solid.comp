@@ -45,6 +45,10 @@ void main() {
   // a of direct_diff: the part that comes from all sides.
   direct = lamps.rgb * mix(1.0, clamp(indirect.a, 0.0, 1.0) * p.cavity, lamps.a);
   if (!lit) indirect.rgb = plain_light(p, ray);
+  // Without rays the light is that of the light map, too coarse for corners: they get their shade from the depth picture.
+  if (lit && (F.flags & FRAME_RAYS) == 0u) direct *= mix(1.0, clamp(indirect.a, 0.0, 1.0), 0.6);
+  // R_DrawViewModel: the gun always gets a light of 24, so that one sees in the darkest hole what one holds.
+  if ((p.flags & GB_GUN) != 0) indirect.rgb += vec3(0.026) * max(0.0, 1.0 - luminance(direct + indirect.rgb) / 0.052);
 
   float nov = max(dot(p.n, p.v), 0.02);
   vec3 mirror = F.img.indirect_spec != 0 ? FETCH(F.img.indirect_spec, px).rgb : (direct + indirect.rgb) * 0.5;

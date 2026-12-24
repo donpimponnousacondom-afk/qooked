@@ -107,6 +107,7 @@ fn Rig.serve(mut r: Rig) {
     for w in wants {
         match w {
             .Write { path, data } => r.saved.insert(path.clone(), data.clone())
+            .Append { .. } => { if r.once_in(20) { r.g.pieces_failed() } }
             .Load { path } => {
                 let data: Option<Vec<u8>> = r.saved.lookup(path)
                 r.g.loaded(path, data)
@@ -120,7 +121,7 @@ fn Rig.serve(mut r: Rig) {
             }
             .Shot { path } => { let _ = path.len() }
             .Video => {}
-            .Game { name } => {
+            .Game { name, .. } => {
                 if r.once_in(2) { r.g.game_failed() } else {
                     let files: q.Files = std.mem.replace(mut r.g.cx.files, q.Files.new())
                     files.game = name.clone()
@@ -156,10 +157,11 @@ fn Rig.check(mut r: Rig) needs { std.sys.Stdio } {
         let vel: q.Vec3 = r.g.sv.vm.v(e, progs.E_VELOCITY)
         let ang: q.Vec3 = r.g.sv.vm.v(e, progs.E_ANGLES)
         r.most.speed = std.f32.max(r.most.speed, vel.length())
-        // Knockback counts before the server limits it, so speeds can be high for a frame. A comparison with NaN is false, so this finds it as well.
+        // Knockback counts before the server limits it, so speeds can be high for a frame: lqdm13 has places with a damage of 666002, eight times that each. A comparison with NaN is false, so this finds it as well.
         // Nonsense from the console may put anything anywhere, but it has to stay a number.
-        if r.may_fail && sane(org, 3.4e38) && sane(vel, 3.4e38) { continue }
-        if sane(org, 60000.0) && sane(vel, 1.0e6) && sane(ang, 1.0e7) { r.watch_edge(e, org); continue }
+        // A speed is repaired in the next frame, as in C (SV_CheckVelocity).
+        if r.may_fail && sane(org, 3.4e38) { continue }
+        if sane(org, 60000.0) && sane(vel, 1.0e8) && sane(ang, 1.0e7) { r.watch_edge(e, org); continue }
         // What fell out of the world falls for ever, as in C.
         if e != ME && sane(org, 1.0e8) && sane(vel, 1.0e6) && sane(ang, 1.0e7) { continue }
         r.fault("entity $e (${r.g.sv.vm.s(e, progs.E_CLASSNAME)}) at ${org.x} ${org.y} ${org.z} speed ${vel.x} ${vel.y} ${vel.z} angles ${ang.x} ${ang.y} ${ang.z}")
