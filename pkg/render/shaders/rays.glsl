@@ -10,8 +10,15 @@
 #define MASK_SKY 8         // the faces of the map that show the sky
 #define MASK_LAMPS 16      // flames and other things around a light (INST_NOSHADOW)
 #define MASK_GUN 32        // the weapon in the hands
+#define MASK_BODY 64       // the player's own body while the eye looks out of its head. Who sees it: body_mask()
 #define MASK_SHADOW (MASK_WORLD | MASK_MODELS)                    // what throws shadows
 #define MASK_SEEN (MASK_WORLD | MASK_MODELS | MASK_LAMPS | MASK_LIQUID)  // what mirrors and bounces show
+
+// The player's own body throws shadows and shows in mirrors like any other. But the eye is in its head, the gun in its hands, and his own
+// lights start in its chest. These rays leave it out: from the eye, from the gun, to his own lights, and those of the fog around the eye.
+uint body_mask(uint gb_flags) { return (gb_flags & GB_GUN) != 0 ? 0u : MASK_BODY; }
+// What throws a shadow in the light of `l` on a surface with these GB_* flags.
+uint shadow_mask(Light l, uint gb_flags) { return MASK_SHADOW | (l.kind == LIGHT_OWN ? 0u : body_mask(gb_flags)); }
 
 struct Hit { bool hit; float t; uint inst; uint part; uint prim; vec2 bary; };
 
@@ -119,13 +126,13 @@ bool occluded(vec3 org, vec3 dir, float tmin, float tmax, uint mask) {
 }
 
 // Does the light of a lamp (up to tmax), or of the sun, get here? The sun's rays end at the first face of the sky, whatever the map has
-// behind it. One loop for both: every copy of it is some 8 KB of code and takes registers.
-bool light_gets(vec3 org, vec3 dir, float tmax, bool sun) {
+// behind it. One loop for both: every copy of it is some 8 KB of code and takes registers. `mask`: shadow_mask().
+bool light_gets(vec3 org, vec3 dir, float tmax, bool sun, uint mask) {
 #ifdef RAYS
   if (F.tlas == 0) return true;
   rayQueryEXT q;
   rayQueryInitializeEXT(q, accel[F.tlas], sun ? gl_RayFlagsNoneEXT : gl_RayFlagsTerminateOnFirstHitEXT,
-                        sun ? MASK_SHADOW | MASK_SKY : MASK_SHADOW, org, 0.0, dir, tmax);
+                        sun ? mask | MASK_SKY : mask, org, 0.0, dir, tmax);
   while (rayQueryProceedEXT(q)) {
     if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
         hit_is_solid(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), PART_OF(q, false),

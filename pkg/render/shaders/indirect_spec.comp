@@ -26,7 +26,7 @@ void main() {
       u.x *= 0.95;                        // the last bit of the lobe is all sparkle
       float pdf;
       vec3 dir = mirror_dir(p.n, p.ng, p.v, p.rough, u, pdf);
-      Seen s = see(org, dir, mirror_mask(p.rough), p.rough, 0.0);
+      Seen s = see(org, dir, mirror_mask(p.rough) | body_mask(g.flags), p.rough, 0.0);
       light = vec4(s.light, s.t);
       ray = vec4(dir * min(s.t, 6e4), min(pdf, 6e4));
     }
