@@ -6,7 +6,7 @@ namespace sv
 struct Hash { h: u64 = 14695981039346656037 }
 @overflow(wrap)
 fn Hash.u(mut h: Hash, x: u32) { h.h = (h.h ^ x.to_u64()) * 1099511628211 }
-fn Hash.f(mut h: Hash, x: f32) { h.u(std.f32.to_bits(x)) }
+fn Hash.f(mut h: Hash, x: f32) { h.u(one_nan(std.f32.to_bits(x))) }
 fn Hash.v(mut h: Hash, x: q.Vec3) {
     h.f(x.x)
     h.f(x.y)
@@ -25,7 +25,7 @@ fn Hash.ents(mut h: Hash, sv: Server) {
         for k in 0..progs.ENTVARS_CELLS {
             let x = sv.vm.u(e, k)
             let func = k >= progs.E_TOUCH && k <= progs.E_BLOCKED && x != 0
-            h.u(if func { 1 } else { x })
+            h.u(if func { 1 } else { one_nan(x) })
         }
         let n = sv.ents[e].num_leafs
         h.u(n)

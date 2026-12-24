@@ -28,7 +28,8 @@ int Hunk_LowMark (void) { return hunk_at; }
 void Hunk_FreeToLowMark (int mark) { hunk_at = mark; }
 static int printed;
 void Con_Printf (const char *fmt, ...) { printed++; }
-void Con_DPrintf (const char *fmt, ...) { }
+static int hinted;
+void Con_DPrintf (const char *fmt, ...) { hinted++; }
 static void die (const char *e, va_list a) { vfprintf (stderr, e, a); fputc ('\n', stderr); exit (1); }
 void Host_Error (const char *e, ...) { va_list a; va_start (a, e); die (e, a); }
 void Sys_Error (const char *e, ...) { va_list a; va_start (a, e); die (e, a); }
@@ -38,7 +39,19 @@ eval_t *GetEdictFieldValue (edict_t *ed, const char *field) { gravity._float = 0
 edict_t *EDICT_NUM (int n) { return (edict_t *)((byte *)sv.edicts + n * pr_edict_size); }
 int NUM_FOR_EDICT (edict_t *e) { return ((byte *)e - (byte *)sv.edicts) / pr_edict_size; }
 static unsigned calls;
-void PR_ExecuteProgram (func_t f) { calls++; }
+#define VANISH 100
+// Function VANISH is SUB_Remove, all others do nothing.
+void PR_ExecuteProgram (func_t f)
+{
+	edict_t *ed = PROG_TO_EDICT (pr_global_struct->self);
+	calls++;
+	if (f != VANISH) return;
+	SV_UnlinkEdict (ed);	// ED_Free
+	ed->free = true;
+	ed->v.model = 0; ed->v.takedamage = 0; ed->v.modelindex = 0; ed->v.colormap = 0; ed->v.skin = 0; ed->v.frame = 0;
+	VectorCopy (vec3_origin, ed->v.origin); VectorCopy (vec3_origin, ed->v.angles);
+	ed->v.nextthink = -1; ed->v.solid = 0;
+}
 static unsigned sounds;
 void SV_StartSound (edict_t *e, int channel, const char *sample, int volume, float atten) { sounds++; }
 void ClearLink (link_t *l) { l->prev = l->next = l; }
@@ -142,7 +155,9 @@ static void load (const char *name)
 // ---- hashes
 static unsigned long long hash;
 static void h32 (unsigned x) { hash = (hash ^ x) * 1099511628211ull; }
-static void hf (float f) { union { float f; unsigned u; } v; v.f = f; h32 (v.u); }
+// Every "not a number" counts as the same one: its sign depends on the order in which a compiler adds.
+static unsigned one_nan (unsigned x) { return (x & 0x7fffffff) > 0x7f800000 ? 0x7fc00000 : x; }
+static void hf (float f) { union { float f; unsigned u; } v; v.f = f; h32 (one_nan (v.u)); }
 static void hv (float *v) { hf (v[0]); hf (v[1]); hf (v[2]); }
 static void begin (void) { hash = 14695981039346656037ull; }
 static void done (const char *name) { printf ("%s %016llx\n", name, hash); }
@@ -160,7 +175,7 @@ static void hents (void)
 		edict_t *e = EDICT_NUM (i);
 		int *c = (int *)&e->v;
 		for (k = 0; k < (int)(sizeof (entvars_t) / 4); k++)
-			h32 (k == 47 || k == 75 || k == 88 || k == 95 ? c[k] / pr_edict_size : k >= 42 && k <= 45 ? c[k] != 0 : c[k]);
+			h32 (k == 47 || k == 75 || k == 88 || k == 95 ? c[k] / pr_edict_size : k >= 42 && k <= 45 ? c[k] != 0 : one_nan (c[k]));
 		h32 (e->num_leafs);
 		for (k = 0; k < e->num_leafs; k++) h32 (e->leafnums[k]);
 		h32 (e->sendinterval != 0);
@@ -431,13 +446,146 @@ static void wild (const char *map, const char *label)
 	printf ("# calls %u sounds %u printed %d\n", calls, sounds, printed);
 }
 
+static float odd_number (void)
+{
+	static const float N[16] = {0, -0.0f, 1, -1, NAN, INFINITY, -INFINITY, 3e9f, -3e9f, 1e10f, 1e38f, -1e38f, 1e-40f, 0.5f, 4096, 2147483648.0f};
+	return N[q_rand () % 16];
+}
+static void make_player (int n)
+{
+	edict_t *e = EDICT_NUM (n);
+	SV_UnlinkEdict (e);
+	memset (&e->v, 0, sizeof e->v);
+	e->v.movetype = MOVETYPE_WALK; e->v.solid = SOLID_SLIDEBOX; e->v.flags = FL_CLIENT; e->v.view_ofs[2] = 22; e->v.modelindex = 900; e->v.touch = 1; e->v.think = 1;
+	set_size (e, 1); place (e); VectorCopy (e->v.origin, e->v.oldorigin);
+	SV_LinkEdict (e, false);
+	clients[n - 1].active = true; clients[n - 1].edict = e;
+}
+static void odd (const char *map, const char *label)
+{	// three players, water that flows, and fields with numbers that no program should write
+	// cells: angles, avelocity, velocity, flags, frame, nextthink, ltime, ideal_yaw, yaw_speed, watertype, waterlevel, v_angle, view_ofs, modelindex
+	#define CELL(f) (int)(offsetof (entvars_t, f) / 4)
+	static const int F[24] = {CELL (angles), CELL (angles) + 1, CELL (angles) + 2, CELL (avelocity), CELL (avelocity) + 1, CELL (velocity), CELL (velocity) + 1, CELL (velocity) + 2,
+		CELL (flags), CELL (flags), CELL (flags), CELL (frame), CELL (nextthink), CELL (nextthink), CELL (ltime), CELL (ideal_yaw), CELL (ideal_yaw), CELL (yaw_speed),
+		CELL (watertype), CELL (waterlevel), CELL (v_angle), CELL (v_angle) + 1, CELL (view_ofs) + 2, CELL (modelindex)};
+	int i, f, j;
+	char name[64];
+	const int count = 120;
+	setup (map, count);
+	begin ();
+	with_gravity = 1;
+	calls = sounds = printed = hinted = 0;
+	for (i = 0; i < mods[0].numnodes; i++)
+		for (j = 0; j < 2; j++)
+			if (mods[0].hulls[0].clipnodes[i].children[j] == CONTENTS_WATER) mods[0].hulls[0].clipnodes[i].children[j] = CONTENTS_CURRENT_0 - i % 6;
+	svs.maxclients = 3;
+	EDICT_NUM (1)->v.think = 1;
+	make_player (2); make_player (3);
+	int first = sv.num_edicts - count;
+	for (i = 2; i < sv.num_edicts; i++) { EDICT_NUM (i)->v.think = 1; EDICT_NUM (i)->v.nextthink = 1.0f + unit () * 4.0f; }
+	for (i = first; i < sv.num_edicts; i++)
+	{	// some vanish when they think, some when they touch
+		if (i % 5 == 1) EDICT_NUM (i)->v.think = VANISH;
+		if (i % 7 == 4) EDICT_NUM (i)->v.touch = VANISH;
+	}
+	for (f = 0; f < 600; f++)
+	{
+		sv_player = EDICT_NUM (1 + f / 7 % 3);
+		edict_t *p = EDICT_NUM (1 + f % 3);
+		if (f % 10 < 3)
+		{
+			vec3_t o;
+			int tries = 0;
+			do open_spot (o); while (SV_TruePointContents (o) > CONTENTS_CURRENT_0 && ++tries < 100);
+			VectorCopy (o, p->v.origin); VectorCopy (o, p->v.oldorigin);
+			for (j = 0; j < 3; j++) p->v.velocity[j] = (unit () - 0.5f) * 1000.0f;
+			p->v.v_angle[1] = unit () * 360;
+			p->v.flags = q_rand () % 3 == 0 ? FL_CLIENT | FL_WATERJUMP : FL_CLIENT | FL_ONGROUND;
+		}
+		for (j = 0; j < 2; j++)
+		{
+			int n = q_rand () % (count + 3);
+			edict_t *e = EDICT_NUM (n < 3 ? 1 + n : first + n - 3);
+			int c = F[q_rand () % 24];
+			float x = odd_number ();
+			// A walk in a direction that is no number never ends in C: the loop in SV_RecursiveHullCheck goes on for ever.
+			((float *)&e->v)[c] = c == CELL (ideal_yaw) && !isfinite (x) ? 3e9f : x;
+		}
+		SV_Physics ();
+		for (i = first + f % 8; i < sv.num_edicts; i += 8)
+		{
+			edict_t *e = EDICT_NUM (i);
+			if (e->free || !((int)e->v.flags & FL_MONSTER)) continue;
+			e->v.goalentity = e->v.enemy = EDICT_TO_PROG (p); e->v.yaw_speed = 45;
+			globals.self = EDICT_TO_PROG (e);
+			G_FLOAT (OFS_PARM0) = 16;
+			SV_MoveToGoal ();
+		}
+		hents ();
+	}
+	hf (sv.time);
+	snprintf (name, sizeof name, "%s odd", label); done (name);
+	int gone = 0;
+	for (i = first; i < sv.num_edicts; i++) gone += EDICT_NUM (i)->free;
+	printf ("# calls %u sounds %u printed %d hinted %d gone %d\n", calls, sounds, printed, hinted, gone);
+}
+
+static void trees (void)
+{	// traces through trees that no map compiler would make: every line of SV_RecursiveHullCheck runs
+	static mplane_t planes[32];
+	static mclipnode_t nodes[32];
+	qboolean SV_RecursiveHullCheck (hull_t *hull, int num, float p1f, float p2f, vec3_t p1, vec3_t p2, trace_t *trace);
+	int n, i, j;
+	hull_t h;
+	memset (&h, 0, sizeof h);
+	h.planes = planes; h.clipnodes = nodes; h.lastclipnode = 31;
+	seed = 1; hinted = 0;
+	begin ();
+	for (n = 0; n < 1000; n++)
+	{
+		// Half of them so large that floats are coarser than DIST_EPSILON: only then a hit needs more than one step back.
+		float scale = n % 2 ? 16384 : 1;
+		for (i = 0; i < 32; i++)
+		{
+			int kind = q_rand () % 6;
+			for (j = 0; j < 3; j++) planes[i].normal[j] = kind < 3 ? kind == j : (unit () - 0.5f) * 2.0f;
+			planes[i].type = kind;
+			planes[i].dist = (unit () - 0.5f) * 64.0f * scale;
+			nodes[i].planenum = i;
+			for (j = 0; j < 2; j++)
+			{
+				int c = i + 1 + q_rand () % 4, leaf = q_rand () % 4 == 0, what = q_rand () % 4;
+				nodes[i].children[j] = c > 31 || leaf ? (what == 3 ? CONTENTS_SOLID : -1 - what) : c;
+			}
+		}
+		for (i = 0; i < 400; i++)
+		{
+			vec3_t a, b;
+			trace_t t;
+			for (j = 0; j < 3; j++) { a[j] = (unit () - 0.5f) * 128.0f * scale; b[j] = (unit () - 0.5f) * 128.0f * scale; }
+			memset (&t, 0, sizeof t); t.fraction = 1; t.allsolid = true; VectorCopy (b, t.endpos);
+			h32 (SV_RecursiveHullCheck (&h, 0, 0, 1, a, b, &t));
+			htrace (&t);
+		}
+	}
+	done ("trees");
+	printf ("# backed past 0: %d\n", hinted);
+}
+
 int main (int argc, char **argv)
 {
 	int i;
 	extern cvar_t sv_gravity, sv_maxvelocity;	// nobody registers them here, which would fill in the values
+	setvbuf (stdout, NULL, _IOLBF, 0);
 	sv_gravity.value = 800;
 	sv_maxvelocity.value = 2000;
 	if (argc > 2 && !strcmp (argv[1], "speed")) { for (i = 2; i < argc; i++) speed (argv[i]); return 0; }
-	for (i = 1; i < argc; i++) { const char *s = strrchr (argv[i], '/'); run (argv[i], s ? s + 1 : argv[i]); wild (argv[i], s ? s + 1 : argv[i]); }
+	trees ();
+	for (i = 1; i < argc; i++)
+	{
+		const char *s = strrchr (argv[i], '/');
+		s = s ? s + 1 : argv[i];
+		run (argv[i], s); wild (argv[i], s); odd (argv[i], s);
+	}
 	return 0;
 }
