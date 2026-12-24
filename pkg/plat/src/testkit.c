@@ -57,10 +57,10 @@ static bool SDLCALL on_rumble(void *user, Uint16 low, Uint16 high) {
     rumbled = ((uint32_t)low << 16) | high;
     return true;
 }
-uint32_t plat_test_pad_attach(void) {
+uint32_t plat_test_pad_attach(bool known) {
     SDL_VirtualJoystickDesc d;
     SDL_INIT_INTERFACE(&d);
-    d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    d.type = known ? SDL_JOYSTICK_TYPE_GAMEPAD : SDL_JOYSTICK_TYPE_UNKNOWN;
     d.naxes = SDL_GAMEPAD_AXIS_COUNT;
     d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
     d.name = "Test pad";
@@ -68,6 +68,12 @@ uint32_t plat_test_pad_attach(void) {
     SDL_JoystickID id = SDL_AttachVirtualJoystick(&d);
     joy = id ? SDL_OpenJoystick(id) : NULL;
     return joy ? id : 0;
+}
+/* The first word of its line in a gamecontrollerdb.txt. */
+const char *plat_test_pad_guid(void) {
+    static char guid[33];
+    SDL_GUIDToString(SDL_GetJoystickGUID(joy), guid, sizeof guid);
+    return guid;
 }
 bool plat_test_pad_button(uint32_t b, bool down) { return SDL_SetJoystickVirtualButton(joy, (int)b, down); }
 bool plat_test_pad_axis(uint32_t a, int32_t v) { return SDL_SetJoystickVirtualAxis(joy, (int)a, (Sint16)v); }

@@ -135,6 +135,10 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
     let old: str = q.from_bytes(std.sys.Fs.read(d.history()) ?? [])
     ui.load_history(mut d.g.ui, old)
     d.g.cx.print("Window ${i.px_w} x ${i.px_h}, ${plat.Host.drivers()}\n")
+    for dir in [d.setup.base.clone(), d.share.clone()] {
+        let n: u32 = if dir.is_empty() { 0 } else { plat.Host.pad_mappings("$dir/gamecontrollerdb.txt") }
+        if n > 0 { d.g.cx.print("$n mappings loaded from gamecontrollerdb.txt\n") }
+    }
     if d.setup.own.is_empty() { d.g.cx.warn("our own files (assets/qooked) were not found: there is no chainsaw\n") }
     d.start_sound(i)
     d.start_renderer()?
@@ -280,7 +284,7 @@ fn Desk.take_input(mut d: Desk) needs { plat.Host } {
     let had: bool = d.input.focused
     let playing: bool = ui.wants_mouse(d.g.ui)
     let (x, y): (f32, f32) = (d.input.mouse_x, d.input.mouse_y)
-    d.input.pump(playing, 0.2)
+    d.input.pump(playing, d.g.cx.cv)
     if d.input.mouse_x != x || d.input.mouse_y != y { d.moved = plat.Host.now_ns() }
     let held: bool = d.input.is_down(q.K_MOUSE1)
     // First the place, then the click that means it.
@@ -299,9 +303,7 @@ fn Desk.take_input(mut d: Desk) needs { plat.Host } {
     }
     if ui.take_paste(mut d.g.ui) { ui.paste(mut d.g.ui, latin(plat.Host.clipboard())) }
     d.g.mouse(d.input.dx, d.input.dy)
-    let walk: plat.Stick = plat.walk_stick(d.input.pad, d.g.cx.cv)
-    let look: plat.Stick = plat.look_stick(d.input.pad, d.g.cx.cv)
-    d.g.sticks(walk.x, walk.y, look.x, look.y)
+    d.g.sticks(d.input.pad.lx, d.input.pad.ly, d.input.pad.rx, d.input.pad.ry)
 }
 
 /// Text of the desktop in the characters of Quake's font.

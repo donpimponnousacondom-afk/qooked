@@ -4,6 +4,7 @@ Package {
     name: "plat"
     src: "src"
     deps: [Dep { name: "q" }]
+    test_caps: [.Fs, .Env]
     ffi: Ffi {
         symbols: ["plat_*"]
         common: Link {

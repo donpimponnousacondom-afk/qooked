@@ -454,6 +454,14 @@ uint64_t plat_poll(HostEvent *out, size_t cap) {
     return n;
 }
 
+/* Adds gamepads that SDL does not know from a gamecontrollerdb.txt. Returns how many are new, 0 without such a file.
+ * One that is plugged in already comes as an event. */
+uint32_t plat_pad_mappings(const uint8_t *file, size_t n) {
+    char path[4096];
+    int count = n < sizeof path ? SDL_AddGamepadMappingsFromFile(zstr(path, sizeof path, file, n)) : 0;
+    return count > 0 ? (uint32_t)count : 0;
+}
+
 bool plat_rumble(uint32_t pad, float low, float high, uint32_t ms) {
     return SDL_RumbleGamepad(SDL_GetGamepadFromID(pad), (Uint16)(SDL_clamp(low, 0.0f, 1.0f) * 65535.0f),
                              (Uint16)(SDL_clamp(high, 0.0f, 1.0f) * 65535.0f), ms) ||

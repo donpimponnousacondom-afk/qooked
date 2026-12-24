@@ -1,7 +1,7 @@
 namespace qooked.play
 
-/// A window in which exactly these things happen.
-layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo): plat.Host {
+/// A window in which exactly these things happen, and a gamepad that is held like this.
+layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo, p: plat.PadState): plat.Host {
     fn poll(mut out: [plat.HostEvent]) -> u64 {
         for i in 0..events.len() { out[i] = events[i] }
         events.len()
@@ -13,7 +13,8 @@ layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo): plat.Host {
     fn grab_mouse(_on: bool) {}
     fn show_cursor(_on: bool) {}
     fn set_text_input(_on: bool) {}
-    fn pad() -> plat.PadState { plat.PadState {} }
+    fn pad() -> plat.PadState { p }
+    fn pad_mappings(_file: str) -> u32 { 0 }
     fn rumble(_pad: u32, _low: f32, _high: f32, _ms: u32) -> bool { false }
     fn play(_pcm: [f32]) {}
     fn queued() -> u64 { 0 }
@@ -34,7 +35,7 @@ layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo): plat.Host {
 priv fn key(kind: plat.EventKind, k: i32) -> plat.HostEvent { plat.HostEvent { kind, key: k } }
 
 fn Desk.during(mut d: Desk, move events: Vec<plat.HostEvent>) {
-    provide { Script(move events, plat.HostInfo { grabbed: true }) } { d.take_input() }
+    provide { Script(move events, plat.HostInfo { grabbed: true }, plat.PadState {}) } { d.take_input() }
 }
 
 test "typing, holding a key, pasting and the mouse reach the console, the menu and the game" {
@@ -66,7 +67,7 @@ test "without focus no key stays down" {
 
 /// A frame of the window that has this size and mode now.
 fn Desk.sees(mut d: Desk, move events: Vec<plat.HostEvent>, i: plat.HostInfo) needs { std.sys.Host, gpu.Vk, render.Pod } fails { Broken } {
-    provide { Script(move events, i) } {
+    provide { Script(move events, i, plat.PadState {}) } {
         d.take_input()
         d.fit()
         d.window(false)?
@@ -92,4 +93,76 @@ test "drawing the window larger is remembered in its settings, and the whole scr
         d.sees([resized], screen)?
         assert d.w == 2560 && d.g.cx.cv.i(.VidWidth) == 700 && d.g.cx.cv.on(.VidFullscreen)
     }
+}
+
+/// In a level, with one second for each frame.
+fn in_a_level() -> Desk {
+    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+    d.g.ui.dest = .Game
+    d.g.ui.con.forced = false
+    d.g.cl.cls.signon = 4
+    d.g.cx.frametime = 1.0
+    d
+}
+/// Holds the gamepad like this for one frame.
+fn Desk.holds(mut d: Desk, p: plat.PadState) {
+    provide { Script([], plat.HostInfo { grabbed: true }, p) } { d.take_input() }
+    d.g.cl.st.viewangles = q.Vec3 {}
+    cl.build_move(mut d.g.cx, mut d.g.cl)
+    let _ = cl.take_buttons(mut d.g.cl)
+}
+/// What came of it: forward, to the right, down, to the left.
+fn Desk.moves(d: Desk, want: [f32; 4]) -> bool {
+    let c: q.UserCmd = d.g.cl.st.cmd
+    let a: q.Vec3 = d.g.cl.st.viewangles
+    let ok: bool = std.f32.abs(c.forwardmove - want[0]) < 0.1 && std.f32.abs(c.sidemove - want[1]) < 0.1 && std.f32.abs(a.x - want[2]) < 0.1 && std.f32.abs(a.y - want[3]) < 0.1
+    if !ok { dbg("forward ${c.forwardmove}, right ${c.sidemove}, down ${a.x}, left ${a.y}") }
+    ok
+}
+
+test "the sticks of a gamepad walk and turn as in C, all the way from the hand to the move" {
+    let d: Desk = in_a_level()
+    // Half way: the dead zone 0.175 and the edge 0.02 go off, the rest is squared: 0.163 of 240 and 130 degrees a second and of 320 units.
+    d.holds(plat.PadState { id: 1, rx: 0.5 })
+    assert d.moves([0.0, 0.0, 0.0, -39.12])
+    d.holds(plat.PadState { id: 1, ry: 0.5 })
+    assert d.moves([0.0, 0.0, 21.19, 0.0])
+    d.holds(plat.PadState { id: 1, ly: -0.5 })
+    assert d.moves([52.16, 0.0, 0.0, 0.0])
+    d.holds(plat.PadState { id: 1, lx: 0.2, rx: 0.2 })
+    assert d.moves([0.0, 0.31, 0.0, -0.23])
+    d.g.cx.cv.set(.JoyInvert, "1")
+    d.holds(plat.PadState { id: 1, ry: 0.5 })
+    assert d.moves([0.0, 0.0, -21.19, 0.0])
+    d.g.cx.cv.set(.JoySwapmovelook, "1")
+    d.holds(plat.PadState { id: 1, lx: 0.5, ry: -0.5 })
+    assert d.moves([52.16, 0.0, 0.0, -39.12])
+}
+
+test "a gamepad that is switched off does nothing, and lets go of what it held" {
+    let d: Desk = in_a_level()
+    let p: plat.PadState = plat.PadState { id: 1, buttons: 1, lx: -1.0, rx: 1.0, rt: 1.0 }
+    d.holds(p)
+    assert d.input.is_down(q.K_ABUTTON) && d.input.is_down(q.K_RTRIGGER)
+    d.g.cx.cv.set(.JoyEnable, "0")
+    d.holds(p)
+    assert !d.input.is_down(q.K_ABUTTON) && !d.input.is_down(q.K_RTRIGGER) && d.moves([0.0, 0.0, 0.0, 0.0])
+    // Nor does its stick move the cursor of a menu.
+    d.g.ui.dest = .Menu
+    d.holds(p)
+    assert !d.input.is_down(q.K_LEFTARROW)
+    d.g.cx.cv.set(.JoyEnable, "1")
+    d.holds(p)
+    assert d.input.is_down(q.K_LEFTARROW)
+}
+
+test "a worn trigger can be told to go further before it counts" {
+    let d: Desk = in_a_level()
+    d.holds(plat.PadState { id: 1, rt: 0.3 })
+    assert d.input.is_down(q.K_RTRIGGER)
+    let _ = d.g.cx.cv.set_name("joy_deadzone_trigger", "0.5")
+    d.holds(plat.PadState { id: 1, rt: 0.3 })
+    assert !d.input.is_down(q.K_RTRIGGER)
+    d.holds(plat.PadState { id: 1, rt: 0.6 })
+    assert d.input.is_down(q.K_RTRIGGER) && d.g.config().contains("\njoy_deadzone_trigger \"0.5\"\n")
 }

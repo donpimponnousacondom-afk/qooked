@@ -143,6 +143,7 @@ pub extern service Sdl {
     fn alert(title: [u8], text: [u8]) -> bool = "plat_alert"
     fn poll(mut out: [HostEvent]) -> u64 = "plat_poll"
     fn pad(mut out: PadState) -> bool = "plat_pad"
+    fn pad_mappings(file: [u8]) -> u32 = "plat_pad_mappings"
     fn rumble(pad: u32, low: f32, high: f32, ms: u32) -> bool = "plat_rumble"
     fn now_ns() -> u64 = "plat_now_ns"
     fn sleep_ns(ns: u64) = "plat_sleep_ns"
@@ -165,7 +166,9 @@ pub extern service TestKit {
     fn wheel(dy: f32) -> bool = "plat_test_wheel"
     fn focus(on: bool) -> bool = "plat_test_focus"
     fn text() -> bool = "plat_test_text"
-    fn pad_attach() -> u32 = "plat_test_pad_attach"
+    /// `known`: SDL knows what its buttons mean.
+    fn pad_attach(known: bool) -> u32 = "plat_test_pad_attach"
+    fn pad_guid() -> std.ffi.CStr = "plat_test_pad_guid"
     fn pad_button(b: u32, down: bool) -> bool = "plat_test_pad_button"
     fn pad_axis(a: u32, v: i32) -> bool = "plat_test_pad_axis"
     fn pad_rumbled() -> u32 = "plat_test_pad_rumbled"

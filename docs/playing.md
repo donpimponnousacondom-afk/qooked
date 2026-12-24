@@ -42,6 +42,10 @@ Alt+Enter changes between window and whole screen. A window can be drawn larger 
 
 `vid_hdr 1` uses HDR when the desktop shows HDR, `vid_hdr 2` always.
 
+## Gamepad
+
+The left stick walks, the right one looks, and the buttons are keys that can be bound. Options, "Mouse and gamepad", has the speeds and dead zones; `joy_deadzone_trigger` (0.2) says how far a trigger must go before it counts, for one that is worn. If a gamepad does nothing, SDL does not know it: put a `gamecontrollerdb.txt` with a line for it into the folder that holds `id1` or into `~/.local/share/qooked`. [This list](https://github.com/mdqinc/SDL_GameControllerDB) has most of them.
+
 ## Picture quality
 
 The first start begins with a level that fits the kind of graphics card. In the first seconds of play it measures how long the card needs for a picture and goes down or up until `r_targetfps` (60) is met with a tenth in reserve; then it says what it found on the console and stays there. It measures again only for another card, another version or a window of another size class. Choosing a quality in the menu or by `r_quality` ends that; "auto" in the menu begins it again. A `config.cfg` that sets `r_quality` counts as a choice.

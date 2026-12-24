@@ -50,6 +50,7 @@ fn describe(i: plat.HostInfo) -> str {
 
 fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, std.sys.IoError } {
     let input = plat.Input.new()
+    let cv = q.Cvars.new()
     let pcm: Vec<f32> = []
     let at: u64 = 0
     let frame: u64 = 0
@@ -59,7 +60,7 @@ fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, st
     let next: u64 = start
     let running: bool = true
     while running {
-        input.pump(true, 0.2)
+        input.pump(true, cv)
         if input.dx != 0.0 || input.dy != 0.0 { std.sys.Stdio.write_out("mouse ${input.dx} ${input.dy}\n")? }
         for a in input.acts.clone() {
             match a {
