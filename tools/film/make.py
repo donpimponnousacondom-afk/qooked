@@ -173,6 +173,11 @@ class Film:
         have = sorted(folder.glob("*.png"))
         if have:
             have.pop().unlink()                     # it may be cut off
+        if have and "script" in s.d:
+            # Blood and marks on walls come from pictures that are drawn, so a fight begins again.
+            for f in have:
+                f.unlink()
+            have = []
         step = self.step(s)
         first = a + len(have) * step
         t = time.time()

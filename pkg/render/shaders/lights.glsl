@@ -56,7 +56,8 @@ uvec2 light_list(vec3 p, vec3 n) {
 // Light of the map that no lamp explains: the mapper's bounces and minimum light, irradiance / pi, smooth over the cells of the grid. It
 // makes the picture as bright as the light map. Everything that is there without rays has it in the light map already.
 vec3 light_rest(vec3 p, vec3 n) {
-  vec3 at = (p + n * 8.0 - F.light_min) / F.light_cell - 0.5;
+  // Half a cell away from the surface: what lies behind a wall or below a walkway does not light it.
+  vec3 at = (p + n * 28.0 - F.light_min) / F.light_cell - 0.5;
   ivec3 a = ivec3(floor(at)), top = ivec3(F.light_dim) - 1;
   vec3 k = at - vec3(a), sum = vec3(0);
   if (any(lessThan(top, ivec3(0)))) return sum;

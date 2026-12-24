@@ -53,6 +53,10 @@ They come from [Poly Haven](https://polyhaven.com) and are in the downloads, but
 | storm | [Overcast Soil (Pure Sky)](https://polyhaven.com/a/overcast_soil_puresky) | Sergej Majboroda; sky edits by Jarod Guest |
 | dusk | [Belfast Sunset (Pure Sky)](https://polyhaven.com/a/belfast_sunset_puresky) | Dimitrios Savva (photography), Greg Zaal (processing); sky edits by Jarod Guest |
 
+## The trailer
+
+`tools/film` makes it out of pictures and sounds of our own engine. Maps, monsters, sounds and the music (`track02`) are LibreQuake's: BSD-3-Clause, copyright (c) 2019-2023 contributors to the LibreQuake project. Its credits name Futuretime23, Markie Music and John S. Weekley (PRIMEVAL) as musicians, but not who made which track. The letters are [Cantarell](https://gitlab.gnome.org/GNOME/cantarell-fonts), SIL Open Font License 1.1; the font is not part of this repository.
+
 ## In the program
 
 | What | Licence |

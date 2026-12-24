@@ -62,8 +62,18 @@ renderer scale it up over time.
 
 A shot has a `name`, a `map` (or `demo`), `from` = its first picture in the scene, and `end` = the second of the film where the next shot
 begins. In cameras and scripts `start` and `end` stand for the first and last picture of the shot, also `start+20` or `end-6`. More fields:
-`sets` (settings), `seed`, `dissolve` (seconds), `every` (2 draws only each second picture, for very slow ones), and `sound` with `gain`
-in dB, `in`, `out` and `tail` in seconds.
+
+| Field | What it does |
+|---|---|
+| `script`, `camera` | the lines, or the name of a file in `tools/film`; `script_fps` says for how many pictures a second that file was written |
+| `sets` | settings for this shot, for example `r_exposure 1.5` where a map is very dark |
+| `seed` | another number is another course of the same fight |
+| `dissolve` | so many seconds before its beginning the shot mixes with the one before |
+| `every` | 2 draws only each second picture and mixes those between: for very slow ones |
+| `sound` | `gain` in dB, and `in`, `out`, `tail` in seconds: fades, and how long the sound goes on under the next shot |
+
+For all shots: `settings`, and `wide` = the shape of the picture (2.353 is that of cinemas; above and below it stays black, and the engine
+does not draw it).
 
 Before you accept a shot, look at its preview:
 
