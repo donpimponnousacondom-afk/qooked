@@ -27,7 +27,8 @@ flags="${OPT:--O2} -g -std=gnu11 -w -DNDEBUG -ffp-contract=off -fno-fast-math -f
 grep -q 'include "lodepng.c"' image.c && files=${files/lodepng/}
 printf '%s\n' $files | xargs -P 4 -I{} sh -c "${CC:-gcc} $(echo $flags) -c {}.c -o ../obj/{}.o || exit 255"
 wrap=
-for f in rand NET_SendUnreliableMessage NET_SendMessage SV_SpawnServer SV_ClearDatagram SV_SendClientMessages CL_ReadFromServer; do
+for f in rand NET_SendUnreliableMessage NET_SendMessage SV_SpawnServer SV_ClearDatagram SV_SendClientMessages CL_ReadFromServer \
+  PR_ExecuteProgram SV_Move SV_TestEntityPosition; do
   wrap+=" -Wl,--wrap=$f"
 done
 ${CC:-gcc} ${LINK:-} -o ../qsref ../obj/*.o $wrap -lm
