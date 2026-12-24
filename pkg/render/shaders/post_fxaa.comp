@@ -54,11 +54,13 @@ void main() {
     bool first = d[0] < d[1];
     float near = min(d[0], d[1]), whole = d[0] + d[1];
     bool good = ((first ? end[0] : end[1]) < 0.0) != (l - mean < 0.0);
-    float edge = good ? 0.5 - near / whole : 0.0;
+    // A line of one pixel's width has two edges: following one of them would break it into dashes.
+    bool line = (a - l) * (b - l) > 0.0 && min(ga, gb) > 0.3 * max(ga, gb);
+    float edge = good && !line ? 0.5 - near / whole : 0.0;
     // Single dots and thin lines have no edge to follow: soften them by how much they stand out.
     float avg = (2.0 * (n + s + e + w) + nw + ne + sw + se) / 12.0;
     float dot_ = smoothstep(0.0, 1.0, clamp(abs(avg - l) / range, 0.0, 1.0));
-    shift = across * max(edge, dot_ * dot_ * 0.6);
+    shift = across * max(edge, dot_ * dot_ * (line ? 0.35 : 0.6));
   }
   imageStore(img2d[pc.dst], px, vec4(shift == vec2(0) ? read(p) : textureLod(S2D(pc.src, LINEAR_CLAMP), (p + shift) / vec2(F.size), 0.0).rgb, 1.0));
 }

@@ -20,13 +20,13 @@ void main() {
   vec4 light = vec4(0), ray = vec4(0);
   if (!g.sky) {
     Pixel p = read_pixel(g.px);
-    if (p.rough < pc.mirror_rough) {
+    if (p.rough < pc.mirror_rough * 1.1) {
       vec3 org = (g.flags & GB_GUN) != 0 ? mix(p.pos, F.eye, 0.5) : ray_start(p.pos, p.ng, F.eye);
       vec2 u = blue(lo, 12u).xy;
       u.x *= 0.95;                        // the last bit of the lobe is all sparkle
       float pdf;
       vec3 dir = mirror_dir(p.n, p.ng, p.v, p.rough, u, pdf);
-      Seen s = see(org, dir, MASK_MIRROR, p.rough, 0.0);
+      Seen s = see(org, dir, mirror_mask(p.rough), p.rough, 0.0);
       light = vec4(s.light, s.t);
       ray = vec4(dir * min(s.t, 6e4), min(pdf, 6e4));
     }

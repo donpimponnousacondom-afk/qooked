@@ -129,6 +129,12 @@ priv fn lab_run(mode: str, file: str, o: ShotOptions) needs { std.sys.Fs, std.sy
         l.draw(0.0, n == 0)?
         if n == 0 || n == 7 || n == 31 { all.push(l.show()?) }
     }
+    // One more: what differs from the frame before is what the eye sees crawl.
+    l.draw(0.0, false)?
+    let next: Shown = l.show()?
+    let size: [u32; 2] = l.r.fr.d.size
+    let surface: Vec<u8> = Vec.filled(size[0].to_u64() * size[1].to_u64() * 4, 0)
+    let _ = gpu.Vk.img_get_u8(l.r.fr.d.img.gb_surface, 0, 0, mut surface)
     if l.o.move_by.dot(l.o.move_by) + l.o.turn_by.dot(l.o.turn_by) == 0.0 { l.o.turn_by = q.v3(0.0, 0.75, 0.0) }
     for n in 0..24u32 { l.draw((23 - n).to_f32(), n == 0)? }
     all.push(l.show()?)
@@ -158,6 +164,23 @@ priv fn lab_run(mode: str, file: str, o: ShotOptions) needs { std.sys.Fs, std.sy
         let s: (f32, f32, f32) = compare(all[i].spec, aim.spec, w, h)
         text.push("  ${names[i]}: bounces ${pct(d.0)} ${pct(d.1)} ${pct(d.2)}  mirrors ${pct(s.0)} ${pct(s.1)} ${pct(s.2)}\n")
     }
+    let crawl: (f32, f32, f32) = compare(next.diff, all[2].diff, w, h)
+    let crawl_s: (f32, f32, f32) = compare(next.spec, all[2].spec, w, h)
+    text.push("  crawl: bounces ${pct(crawl.1)}, mirrors ${pct(crawl_s.1)}; mirrors by roughness:")
+    for b in 0..5u64 {
+        // Mean of the mirrors after 32 frames over their aim, for pixels of one fifth of all roughness.
+        let got: f64 = 0.0
+        let want: f64 = 0.0
+        for i in 0..w * h {
+            if surface[i * 4].to_u64() / 52 != b { continue }
+            for k in 0..3u64 {
+                got += all[2].spec[i * 3 + k].to_f64()
+                want += aim.spec[i * 3 + k].to_f64()
+            }
+        }
+        text.push(" ${pct((got / std.f64.max(want, 1e-9)).to_f32())} (${pct((want / std.f64.max(sum, 1e-9)).to_f32())})")
+    }
+    text.push("\n")
     paste(mut sheet, cols, cols - 1, 0, w, h, aim.diff, [], gain)
     paste(mut sheet, cols, cols - 1, 1, w, h, aim.spec, [], gain)
     std.sys.Fs.make_dir_all(std.path.parent(o.out) ?? ".") catch { _ => {} }
