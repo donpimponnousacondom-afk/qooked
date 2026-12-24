@@ -82,7 +82,7 @@ pub struct MapLamps {
 pub fn level_light(level: f32) -> f32 { std.f32.pow(std.f32.clamp(level * 0.5 / 128.0, 0.0, 2.0), 2.2) }
 
 /// The brightest a light map gets.
-priv const NEAR: f32 = 4.0
+priv const TOP_LIGHT: f32 = 4.0
 
 /// `_color` in 0..1 or in 0..255, as light.
 priv fn color_of(e: EntText, key: str) -> q.Vec3 {
@@ -117,12 +117,12 @@ priv fn lamp_of(e: EntText) -> Option<Lamp> {
     // Where the lamp alone shows a surface at its own colour, for the kinds that are endlessly bright from near.
     if delay == 1 {
         let one: f32 = level * 0.5 / wait
-        light = NEAR
+        light = TOP_LIGHT
         l.core = one * 0.577
         l.range = one * 6.0
     } else if delay == 2 {
         let one: f32 = 128.0 / wait * std.f32.sqrt(level / 256.0)
-        light = NEAR
+        light = TOP_LIGHT
         l.steep = true
         l.core = one
         l.range = one * 4.0
@@ -140,7 +140,8 @@ priv fn lamp_of(e: EntText) -> Option<Lamp> {
     }
     l.range = std.f32.clamp(l.range, 24.0, 3000.0)
     l.core = std.f32.max(l.core, 8.0)
-    l.color = color_of(e, "color").scale(light)
+    // Sums of numbers for the screen are more than sums of light: two equal lamps give 4.6 times one. Twice fits most maps.
+    l.color = color_of(e, "color").scale(2.0 * light)
     let deviance: f32 = num2(e, "deviance", 0.0)
     l.radius = std.f32.clamp(deviance, 8.0, 32.0)
     let style: i32 = num2(e, "style", 0.0).to_i32()
