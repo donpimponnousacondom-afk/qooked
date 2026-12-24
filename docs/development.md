@@ -35,6 +35,8 @@ tools/get-skies.sh          # if you like: four photographed skies, 20 MB
 
 `workspace.blood` names the version of Blood, and `blood` fetches it if yours is another one. The scripts check every download against a SHA-256 and install nothing outside of the checkout, `~/.local/share/qooked` and `~/.cache/qooked`. `tools/deps/sdl3.sh` uses `apt` to fetch the headers of X11, Wayland, PipeWire and others; on a system without `apt` build SDL 3.4.22 as a static library yourself and put it into `pkg/plat/.deps/sdl3` in the same way.
 
+For Windows the steps are in `.github/workflows/windows.yml`. Nobody has tried them outside of GitHub yet.
+
 Then build and play:
 
 ```sh
@@ -83,7 +85,7 @@ Larger checks play whole games. CI runs all of them except the last on every pus
 | | |
 |---|---|
 | `tools/parity/check.py build/headless` | nine games and every map [against the C program](#comparing-with-the-c-program): ten seconds |
-| `DATA=~/.cache/qooked/librequake/full tools/mpcheck.sh` | network games between Qooked and QuakeSpasm, also over bad lines and against attackers: five minutes ([multiplayer.md](multiplayer.md)) |
+| `DATA=~/.cache/qooked/librequake/full tools/mpcheck.sh` | network games between Qooked and QuakeSpasm, also over bad lines and against attackers: five minutes ([multiplayer.md](multiplayer.md)). On a busy computer one can go wrong by chance: play it again alone, as CI does |
 | `tools/play-check.sh OUT` | starts the real program on a private display and plays it with real keys: menu, shooting, saving, the console, window sizes, a network game. Look at the pictures in the folder `OUT`. Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe |
 | `build/soak --campaign` | goes from the first hall to the end of the last episode and writes a table: two minutes |
 | `build/soak --minutes 60` | a player who presses keys at random, for an hour of game time on each map: does it crash, hang or eat memory? That takes half a minute a map. `--map lq_e1m1` plays only one |
