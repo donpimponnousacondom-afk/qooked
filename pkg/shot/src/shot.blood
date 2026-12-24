@@ -31,6 +31,7 @@ struct ShotOptions {
     ents: bool = true
     validate: bool = false
     speeds: bool = false
+    cpu: u32 = 0
     fx: str = ""
     fx_at: q.Vec3 = q.Vec3 {}
     has_fx_at: bool = false
@@ -65,6 +66,7 @@ A running game, with everything that moves, instead of a map in which time stand
   --warm N                  frames that are drawn before each picture, so that light and antialiasing settle (12)
 
   --speeds                  milliseconds of each pass
+  --cpu N                   how long the processor works on the scene, over N frames of geometry alone
   --validate                with the validation layer; any message makes it fail
   --data DIR                game files, "data"
 """
@@ -139,6 +141,8 @@ fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
             o.play = true
         } else if a == "--warm" {
             o.warm = std.num.max(1, q.atoi(v).to_u64())
+        } else if a == "--cpu" {
+            o.cpu = q.atoi(v).to_u32()
         } else if a == "--dump" {
             o.dump = v
         } else if a == "--light-out" {
@@ -257,6 +261,7 @@ priv fn shot_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     if o.dump.len() > 0 { dump_depth(r, o.dump)? }
     if o.light.len() > 0 { dump_light(r, o.light)? }
     save_picture(mut r, o.out)?
+    if o.cpu > 0 { time_scene(mut cx, mut r, models, mut sc, o.cpu)? }
     let notes: str = cx.take_out()
     std.sys.Stdio.eprintln("$notes${o.out}: ${o.w} x ${o.h}, ${o.frames} frames, $ms ms each, ${sc.ents.len()} things")
     end_renderer(mut r)?
@@ -334,6 +339,33 @@ priv fn dump_depth(r: render.Renderer, file: str) needs { gpu.Vk, std.sys.Fs } f
     let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n * 4)
     for v in z { b.push_u32_le(v.to_bits()) }
     std.sys.Fs.write(file, std.bytes.Bytes.into_vec(move b)) catch { _ => fail ShotError { why: "cannot write $file" } }
+}
+
+/// What the scene costs the processor: the table of things, poses and ray structures as commands, what can be seen, the draws.
+priv fn time_scene(mut cx: q.Ctx, mut r: render.Renderer, models: model.Models, mut sc: q.Scene, n: u32) needs { gpu.Vk, render.Pod, std.sys.Clock, std.sys.Stdio } fails { render.RenderError } {
+    let scene: Vec<u64> = []
+    let draws: Vec<u64> = []
+    for i in 0..n {
+        let _ = gpu.Vk.frame_begin()
+        for e in mut sc.ents { e.lerp = (i % 10).to_f32() * 0.1 }
+        // Turning, so that other parts of the map come into view.
+        sc.view.angles.y += 2.0
+        let t0: u64 = std.sys.Clock.now()
+        r.geo.begin(mut cx, mut r.fr, sc, r.cfg.width, r.cfg.height)?
+        r.geo.update(mut cx, mut r.fr, models, sc, mut r.mats)?
+        r.geo.send(mut r.fr)
+        let t1: u64 = std.sys.Clock.now()
+        r.geo.draw(r.fr)
+        let t2: u64 = std.sys.Clock.now()
+        scene.push(t1 - t0)
+        draws.push(t2 - t1)
+        let _ = gpu.Vk.frame_end(r.fr.d.img.result)
+        r.geo.end(mut r.fr)
+    }
+    scene.sort()
+    draws.sort()
+    let m: u64 = (n / 2).to_u64()
+    std.sys.Stdio.eprintln("processor: scene ${scene[m] / 1000} us, at most ${scene[scene.len() - 1] / 1000}; ${r.geo.solid.len() + r.geo.front.len()} draws ${draws[m] / 1000} us, at most ${draws[draws.len() - 1] / 1000}")
 }
 
 /// The finished light, to work on the way from light to a picture without drawing the scene again.
