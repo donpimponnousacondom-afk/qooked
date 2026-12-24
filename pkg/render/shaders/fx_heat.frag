@@ -30,6 +30,8 @@ void main() {
   vec2 uv = (vec2(px) + 0.5) / vec2(F.size);
   vec2 to = uv + vec2(bend.x, -bend.y) * p.glow * 0.01 * see * vec2(float(F.size.y) / float(F.size.x), 1.0);
   to = clamp(to, vec2(0.002), vec2(0.998));
+  // Where nothing bends, the pixel keeps its past: what is drawn here has none.
+  if (length((to - uv) * vec2(F.size)) < 0.25) discard;
   // Never pull something that stands in front of the air into it.
   if (FETCH(F.img.gb_viewz, ivec2(to * vec2(F.size))).r < i_z) discard;
   o = vec4(textureLod(S2D(pc.copy, LINEAR_CLAMP), to, 0.0).rgb, 1.0);
