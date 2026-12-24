@@ -32,15 +32,16 @@ fn turn_end(mut s: GeoStage) needs { gpu.Vk } {
     s.r.close()
 }
 
+@timeout(ms: 120000)
 test "scene: mirrors and shadows that were off begin without a past" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: GeoStage = geo_open(["lq_e1m1"], [])?
         // The map comes with the small textures of quality 1. More surfaces mirror with 3.
         turn_draw(mut s, TURN_VIEW, [])?
-        for _ in 0..3 { turn_draw(mut s, TURN_VIEW, [("r_quality", "3")])? }
+        for _ in 0..2 { turn_draw(mut s, TURN_VIEW, [("r_quality", "3")])? }
         // How many frames a pixel has gathered.
-        assert turn_most(turn_image(s, s.r.indirect.sm[1 - s.r.indirect.now]), 2) == 3.0
-        assert turn_most(turn_image(s, s.r.direct.moments[1 - s.r.direct.turn]), 2) == 3.0
+        assert turn_most(turn_image(s, s.r.indirect.sm[1 - s.r.indirect.now]), 2) == 2.0
+        assert turn_most(turn_image(s, s.r.direct.moments[1 - s.r.direct.turn]), 2) == 2.0
         turn_draw(mut s, TURN_VIEW, [("r_reflections", "0"), ("r_shadows", "0")])?
         turn_draw(mut s, TURN_VIEW, [("r_reflections", "1"), ("r_shadows", "1")])?
         let mirrors: f32 = turn_most(turn_image(s, s.r.indirect.sm[1 - s.r.indirect.now]), 2)

@@ -111,7 +111,8 @@ pub fn no_window(why: str) -> str {
 priv fn stored(r: qooked.Ready) -> q.Cvars {
     let cv: q.Cvars = q.Cvars.new()
     for file in ["config.cfg", "autoexec.cfg"] {
-        for line in (r.files.load_text(file) ?? "").lines() {
+        let text: q.CmdBuf = q.CmdBuf { text: r.files.load_text(file) ?? "" }
+        while text.next_line() is .Some(line) {
             let a: q.Args = q.tokenize(line)
             // Other engines and careful players write "seta vid_width 1920".
             let at: u64 = if q.same_nocase(a.at(0), "set") || q.same_nocase(a.at(0), "seta") { 1 } else { 0 }
