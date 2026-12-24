@@ -160,6 +160,6 @@ vec3 portal(vec3 p, vec3 n, vec3 v, vec3 average, float time, float rim, float p
     depth *= 1.9;
   }
   float edge = exp(-rim / 7.0) * (0.6 + 0.8 * value_noise(q / 9.0 + time * vec2(0.8, -1.1)));
-  return sum + cold * edge * 0.4;
+  return (sum + cold * edge * 0.4) * 0.75;
 }
 #endif
