@@ -9,7 +9,7 @@ PUSH(uint light; uint dst; uvec3 dim; float haze; float base;)
 void main() {
   uvec2 c = gl_GlobalInvocationID.xy;
   if (any(greaterThanEqual(c, pc.dim.xy))) return;
-  vec2 uv = (vec2(c) + 0.5) / vec2(pc.dim.xy), o = 0.5 / vec2(pc.dim.xy);
+  vec2 uv = (vec2(c) + 0.5) / vec2(pc.dim.xy), o = 0.75 / vec2(pc.dim.xy);
   float len = length(view_ray(uv));                    // distance along the ray for one unit of depth
   // Murk around the eye: colour of the light it returns, light of its own, density per unit.
   vec3 tint = vec3(1), glow = vec3(0);

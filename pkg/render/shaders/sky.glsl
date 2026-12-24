@@ -33,7 +33,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Sky
 #define SKY_SHARP 1.0          // draw stars and the sun's disc
 #endif
 
-const float SKY_CURVE = 8.0;     // radius of the world in heights of the clouds: flat above, close at the horizon
+const float SKY_CURVE = 5.0;     // radius of the world in heights of the clouds: flat above, close at the horizon
 // Where a direction meets the cloud shell, in heights. Smooth everywhere but at the horizon, which lies in haze. y: blur of the mip.
 vec2 sky_plane(vec3 d, float pixel, out float spread) {
   float z = abs(d.z), c = sqrt(SKY_CURVE * SKY_CURVE * z * z + 2.0 * SKY_CURVE + 1.0);
@@ -53,13 +53,22 @@ vec3 sky_back(SkyRef s, vec2 p, float spread) {
   float k = 1.0 + s.detail * ((f.z - 0.5) * 1.5 + (n.z - 0.5) * 0.9);
   return c.rgb * max(k, 0.1);
 }
-// How much cloud the front layer has at a place, 0..1. rgb: its colour in the picture.
-vec4 sky_front(SkyRef s, vec2 p, float spread) {
+// Cover of the front layer without its fine grain. The picture is laid over itself once more, turned and larger, so that one does not
+// see it repeat.
+const mat2 SKY_TURN = mat2(0.36, 0.23, -0.23, 0.36);
+float sky_cover(SkyRef s, vec2 p, float spread, vec2 bend, float billow) {
+  float a = sky_tex(s.front, p + s.front_shift.xy + bend, spread, 512.0).a;
+  float b = sky_tex(s.front, SKY_TURN * (p + s.front_shift.xy) + bend * 0.5, spread * 0.43, 512.0).a;
+  return a * 0.62 + b * 0.48 + (billow - 0.5) * 0.5;
+}
+// How much cloud the front layer has at a place: a cover, before soft edges. rgb: its colour in the picture.
+vec4 sky_front(SkyRef s, vec2 p, float spread, out vec2 bend) {
   vec4 n = sky_tex(s.noise, p * 0.43 + s.front_shift.zw, spread * 0.43, 512.0);
   vec4 f = sky_tex(s.noise, p * 2.3 + s.fine_shift.zw, spread * 2.3, 512.0);
-  vec4 c = sky_tex(s.front, p + s.front_shift.xy + (n.xy - 0.5) * 0.12 + (f.xy - 0.5) * 0.035, spread, 512.0);
-  float d = c.a + (f.z - 0.5) * 0.55 + (n.z - 0.5) * 0.3 + (f.w - 0.5) * 0.12;
-  return vec4(c.rgb, smoothstep(0.3, 1.0, d));
+  vec4 g = sky_tex(s.noise, p * 7.1 + s.fine_shift.zw * 3.0, spread * 7.1, 512.0);
+  bend = (n.xy - 0.5) * 0.14 + (f.xy - 0.5) * 0.03;
+  float d = sky_cover(s, p, spread, bend, f.z) + (n.z - 0.5) * 0.25 + (g.z - 0.5) * 0.16;
+  return vec4(sky_tex(s.front, p + s.front_shift.xy + bend, spread, 512.0).rgb, d);
 }
 
 uint sky_hash(uvec3 v) {
@@ -86,7 +95,8 @@ vec3 sky_stars(SkyRef s, vec3 d, float pixel) {
     vec3 v = side < 2u ? vec3(side == 0u ? 1.0 : -1.0, u) : side < 4u ? vec3(u.x, side == 2u ? 1.0 : -1.0, u.y) : vec3(u, side == 4u ? 1.0 : -1.0);
     vec3 off = d - normalize(v);
     float size = 0.00055, w = max(size, pixel * 0.6), mag = float(h >> 26) / 63.0;
-    mag = 0.08 + mag * mag * mag * mag;
+    mag *= mag;
+    mag = 0.03 + mag * mag * mag * mag * 1.6;
     float warm = float((h >> 5) & 31u) / 31.0;
     sum += mag * (size * size) / (w * w) * exp(-dot(off, off) / (w * w)) * mix(vec3(0.75, 0.85, 1.25), vec3(1.2, 0.95, 0.7), warm);
   }
@@ -105,19 +115,21 @@ vec3 sky_draw(SkyRef s, vec3 d, float pixel, float sharp) {
   float spread;
   vec2 p = sky_plane(d, pixel, spread);
   float up = abs(d.z), toward = s.sun_on * max(0.0, dot(d, s.sun_dir));
-  vec3 c = sky_back(s, p * 1.05, spread * 1.05);
+  vec3 c = sky_back(s, p * 0.8, spread * 0.8);
   float thin = 1.0;                                 // how much light comes through all clouds
   if (s.cover > 0.0) {
-    vec2 q = p * 0.8 + vec2(0.37, 0.61);            // lower, so its shapes are larger
-    vec4 f = sky_front(s, q, spread * 0.8);
-    // Towards the light: the sun, or from straight above and a little aside. What lies on the way shades it.
+    vec2 q = p * 0.62 + vec2(0.37, 0.61), bend;      // lower, so its shapes are larger
+    vec4 f = sky_front(s, q, spread * 0.62, bend);
+    // Towards the light: the sun, or from above and a little aside. What lies on the way shades it.
     vec2 l = s.sun_on > 0.0 ? s.sun_dir.xy * inversesqrt(dot(s.sun_dir.xy, s.sun_dir.xy) + 0.05) : vec2(0.8, 0.45);
-    vec4 g = sky_front(s, q + l * 0.045, spread * 0.8 + 0.02);
-    vec4 h = sky_front(s, q + l * 0.12, spread * 0.8 + 0.05);
-    float shade = mix(1.45, 0.6, g.a * 0.45 + h.a * 0.55);
-    vec3 cloud = f.rgb * mix(1.0, shade, min(1.0, s.detail * 1.6));
-    float solid = f.a * s.cover;
-    c *= 1.0 - 0.3 * h.a * s.cover * min(1.0, s.detail * 1.6);   // the layer above lies in its shadow
+    float g = sky_cover(s, q + l * 0.05, spread * 0.62 + 0.012, bend, sky_tex(s.noise, (q + l * 0.05) * 2.3 + s.fine_shift.zw, spread + 0.02, 512.0).z);
+    float h = sky_cover(s, q + l * 0.13, spread * 0.62 + 0.03, bend, 0.5);
+    float solid = smoothstep(0.26, 0.78, f.a) * s.cover;
+    // Bright where the cloud gets thinner towards the light, darker where more of it lies there and in its thick middle.
+    float shade = 1.12 + 1.1 * (f.a - g) + 0.7 * (f.a - h) - 0.35 * max(0.0, f.a - 0.55);
+    vec3 cloud = f.rgb * mix(1.0, clamp(shade, 0.45, 1.8), min(1.0, s.detail * 1.6));
+    float over = smoothstep(0.2, 0.8, h);
+    c *= 1.0 - 0.3 * over * s.cover * min(1.0, s.detail * 1.6);   // the layer above lies in its shadow
     c = mix(c, cloud, solid);
     thin = 1.0 - 0.85 * solid;
     // Edges in front of the sun light up.

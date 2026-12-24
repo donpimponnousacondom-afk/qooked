@@ -1,6 +1,6 @@
 // What stands in a map before the game runs: monsters, items, torches and doors from the entity text, for test pictures.
 // Models and boxes are those of id Software's QuakeC (GPL-2.0-or-later).
-namespace qooked
+namespace shot
 
 
 struct Thing {

@@ -1,0 +1,20 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Exposure, first step: counts how bright the picture is, one read for 4 x 4 pixels. The middle of the picture counts more.
+#include "common.glsl"
+#include "post_state.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(PostState st; uint src; uvec2 size;)
+void main() {
+  uvec2 px = gl_GlobalInvocationID.xy, n = (pc.size + 3u) / 4u;
+  if (any(greaterThanEqual(px, n))) return;
+  vec2 uv = (vec2(px) + 0.5) / vec2(n);
+  float l = luminance(textureLod(S2D(pc.src, LINEAR_CLAMP), uv, 0.0).rgb);
+  float at = clamp((log2(max(l, 1e-6)) - LOG_MIN) / (LOG_MAX - LOG_MIN), 0.0, 1.0) * float(BINS - 1);
+  vec2 d = uv * 2.0 - 1.0;
+  uint w = uint(16.0 * exp(-1.2 * dot(d, d)) + 0.5) + 1u;
+  uint lo = uint(at);
+  uint part = uint(fract(at) * float(w) + 0.5);
+  atomicAdd(pc.st.bins[lo], w - part);
+  atomicAdd(pc.st.bins[min(lo + 1u, BINS - 1u)], part);
+}

@@ -252,6 +252,8 @@ pub fn Geometry.update(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: mo
 
 pub fn Geometry.add_ent(mut g: Geometry, mut cx: q.Ctx, fr: Frame, models: model.Models, e: q.DrawEnt, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
     if e.model.to_u64() >= models.list.len() || e.alpha <= 0.0 { return }
+    // Sprites and lightning belong to the effects.
+    if fx_draws(models, e) { return }
     match models.list[e.model].what {
         .Brush { bsp, sub } => {
             g.need_bsp(mut cx, models, bsp, mut mats)?
