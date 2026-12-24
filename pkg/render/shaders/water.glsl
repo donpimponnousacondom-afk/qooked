@@ -144,7 +144,7 @@ vec3 portal(vec3 p, vec3 n, vec3 v, vec3 average, float time, float rim, float p
     float fade = exp(-0.28 * float(i));
     if (i < 3) {
       float cloud = fbm(s / (34.0 + 9.0 * float(i)) + vec2(time * 0.09, -time * 0.13) * float(i + 1), 3);
-      sum += mix(cold, warm, smoothstep(0.35, 0.7, fbm(s / 70.0 - time * 0.05, 2))) * (pow(cloud, 5.0) * 1.1 * fade);
+      sum += mix(cold, warm, smoothstep(0.35, 0.7, fbm(s / 70.0 - time * 0.05, 2))) * (pow(cloud, 5.0) * 0.6 * fade);
     }
     // One star in every other cell, on a grid of its own for each layer.
     float cell = 7.0 + 2.0 * float(i);
@@ -158,6 +158,6 @@ vec3 portal(vec3 p, vec3 n, vec3 v, vec3 average, float time, float rim, float p
     depth *= 1.9;
   }
   float edge = exp(-rim / 7.0) * (0.6 + 0.8 * value_noise(q / 9.0 + time * vec2(0.8, -1.1)));
-  return sum + cold * edge * 0.9;
+  return sum + cold * edge * 0.55;
 }
 #endif
