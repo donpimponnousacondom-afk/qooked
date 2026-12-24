@@ -156,7 +156,7 @@ struct Images {
   // The nearest solid surface, size of the rendered picture. Written by gbuffer.frag.
   uint gb_albedo;      // RGBA8    rgb base colour (display values), a cavity
   uint gb_normal;      // RGBA16F  xy normal with relief, zw normal of the face, both oct (-1..1), in the world
-  uint gb_surface;     // RGBA8    r roughness, g metalness, b F0 * 4, a GB_* flags / 255
+  uint gb_surface;     // RGBA8    r roughness, g metalness, b pack_f0(), a GB_* flags / 255
   uint gb_motion;      // RGBA16F  xy where it was in the last frame minus where it is (uv, without jitter), z its old view depth minus the new one
   uint gb_viewz;       // R32F     distance along the view direction, SKY_Z for the sky
   uint gb_glow;        // RG11B10F light that it sends out by itself
@@ -167,7 +167,7 @@ struct Images {
   // The nearest see-through surface: water, slime, teleporters, glass. Written by front.frag.
   uint fr_color;       // RGBA8    rgb base colour, a opacity
   uint fr_normal;      // RGBA16F  as gb_normal
-  uint fr_surface;     // RGBA8    r roughness, g KIND_* / 255, b F0 * 4, a GB_* flags / 255
+  uint fr_surface;     // RGBA8    r roughness, g KIND_* / 255, b pack_f0(), a GB_* flags / 255
   uint fr_viewz;       // R32F     SKY_Z where there is none
   // Light on the nearest solid surface, clean enough to be used as it is
   uint direct_diff;    // RGBA16F  irradiance / pi from lights and sun, after shadows
@@ -262,6 +262,9 @@ float max3(vec3 v) { return max(v.x, max(v.y, v.z)); }
 float min3(vec3 v) { return min(v.x, min(v.y, v.z)); }
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 // Quake's colours are the 2.2 power of light, not sRGB.
+// How strongly a surface mirrors when seen from the front, 0 to 0.25, in 8 bits that are finest where it hardly does.
+float pack_f0(float f) { return sqrt(clamp(f * 4.0, 0.0, 1.0)); }
+float unpack_f0(float v) { return v * v * 0.25; }
 vec3 to_linear(vec3 c) { return pow(max(c, vec3(0)), vec3(2.2)); }
 vec3 to_display(vec3 l) { return pow(max(l, vec3(0)), vec3(1.0 / 2.2)); }
 

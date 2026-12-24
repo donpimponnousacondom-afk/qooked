@@ -202,6 +202,7 @@ priv fn Game.read_server(mut g: Game) fails { q.Stop } {
     }
     // Moves without smoothing if a message from our own server comes with every picture.
     cl.set_local(mut g.cl, g.sv.active && !g.apart())
+    g.cl.v.noclip = g.sv.active && g.sv.main.noclip
     cl.read_from_server(mut g.cx, mut g.cl)?
     // SCR_EndLoadingPlaque
     if g.cl.cls.signon >= 4 { g.ui.loading = false }

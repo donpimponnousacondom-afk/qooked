@@ -13,7 +13,7 @@ void main() {
   vec4 a = imageLoad(img2d[F.img.gb_albedo], px);
   imageStore(img2d[F.img.gb_albedo], px, vec4(a.rgb * (1.0 - c.a) + c.rgb, a.a));
   vec4 g = imageLoad(img2d[F.img.gb_surface], px);
-  imageStore(img2d[F.img.gb_surface], px, vec4(g.r * (1.0 - s.a) + s.r, g.g * (1.0 - s.a), mix(g.b, 0.16, s.a), g.a));
+  imageStore(img2d[F.img.gb_surface], px, vec4(g.r * (1.0 - s.a) + s.r, g.g * (1.0 - s.a), mix(g.b, s.r < 0.5 * s.a ? pack_f0(0.03) : pack_f0(0.002), s.a), g.a));
   vec3 t = FETCH(pc.tilt, px).xyz;
   if (dot(t, t) > 1e-5) {
     vec4 n = imageLoad(img2d[F.img.gb_normal], px);

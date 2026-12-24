@@ -73,8 +73,10 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let trace: str = ""
     let detail: str = ""
     let clc: str = ""
-    let wanted: str = o.get("--detail", "")
-    g.trace.on = o.has("--trace")
+    // --dump n: the state of frame n goes to the terminal.
+    let dump: str = o.get("--dump", "")
+    let wanted: str = o.get("--detail", dump)
+    g.trace.on = o.has("--trace") || dump.len() > 0
     let next: u64 = 0
     let frame: u64 = 0
     let played: bool = false
@@ -107,6 +109,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let ms: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e6
     let where: q.Vec3 = g.cl.eye
     std.sys.Stdio.write_out("frames $frame ticks ${g.ticks} map ${g.sv.name} time ${g.sv.time} edicts ${g.sv.vm.num_edicts} signon ${g.cl.cls.signon} entities ${g.scene.ents.len()} eye ${where.x} ${where.y} ${where.z} errors ${g.errors} ms ${ms.to_i64()}\n")?
+    if dump.len() > 0 { std.sys.Stdio.write_out(detail)? }
     if o.has("--trace") { std.sys.write_text(o.get("--trace", ""), trace)? }
     if o.has("--detailout") { std.sys.write_text(o.get("--detailout", ""), detail)? }
     if o.has("--clc") { std.sys.write_text(o.get("--clc", ""), clc)? }
