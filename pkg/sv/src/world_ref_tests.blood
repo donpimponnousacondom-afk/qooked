@@ -1,0 +1,252 @@
+// The port of world.c, sv_phys.c and sv_move.c against the C code itself: tools/parity/world runs the same made-up entities on the
+// same maps through QuakeSpasm's files and prints a hash of every bit that comes out.
+namespace sv
+
+/// FNV-1a over 32-bit words.
+struct Hash { h: u64 = 14695981039346656037 }
+@overflow(wrap)
+fn Hash.u(mut h: Hash, x: u32) { h.h = (h.h ^ x.to_u64()) * 1099511628211 }
+fn Hash.f(mut h: Hash, x: f32) { h.u(std.f32.to_bits(x)) }
+fn Hash.v(mut h: Hash, x: q.Vec3) {
+    h.f(x.x)
+    h.f(x.y)
+    h.f(x.z)
+}
+fn Hash.trace(mut h: Hash, t: Trace) {
+    h.u((if t.allsolid { 1u32 } else { 0u32 }) | (if t.startsolid { 2u32 } else { 0u32 }) | (if t.inopen { 4u32 } else { 0u32 }) | (if t.inwater { 8u32 } else { 0u32 }))
+    h.f(t.fraction)
+    h.v(t.endpos)
+    h.v(t.normal)
+    h.f(t.dist)
+    h.u(t.ent ?? 0xffff_ffff)
+}
+fn Hash.ents(mut h: Hash, sv: Server) {
+    for e in 0..sv.vm.num_edicts {
+        for k in 0..progs.ENTVARS_CELLS {
+            let x = sv.vm.u(e, k)
+            let func = k >= progs.E_TOUCH && k <= progs.E_BLOCKED && x != 0
+            h.u(if func { 1 } else { x })
+        }
+        let n = sv.ents[e].num_leafs
+        h.u(n)
+        for k in 0..n { h.u(sv.ents[e].leafnums[k]) }
+        h.u(if sv.ents[e].sendinterval { 1 } else { 0 })
+    }
+}
+
+const REF_SIZES: [[f32; 6]; 5] = [
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [-16.0, -16.0, -24.0, 16.0, 16.0, 32.0], [-32.0, -32.0, -24.0, 32.0, 32.0, 64.0]
+    [-1.0, -1.0, -1.0, 1.0, 1.0, 1.0], [-8.0, -8.0, 0.0, 8.0, 8.0, 24.0]
+]
+fn ref_mins(s: u32) -> q.Vec3 { q.v3(REF_SIZES[s][0], REF_SIZES[s][1], REF_SIZES[s][2]) }
+fn ref_maxs(s: u32) -> q.Vec3 { q.v3(REF_SIZES[s][3], REF_SIZES[s][4], REF_SIZES[s][5]) }
+
+/// Three numbers -0.5..0.5, times `scale`.
+fn some_way(mut cx: q.Ctx, scale: f32) -> q.Vec3 {
+    let x = cx.rng.unit()
+    let y = cx.rng.unit()
+    let z = cx.rng.unit()
+    q.v3((x - 0.5) * scale, (y - 0.5) * scale, (z - 0.5) * scale)
+}
+
+/// A point in open space.
+fn open_spot(mut cx: q.Ctx, sv: Server) -> q.Vec3 {
+    while true {
+        let hi = cx.rng.next()
+        let lo = cx.rng.next()
+        let n = sv.models.bsps[sv.world_bsp].leafs.len().to_i32()
+        let leaf = sv.models.bsps[sv.world_bsp].leafs[(1 + (hi * 32768 + lo) % (n - 1)).to_u32()]
+        if leaf.contents == q.CONTENTS_SOLID { continue }
+        let x = cx.rng.unit()
+        let y = cx.rng.unit()
+        let z = cx.rng.unit()
+        let size = leaf.maxs.sub(leaf.mins)
+        let p = q.v3(leaf.mins.x + x * size.x, leaf.mins.y + y * size.y, leaf.mins.z + z * size.z)
+        if true_point_contents(sv, p) != q.CONTENTS_SOLID { return p }
+    }
+    q.Vec3 {}
+}
+
+fn place(mut cx: q.Ctx, mut sv: Server, e: u32) {
+    for _ in 0..40 {
+        let p = open_spot(mut cx, sv)
+        sv.vm.set_v(e, progs.E_ORIGIN, p)
+        if !test_entity_position(sv, e) { return }
+    }
+}
+
+const REF_MOVE: [i32; 8] = [q.MOVETYPE_TOSS, q.MOVETYPE_STEP, q.MOVETYPE_STEP, q.MOVETYPE_BOUNCE, q.MOVETYPE_FLYMISSILE, q.MOVETYPE_TOSS, q.MOVETYPE_STEP, q.MOVETYPE_FLY]
+const REF_SOLID: [i32; 8] = [q.SOLID_TRIGGER, q.SOLID_SLIDEBOX, q.SOLID_SLIDEBOX, q.SOLID_BBOX, q.SOLID_BBOX, q.SOLID_NOT, q.SOLID_BBOX, q.SOLID_SLIDEBOX]
+const REF_SIZE: [u32; 8] = [4, 1, 2, 3, 0, 1, 1, 4]
+const REF_FLAGS: [i32; 8] = [q.FL_ITEM, q.FL_MONSTER, q.FL_MONSTER, 0, 0, 0, q.FL_MONSTER | q.FL_FLY, q.FL_MONSTER | q.FL_SWIM]
+
+/// `setup` of main.c: a map without its own entities, a player, all doors, and `count` other things.
+fn ref_world(mut cx: q.Ctx, map: str, count: u32) -> Server needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let sv = boot(mut cx, map, 1)?
+    cx.rng = q.Rand {}
+    cx.frametime = 1.0 / 64.0
+    let .Some(nothing) = sv.vm.function("SUB_Null") else { fail q.Stop.Error("no SUB_Null") }
+    sv.vm.set_u(0, progs.E_MODEL, 0)
+    for g in [progs.G_STARTFRAME, progs.G_PLAYERPRETHINK, progs.G_PLAYERPOSTTHINK] { sv.vm.set_gu(g, nothing) }
+    sv.maxclients = 1
+    sv.clients[0].active = true
+    sv.clients[0].edict = 1
+    // The C side gives every fourth entity half of the gravity.
+    sv.vm.opt.gravity = .Some(progs.ENTVARS_CELLS)
+    let doors: u32 = sv.models.bsps[sv.world_bsp].submodels.len().to_u32() - 1
+    sv.vm.num_edicts = 2 + doors + count
+    for e in 0..sv.vm.num_edicts {
+        sv.vm.free[e] = false
+        sv.vm.set_f(e, progs.ENTVARS_CELLS, if e & 3 == 0 { 0.5 } else { 0.0 })
+        if e == 0 { continue }
+        if e == 1 {
+            sv.vm.set_f(e, progs.E_MOVETYPE, q.MOVETYPE_WALK.to_f32())
+            sv.vm.set_f(e, progs.E_SOLID, q.SOLID_SLIDEBOX.to_f32())
+            sv.vm.set_f(e, progs.E_FLAGS, q.FL_CLIENT.to_f32())
+            sv.vm.set_v(e, progs.E_VIEW_OFS, q.v3(0.0, 0.0, 22.0))
+            sv.vm.set_f(e, progs.E_MODELINDEX, 900.0)
+            ref_size(mut sv, e, ref_mins(1), ref_maxs(1))
+            place(mut cx, mut sv, e)
+            sv.vm.set_v(e, progs.E_OLDORIGIN, sv.vm.v(e, progs.E_ORIGIN))
+        } else if e < 2 + doors {
+            sv.vm.set_f(e, progs.E_MOVETYPE, q.MOVETYPE_PUSH.to_f32())
+            sv.vm.set_f(e, progs.E_SOLID, if e % 5 < 3 { q.SOLID_TRIGGER.to_f32() } else { q.SOLID_BSP.to_f32() })
+            sv.vm.set_f(e, progs.E_MODELINDEX, e.to_f32())
+            if e % 3 != 0 { sv.vm.set_u(e, progs.E_TOUCH, nothing) }
+            sv.vm.set_u(e, progs.E_BLOCKED, nothing)
+            let m = sv.models.bsps[sv.world_bsp].submodels[e - 1]
+            ref_size(mut sv, e, m.mins, m.maxs)
+        } else {
+            let k = e % 8
+            sv.vm.set_f(e, progs.E_MOVETYPE, REF_MOVE[k].to_f32())
+            sv.vm.set_f(e, progs.E_SOLID, REF_SOLID[k].to_f32())
+            sv.vm.set_f(e, progs.E_FLAGS, REF_FLAGS[k].to_f32())
+            if k != 5 { sv.vm.set_u(e, progs.E_TOUCH, nothing) }
+            sv.vm.set_f(e, progs.E_MODELINDEX, 901.0)
+            ref_size(mut sv, e, ref_mins(REF_SIZE[k]), ref_maxs(REF_SIZE[k]))
+            place(mut cx, mut sv, e)
+            if k == 4 { sv.vm.set_u(e, progs.E_OWNER, e - 1) }
+        }
+        link_edict(mut cx, mut sv, e, false)?
+    }
+    sv
+}
+fn ref_size(mut sv: Server, e: u32, mins: q.Vec3, maxs: q.Vec3) {
+    sv.vm.set_v(e, progs.E_MINS, mins)
+    sv.vm.set_v(e, progs.E_MAXS, maxs)
+    sv.vm.set_v(e, progs.E_SIZE, maxs.sub(mins))
+}
+
+fn ref_linked(map: str) -> u64 needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let cx = q.Ctx.new()
+    let sv = ref_world(mut cx, map, 64)?
+    let h = Hash {}
+    h.ents(sv)
+    h.h
+}
+
+fn ref_moves(map: str) -> u64 needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let cx = q.Ctx.new()
+    let sv = ref_world(mut cx, map, 64)?
+    let h = Hash {}
+    for _ in 0..20000 {
+        let a = open_spot(mut cx, sv)
+        let b = a.add(some_way(mut cx, 1024.0))
+        let s = (cx.rng.next() % 5).to_u32()
+        let kind = cx.rng.next() % 3
+        let pass = cx.rng.next().to_u32() % sv.vm.num_edicts
+        let t = move_box(sv, a, ref_mins(s), ref_maxs(s), b, kind, pass)
+        h.trace(t)
+        h.u(point_contents(sv, a).to_u32())
+        h.u(true_point_contents(sv, b).to_u32())
+    }
+    h.h
+}
+
+fn ref_physics(map: str) -> u64 needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let cx = q.Ctx.new()
+    let sv = ref_world(mut cx, map, 200)?
+    let h = Hash {}
+    let nothing = sv.vm.gu(progs.G_STARTFRAME)
+    for e in 2..sv.vm.num_edicts {
+        let mt = sv.vm.f(e, progs.E_MOVETYPE).to_i32()
+        let vel = some_way(mut cx, if mt == q.MOVETYPE_PUSH || mt == q.MOVETYPE_STEP { 100.0 } else { 600.0 })
+        sv.vm.set_v(e, progs.E_VELOCITY, vel)
+        sv.vm.set_v(e, progs.E_AVELOCITY, q.v3(0.0, 90.0, 0.0))
+        sv.vm.set_u(e, progs.E_THINK, nothing)
+        let when: f32 = 1.0 + cx.rng.unit() * 4.0
+        sv.vm.set_f(e, progs.E_NEXTTHINK, when)
+    }
+    for f in 0..400 {
+        if f % 40 == 0 {
+            let vel = q.v3((cx.rng.unit() - 0.5) * 800.0, 0.0, 200.0)
+            vel.y = (cx.rng.unit() - 0.5) * 800.0
+            sv.vm.set_v(1, progs.E_VELOCITY, vel)
+            sv.vm.set_v(1, progs.E_V_ANGLE, q.v3(0.0, cx.rng.unit() * 360.0, 0.0))
+        }
+        if f == 200 { sv.vm.set_gf(progs.G_FORCE_RETOUCH, 2.0) }
+        physics(mut cx, mut sv)?
+        h.ents(sv)
+    }
+    h.f(sv.time.to_f32())
+    h.h
+}
+
+fn ref_walk(map: str) -> u64 needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+    let cx = q.Ctx.new()
+    let sv = ref_world(mut cx, map, 64)?
+    let h = Hash {}
+    let monsters: Vec<u32> = []
+    for e in 0..sv.vm.num_edicts {
+        if ent_flags(sv, e) & q.FL_MONSTER == 0 { continue }
+        monsters.push(e)
+        sv.vm.set_u(e, progs.E_GOALENTITY, 1)
+        sv.vm.set_u(e, progs.E_ENEMY, 1)
+        sv.vm.set_f(e, progs.E_YAW_SPEED, (20 + e % 3 * 90).to_f32())
+        for _ in 0..64 { physics(mut cx, mut sv)? }
+    }
+    for f in 0..200 {
+        for e in monsters {
+            if f == 0 { h.u(if check_bottom(sv, e) { 1 } else { 0 }) }
+            sv.vm.set_gu(progs.G_SELF, e)
+            move_to_goal(mut cx, mut sv, (8 + e % 4 * 4).to_f32())?
+            h.v(sv.vm.v(e, progs.E_ORIGIN))
+            h.v(sv.vm.v(e, progs.E_ANGLES))
+            h.f(sv.vm.f(e, progs.E_IDEAL_YAW))
+            h.f(sv.vm.f(e, progs.E_FLAGS))
+        }
+    }
+    h.h
+}
+
+test "entities link into the same leafs as in C" {
+    provide { std.sys.Host } {
+        assert ref_linked("start")? == 0x7a09c5f749352479
+        assert ref_linked("lq_e1m1")? == 0xd7aaea98a0cb30e0
+        assert ref_linked("lq_e1m2")? == 0xcddff2f158258282
+    }
+}
+
+test "moves hit what they hit in C, bit for bit" {
+    provide { std.sys.Host } {
+        assert ref_moves("start")? == 0x83d1be5e695a3da3
+        assert ref_moves("lq_e1m1")? == 0xd1446a1ddc31092b
+        assert ref_moves("lq_e1m2")? == 0xb6aad5fea66e7ea6
+    }
+}
+
+test "doors, items, missiles and a player move as in C" {
+    provide { std.sys.Host } {
+        assert ref_physics("start")? == 0x6c7f8c04a0c2a09b
+        assert ref_physics("lq_e1m1")? == 0x73999711c6b1454e
+        assert ref_physics("lq_e1m2")? == 0x5d8b6ecd502c8d85
+    }
+}
+
+test "monsters walk as in C" {
+    provide { std.sys.Host } {
+        assert ref_walk("start")? == 0xa374cf5db0f1e7b1
+        assert ref_walk("lq_e1m1")? == 0x7e246020f6e45363
+        assert ref_walk("lq_e1m2")? == 0xfac53199b405e0df
+    }
+}
