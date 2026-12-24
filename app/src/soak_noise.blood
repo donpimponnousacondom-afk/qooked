@@ -1,0 +1,179 @@
+// Nonsense: random commands, settings, keys, saved games and demos. The game may refuse everything, but it must neither stop nor hang.
+namespace qooked.soak
+
+/// Commands of the interface, the client and the demos; those of the host come from `host.COMMANDS`.
+priv const MORE: str = "toggleconsole togglemenu clear condump messagemode messagemode2 sizeup sizedown screenshot +showscores -showscores bind unbind bindlist unbindall help menu_main menu_singleplayer menu_load menu_save menu_multiplayer menu_setup menu_options menu_keys menu_video menu_quit impulse centerview force_centerview bf v_cshift fog sky +mlook -mlook +attack -attack +jump -jump +zoom -zoom +nothing -nothing record stop playdemo timedemo entities tracepos viewpos music music_stop music_pause music_resume soundlist soundinfo cd ban test test2 rcon net_stats cycleback record_now nonsense"
+
+priv fn Rig.junk_word(mut r: Rig) -> str {
+    let some: [str; 44] = [
+        "0", "1", "-1", "2", "8", "16", "255", "256", "32768", "65536", "-32769", "2147483647", "2147483648", "-2147483649", "4294967296", "99999999999999999999"
+        "1e30", "-1e30", "1e-30", "1e400", "nan", "inf", "-inf", "0x7fffffff", "0xffffffffff", "'a", "1.5.5", "-", "+", ".", "\"\"", "%s%n%d", "$$x", "\\", "//", "start"
+        "lq_e1m1", "../../etc/passwd", "s0", "a.b.c.d:99999", "127.0.0.1", "local", "maps/start.bsp", "progs/player.mdl",
+    ]
+    match r.pick(12) {
+        0 => {
+            let out: str = ""
+            for _ in 0..r.pick(40) { out.push(q.from_bytes([(1 + r.pick(255)).to_u8()])) }
+            out
+        }
+        1 => std.text.repeat("x", [31u64, 32, 33, 63, 64, 1023, 1024, 5000][r.pick(8)])
+        2 => "${r.between(-5000.0, 5000.0)}"
+        3 => r.g.cx.cv.list[r.pick(r.g.cx.cv.list.len())].name.clone()
+        4 => host.COMMANDS[r.pick(74)].clone()
+        _ => some[r.pick(44)].clone()
+    }
+}
+
+/// One line of nonsense that starts with a real command or the name of a setting.
+priv fn Rig.junk_line(mut r: Rig) -> str {
+    let words: Vec<str> = MORE.split(" ")
+    let line: str = match r.pick(4) {
+        0 => host.COMMANDS[r.pick(74)].clone()
+        1 => words[r.pick(words.len())].clone()
+        2 => r.g.cx.cv.list[r.pick(r.g.cx.cv.list.len())].name.clone()
+        _ => "map"
+    }
+    if line == "map" { return ["map start", "changelevel lq_e1m1", "impulse 9", "god", "restart", "save s1", "load s1", "+attack", "impulse 1", "give a 100", "record x", "stop", "playdemo x"][r.pick(13)].clone() }
+    // The connection to a machine that does not answer takes minutes of real time in some systems.
+    if line == "quit" || line == "connect" || line == "test" || line == "test2" { return "echo $line" }
+    for _ in 0..r.pick(5) {
+        let w: str = r.junk_word()
+        line.push(" ")
+        line.push(w)
+    }
+    line
+}
+
+/// Runs and watches the time: one frame longer than three seconds is a hang.
+fn Rig.watched(mut r: Rig, dt: f64) needs { std.sys.Stdio, std.sys.Clock } {
+    let from: u64 = std.sys.Clock.now()
+    r.step(dt)
+    let ms: u64 = (std.sys.Clock.now() - from) / 1000000
+    if ms > 3000 { r.fault("one frame took $ms ms") }
+    if r.g.quit { r.g.quit = false }
+    // Nobody can read a console that prints megabytes, but settings like developer 1 should not fill the memory either.
+    if r.g.cx.cv.list.len() > 3000 { r.g.cx.cv = q.Cvars.new() }
+}
+
+/// Commands and settings at random, with keys and letters between them.
+pub fn noise(mut r: Rig, rounds: u64) needs { std.sys.Stdio, std.sys.Clock } {
+    r.may_fail = true
+    r.say("map start")
+    for _ in 0..20 { r.watched(1.0 / 72.0) }
+    r.g.exact = false
+    for i in 0..rounds {
+        for _ in 0..1 + r.pick(4) {
+            let line: str = r.junk_line()
+            r.say(line)
+        }
+        for _ in 0..r.pick(6) {
+            let k: i32 = r.pick(300).to_i32() - 20
+            r.g.key(k, true)
+            if !r.once_in(5) { r.g.key(k, false) }
+            r.g.char(r.pick(400).to_i32() - 50)
+        }
+        if r.once_in(10) { r.g.mouse(r.between(-1.0e6, 1.0e6), r.between(-1.0e6, 1.0e6)) }
+        if r.once_in(20) { r.g.sticks(r.between(-2.0, 2.0), r.between(-2.0, 2.0), r.between(-2.0, 2.0), r.between(-2.0, 2.0)) }
+        if r.once_in(50) { r.g.resize(r.between(0.0, 9000.0), r.between(0.0, 5000.0)) }
+        if r.once_in(50) { r.g.release() }
+        for _ in 0..1 + r.pick(5) { r.watched([0.0f64, 0.001, 0.0139, 0.0139, 0.2, 5.0][r.pick(6)]) }
+        if r.faults.len() >= 5 { return }
+        // Settings stay wild for a while, then a new start.
+        if i % 300 == 299 { r.say("host_timescale 0"); r.say("host_framerate 0"); r.say("resetall"); r.say("sv_protocol 999"); r.say("map start"); r.watched(0.0139) }
+    }
+}
+
+/// Text that calls itself.
+pub fn loops(mut r: Rig) needs { std.sys.Stdio, std.sys.Clock } {
+    r.may_fail = true
+    r.g.cx.files.add_file("self.cfg", std.bytes.of_str("echo a\nexec self.cfg\n"))
+    r.g.cx.files.add_file("twice.cfg", std.bytes.of_str("exec twice.cfg\nexec twice.cfg\n"))
+    let list: [str; 9] = [
+        "exec self.cfg", "exec twice.cfg", "alias a a; a", "alias a b; alias b a; a", "alias a \"a; a\"; a", "alias w \"echo x; wait; w\"; w"
+        "alias g \"g x; echo aaaaaaaaaaaaaaaa; g\"; g", "alias map2 \"map start; map2\"; map2", "alias d \"playdemo self; d\"; d",
+    ]
+    for l in list {
+        r.say("map start")
+        for _ in 0..20 { r.watched(1.0 / 72.0) }
+        r.say(l)
+        for _ in 0..20 { r.watched(1.0 / 72.0) }
+        for n in ["a", "b", "w", "g", "map2", "d"] { r.g.cx.cmd.set_alias(n, "\n") }
+        r.g.cx.cmd.text = ""
+        r.say("echo still here")
+        r.watched(1.0 / 72.0)
+        if !r.g.log.contains("still here") { r.fault("no answer after: $l") }
+    }
+}
+
+/// `data` cut off, with changed bytes, or with a piece twice.
+priv fn Rig.broken(mut r: Rig, data: Vec<u8>, text: bool) -> Vec<u8> {
+    let out: Vec<u8> = data.clone()
+    if out.len() == 0 { return out }
+    match r.pick(4) {
+        0 => out.truncate(r.pick(out.len()))
+        1 => {
+            let at: u64 = r.pick(out.len())
+            let more: Vec<u8> = out.slice(at, std.num.min(at + 1 + r.pick(400), out.len()))
+            out.truncate(at)
+            out.push_bytes(more)
+            out.push_bytes(data.view_of()[at..])
+        }
+        _ => {
+            for _ in 0..1 + r.pick(12) {
+                let at: u64 = r.pick(out.len())
+                out[at] = if text && r.once_in(2) { "0123456789-.\"{}\n e".byte(r.pick(18)) } else { r.pick(256).to_u8() }
+            }
+        }
+    }
+    out
+}
+
+/// Saved games that something has damaged.
+pub fn broken_saves(mut r: Rig, map: str, rounds: u64) needs { std.sys.Stdio, std.sys.Clock } {
+    r.may_fail = true
+    r.say("map $map")
+    r.steps(200)
+    r.say("save good")
+    r.steps(1)
+    let good: Vec<u8> = r.saved.lookup("good.sav") ?? { r.fault("cannot save"); return }
+    for i in 0..rounds {
+        let bad: Vec<u8> = r.broken(good, true)
+        r.saved.insert("bad.sav", bad.clone())
+        r.say("load bad")
+        for _ in 0..40 { r.watched(1.0 / 72.0) }
+        if i % 20 == 19 {
+            r.may_fail = false
+            r.say("load good")
+            for _ in 0..40 { r.watched(1.0 / 72.0) }
+            if !r.playing() { r.fault("the good game does not load any more") }
+            r.may_fail = true
+        }
+        if r.faults.len() > 0 { r.saved.insert("culprit.sav", bad); return }
+    }
+}
+
+/// Demos that something has damaged.
+pub fn broken_demos(mut r: Rig, name: str, rounds: u64) needs { std.sys.Stdio, std.sys.Clock } {
+    r.may_fail = true
+    let good: Vec<u8> = r.g.cx.files.load("$name.dem") ?? { r.fault("no demo $name"); return }
+    // The beginning is what matters, and short demos make many tries.
+    good.truncate(400000)
+    for _ in 0..rounds {
+        let bad: Vec<u8> = r.broken(good, false)
+        r.g.cx.files.add_file("bad.dem", bad.clone())
+        r.say(if r.once_in(2) { "playdemo bad" } else { "timedemo bad" })
+        for _ in 0..60 + r.pick(200) { r.watched(1.0 / 72.0) }
+        if r.faults.len() > 0 { r.saved.insert("culprit.dem", bad); return }
+    }
+}
+
+/// The game without some of its files: `lost` names what is not there.
+pub fn missing(files: q.Files, lost: str) -> q.Files {
+    let f: q.Files = q.Files.new()
+    for n in files.list("", "") {
+        if n == lost || (lost.ends_with("/") && n.starts_with(lost) && !n.starts_with("maps/")) { continue }
+        if n.starts_with("maps/") && !(n.starts_with("maps/start.") || n.starts_with("maps/lq_e1m1.") || n.starts_with("maps/b_")) { continue }
+        if files.load(n) is .Some(d) { f.add_file(n, d) }
+    }
+    f
+}

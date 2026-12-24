@@ -57,6 +57,8 @@ fn Game.established(mut g: Game, conn: u32) {
 /// Host_Reconnect_f: waits for a new signon.
 fn Game.reconnect(mut g: Game) {
     if g.cl.cls.playing { return }
+    // SCR_BeginLoadingPlaque: nothing of the old map sounds on.
+    g.cl.sounds.push(q.SndCmd.StopAll)
     g.ui.loading = true
     g.cl.cls.signon = 0
 }

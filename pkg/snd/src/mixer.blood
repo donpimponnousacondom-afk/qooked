@@ -69,6 +69,9 @@ pub struct Channel {
     pub fresh: bool = true
 }
 
+/// The owner of the sounds of the menu.
+const LOCAL: i32 = -2
+
 pub struct Mixer {
     /// Samples per second and side.
     pub rate: u32
@@ -245,7 +248,7 @@ pub fn Mixer.pick_channel(mut m: Mixer, ent: i32, channel: i32) -> Option<u64> {
             break
         }
         // Don't let monster sounds override player sounds.
-        if c.ent == m.at.ent && ent != m.at.ent && c.sfx >= 0 { continue }
+        if c.ent == m.at.ent && ent != m.at.ent && ent != LOCAL && c.sfx >= 0 { continue }
         if c.end - m.painted < life {
             life = c.end - m.painted
             die = .Some(i)
@@ -269,7 +272,7 @@ priv fn Mixer.silence(mut m: Mixer, i: u64) {
 /// SND_Spatialize: the volumes of a channel, 0..255, for a listener.
 pub fn Channel.spatialize(mut c: Channel, at: Listener) {
     // Anything coming from the view entity will always be full volume.
-    if c.ent == at.ent {
+    if c.ent == at.ent || c.ent == LOCAL {
         c.left = c.master
         c.right = c.master
         return
@@ -356,14 +359,16 @@ pub fn Mixer.add_static(mut m: Mixer, mut cx: q.Ctx, sfx: u64, org: q.Vec3, volu
     m.total += 1
 }
 
-/// S_LocalSound: the menu.
+/// S_LocalSound: the menu. In C these are sounds of the player that replace any other of the player's. Here they have an owner of
+/// their own, or a click in the menu would end the engine of the saw for good.
 pub fn Mixer.local(mut m: Mixer, mut cx: q.Ctx, name: str) {
     let .Some(i) = m.precache(mut cx, name) else { return }
-    m.start(mut cx, m.at.ent, 0 - 1, i, q.Vec3 {}, 1.0, 1.0)
+    m.start(mut cx, LOCAL, 0 - 1, i, q.Vec3 {}, 1.0, 1.0)
 }
 
-/// S_Update and BGM_Update, once per game frame. `dt` is the length of the frame (host_frametime).
-pub fn Mixer.frame(mut m: Mixer, mut cx: q.Ctx, cmds: [q.SndCmd], at: Listener, dt: f64) {
+/// S_Update and BGM_Update, once per game frame. `dt` is the length of the frame (host_frametime),
+/// `still` says that a menu or a pause holds the game.
+pub fn Mixer.frame(mut m: Mixer, mut cx: q.Ctx, cmds: [q.SndCmd], at: Listener, dt: f64, still: bool = false) {
     m.at = at
     m.volume = std.f32.clamp(cx.cv.f(.Volume), 0.0, 2.0)
     if m.game != cx.files.game {
@@ -377,6 +382,8 @@ pub fn Mixer.frame(mut m: Mixer, mut cx: q.Ctx, cmds: [q.SndCmd], at: Listener, 
     for i in 0..m.total {
         let c: Channel = m.chans[i]
         if c.sfx < 0 { continue }
+        // While the world stands still, what hums by itself waits: the saw, lifts and doors. The rest ends soon.
+        if still && i >= NUM_AMBIENTS && i < FIRST_STATIC && m.sfx[c.sfx.to_u64()].loopstart >= 0 { c.left = 0; c.right = 0 }
         m.set_goal(mut c, false)
         m.chans[i] = c
     }

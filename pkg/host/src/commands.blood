@@ -13,6 +13,20 @@ pub const COMMANDS: [str; 77] = [
     "stuffcmds", "tell", "toggle", "unalias", "version", "vid_restart", "viewangles", "wait", "writeconfig", "apropos", "test", "test2",
 ]
 
+/// Aliases and files that one frame may run. A loop like `alias a a` hangs the C program for ever.
+const MOST_CALLS: u64 = 10000
+/// Starting a map or a demo takes as long as this many calls.
+const START_COST: u64 = 1000
+
+/// What a command adds to the count of its frame.
+priv fn cost(name: str) -> u64 {
+    match name {
+        "map" | "changelevel" | "restart" | "playdemo" | "timedemo" | "randmap" | "load" => START_COST
+        "exec" => 10
+        _ => 0
+    }
+}
+
 /// Cbuf_Execute: until the buffer is empty, a `wait` was read, or a saved game has to be fetched.
 fn Game.run_commands(mut g: Game) fails { q.Stop } {
     if g.answer.is_some() { g.load_answer()? }
@@ -20,9 +34,18 @@ fn Game.run_commands(mut g: Game) fails { q.Stop } {
     // With many pictures for each server frame, `wait` lasts until the next one of those.
     if apart && g.cx.cmd.wait && (g.sv.active || g.cl.cls.state == .Connected) { return }
     g.cx.cmd.wait = false
+    g.calls = 0
     while !g.asked && !g.quit {
         let .Some(line) = g.cx.cmd.next_line() else { break }
         g.execute(line)?
+        if g.cx.cmd.overflow {
+            g.cx.cmd.overflow = false
+            g.cx.print("Cbuf_AddText: overflow\n")
+        }
+        if g.calls > MOST_CALLS {
+            g.cx.print("Commands that call each other without end: stopped at \"$line\"\n")
+            g.cx.cmd.text = ""
+        }
         if g.cx.cmd.wait {
             if !apart { g.cx.cmd.wait = false }
             break
@@ -35,6 +58,7 @@ pub fn Game.execute(mut g: Game, line: str) fails { q.Stop } {
     let a: q.Args = q.tokenize(line)
     if a.len() == 0 { return }
     let name: str = std.text.ascii_lower_str(a.argv[0])
+    g.calls += cost(name)
     let mine: bool = g.host_command(name, a)?
     if mine { return }
     let seen: bool = ui.command(mut g.cx, mut g.ui, g.cl, a)
@@ -44,7 +68,7 @@ pub fn Game.execute(mut g: Game, line: str) fails { q.Stop } {
     let demo: bool = g.demo_command(name, a)?
     if demo { return }
     if g.sound_command(name, a) { return }
-    if g.cx.cmd.alias(name) is .Some(text) { g.cx.cmd.insert(text); return }
+    if g.cx.cmd.alias(name) is .Some(text) { g.calls += 1; g.cx.cmd.insert(text); return }
     if g.cvar_line(a) { return }
     // The first frame runs config files, and those of LibreQuake are full of settings of other engines.
     if g.cx.framecount == 0 { g.cx.dprint("Unknown command \"${a.argv[0]}\"\n") } else { g.cx.print("Unknown command \"${a.argv[0]}\"\n") }

@@ -1,0 +1,251 @@
+// The game under test for `soak`: files, saved games in memory, one frame at a time, and what must hold after every frame.
+namespace qooked.soak
+
+/// The largest size of everything that could grow without end.
+@derive(Copy)
+pub struct Sizes {
+    pub edicts: u64 = 0
+    pub strings: u64 = 0
+    pub parts: u64 = 0
+    pub temps: u64 = 0
+    pub sounds: u64 = 0
+    pub clents: u64 = 0
+    pub statics: u64 = 0
+    pub notes: u64 = 0
+    pub quads: u64 = 0
+    pub models: u64 = 0
+    pub precache: u64 = 0
+    pub pics: u64 = 0
+    pub packs: u64 = 0
+    pub sfx: u64 = 0
+    pub speed: f32 = 0.0
+    pub far: f32 = 0.0
+}
+
+pub struct Rig {
+    pub g: host.Game
+    /// What the game wrote, instead of a folder on the disk.
+    pub saved: Map<str, Vec<u8>> = Map.new()
+    /// The generator of the test, apart from the one of the game.
+    pub rng: q.Rand = q.Rand {}
+    /// Seconds and frames given to the game.
+    pub played: f64 = 0.0
+    pub frames: u64 = 0
+    /// Everything that was wrong, one line each.
+    pub faults: Vec<str> = []
+    /// Host_Error is no fault while this is set.
+    pub may_fail: bool = false
+    /// The last commands, for messages.
+    pub recent: Vec<str> = []
+    pub most: Sizes = Sizes {}
+    pub loud: bool = false
+    errors: u64 = 0
+    time: f64 = 0.0
+    map: str = ""
+    ready: bool = false
+    /// Texts of the last Host_Errors.
+    pub why: str = ""
+    in_wall: u64 = 0
+    /// Kinds of things that left the box of their map.
+    outside: std.Set<str> = std.Set.new()
+    /// Frames for which the engine of the saw runs although nobody holds it.
+    ghost: u64 = 0
+    /// Secrets found and there, monsters killed and there, and what the player carried, in the last frame on a map before its scores.
+    pub tally: [i32; 4] = [0; 4]
+    pub carried: str = ""
+    /// Frames with one of its loops.
+    pub sawed: u64 = 0
+}
+
+/// 0..n-1
+pub fn Rig.pick(mut r: Rig, n: u64) -> u64 {
+    let a: u64 = r.rng.next().to_u64()
+    let b: u64 = r.rng.next().to_u64()
+    if n == 0 { 0 } else { (a * 32768 + b) % n }
+}
+/// True once in n times.
+pub fn Rig.once_in(mut r: Rig, n: u64) -> bool { r.pick(n) == 0 }
+pub fn Rig.between(mut r: Rig, lo: f32, hi: f32) -> f32 {
+    let t: f32 = r.rng.unit()
+    lo + (hi - lo) * t
+}
+
+/// A line for the command buffer.
+pub fn Rig.say(mut r: Rig, line: str) {
+    r.g.cx.cmd.add("$line\n")
+    if r.recent.len() >= 24 { let _ = r.recent.remove(0) ?? "" }
+    r.recent.push("${r.frames}: ${line[0..line.floor_char_boundary(std.num.min(line.len(), 100))]}")
+}
+
+pub fn Rig.fault(mut r: Rig, what: str) needs { std.sys.Stdio } {
+    let line: str = "[${r.g.sv.name} frame ${r.frames} time ${r.g.sv.time}] $what"
+    if r.faults.len() < 40 {
+        r.faults.push(line.clone())
+        std.sys.Stdio.eprintln("FAULT $line")
+        for s in r.recent { std.sys.Stdio.eprintln("      after $s") }
+    }
+}
+
+/// One frame, with the answers to what the game wants.
+pub fn Rig.step(mut r: Rig, dt: f64) needs { std.sys.Stdio } {
+    r.played += dt
+    r.frames += 1
+    let turns: u32 = 0
+    while turns < 4 {
+        let _ = r.g.frame(dt)
+        if r.loud && r.g.log.len() > 0 { std.sys.Stdio.eprintln(plain(r.g.log)) }
+        r.serve()
+        if !r.g.halted { break }
+        turns += 1
+    }
+    r.check()
+}
+pub fn Rig.steps(mut r: Rig, n: u64) needs { std.sys.Stdio } { for _ in 0..n { r.step(1.0 / 72.0) } }
+
+fn Rig.serve(mut r: Rig) {
+    let wants: Vec<host.Want> = std.mem.take(mut r.g.wants)
+    for w in wants {
+        match w {
+            .Write { path, data } => r.saved.insert(path.clone(), data.clone())
+            .Load { path } => {
+                let data: Option<Vec<u8>> = r.saved.lookup(path)
+                r.g.loaded(path, data)
+            }
+            .Saves => {
+                let texts: Vec<Option<str>> = []
+                for i in 0..20 {
+                    match r.saved.lookup("s$i.sav") { .Some(d) => texts.push(.Some(q.from_bytes(d))), .None => texts.push(.None) }
+                }
+                r.g.saves(texts)
+            }
+            .Shot { path } => { let _ = path.len() }
+            .Game { name } => {
+                if r.once_in(2) { r.g.game_failed() } else {
+                    let files: q.Files = std.mem.replace(mut r.g.cx.files, q.Files.new())
+                    files.game = name.clone()
+                    r.g.change_game(move files)
+                }
+            }
+        }
+    }
+}
+
+fn sane(v: q.Vec3, most: f32) -> bool {
+    std.f32.abs(v.x) <= most && std.f32.abs(v.y) <= most && std.f32.abs(v.z) <= most
+}
+
+/// The entity that player 1 is.
+pub const ME: u32 = 1
+
+fn Rig.check(mut r: Rig) needs { std.sys.Stdio } {
+    if r.g.errors != r.errors {
+        r.errors = r.g.errors
+        let at: u64 = r.g.log.find("Host_Error") ?? 0
+        r.why = r.g.log[at..].trim().clone()
+        // A connection to nowhere from the menu, or a map that is not there: refusing is right.
+        let allowed: bool = r.why.contains("connect failed") || r.why.contains("cannot find map")
+        if !r.may_fail && !allowed { r.fault(r.why.clone()) }
+    }
+    r.check_client()
+    if !r.g.sv.active { r.ready = false; return }
+    let n: u32 = r.g.sv.vm.num_edicts
+    for e in 0..n {
+        if r.g.sv.vm.free[e] { continue }
+        let org: q.Vec3 = r.g.sv.vm.v(e, progs.E_ORIGIN)
+        let vel: q.Vec3 = r.g.sv.vm.v(e, progs.E_VELOCITY)
+        let ang: q.Vec3 = r.g.sv.vm.v(e, progs.E_ANGLES)
+        r.most.speed = std.f32.max(r.most.speed, vel.length())
+        // Knockback counts before the server limits it, so speeds can be high for a frame. A comparison with NaN is false, so this finds it as well.
+        // Nonsense from the console may put anything anywhere, but it has to stay a number.
+        if r.may_fail && sane(org, 3.4e38) && sane(vel, 3.4e38) { continue }
+        if sane(org, 60000.0) && sane(vel, 1.0e6) && sane(ang, 1.0e7) { r.watch_edge(e, org); continue }
+        // What fell out of the world falls for ever, as in C.
+        if e != ME && sane(org, 1.0e8) && sane(vel, 1.0e6) && sane(ang, 1.0e7) { continue }
+        r.fault("entity $e (${r.g.sv.vm.s(e, progs.E_CLASSNAME)}) at ${org.x} ${org.y} ${org.z} speed ${vel.x} ${vel.y} ${vel.z} angles ${ang.x} ${ang.y} ${ang.z}")
+        return
+    }
+    let ready: bool = r.g.cl.cls.signon == 4
+    if ready && r.ready && r.map == r.g.sv.name && r.g.sv.time < r.time { r.fault("time went from ${r.time} to ${r.g.sv.time}") }
+    if ready {
+        // The hull of a player who walks may touch a wall for some frames when a door or a lift pushes, never for seconds.
+        let mt: i32 = r.g.sv.vm.f(ME, progs.E_MOVETYPE).to_i32()
+        let alive: bool = r.g.sv.vm.f(ME, progs.E_HEALTH) > 0.0
+        let org: q.Vec3 = r.g.sv.vm.v(ME, progs.E_ORIGIN)
+        if mt == q.MOVETYPE_WALK && alive && sv.point_contents(r.g.sv, org) == q.CONTENTS_SOLID {
+            r.in_wall += 1
+            if r.in_wall == 300 { r.fault("the player is in a wall at ${org.x} ${org.y} ${org.z}") }
+        } else { r.in_wall = 0 }
+    }
+    if r.g.audible { r.check_saw(ready) }
+    if ready && r.g.cl.st.intermission == 0 && r.g.sv.vm.f(ME, progs.E_HEALTH) > 0.0 {
+        let list: [u32; 4] = [progs.G_FOUND_SECRETS, progs.G_TOTAL_SECRETS, progs.G_KILLED_MONSTERS, progs.G_TOTAL_MONSTERS]
+        for i in 0..4u64 { r.tally[i] = r.g.sv.vm.gf(list[i]).to_i32() }
+        r.carried = r.pockets()
+    }
+    r.ready = ready
+    r.time = r.g.sv.time
+    if r.map != r.g.sv.name { r.map = r.g.sv.name.clone() }
+    r.most.edicts = std.num.max(r.most.edicts, n.to_u64())
+    r.most.strings = std.num.max(r.most.strings, r.g.sv.vm.strings.len())
+    r.most.precache = std.num.max(r.most.precache, r.g.sv.model_precache.len() + r.g.sv.sound_precache.len())
+}
+
+/// The loops of the saw belong to a living player who holds it, and to a game that moves.
+fn Rig.check_saw(mut r: Rig, ready: bool) needs { std.sys.Stdio } {
+    let on: bool = false
+    for i in 4..12u64 {
+        let c: snd.Channel = r.g.mixer.chans[i]
+        if c.sfx < 0 || c.ent != 1 { continue }
+        let name: str = r.g.mixer.sfx[c.sfx.to_u64()].name.clone()
+        if r.g.mixer.sfx[c.sfx.to_u64()].loopstart >= 0 && name.contains("saw_") { on = true }
+    }
+    let held: bool = ready && r.g.sv.vm.f(ME, progs.E_WEAPON) == 128.0 && r.g.sv.vm.f(ME, progs.E_HEALTH) > 0.0
+    if on { r.sawed += 1 }
+    if !on || held || r.g.ui.dest != .Game || r.g.sv.paused { r.ghost = 0; return }
+    r.ghost += 1
+    if r.ghost == 30 { r.fault("the saw runs without a hand: weapon ${r.g.sv.vm.f(ME, progs.E_WEAPON)} health ${r.g.sv.vm.f(ME, progs.E_HEALTH)}") }
+}
+
+/// Notes the first thing of its kind that leaves the box of the map.
+fn Rig.watch_edge(mut r: Rig, e: u32, org: q.Vec3) needs { std.sys.Stdio } {
+    let mt: i32 = r.g.sv.vm.f(e, progs.E_MOVETYPE).to_i32()
+    if mt == q.MOVETYPE_NONE || mt == q.MOVETYPE_NOCLIP || mt == q.MOVETYPE_PUSH { return }
+    let lo: q.Vec3 = r.g.sv.models.bsps[r.g.sv.world_bsp].submodels[0].mins
+    let hi: q.Vec3 = r.g.sv.models.bsps[r.g.sv.world_bsp].submodels[0].maxs
+    let edge: f32 = 200.0
+    if org.x > lo.x - edge && org.y > lo.y - edge && org.z > lo.z - edge && org.x < hi.x + edge && org.y < hi.y + edge && org.z < hi.z + edge { return }
+    if !r.outside.insert("${r.g.sv.name} ${r.g.sv.vm.s(e, progs.E_CLASSNAME)}") { return }
+    let vel: q.Vec3 = r.g.sv.vm.v(e, progs.E_VELOCITY)
+    std.sys.Stdio.eprintln("NOTE ${r.g.sv.name} at ${r.g.sv.time}: ${r.g.sv.vm.s(e, progs.E_CLASSNAME)} $e left the map at ${org.x} ${org.y} ${org.z} speed ${vel.x} ${vel.y} ${vel.z} solid ${r.g.sv.vm.f(e, progs.E_SOLID).to_i32()} movetype ${r.g.sv.vm.f(e, progs.E_MOVETYPE).to_i32()} health ${r.g.sv.vm.f(e, progs.E_HEALTH).to_i32()}")
+}
+
+fn Rig.check_client(mut r: Rig) needs { std.sys.Stdio } {
+    let eye: q.Vec3 = r.g.scene.view.org
+    let ang: q.Vec3 = r.g.scene.view.angles
+    if r.may_fail {
+        if !sane(eye, 3.4e38) || !sane(ang, 3.4e38) { r.fault("the view is at ${eye.x} ${eye.y} ${eye.z} angles ${ang.x} ${ang.y} ${ang.z}") }
+        return
+    }
+    if !sane(eye, 60000.0) || !sane(ang, 1.0e6) { r.fault("the view is at ${eye.x} ${eye.y} ${eye.z} angles ${ang.x} ${ang.y} ${ang.z}") }
+    for d in r.g.scene.ents {
+        if !sane(d.org, 60000.0) || !sane(d.angles, 1.0e7) || !(d.lerp >= 0.0 && d.lerp <= 1.0) {
+            r.fault("a drawn entity is at ${d.org.x} ${d.org.y} ${d.org.z} angles ${d.angles.x} ${d.angles.y} ${d.angles.z} lerp ${d.lerp}")
+            break
+        }
+    }
+    r.most.parts = std.num.max(r.most.parts, r.g.cl.v.parts.list.len())
+    r.most.temps = std.num.max(r.most.temps, r.g.cl.p.temps.len())
+    r.most.sounds = std.num.max(r.most.sounds, r.g.sounds.len())
+    r.most.clents = std.num.max(r.most.clents, r.g.cl.ents.len())
+    r.most.statics = std.num.max(r.most.statics, r.g.cl.statics.len())
+    r.most.notes = std.num.max(r.most.notes, r.g.cx.cv.notices.len())
+    r.most.quads = std.num.max(r.most.quads, r.g.quads.len())
+    r.most.models = std.num.max(r.most.models, r.g.sv.models.list.len())
+    r.most.pics = std.num.max(r.most.pics, r.g.ui.pics.len())
+    r.most.packs = std.num.max(r.most.packs, r.g.cx.files.packs.len())
+    r.most.sfx = std.num.max(r.most.sfx, r.g.mixer.sfx.len())
+}
+
+pub fn Sizes.line(s: Sizes) -> str {
+    "edicts ${s.edicts} strings ${s.strings} particles ${s.parts} beams ${s.temps} sounds ${s.sounds} client ents ${s.clents} statics ${s.statics} notices ${s.notes} quads ${s.quads} models ${s.models} precache ${s.precache} pics ${s.pics} files ${s.packs} sfx ${s.sfx} speed ${s.speed.to_i32()}"
+}
