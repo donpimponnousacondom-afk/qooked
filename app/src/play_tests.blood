@@ -186,7 +186,7 @@ test "a worn trigger can be told to go further before it counts" {
     assert d.input.is_down(q.K_RTRIGGER) && d.g.config().contains("\njoy_deadzone_trigger \"0.5\"\n")
 }
 
-test "the window opens as config.cfg says, then as the command line says" {
+test "the window opens as config.cfg says, then autoexec.cfg, then the command line" {
     let f: q.Files = q.Files.new()
     f.add_file("config.cfg", std.bytes.of_str("vid_width \"800\"\nvid_height \"600\"\nvid_vsync \"0\"\n"))
     for step in [
@@ -204,4 +204,7 @@ test "the window opens as config.cfg says, then as the command line says" {
         if m != want { dbg("$line: ${m.w} ${m.h} ${m.full}") }
         assert m == want && window_config(r).vsync == 0
     }
+    f.add_file("autoexec.cfg", std.bytes.of_str("vid_width 1024 // mine\nvid_height 700\nvid_fullscreen 1\n"))
+    let own: qooked.Ready = qooked.Ready { o: qooked.options(["+vid_width", "1100"])?, setup: qooked.gamedir.Setup {}, files: move f }
+    assert first_mode(own) == Mode { w: 1100, h: 700, full: true }
 }

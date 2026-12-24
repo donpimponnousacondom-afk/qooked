@@ -54,7 +54,7 @@ const HALF_SECOND: u64 = 500_000_000
 /// Between two pictures without focus.
 const SLOW: u64 = 33_333_333
 
-/// The window opens with the size that config.cfg says; the game reads that file only in its first frame.
+/// The window opens with the size that the files of settings say; the game reads them only in its first frame.
 pub fn window_config(r: qooked.Ready) -> plat.HostConfig {
     let m: Mode = first_mode(r)
     plat.HostConfig { win_w: m.w, win_h: m.h, fullscreen: m.full, vsync: stored(r).i(.VidVsync), audio: r.o.sound && !r.o.bench }
@@ -105,13 +105,15 @@ pub fn no_window(why: str) -> str {
     out
 }
 
-/// The settings that config.cfg and then "+vid_width 800" on the command line will set, for those that are needed before the game runs
-/// (CFG_ReadCvars, CFG_ReadCvarOverrides).
+/// The settings that config.cfg, autoexec.cfg and then "+vid_width 800" on the command line will set, for those that are needed
+/// before the game runs (CFG_ReadCvars, CFG_ReadCvarOverrides).
 priv fn stored(r: qooked.Ready) -> q.Cvars {
     let cv: q.Cvars = q.Cvars.new()
-    for line in (r.files.load_text("config.cfg") ?? "").lines() {
-        let a: q.Args = q.tokenize(line)
-        if a.len() == 2 && a.argv[0].starts_with("vid_") { let _ = cv.set_name(a.argv[0], a.argv[1]) }
+    for file in ["config.cfg", "autoexec.cfg"] {
+        for line in (r.files.load_text(file) ?? "").lines() {
+            let a: q.Args = q.tokenize(line)
+            if a.len() == 2 && a.argv[0].starts_with("vid_") { let _ = cv.set_name(a.argv[0], a.argv[1]) }
+        }
     }
     for i in 0..r.o.args.len() {
         if !r.o.args[i].starts_with("+vid_") || i + 1 == r.o.args.len() { continue }
