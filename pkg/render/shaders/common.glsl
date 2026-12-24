@@ -206,7 +206,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Fra
   Lights lights;           // map lights first, then moving ones
   Uvec2s light_cells;      // light grid: first item and number of items per cell
   Uints light_items;       // numbers of lights
-  uint64_t spare[4];
+  uint64_t spare[4];       // [0] how opaque water and slime are, two times 16 bits; [3] the sky
 
   mat4 view_proj;          // world to clip space, with this frame's jitter. Reversed depth: 1 near, 0 far away
   mat4 prev_view_proj;     // the last frame's, without jitter
@@ -246,6 +246,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Fra
 #define FRAME_CUT 1           // the past is worthless: new map, teleport
 #define FRAME_UNDERWATER 2    // the eye is in water, slime or lava
 #define FRAME_RAYS 4          // hardware rays are there
+#define FRAME_RELIEF 8        // r_pom: the relief of textures moves with the eye
 #define CONTENTS_EMPTY -1
 #define CONTENTS_SOLID -2
 #define CONTENTS_WATER -3
