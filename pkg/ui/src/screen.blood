@@ -16,6 +16,14 @@ pub fn Ui.new(mut cx: q.Ctx) -> Ui {
     u
 }
 
+/// Draw_NewGame: the pictures of another game folder. `pics` starts again from entry 0, so the renderer has to upload all of them.
+pub fn reload_pics(mut cx: q.Ctx, mut u: Ui) {
+    u.pics.clear()
+    u.con.pic_at = Map.new()
+    load_first_pics(mut cx, mut u)
+    sbar_init(mut cx, mut u)
+}
+
 pub fn resize(mut cx: q.Ctx, mut u: Ui, w: f32, h: f32) {
     u.w = std.f32.max(w, 1.0)
     u.h = std.f32.max(h, 1.0)
@@ -50,9 +58,8 @@ priv fn toggle_console(mut cx: q.Ctx, mut u: Ui, c: cl.Client) {
 /// M_ToggleMenu_f
 priv fn toggle_menu(mut cx: q.Ctx, mut u: Ui, c: cl.Client) {
     match u.dest {
-        .Menu => menu_close(mut u)
         .Console => toggle_console(mut cx, mut u, c)
-        _ => { let _ = menu_open(mut cx, mut u, c, "menu_main") }
+        _ => { let _ = menu_open(mut cx, mut u, c, "togglemenu") }
     }
 }
 
@@ -126,7 +133,7 @@ pub fn ask(mut u: Ui, text: str, yes: str) {
 }
 /// A question waits for its answer. A single player game should stand still meanwhile.
 pub fn asking(u: Ui) -> bool { !u.con.ask_text.is_empty() }
-priv fn answer(mut cx: q.Ctx, mut u: Ui, yes: bool) {
+priv fn answer_ask(mut cx: q.Ctx, mut u: Ui, yes: bool) {
     if yes { cx.cmd.add("${u.con.ask_yes}\n") }
     u.con.ask_text = ""
 }
@@ -134,7 +141,7 @@ priv fn answer(mut cx: q.Ctx, mut u: Ui, yes: bool) {
 /// The game wants the mouse for looking around: no menu, no console.
 pub fn wants_mouse(u: Ui) -> bool { u.dest == .Game && !u.con.forced && !asking(u) }
 /// Typed text is wanted now.
-pub fn wants_text(u: Ui) -> bool { u.dest != .Game || asking(u) }
+pub fn wants_text(u: Ui) -> bool { asking(u) || (if u.dest == .Menu { menu_wants_text(u) } else { u.dest != .Game }) }
 
 /// Key_UpdateForDest: without a connection the keys belong to the console, and once there is one they go back to the game.
 priv fn update_dest(mut u: Ui, c: cl.Client) {

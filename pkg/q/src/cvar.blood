@@ -95,6 +95,7 @@ pub enum Cv {
     VKickroll
     VKickpitch
     VGunkick
+    ClGunside
     VIdlescale
     VIyawCycle
     VIrollCycle
@@ -141,12 +142,14 @@ pub enum Cv {
     ScrMenuscale
     ScrSbarscale
     ScrSbaralpha
+    ScrHudstyle
     ScrCrosshairscale
     ScrShowfps
     ScrClock
     Showpause
     Showturtle
     ConNotifytime
+    ScrDemomessages
     // Sound
     Volume
     Bgmvolume
@@ -177,6 +180,7 @@ pub enum Cv {
     RIbl
     RPom
     RDetail
+    RClassic
     RFog
     RFogDensity
     RTaa
@@ -303,14 +307,15 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.MFilter, "m_filter", "0", true, false)
         // View
         cvar_def(.ClRollspeed, "cl_rollspeed", "200", false, false)
-        cvar_def(.ClRollangle, "cl_rollangle", "2.0", false, false)
-        cvar_def(.ClBob, "cl_bob", "0.02", false, false)
+        cvar_def(.ClRollangle, "cl_rollangle", "2.0", true, false)
+        cvar_def(.ClBob, "cl_bob", "0.02", true, false)
         cvar_def(.ClBobcycle, "cl_bobcycle", "0.6", false, false)
         cvar_def(.ClBobup, "cl_bobup", "0.5", false, false)
         cvar_def(.VKicktime, "v_kicktime", "0.5", false, false)
         cvar_def(.VKickroll, "v_kickroll", "0.6", false, false)
         cvar_def(.VKickpitch, "v_kickpitch", "0.6", false, false)
         cvar_def(.VGunkick, "v_gunkick", "2", true, false)
+        cvar_def(.ClGunside, "cl_gunside", "0", true, false)
         cvar_def(.VIdlescale, "v_idlescale", "0", false, false)
         cvar_def(.VIyawCycle, "v_iyaw_cycle", "2", false, false)
         cvar_def(.VIrollCycle, "v_iroll_cycle", "0.5", false, false)
@@ -357,18 +362,20 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.ScrMenuscale, "scr_menuscale", "0", true, false)
         cvar_def(.ScrSbarscale, "scr_sbarscale", "0", true, false)
         cvar_def(.ScrSbaralpha, "scr_sbaralpha", "0.75", true, false)
+        cvar_def(.ScrHudstyle, "scr_hudstyle", "0", true, false)
         cvar_def(.ScrCrosshairscale, "scr_crosshairscale", "0", true, false)
         cvar_def(.ScrShowfps, "scr_showfps", "0", true, false)
         cvar_def(.ScrClock, "scr_clock", "0", true, false)
         cvar_def(.Showpause, "showpause", "1", false, false)
         cvar_def(.Showturtle, "showturtle", "0", false, false)
         cvar_def(.ConNotifytime, "con_notifytime", "3", true, false)
+        cvar_def(.ScrDemomessages, "scr_demomessages", "1", true, false)
         // Sound
         cvar_def(.Volume, "volume", "0.7", true, false)
         cvar_def(.Bgmvolume, "bgmvolume", "0.7", true, false)
         cvar_def(.Nosound, "nosound", "0", false, false)
         cvar_def(.Precache, "precache", "1", false, false)
-        cvar_def(.AmbientLevel, "ambient_level", "0.3", false, false)
+        cvar_def(.AmbientLevel, "ambient_level", "0.3", true, false)
         cvar_def(.AmbientFade, "ambient_fade", "100", false, false)
         cvar_def(.SndReverb, "snd_reverb", "1", true, false)
         cvar_def(.SndWaterfx, "snd_waterfx", "1", true, false)
@@ -393,6 +400,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RIbl, "r_ibl", "1", true, false)
         cvar_def(.RPom, "r_pom", "1", true, false)
         cvar_def(.RDetail, "r_detail", "1", true, false)
+        cvar_def(.RClassic, "r_classic", "0", true, false)
         cvar_def(.RFog, "r_fog", "1", true, false)
         cvar_def(.RFogDensity, "r_fog_density", "1", true, false)
         cvar_def(.RTaa, "r_taa", "1", true, false)
@@ -416,7 +424,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RWateralpha, "r_wateralpha", "1", true, false)
         cvar_def(.RWaterwarp, "r_waterwarp", "1", true, false)
         cvar_def(.RDrawentities, "r_drawentities", "1", false, false)
-        cvar_def(.RDrawviewmodel, "r_drawviewmodel", "1", false, false)
+        cvar_def(.RDrawviewmodel, "r_drawviewmodel", "1", true, false)
         cvar_def(.RDrawparticles, "r_particles", "1", true, false)
         cvar_def(.RFullbright, "r_fullbright", "0", false, false)
         cvar_def(.RLightmap, "r_lightmap", "0", false, false)

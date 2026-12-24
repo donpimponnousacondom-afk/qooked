@@ -60,8 +60,8 @@ pub fn key_event(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32, down: bool) {
         return
     }
     if asking(u) {
-        if key == q.K_ESCAPE || key == q.K_BBUTTON { answer(mut cx, mut u, false) }
-        if key == q.K_ABUTTON { answer(mut cx, mut u, true) }
+        if key == q.K_ESCAPE || key == q.K_BBUTTON { answer_ask(mut cx, mut u, false) }
+        if key == q.K_ABUTTON { answer_ask(mut cx, mut u, true) }
         return
     }
     // Escape can never be bound to something else.
@@ -83,7 +83,7 @@ pub fn key_event(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32, down: bool) {
         return
     }
     let to_binding: bool = match u.dest {
-        .Menu => is_menu_bound(key)
+        .Menu => is_menu_bound(key) && !menu_grabs(u)
         .Console => !console_key
         .Game => !u.con.forced || !console_key
         .Message => false
@@ -114,8 +114,8 @@ pub fn char_event(mut cx: q.Ctx, mut u: Ui, ch: i32) {
     if ch < 32 || ch > 255 || ch == 127 { return }
     if u.con.down[q.K_CTRL.to_u64()] { return }
     if asking(u) {
-        if ch == 'y' || ch == 'Y' { answer(mut cx, mut u, true) }
-        if ch == 'n' || ch == 'N' { answer(mut cx, mut u, false) }
+        if ch == 'y' || ch == 'Y' { answer_ask(mut cx, mut u, true) }
+        if ch == 'n' || ch == 'N' { answer_ask(mut cx, mut u, false) }
         return
     }
     // The font has bronze letters where other fonts have accents.

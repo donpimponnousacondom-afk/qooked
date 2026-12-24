@@ -70,7 +70,7 @@ priv fn find_kinds(mut t: Trace, vm: progs.Vm, map: u64) {
     t.global_kind = Vec.filled(vm.num_globals.to_u64() + 4, K_NONE)
     for i in 1..vm.defs.len() {
         let kind: u32 = vm.defs[i].kind
-        if kind == progs.EV_VOID || vm.defs[i].name.is_empty() { continue }
+        if kind == progs.EV_VOID || kind >= progs.EV_POINTER || vm.defs[i].name.is_empty() { continue }
         let n: u32 = if kind == progs.EV_VECTOR { 3 } else { 1 }
         let k: u8 = kind_of(kind)
         for j in vm.defs[i].ofs..vm.defs[i].ofs + n {
