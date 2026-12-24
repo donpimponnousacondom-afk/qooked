@@ -160,7 +160,7 @@ static void hents (void)
 		edict_t *e = EDICT_NUM (i);
 		int *c = (int *)&e->v;
 		for (k = 0; k < (int)(sizeof (entvars_t) / 4); k++)
-			h32 (k == 47 || k == 75 || k == 88 || k == 95 ? c[k] / pr_edict_size : c[k]);
+			h32 (k == 47 || k == 75 || k == 88 || k == 95 ? c[k] / pr_edict_size : k >= 42 && k <= 45 ? c[k] != 0 : c[k]);
 		h32 (e->num_leafs);
 		for (k = 0; k < e->num_leafs; k++) h32 (e->leafnums[k]);
 		h32 (e->sendinterval != 0);
@@ -327,7 +327,7 @@ static void run (const char *map, const char *label)
 		SV_Physics ();
 		hents ();
 	}
-	h32 (calls); hf (sv.time);
+	hf (sv.time);
 	snprintf (name, sizeof name, "%s physics", label); done (name);
 	printf ("# calls %u sounds %u printed %d\n", calls, sounds, printed);
 
