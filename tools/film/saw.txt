@@ -2,11 +2,11 @@
 //   build/film --map lq_e1m1 --script tools/film/saw.txt --from 210 --to 720 --no-ui --size 1280x720 --out out/saw-film --wav out/saw-film.wav
 // Lines that do not begin with a number are not read. Before picture 210 the saw is started.
 0 skill 1
-0 god
-0 notarget
+20 god
+20 notarget
 0 crosshair 0
 0 cl_forwardspeed 105
-22 setpos 192 -400 110 4 239 0
+22 setpos 236 -462 106 3 223.4 0
 24 noclip
 30 impulse 1
 
