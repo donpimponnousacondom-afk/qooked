@@ -5,13 +5,13 @@ body:
     id: bench
     attributes:
       label: The report of `./qooked --measure -fullscreen`
-      description: It plays a demo at every level of quality, about three minutes in all, and leaves `report.txt` and some pictures in `~/.local/share/qooked/id1/measure`.
+      description: It plays a demo at every level of quality, some minutes in all, and leaves `report.txt` and pictures in `~/.local/share/qooked/id1/measure`. On Windows start `measure.bat`, it opens the folder.
       render: text
   - type: input
     id: system
     attributes:
       label: Your system
-      description: Linux distribution, desktop, screen (size, rate, HDR or not)
+      description: Linux distribution and desktop, or Windows; screen (size, rate, HDR or not)
     validations:
       required: true
   - type: textarea

@@ -13,7 +13,7 @@
 
 ## Start
 
-You need a 64-bit PC with Linux and a graphics card with a driver for Vulkan 1.3. For the full picture the card has to know ray queries: NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer ones do. On others Qooked uses the light that is stored in the maps. [Hardware](hardware.md) has a list of cards. A version for Windows is on the [roadmap](roadmap.md).
+You need a 64-bit PC with Linux and a graphics card with a driver for Vulkan 1.3. For the full picture the card has to know ray queries: NVIDIA RTX, AMD Radeon RX 6000, Intel Arc and newer ones do. On others Qooked uses the light that is stored in the maps. [Hardware](hardware.md) has a list of cards. This page is about Linux. For Windows 11 there is an alpha to try, with a text of its own in the zip; the rest is on the [roadmap](roadmap.md).
 
 Take one of the two archives from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases), unpack it and start the program:
 
@@ -399,7 +399,7 @@ The program ends with 0 when all was well, 1 when the game could not go on (no w
 
 **How fast is it?** `./qooked --bench` plays LibreQuake's three demos without a limit, then prints frames per second, the slowest hundredth, and the time of every part of the picture. `./qooked --bench demo1 -fullscreen +r_quality 3` measures one of them your way. Your settings stay as they are.
 
-`./qooked --measure -fullscreen` plays the first demo at all five levels of quality. That takes about three minutes and leaves a report and some pictures in the folder `measure`, beside your settings. We would like to [see it](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose), whatever your card.
+`./qooked --measure -fullscreen` plays the first demo at all five levels of quality. That takes some minutes and leaves a report and some pictures in the folder `measure`, beside your settings. We would like to [see it](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose), whatever your card.
 
 ## When it does not work
 
