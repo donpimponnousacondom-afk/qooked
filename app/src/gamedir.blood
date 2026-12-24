@@ -19,6 +19,7 @@ pub struct Setup {
 /// All files of a game.
 pub fn load(s: Setup) -> q.Files needs { std.sys.Fs } fails { std.sys.IoError, q.BadPack } {
     let f: q.Files = q.Files.new()
+    add_texts(mut f, s.base)
     let id1: str = qooked.folders.game(s.base, "id1") ?? "${s.base}/id1"
     add(mut f, id1, "id1", s.music)?
     if s.own.len() > 0 {
@@ -42,6 +43,17 @@ pub fn load(s: Setup) -> q.Files needs { std.sys.Fs } fails { std.sys.IoError, q
         f.save_dir = s.save.clone()
     }
     f
+}
+
+priv const TEXTS: str = "localization/loc_english.txt"
+/// LOC_LoadFile: the edition of 2021 has its texts beside id1, in an archive. The files of a game win over them.
+priv fn add_texts(mut f: q.Files, base: str) needs { std.sys.Fs } {
+    let text: Vec<u8> = std.sys.Fs.read("$base/$TEXTS") ?? []
+    if text.is_empty() {
+        let zip: Vec<u8> = std.sys.Fs.read("$base/QuakeEX.kpf") ?? []
+        text = qooked.kpf.extract(zip, TEXTS) ?? []
+    }
+    if text.len() > 0 { f.add_file(TEXTS, move text) }
 }
 
 /// COM_AddGameDirectory: loose files first, then pak0.pak, pak1.pak and so on, because paks win over loose files.

@@ -315,3 +315,19 @@ test "many entries for one texture cannot fill the memory" {
     let b: Bsp = Bsp { name: "t", version: 29 }
     assert((try load_textures(mut b, q.Files.new(), d, mut log)).is_err())
 }
+
+test "a map is read again when external_ents changed" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        cx.cv.add("external_ents", "1", true, false)
+        cx.files.add_file("maps/start.bsp", std.sys.Fs.read("data/maps/start.bsp")?)
+        cx.files.add_file("maps/start.ent", std.bytes.of_str("{ \"classname\" \"worldspawn\" }"))
+        let m: Models = Models {}
+        for (value, outside) in [("1", true), ("1", true), ("0", false), ("0", false), ("1", true)] {
+            cx.cv.set_name("external_ents", value)
+            let .Some(w) = m.load_world(mut cx, "maps/start.bsp") else { assert false; return }
+            let .Some(b) = m.bsp_of(w) else { assert false; return }
+            assert((m.bsps[b].entities.len() < 100) == outside)
+        }
+    }
+}

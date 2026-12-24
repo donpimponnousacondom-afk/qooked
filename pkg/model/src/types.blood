@@ -283,4 +283,6 @@ pub struct Models {
     pub serial: u64 = 0
     /// The entry of the map that `load_world` loaded.
     pub world: Option<u32> = .None
+    /// external_ents as it was when the world was read.
+    pub outside: bool = true
 }

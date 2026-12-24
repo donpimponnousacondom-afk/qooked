@@ -1,0 +1,80 @@
+namespace qooked.kpf
+
+/// An archive with these files, packed or as they are.
+fn zip_of(files: Vec<(str, str)>, pack: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let list: Vec<u8> = []
+    for f in files {
+        let (name, text): (str, str) = f
+        let raw: Vec<u8> = std.bytes.of_str(text)
+        let body: Vec<u8> = if pack { std.compress.deflate.deflate(raw) } else { raw.clone() }
+        let at: u64 = out.len()
+        out.push_u32_le(0x0403_4b50)
+        list.push_u32_le(0x0201_4b50)
+        list.push_u16_le(20)
+        for to in 0..2 {
+            let head: Vec<u8> = []
+            for v in [20u16, 0, if pack { 8 } else { 0 }, 0, 0] { head.push_u16_le(v) }
+            head.push_u32_le(std.hash.crc32(raw))
+            head.push_u32_le(body.len().to_u32())
+            head.push_u32_le(raw.len().to_u32())
+            head.push_u16_le(name.len().to_u16())
+            head.push_u16_le(0)
+            if to == 0 { out.push_bytes(head) } else { list.push_bytes(head) }
+        }
+        out.push_str(name)
+        out.push_bytes(body)
+        for _ in 0..3 { list.push_u16_le(0) }
+        list.push_u32_le(0)
+        list.push_u32_le(at.to_u32())
+        list.push_str(name)
+    }
+    let from: u64 = out.len()
+    out.push_bytes(list)
+    out.push_u32_le(0x0605_4b50)
+    out.push_u32_le(0)
+    for _ in 0..2 { out.push_u16_le(files.len().to_u16()) }
+    out.push_u32_le(list.len().to_u32())
+    out.push_u32_le(from.to_u32())
+    out.push_u16_le(0)
+    out
+}
+
+const TEXT: str = "map_start = \"The Slipgate Complex\"\nmap_start = \"twice twice twice twice twice twice twice\"\n"
+
+test "a file comes out of an archive, packed or not, and a damaged archive gives nothing or the file" {
+    for pack in [false, true] {
+        let zip: Vec<u8> = zip_of([("fonts/a.ttf", "nothing"), ("localization/loc_english.txt", TEXT), ("z", "")], pack)
+        assert extract(zip, "Localization/LOC_English.txt") == .Some(std.bytes.of_str(TEXT))
+        assert extract(zip, "z") == .Some([]) && extract(zip, "y").is_none() && extract([], "z").is_none()
+        let noted: Vec<u8> = zip.clone()
+        noted.push_str("a comment behind it")
+        assert extract(noted, "localization/loc_english.txt") == .Some(std.bytes.of_str(TEXT))
+        for i in 0..zip.len() {
+            for by in [1u8, 0x80, 0xff] {
+                let bad: Vec<u8> = zip.clone()
+                bad[i] = bad[i] ^ by
+                if extract(bad, "localization/loc_english.txt") is .Some(got) { assert got == std.bytes.of_str(TEXT) }
+            }
+            let _ = extract(zip.view_of()[0..i], "localization/loc_english.txt")
+        }
+    }
+}
+
+test "the texts of the edition of 2021 are among the files of the game, below those of a game" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-kpf")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        std.sys.Fs.make_dir_all("$root/id1")?
+        std.sys.Fs.make_dir_all("$root/mod/localization")?
+        std.sys.Fs.write("$root/id1/progs.dat", [1])?
+        std.sys.Fs.write("$root/mod/progs.dat", [1])?
+        std.sys.Fs.write("$root/mod/localization/loc_english.txt", std.bytes.of_str("a = \"b\"\n"))?
+        std.sys.Fs.write("$root/QuakeEX.kpf", zip_of([("localization/loc_english.txt", TEXT)], true))?
+        let s: qooked.gamedir.Setup = qooked.gamedir.Setup { base: root.clone() }
+        assert qooked.gamedir.load(s)?.load_text("localization/loc_english.txt") == .Some(TEXT)
+        s.games = ["mod"]
+        assert qooked.gamedir.load(s)?.load_text("localization/loc_english.txt") == .Some("a = \"b\"\n")
+    }
+}
