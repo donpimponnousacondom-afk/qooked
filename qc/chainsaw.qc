@@ -15,7 +15,7 @@ View model progs/v_saw.mdl, frames (the groups play on the client):
 .float	saw_wet;		// under water when that sound began
 .float	saw_grind;		// when the next bite may be heard
 .float	saw_listen;		// when the noise reaches monsters again
-.float	saw_wound;		// damage a zombie has collected from the saw
+.float	saw_wound;		// damage a zombie or shambler has collected and not felt yet
 
 #define SAW_OFF			0
 #define SAW_START		1
@@ -27,7 +27,10 @@ View model progs/v_saw.mdl, frames (the groups play on the client):
 
 #define SAW_REACH		68
 #define SAW_PULL		170		// speed towards the victim; a player runs at 320, so he can always leave
-#define SAW_RENEW		9		// seconds after which a loop is started again, in case the engine dropped it
+// Seconds after which a loop is started again, because an engine forgets it when it loads a saved game or runs out of
+// channels. Whole turns of the loops: idle and wet 2.0 s, rev 0.3 s and then 1.6 s.
+#define SAW_IDLE_LEN	4
+#define SAW_REV_LEN		8.3
 
 // Set to 0, or give the server the cvar "saw_away" with a value, and nobody starts with the saw.
 #define SAW_AT_START	1
@@ -122,9 +125,9 @@ void() Saw_Frame =
 		return;
 
 	if (self.saw_state == SAW_REV)
-		Saw_Engine (SAW_REV, "weapons/saw_rev.wav", 1, SAW_RENEW);
+		Saw_Engine (SAW_REV, "weapons/saw_rev.wav", 1, SAW_REV_LEN);
 	else
-		Saw_Engine (SAW_IDLE, "weapons/saw_idle.wav", 0.6, SAW_RENEW);
+		Saw_Engine (SAW_IDLE, "weapons/saw_idle.wav", 0.6, SAW_IDLE_LEN);
 
 	if (self.saw_wet)
 		DeathBubbles (2);
@@ -362,6 +365,16 @@ float() Saw_Bite =
 		return TRUE;
 	}
 
+	// a shambler cries at every blow, so it gets three bites in one
+	if (victim.classname == "monster_shambler")
+	{
+		victim.saw_wound = victim.saw_wound + damage;
+		if (victim.saw_wound < 30)
+			return TRUE;
+		damage = victim.saw_wound;
+		victim.saw_wound = 0;
+	}
+
 	// Quake lets a monster feel pain once a second at most. The saw hurts more, except on nightmare.
 	if ((victim.flags & FL_MONSTER) && victim.max_health < 300 && victim.health < 300 && skill < 3 && random () < 0.25)
 		victim.pain_finished = 0;
@@ -424,7 +437,7 @@ void() Saw_Loop =
 	self.attack_finished = time + 0.2;
 
 	if (self.saw_state != SAW_REV)
-		Saw_Engine (SAW_REV, "weapons/saw_rev.wav", 1, SAW_RENEW);
+		Saw_Engine (SAW_REV, "weapons/saw_rev.wav", 1, SAW_REV_LEN);
 
 	SuperDamageSound ();
 	Saw_Noise ();
