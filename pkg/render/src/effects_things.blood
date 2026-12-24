@@ -1,0 +1,439 @@
+// What becomes of sprites, explosions, lightning, muzzle flashes, rockets and powerups: entities in, FxItem records out.
+namespace render
+
+// Kinds of FxItem after the tags of q.PartKind (shaders/fx_item.glsl). Below 32 fx_shape draws them.
+/// Ribbon from `pos` to `pos + dir`, `size` half its width, `a` and `b` its directions at both ends (oct_pack).
+pub const FX_CORE: u32 = 16
+pub const FX_HALO: u32 = 17
+/// A soft ball of light, a star of hot gas.
+pub const FX_GLOW: u32 = 20
+pub const FX_STAR: u32 = 21
+/// Flame along `dir`.
+pub const FX_JET: u32 = 22
+/// Sprite: `dir` and `color` are its half axes to the right and up, `a` its material, `life` its opacity.
+pub const FX_PICTURE: u32 = 23
+pub const FX_BUBBLE: u32 = 24
+/// Light around a powered-up player (`a` 0) or the gun (`a` 1).
+pub const FX_AURA: u32 = 25
+/// Explosion: `glow` seconds old, `size` as far as it ever gets.
+pub const FX_BOOM: u32 = 32
+/// Hot air: `a` 0 a ring that runs outward, 1 a flicker. `glow` how much it bends.
+pub const FX_HEAT: u32 = 40
+
+/// An explosion that goes on after its sprite is gone.
+@derive(Copy)
+pub struct Boom { pub id: u32, pub org: q.Vec3, pub born: f64, pub seed: u32 }
+/// A shot that just went off. `at` is the muzzle in the space of the model.
+@derive(Copy)
+pub struct Flash { pub id: u32, pub born: f64, pub seen: f64, pub seed: u32, pub at: q.Vec3 }
+
+/// Seconds that the smoke of an explosion stays.
+pub const BOOM_LASTS: f32 = 1.5
+priv const FLASH_LASTS: f32 = 0.075
+
+/// These entities are drawn here and not as triangles: sprites and lightning. The scene job leaves them out.
+pub fn fx_draws(models: model.Models, e: q.DrawEnt) -> bool {
+    if e.model.to_u64() >= models.list.len() { return false }
+    match models.list[e.model].what {
+        .Sprite { at } => true
+        .Alias { at } => is_bolt(models.list[e.model].name)
+        _ => false
+    }
+}
+priv fn is_bolt(name: str) -> bool { name.starts_with("progs/bolt") || name == "progs/beam.mdl" }
+
+/// Mixes numbers into a seed.
+@overflow(wrap)
+pub fn fx_mix(a: u32, b: u32) -> u32 {
+    let h: u32 = (a ^ (b * 0x9e37_79b1)) * 0x85eb_ca6b
+    h = (h ^ (h >> 15)) * 0xc2b2_ae35
+    h ^ (h >> 13)
+}
+/// 0..1, the n-th number of a seed.
+pub fn fx_rnd(seed: u32, n: u32) -> f32 { (fx_mix(seed, n) >> 8).to_f32() / 16777216.0 }
+priv fn fx_both(seed: u32, n: u32) -> f32 { fx_rnd(seed, n) * 2.0 - 1.0 }
+
+/// Where a model points: unlike views, positive pitch means up (R_RotateForEntity).
+priv fn model_axes(angles: q.Vec3) -> q.Axes { q.angle_vectors(q.v3(0.0 - angles.x, angles.y, angles.z)) }
+
+pub fn Effects.add_things(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: model.Models, sc: q.Scene, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+    if sc.map_serial != e.map_serial || sc.time < e.time - 0.001 { e.forget() }
+    e.map_serial = sc.map_serial
+    e.time = sc.time
+    let beam: Beam = Beam {}
+    for i in 0..sc.ents.len() {
+        let d: q.DrawEnt = sc.ents[i]
+        if d.model.to_u64() >= models.list.len() { continue }
+        match models.list[d.model].what {
+            .Sprite { at } => {
+                let name: str = models.sprites[at].name
+                if name.ends_with("s_explod.spr") { e.keep_boom(sc.time, d) } else { e.add_sprite(mut cx, fr, models.sprites[at], d, sc.time, mut mats)? }
+            }
+            .Alias { at } => {
+                if is_bolt(models.list[d.model].name) {
+                    if !beam.goes_on(d) {
+                        e.add_beam(beam, fr, models, sc)
+                        beam = Beam { model: d.model, id: d.id, start: d.org, last: d.org, way: model_axes(d.angles).forward, links: 1 }
+                    } else {
+                        beam.way = d.org.sub(beam.last).unit()
+                        beam.last = d.org
+                        beam.links += 1
+                    }
+                } else {
+                    if models.alias[at].flags & model.MF_ROCKET != 0 { e.add_rocket(d, sc.time) }
+                    if d.effects & 2 != 0 { e.add_flash(models.alias[at], d, sc.time, false) }
+                    if d.effects & 8 != 0 && fr.d.img.gb_surface != 0 { e.add_aura(d, sc) }
+                }
+            }
+            _ => {}
+        }
+    }
+    e.add_beam(beam, fr, models, sc)
+    e.add_booms(sc)
+    if sc.gun is .Some(gun) { e.add_gun(gun, models, sc, fr.d.img.gb_surface != 0) }
+    let now: f64 = sc.time
+    e.flashes.retain { f => now - f.seen < 0.15 }
+}
+
+/// Forgets what goes on: new map, jump in time.
+pub fn Effects.forget(mut e: Effects) {
+    e.booms.clear()
+    e.flashes.clear()
+    e.marks_forget()
+}
+
+// --- Explosions ------------------------------------------------------------------------------------------------------------------
+
+/// The sprite tells that something exploded and how long ago; from then on the explosion lives by itself.
+priv fn Effects.keep_boom(mut e: Effects, time: f64, d: q.DrawEnt) {
+    for b in e.booms {
+        if b.id == d.id && b.org.sub(d.org).length() < 8.0 && time - b.born < 0.8 { return }
+    }
+    if e.booms.len() >= 24 { let _ = try e.booms.remove(0) }
+    let seed: u32 = fx_mix(d.id, d.org.x.to_bits() ^ d.org.y.to_bits())
+    e.booms.push(Boom { id: d.id, org: d.org, born: time - d.pose_a.to_f64() * 0.1, seed })
+}
+
+priv fn Effects.add_booms(mut e: Effects, sc: q.Scene) {
+    let now: f64 = sc.time
+    e.booms.retain { b => now - b.born < BOOM_LASTS.to_f64() }
+    for i in 0..e.booms.len() {
+        let b: Boom = e.booms[i]
+        let age: f32 = (now - b.born).to_f32() + 0.012
+        e.items.push(FxItem { pos: b.org, size: 62.0, life: 1.0 - age / BOOM_LASTS, glow: age, kind: FX_BOOM, seed: b.seed })
+        if age < 0.10 {
+            // The flash: blinding for two or three frames.
+            let k: f32 = 1.0 - age / 0.10
+            e.items.push(FxItem { pos: b.org, size: 170.0, color: q.v3(1.0, 0.6, 0.3), glow: 7.0 * k * k, kind: FX_GLOW, seed: b.seed })
+            e.items.push(FxItem { pos: b.org, size: 70.0 + 60.0 * (1.0 - k), life: k, color: q.v3(1.0, 0.85, 0.6), glow: 22.0 * k, kind: FX_STAR, seed: b.seed })
+        }
+        if age < 0.34 {
+            let k: f32 = 1.0 - age / 0.34
+            e.items.push(FxItem { pos: b.org, size: 40.0 + 620.0 * age, glow: 1.5 * k, kind: FX_HEAT, seed: b.seed })
+        }
+        if age > 0.1 && age < 1.1 {
+            e.items.push(FxItem { pos: b.org.add(q.v3(0.0, 0.0, 30.0 * age)), size: 55.0, glow: 0.7 * (1.1 - age), kind: FX_HEAT, seed: b.seed, a: 1 })
+        }
+    }
+}
+
+// --- Lightning -------------------------------------------------------------------------------------------------------------------
+
+/// A beam comes as one model after the other, 30 units apart (CL_UpdateTEnts).
+@derive(Copy)
+priv struct Beam {
+    pub model: u32 = 0
+    pub id: u32 = 0
+    pub start: q.Vec3 = q.Vec3 {}
+    pub last: q.Vec3 = q.Vec3 {}
+    pub way: q.Vec3 = q.Vec3 {}
+    pub links: u32 = 0
+}
+
+priv fn Beam.goes_on(b: Beam, d: q.DrawEnt) -> bool {
+    if b.links == 0 || b.model != d.model { return false }
+    let step: q.Vec3 = d.org.sub(b.last)
+    let len: f32 = step.length()
+    len > 24.0 && len < 36.0 && step.dot(b.way) > 0.9 * len
+}
+
+/// The colours of lightning: skin of the core, halo.
+priv const BOLT_HALO: q.Vec3 = q.Vec3 { x: 0.16, y: 0.36, z: 1.0 }
+
+/// Where the beam really ends: the last link may reach into a wall.
+priv fn beam_end(b: Beam, models: model.Models, sc: q.Scene) -> (q.Vec3, bool) {
+    let near: f32 = 0.0
+    let far: f32 = 30.0
+    let open: q.Vec3 = b.last.ma(far, b.way)
+    let .Some(world) = sc.world else { return (open, true) }
+    let .Some(at) = models.bsp_of(world) else { return (open, true) }
+    if !is_solid(models.bsps[at], open) { return (open, false) }
+    for _ in 0..6 {
+        let mid: f32 = (near + far) * 0.5
+        if is_solid(models.bsps[at], b.last.ma(mid, b.way)) { far = mid } else { near = mid }
+    }
+    (b.last.ma(near, b.way), true)
+}
+priv fn is_solid(b: model.Bsp, p: q.Vec3) -> bool {
+    if b.nodes.is_empty() { return false }
+    b.leafs[b.leaf_at(p)].contents == q.CONTENTS_SOLID
+}
+
+priv fn Effects.add_beam(mut e: Effects, b: Beam, fr: Frame, models: model.Models, sc: q.Scene) {
+    if b.links == 0 { return }
+    let (end, hits) = beam_end(b, models, sc)
+    let start: q.Vec3 = b.start
+    // The player's own beam starts at the gun and not in the belly.
+    if sc.gun is .Some(gun) {
+        if start.sub(sc.view.org).length() < 48.0 { start = gun_muzzle(gun, models) }
+    }
+    let big: f32 = if models.list[b.model].name.ends_with("bolt3.mdl") { 2.2 } else { 1.0 }
+    // A new shape 40 times a second.
+    let seed: u32 = fx_mix(b.id, (sc.time * 40.0).to_u64().to_u32())
+    let len: f32 = end.sub(start).length()
+    if len < 1.0 { return }
+    e.bolt(start, end, std.f32.min(len * 0.075, 15.0) * big, 0.75 * big, 1.0, seed, 3)
+    e.bolt(start, end, std.f32.min(len * 0.10, 21.0) * big, 0.32 * big, 0.5, fx_mix(seed, 77), 0)
+    // The glow of the air around it, in few long pieces.
+    let n: u64 = std.num.clamp((len / 60.0).to_u64(), 1, 12)
+    let way: q.Vec3 = end.sub(start).unit()
+    for i in 0..n {
+        let from: q.Vec3 = start.lerp(end, i.to_f32() / n.to_f32())
+        let to: q.Vec3 = start.lerp(end, (i + 1).to_f32() / n.to_f32())
+        let dir: u32 = oct_pack(way)
+        e.items.push(FxItem { pos: from, dir: to.sub(from), size: 26.0 * big, color: BOLT_HALO, glow: 0.45 * (0.8 + 0.4 * fx_rnd(seed, 900)), kind: FX_HALO, seed, a: dir, b: dir })
+    }
+    e.items.push(FxItem { pos: start, size: 13.0 * big, color: q.v3(0.35, 0.55, 1.0), glow: 5.0 * (0.6 + 0.8 * fx_rnd(seed, 901)), kind: FX_GLOW, seed })
+    if hits {
+        e.items.push(FxItem { pos: end, size: 34.0 * big, color: q.v3(0.35, 0.55, 1.0), glow: 9.0 * (0.6 + 0.8 * fx_rnd(seed, 902)), kind: FX_GLOW, seed })
+        for i in 0..18u32 {
+            // Sparks fly off the wall; each lives 0.2 s, in turn.
+            let turn: f64 = sc.time * 5.0 + fx_rnd(b.id, 50 + i).to_f64()
+            let round: u32 = turn.to_u64().to_u32()
+            let age: f32 = (turn - round.to_f64()).to_f32() * 0.2
+            let s: u32 = fx_mix(fx_mix(b.id, i), round)
+            let v: q.Vec3 = q.v3(fx_both(s, 1), fx_both(s, 2), fx_both(s, 3)).unit().ma(0.0 - 0.7, way).scale(60.0 + 190.0 * fx_rnd(s, 4))
+            let at: q.Vec3 = end.ma(age, v)
+            at.z -= 400.0 * age * age
+            v.z -= 800.0 * age
+            e.items.push(FxItem { pos: at, dir: v, size: 1.0, life: 1.0 - age * 5.0, color: q.v3(0.6, 0.8, 1.0), kind: q.PartKind.Spark.tag().to_u32(), seed: s })
+        }
+        // Another beam of the same shooter in the next frame leaves its mark here.
+        e.mark(end, MARK_BURN, 7.0, sc.time)
+    }
+}
+
+/// One jagged line of light with side branches, by halving: every half the bend gets smaller.
+priv fn Effects.bolt(mut e: Effects, start: q.Vec3, end: q.Vec3, bend: f32, wide: f32, bright: f32, seed: u32, branches: u32) {
+    let way: q.Vec3 = end.sub(start)
+    let len: f32 = way.normalize()
+    let up: q.Vec3 = if std.f32.abs(way.z) < 0.9 { q.v3(0.0, 0.0, 1.0) } else { q.v3(1.0, 0.0, 0.0) }
+    let x: q.Vec3 = way.cross(up).unit()
+    let y: q.Vec3 = x.cross(way)
+    let n: u64 = 1
+    while n < 64 && len / n.to_f32() > 7.0 { n *= 2 }
+    let pts: Vec<q.Vec3> = Vec.with_capacity(n + 1)
+    for i in 0..=n { pts.push(start.lerp(end, i.to_f32() / n.to_f32())) }
+    let step: u64 = n
+    let amp: f32 = bend
+    let k: u32 = 10
+    while step > 1 {
+        let half: u64 = step / 2
+        let i: u64 = half
+        while i < n {
+            let mid: q.Vec3 = pts[i - half].lerp(pts[i + half], 0.5 + 0.2 * fx_both(seed, k + 2))
+            pts[i] = mid.ma(amp * fx_both(seed, k), x).ma(amp * fx_both(seed, k + 1), y)
+            k += 3
+            i += step
+        }
+        amp *= 0.62
+        step = half
+    }
+    let color: q.Vec3 = q.v3(0.30, 0.52, 1.0)
+    for i in 0..n {
+        let a: q.Vec3 = pts[if i == 0 { 0 } else { i - 1 }]
+        let d: q.Vec3 = pts[std.num.min(i + 2, n)]
+        let ta: u32 = oct_pack(pts[i + 1].sub(a).unit())
+        let tb: u32 = oct_pack(d.sub(pts[i]).unit())
+        let seg: q.Vec3 = pts[i + 1].sub(pts[i])
+        e.items.push(FxItem { pos: pts[i], dir: seg, size: wide, color, glow: 34.0 * bright, kind: FX_CORE, seed, a: ta, b: tb })
+        e.items.push(FxItem { pos: pts[i], dir: seg, size: wide * 8.0, color: BOLT_HALO, glow: 4.5 * bright, kind: FX_HALO, seed, a: ta, b: tb })
+    }
+    for i in 0..branches {
+        let s: u32 = fx_mix(seed, 300 + i)
+        if n < 4 || fx_rnd(s, 1) < 0.25 { continue }
+        let at: u64 = 1 + (fx_rnd(s, 2) * (n - 2).to_f32()).to_u64()
+        let far: f32 = std.f32.min(len * 0.35, 18.0 + 52.0 * fx_rnd(s, 3))
+        let to: q.Vec3 = pts[at].ma(far * 0.8, way).ma(far * 0.7 * fx_both(s, 4), x).ma(far * 0.7 * fx_both(s, 5), y)
+        e.bolt(pts[at], to, far * 0.12, wide * 0.45, bright * 0.45, s, if i == 0 { 1 } else { 0 })
+    }
+}
+
+// --- Rockets, shots, powerups ------------------------------------------------------------------------------------------------------
+
+priv fn Effects.add_rocket(mut e: Effects, d: q.DrawEnt, time: f64) {
+    let a: q.Axes = model_axes(d.angles)
+    let tail: q.Vec3 = d.org.ma(0.0 - 7.0, a.forward)
+    let seed: u32 = fx_mix(d.id, 5)
+    let beat: f32 = 0.85 + 0.3 * fx_rnd(seed, (time * 60.0).to_u64().to_u32())
+    e.items.push(FxItem { pos: tail, dir: a.forward.scale(0.0 - 34.0 * beat), size: 5.0, color: q.v3(1.0, 0.9, 0.8), glow: 24.0, kind: FX_JET, seed })
+    e.items.push(FxItem { pos: tail.ma(0.0 - 3.0, a.forward), size: 46.0, color: q.v3(1.0, 0.46, 0.15), glow: 1.8 * beat, kind: FX_GLOW, seed })
+    e.items.push(FxItem { pos: tail.ma(0.0 - 26.0, a.forward), size: 13.0, glow: 0.6, kind: FX_HEAT, seed, a: 1 })
+}
+
+/// The point of a model that reaches farthest forward in a pose: the muzzle of a gun, the hands of a shambler.
+priv fn farthest(a: model.Alias, pose: u32) -> q.Vec3 {
+    let n: u64 = a.numverts.to_u64()
+    let first: u64 = pose.to_u64() * n
+    if n == 0 || first + n > a.poses.len() { return q.v3(24.0, 0.0, 8.0) }
+    let most: u8 = 0
+    for i in first..first + n { most = std.num.max(most, a.poses[i].x) }
+    let sum: q.Vec3 = q.Vec3 {}
+    let count: f32 = 0.0
+    for i in first..first + n {
+        let v: model.TriVert = a.poses[i]
+        if v.x.to_f32() * a.scale.x + 1.5 < most.to_f32() * a.scale.x { continue }
+        sum = sum.add(q.v3(v.x.to_f32(), v.y.to_f32(), v.z.to_f32()))
+        count += 1.0
+    }
+    sum.scale(1.0 / count).mul(a.scale).add(a.scale_origin)
+}
+
+priv fn in_world(d: q.DrawEnt, p: q.Vec3) -> q.Vec3 {
+    let a: q.Axes = model_axes(d.angles)
+    d.org.ma(p.x * d.scale, a.forward).ma(0.0 - p.y * d.scale, a.right).ma(p.z * d.scale, a.up)
+}
+
+priv fn gun_muzzle(gun: q.DrawEnt, models: model.Models) -> q.Vec3 {
+    if gun.model.to_u64() < models.list.len() {
+        if models.list[gun.model].what is .Alias { at } { return in_world(gun, farthest(models.alias[at], 0)) }
+    }
+    gun.org
+}
+
+/// Shows the flash of a shot for a moment, however long the flag stays.
+priv fn Effects.add_flash(mut e: Effects, a: model.Alias, d: q.DrawEnt, time: f64, mine: bool) {
+    let id: u32 = if mine { 0xffff_fff0 } else { d.id }
+    let known: Option<u64> = .None
+    for i in 0..e.flashes.len() { if e.flashes[i].id == id { known = .Some(i) } }
+    let at: u64 = known ?? e.flashes.len()
+    if at == e.flashes.len() {
+        e.flashes.push(Flash { id, born: time, seen: time, seed: fx_mix(d.id, (time * 100.0).to_u64().to_u32()), at: farthest(a, if mine { 0 } else { d.pose_b }) })
+    }
+    // Guns that shoot without a pause flash again and again.
+    if time - e.flashes[at].born >= 0.1 {
+        e.flashes[at].born = time
+        e.flashes[at].seed = fx_mix(e.flashes[at].seed, 1)
+    }
+    e.flashes[at].seen = time
+    let f: Flash = e.flashes[at]
+    let k: f32 = 1.0 - (time - f.born).to_f32() / FLASH_LASTS
+    if k <= 0.0 { return }
+    let blue: bool = a.name.ends_with("v_light.mdl") || a.name.ends_with("shambler.mdl")
+    let big: f32 = if a.name.contains("v_rock") { 1.5 } else if a.name.contains("v_nail") { 0.75 } else { 1.0 }
+    let color: q.Vec3 = if blue { q.v3(0.4, 0.65, 1.0) } else { q.v3(1.0, 0.86, 0.62) }
+    let ax: q.Axes = model_axes(d.angles)
+    let muzzle: q.Vec3 = in_world(d, f.at)
+    let size: f32 = (if mine { 10.0 } else { 20.0 }) * big * (1.25 - 0.4 * k)
+    e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size, life: 0.35 + 0.65 * k, color, glow: 18.0 * k, kind: FX_STAR, seed: f.seed })
+    e.items.push(FxItem { pos: muzzle.ma(2.0, ax.forward), size: size * 3.4, color: if blue { q.v3(0.25, 0.5, 1.0) } else { q.v3(1.0, 0.5, 0.18) }, glow: 2.2 * k, kind: FX_GLOW, seed: f.seed })
+    if !blue { e.items.push(FxItem { pos: muzzle, dir: ax.forward.scale(size * 2.0), size: size * 0.42, color, glow: 20.0 * k, kind: FX_JET, seed: f.seed }) }
+}
+
+/// The player's own shot shows only as a light that sits before the eye (CL_RelinkEntities), and powerups as one in the belly.
+priv fn Effects.add_gun(mut e: Effects, gun: q.DrawEnt, models: model.Models, sc: q.Scene, surfaces: bool) {
+    if gun.model.to_u64() >= models.list.len() { return }
+    let .Alias { at } = models.list[gun.model].what else { return }
+    let ahead: q.Vec3 = q.angle_vectors(sc.view.angles).forward
+    for l in sc.lights {
+        let to: q.Vec3 = l.org.sub(sc.view.org)
+        if to.length() > 48.0 || l.radius < 150.0 || l.radius > 260.0 { continue }
+        if to.dot(ahead) > 9.0 {
+            if !models.alias[at].name.ends_with("v_axe.mdl") { e.add_flash(models.alias[at], gun, sc.time, true) }
+        } else if surfaces {
+            e.items.push(FxItem { pos: sc.view.org.ma(30.0, ahead), size: 60.0, color: power_color(l.color, sc.blend), glow: 1.4, kind: FX_AURA, a: 1 })
+        }
+    }
+}
+
+/// Quad damage is blue, the pentagram red. The light tells if it has a colour, otherwise the tint of the picture.
+priv fn power_color(light: q.Vec3, blend: [f32; 4]) -> q.Vec3 {
+    if light.z > light.x * 1.2 { return q.v3(0.10, 0.28, 1.0) }
+    if light.x > light.z * 1.2 { return q.v3(1.0, 0.13, 0.05) }
+    if blend[3] > 0.02 && blend[0] > blend[2] { q.v3(1.0, 0.13, 0.05) } else { q.v3(0.10, 0.28, 1.0) }
+}
+
+priv fn Effects.add_aura(mut e: Effects, d: q.DrawEnt, sc: q.Scene) {
+    let light: q.Vec3 = q.v3(1.0, 1.0, 1.0)
+    for l in sc.lights { if l.id == d.id { light = l.color } }
+    e.items.push(FxItem { pos: d.org.add(q.v3(0.0, 0.0, 4.0)), size: 44.0, color: power_color(light, [0.0; 4]), glow: 1.8, kind: FX_AURA, seed: d.id })
+}
+
+// --- Sprites ---------------------------------------------------------------------------------------------------------------------
+
+/// R_GetSpriteFrame and R_DrawSpriteModel
+priv fn Effects.add_sprite(mut e: Effects, mut cx: q.Ctx, fr: Frame, s: model.Sprite, d: q.DrawEnt, time: f64, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
+    if s.name.ends_with("s_bubble.spr") {
+        e.items.push(FxItem { pos: d.org, size: if d.pose_a == 0 { 3.2 } else { 2.2 }, kind: FX_BUBBLE, seed: fx_mix(d.id, 3), b: e.still_light(d.org) })
+        return
+    }
+    if s.frames.is_empty() { return }
+    let eye: q.Axes = q.Axes { forward: fr.d.fwd, right: fr.d.right, up: fr.d.up }
+    let frame: u64 = if d.pose_a.to_u64() < s.frames.len() { d.pose_a.to_u64() } else { 0 }
+    let pics: u64 = s.frames[frame].pics.len()
+    let pic: u64 = 0
+    let turned: q.Axes = q.angle_vectors(d.angles)
+    if s.frames[frame].angled {
+        // Eight pictures, from the front on, against the clock.
+        let way: f32 = std.f32.atan2(fr.d.fwd.dot(turned.right), fr.d.fwd.dot(turned.forward)) * 1.273_239_5
+        pic = ((way + 0.5 + 4.0).to_i32() & 7).to_u64()
+    } else if pics > 1 {
+        let whole: f32 = s.frames[frame].ends[pics - 1]
+        let at: f32 = (time % whole.to_f64()).to_f32()
+        while pic + 1 < pics && s.frames[frame].ends[pic] <= at { pic += 1 }
+    }
+    if pic >= pics { return }
+    let z: q.Vec3 = q.v3(0.0, 0.0, 1.0)
+    let right: q.Vec3 = eye.right
+    let up: q.Vec3 = eye.up
+    match s.kind {
+        // SPR_VP_PARALLEL_UPRIGHT: stands upright, turns with the view.
+        0 => {
+            up = z
+            right = eye.forward.cross(z).unit()
+        }
+        // SPR_FACING_UPRIGHT: stands upright, turns to the eye.
+        1 => {
+            up = z
+            let to: q.Vec3 = d.org.sub(fr.d.eye)
+            to.z = 0.0
+            right = to.unit().cross(z)
+        }
+        // SPR_ORIENTED: hangs as its angles say, like a picture on a wall.
+        3 => {
+            up = turned.up
+            right = turned.right
+        }
+        // SPR_VP_PARALLEL_ORIENTED: faces the view, rolled by its angle.
+        4 => {
+            let (sr, cr) = std.f32.sin_cos(d.angles.z * std.f32.PI / 180.0)
+            right = eye.right.scale(cr).ma(sr, eye.up)
+            up = eye.right.scale(0.0 - sr).ma(cr, eye.up)
+        }
+        // SPR_VP_PARALLEL
+        _ => {}
+    }
+    if right.is_zero() { return }
+    let name: str = "${s.name}_${frame}_$pic"
+    let p: view model.SpritePic = s.frames[frame].pics[pic]
+    let half_w: f32 = (p.right - p.left) * 0.5 * d.scale
+    let half_h: f32 = (p.up - p.down) * 0.5 * d.scale
+    let mid: q.Vec3 = d.org.ma((p.right + p.left) * 0.5 * d.scale, right).ma((p.up + p.down) * 0.5 * d.scale, up)
+    let shines: bool = s.name.ends_with("s_light.spr")
+    let mat: u32 = mats.sprite(mut cx, name, p)?
+    e.items.push(FxItem {
+        pos: mid, dir: right.scale(half_w), color: up.scale(half_h), size: std.f32.max(half_w, half_h), life: d.alpha
+        glow: if shines { 5.0 } else { d.glow }, kind: FX_PICTURE, seed: d.id, a: mat, b: e.still_light(d.org)
+    })
+    if shines { e.items.push(FxItem { pos: mid, size: half_w * 1.6, color: q.v3(1.0, 0.8, 0.5), glow: 1.5, kind: FX_GLOW, seed: d.id }) }
+}

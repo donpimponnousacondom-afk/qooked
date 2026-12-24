@@ -3,7 +3,7 @@
 // Particles: two triangles for each, facing the eye, stretched along the way they fly. Light and fog are worked out here, once for each corner.
 #include "common.glsl"
 #include "fx_struct.glsl"
-PUSH(FxItems items;)
+FX_PUSH
 #include "view.glsl"
 #include "fx_item.glsl"
 
@@ -25,11 +25,14 @@ void main() {
   float size = p.size, hide = 1.0, glow = 0.0, streak = 0.0, core = 0.0;
   vec3 tint = p.color;
   switch (p.kind) {
-  case FX_FIRE:                                    // embers: a few big and soft, most small and hot
-    size *= 0.45 + 0.9 * r1 * r1;
-    streak = 0.022; hide = 0.12; glow = 9.0 * p.life * (0.5 + r2); core = 0.7;
+  case FX_FIRE: {                                  // fast ones are embers, slow ones the puffs of flame behind a rocket
+    float fast = smoothstep(15.0, 60.0, length(p.dir));
+    size *= mix(2.0 + 4.0 * age + 1.5 * r1, 0.45 + 0.9 * r1 * r1, fast);
+    streak = 0.022 * fast; hide = mix(0.30 * p.life, 0.12, fast); core = 0.7 * fast;
+    glow = mix(3.2 * p.life * p.life * p.life, 9.0 * p.life, fast) * (0.5 + r2);
     tint = mix(p.color, fx_heat(0.35 + 0.6 * p.life), 0.75);
     break;
+  }
   case FX_BLOOD:                                   // drops, and a mist between them
     if (r1 < 0.22) { size *= 2.4 + 2.5 * age + 1.5 * r2; hide = 0.34 * smoothstep(0.0, 0.5, p.life); streak = 0.01; }
     else { size *= 0.35 + 0.75 * r2 * r2; hide = 0.95 * smoothstep(0.0, 0.15, p.life); streak = 0.03; core = 1.0; }
@@ -38,21 +41,26 @@ void main() {
   case FX_SPARK:
     size *= 0.16 + 0.16 * r1;
     streak = 0.035; hide = 0.1; glow = 30.0 * p.life * (0.4 + r2); core = 1.0;
-    tint = mix(p.color, fx_heat(0.55 + 0.45 * p.life), 0.8);
+    tint = mix(p.color, p.color.b > p.color.r ? p.color : fx_heat(0.55 + 0.45 * p.life), 0.8);
     break;
   case FX_SMOKE:
-    size *= 2.2 + 5.0 * age * (0.6 + 0.8 * r1); hide = 0.30 * smoothstep(0.0, 0.8, p.life) * smoothstep(0.0, 0.08, age + 0.03);
+    size *= 3.0 + 6.0 * age * (0.6 + 0.8 * r1); hide = 0.36 * smoothstep(0.0, 0.8, p.life) * smoothstep(0.0, 0.08, age + 0.03);
     tint = mix(p.color, vec3(0.32, 0.30, 0.28), 0.5);
     break;
   case FX_SLIME:
     size *= 0.7 + 0.8 * r1; hide = 0.8 * smoothstep(0.0, 0.3, p.life); glow = 0.7 * p.life; streak = 0.02; core = 1.0;
     break;
-  case FX_MAGIC:
-    size *= 0.5 + 0.9 * r1 * r1; hide = 0.05; glow = 7.0 * p.life * (0.4 + r2); core = 0.6; streak = 0.012;
-    glow *= 0.65 + 0.35 * sin(F.time * (20.0 + 25.0 * r3) + 6.28 * r2);
+  case FX_MAGIC: {                                 // glitter, and soft balls of light between it
+    bool ball = r1 < 0.16;
+    size *= ball ? 5.0 + 5.0 * r3 : 0.6 + 1.1 * r3 * r3; hide = 0.03; streak = ball ? 0.0 : 0.014; core = ball ? 0.0 : 0.6;
+    glow = (ball ? 0.45 : 9.0) * p.life * (0.4 + r2) * (0.65 + 0.35 * sin(F.time * (20.0 + 25.0 * r3) + 6.28 * r2));
+    float grey = 1.0 - (max3(p.color) - min3(p.color)) / max(max3(p.color), 1e-3);
+    tint = mix(p.color / max(max3(p.color), 0.05), vec3(0.42, 0.55, 1.25) + 0.35 * vec3(r3, 0.0, 0.0), grey);
     break;
+  }
   case FX_TRAIL:
-    size *= 0.6 + 1.3 * p.life * (0.5 + r1); hide = 0.08; glow = 5.0 * p.life * p.life; core = 0.5; streak = 0.01;
+    size *= 1.0 + 2.6 * p.life * (0.5 + r1); hide = 0.05; glow = 2.6 * p.life * p.life; core = 0.25; streak = 0.02;
+    tint = p.color / max(max3(p.color), 0.05);
     break;
   case FX_SNOW:
     size *= 0.5; hide = 0.85 * smoothstep(0.0, 0.2, p.life); streak = 0.008;
@@ -88,12 +96,8 @@ void main() {
   gl_Position = to_clip(pos);
   o_z = dot(pos - F.eye, F.fwd);
   o_uv = vec3(c.x, c.y * (1.0 + seen / r), seen / r);
-  vec3 lit = hide > 0.0 && glow < 4.0 ? fx_light(p.pos) : vec3(0);
-  o_air = vec4(0, 0, 0, 1);
-  if (F.img.fog != 0) {
-    vec3 at = project(p.pos);
-    o_air = textureLod(S3D(F.img.fog, LINEAR_CLAMP), vec3(at.xy, fog_slice(at.z)), 0.0);
-  }
+  vec3 lit = hide > 0.0 && glow < 4.0 ? fx_light(p.pos, p.b, 0.0) : vec3(0);
+  o_air = fx_fog(p.pos);
   o_color = vec4(tint * lit, hide);
   o_glow = vec4(tint * glow, core);
   o_id = uvec2(p.kind, p.seed);

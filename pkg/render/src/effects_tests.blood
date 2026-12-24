@@ -11,7 +11,10 @@ struct Studio {
     fr: Frame = Frame {}
     data: u32 = 0
     lights: u32 = 0
+    spots: Vec<Spot> = []
 }
+@derive(Copy)
+struct Spot { p: q.Vec3, n: q.Vec3, grey: f32, still: f32 }
 
 const W: u32 = 400
 const H: u32 = 300
@@ -58,46 +61,56 @@ fn camera(mut d: FrameData, eye: q.Vec3, pitch: f32) {
     d.prev_view_proj = d.view_proj
 }
 
-/// Floor at z 0 and a wall at x 330, lit by the moving lights only.
-fn room(s: Studio, lights: [Light]) needs { gpu.Vk } {
+/// Floor at z 0 and a wall at x 330, lit by the moving lights and a lamp on the ceiling. The places are worked out once.
+fn room(mut s: Studio, lights: [Light]) needs { gpu.Vk } {
     let d: FrameData = s.fr.d
-    let depth: Vec<f32> = []
-    let color: Vec<f32> = []
-    for y in 0..H {
-        for x in 0..W {
-            let u: f32 = (2.0 * (x.to_f32() + 0.5) / W.to_f32() - 1.0) * d.tan_x
-            let v: f32 = (1.0 - 2.0 * (y.to_f32() + 0.5) / H.to_f32()) * d.tan_y
-            let ray: q.Vec3 = d.fwd.ma(u, d.right).ma(v, d.up)
-            let z: f32 = (330.0 - d.eye.x) / ray.x
-            let n: q.Vec3 = q.v3(0.0 - 1.0, 0.0, 0.0)
-            if ray.z < 0.0 && d.eye.z / (0.0 - ray.z) < z {
-                z = d.eye.z / (0.0 - ray.z)
-                n = q.v3(0.0, 0.0, 1.0)
+    if s.spots.is_empty() {
+        let depth: Vec<f32> = Vec.with_capacity(120000)
+        for y in 0..H {
+            for x in 0..W {
+                let u: f32 = (2.0 * (x.to_f32() + 0.5) / W.to_f32() - 1.0) * d.tan_x
+                let v: f32 = (1.0 - 2.0 * (y.to_f32() + 0.5) / H.to_f32()) * d.tan_y
+                let ray: q.Vec3 = d.fwd.ma(u, d.right).ma(v, d.up)
+                let z: f32 = (330.0 - d.eye.x) / ray.x
+                let n: q.Vec3 = q.v3(0.0 - 1.0, 0.0, 0.0)
+                if ray.z < 0.0 && d.eye.z / (0.0 - ray.z) < z {
+                    z = d.eye.z / (0.0 - ray.z)
+                    n = q.v3(0.0, 0.0, 1.0)
+                }
+                let p: q.Vec3 = d.eye.ma(z, ray)
+                let tile: i32 = std.f32.floor(p.x / 32.0).to_i32() + std.f32.floor(p.y / 32.0).to_i32() + std.f32.floor(p.z / 32.0).to_i32()
+                let grey: f32 = if tile % 2 == 0 { 0.30 } else { 0.22 }
+                let lamp: q.Vec3 = q.v3(200.0, 60.0, 180.0).sub(p)
+                let far: f32 = lamp.normalize()
+                let still: f32 = 0.05 + 3000.0 * std.f32.max(0.0, lamp.dot(n)) / (far * far)
+                depth.push(z)
+                s.spots.push(Spot { p, n, grey, still })
             }
-            let p: q.Vec3 = d.eye.ma(z, ray)
-            let sum: q.Vec3 = q.v3(0.035, 0.033, 0.03)
-            for l in lights {
-                let to: q.Vec3 = l.org.sub(p)
-                let far: f32 = to.normalize()
-                let e: f32 = std.f32.max(0.0, to.dot(n)) * 64.0 / (far * far + 64.0) * std.f32.max(0.0, 1.0 - far / l.range)
-                sum = sum.ma(e * 0.3, l.color)
-            }
-            let tile: i32 = std.f32.floor(p.x / 32.0).to_i32() + std.f32.floor(p.y / 32.0).to_i32() + std.f32.floor(p.z / 32.0).to_i32()
-            let grey: f32 = if tile % 2 == 0 { 0.32 } else { 0.24 }
-            depth.push(z)
-            color.push(sum.x * grey)
-            color.push(sum.y * grey)
-            color.push(sum.z * grey)
-            color.push(0.0)
         }
+        let _ = gpu.Vk.img_put_f32(d.img.gb_viewz, 0, 0, depth)
     }
-    let _ = gpu.Vk.img_put_f32(d.img.gb_viewz, 0, 0, depth)
+    let color: Vec<f32> = Vec.with_capacity(480000)
+    let spots: [Spot] = s.spots
+    for i in 0..spots.len() {
+        let at: Spot = spots[i]
+        let sum: q.Vec3 = q.v3(at.still, at.still * 0.95, at.still * 0.85)
+        for l in lights {
+            let to: q.Vec3 = l.org.sub(at.p)
+            let far: f32 = std.f32.sqrt(to.dot(to))
+            let e: f32 = std.f32.max(0.0, to.dot(at.n)) / far * 64.0 / (far * far + 64.0) * std.f32.max(0.0, 1.0 - far / l.range)
+            sum = sum.ma(e * 0.3, l.color)
+        }
+        color.push(sum.x * at.grey)
+        color.push(sum.y * at.grey)
+        color.push(sum.z * at.grey)
+        color.push(0.0)
+    }
     let _ = gpu.Vk.img_put_f32(d.img.hdr, 0, 0, color)
 }
 
 /// One frame of the demo, `hdr` as numbers.
 fn moment(mut s: Studio, name: str, time: f32, ground: bool) -> Vec<f32> needs { gpu.Vk, Pod } fails { RenderError } {
-    let demo: FxDemo = effects_demo(mut s.cx, mut s.models, name, time, q.v3(170.0, 0.0, 60.0), q.v3(1.0, 0.0, 0.0))
+    let demo: FxDemo = effects_demo(mut s.cx, mut s.models, name, time, q.v3(if name == "blood" || name == "sparks" || name == "muzzle" { 100.0 } else { 170.0 }, 0.0, 60.0), q.v3(1.0, 0.0, 0.0))
     let sc: q.Scene = q.Scene { time: 100.0 + time.to_f64(), dt: 1.0 / 60.0 }
     for p in demo.parts { sc.parts.push(p) }
     for e in demo.ents { sc.ents.push(e) }
@@ -113,7 +126,7 @@ fn moment(mut s: Studio, name: str, time: f32, ground: bool) -> Vec<f32> needs {
     s.fr.d.frame += 1
     s.fr.d.lights = gpu.Vk.buf_addr(s.lights) + slot * 4096
     s.fr.d.num_lights = moving.len().to_u32()
-    if ground { room(s, moving) } else { gpu.Vk.img_clear(s.fr.d.img.hdr, [0.0, 0.0, 0.0, 0.0]) }
+    if ground { room(mut s, moving) } else { gpu.Vk.img_clear(s.fr.d.img.hdr, [0.0, 0.0, 0.0, 0.0]) }
     s.fx.update(mut s.cx, mut s.fr, s.models, sc, mut s.mats)?
     s.fr.addr = gpu.Vk.buf_addr(s.data) + slot * 4096
     let _ = put_frame(s.data, slot * 4096, s.fr.d)
@@ -138,9 +151,10 @@ fn silent() needs { gpu.Vk } {
 test "particles of every demo give light, and are numbers" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: Studio = studio()?
-        for name in ["explosion", "blood", "sparks", "teleport", "trail"] {
-            let a: Vec<f32> = moment(mut s, name, 0.15, true)?
-            let b: Vec<f32> = moment(mut s, name, 0.15, true)?
+        for name in ["explosion", "blood", "sparks", "teleport", "trail", "lightning", "muzzle"] {
+            s.fx.forget()
+            let a: Vec<f32> = moment(mut s, name, 0.05, true)?
+            let b: Vec<f32> = moment(mut s, name, 0.05, true)?
             let most: f32 = 0.0
             for i in 0..a.len() {
                 assert a[i] >= 0.0 && a[i] < 60000.0
@@ -163,6 +177,7 @@ test "film strips" {
             let from: f32 = std.num.parse_f64(w[1])?.to_f32()
             let to: f32 = std.num.parse_f64(w[2])?.to_f32()
             let n: u64 = std.num.parse_u64(w[3])?
+            s.fx.forget()
             for i in 0..n {
                 let t: f32 = from + (to - from) * i.to_f32() / std.num.max(n - 1, 1).to_f32()
                 let px: Vec<f32> = moment(mut s, w[0], t, true)?

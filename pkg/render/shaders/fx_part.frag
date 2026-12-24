@@ -3,7 +3,7 @@
 // The round, soft, ragged or streaky face of a particle. Colour is premultiplied: what it adds, and how much it hides.
 #include "common.glsl"
 #include "fx_struct.glsl"
-PUSH(FxItems items;)
+FX_PUSH
 #include "view.glsl"
 #include "fx_item.glsl"
 layout(location = 0) in vec3 i_uv;
@@ -32,11 +32,12 @@ void main() {
   float a = soft;
   vec3 lit = i_color.rgb;
   float glow = 0.0;
-  if (i_id.x == FX_SMOKE || (i_glow.a == 0.0 && (i_id.x == FX_BLOOD || i_id.x == FX_DOT))) {
+  if (i_id.x == FX_SMOKE || (i_glow.a == 0.0 && (i_id.x == FX_BLOOD || i_id.x == FX_DOT || i_id.x == FX_FIRE))) {
     vec2 q = i_uv.xy * 1.7 + vec2(i_id.y & 255u, (i_id.y >> 8) & 255u);
     float n = lump(q) * 0.65 + lump(q * 2.3 + 7.0) * 0.35;
     a = soft * smoothstep(0.55 - 0.5 * i_life, 1.0, n + soft * 0.55);
     lit *= 0.75 + 0.5 * n;
+    glow = a * n;
   } else if (i_glow.a >= 1.0) {                    // a body with an edge
     a = smoothstep(1.0, 0.55, r) * mix(1.0, tail, step(0.01, i_uv.z));
     lit *= 0.7 + 0.6 * clamp(0.5 - 0.5 * i_uv.x, 0.0, 1.0);

@@ -1,0 +1,9 @@
+// Traces of a fight on walls and floors: burns, holes, blood. Switched by r_decals.
+namespace render
+
+pub const MARK_BURN: u32 = 0
+pub const MARK_HOLE: u32 = 1
+pub const MARK_BLOOD: u32 = 2
+
+pub fn Effects.marks_forget(mut e: Effects) {}
+pub fn Effects.mark(mut e: Effects, at: q.Vec3, kind: u32, size: f32, time: f64) {}
