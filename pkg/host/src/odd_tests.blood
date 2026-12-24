@@ -41,3 +41,25 @@ test "a saved game loads whatever kind of game was played since" {
         }
     }
 }
+
+test "wild settings and tiny windows leave a view and a console" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 20)
+        g.cx.cmd.add("+forward\n")
+        for text in ["v_idlescale 1e99", "cl_bob 1e99", "scr_ofsx 1e99", "cl_rollangle 1e99", "v_ipitch_level nan", "chase_active 1", "chase_back 1e99", "sensitivity 1e99", "fov 1e99", "viewsize -1e99", "scr_conscale 1e99"] {
+            g.cx.cmd.add("$text\n")
+            g.mouse(3.0, 3.0)
+            settle(mut g, 5)
+            let v: q.View = g.scene.view
+            assert v.org.length() < 1.0e5 && std.f32.abs(v.angles.x) < 1.0e31 && std.f32.abs(v.angles.y) < 1.0e31 && std.f32.abs(v.angles.z) < 1.0e31
+            assert v.fov_x > 0.0 && v.fov_x < 180.0 && v.fov_y > 0.0 && v.fov_y < 180.0
+        }
+        g.cx.cmd.add("toggleconsole\n")
+        for size in [(0.0f32, 0.0f32), (1.0, 1.0), (60.0, 40.0), (9000.0, 3.0), (5.0, 9000.0), (1280.0, 720.0)] {
+            g.resize(size.0, size.1)
+            settle(mut g, 30)
+        }
+        assert g.errors == 0
+    }
+}
