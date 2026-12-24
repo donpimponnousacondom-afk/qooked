@@ -88,10 +88,7 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
         if round == ROUNDS { break }
         // Places that stay dark although all others say that lamps shine there: a ledge or a thing stands in between that rays miss.
         if round >= 3 {
-            for i in 0..rows.len() {
-                let want: f32 = lum(rows[i].want)
-                rows[i].trust = if lum(rows[i].sum) > 6.0 * want + 0.02 { 0.05 } else { 1.0 }
-            }
+            for r in mut rows { r.trust = if lum(r.sum) > 6.0 * lum(r.want) + 0.02 { 0.05 } else { 1.0 } }
         }
         for i in 0..x.len() {
             up[i] = q.Vec3 {}
@@ -122,7 +119,8 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
         // Only what does not flicker.
         if row_of(s, 0) == NO_ROW { continue }
         let row: Row = rows[row_of(s, 0)]
-        r.light = row.want.sub(row.sum)
+        // In the colour of the light map: where lamps give too much red, blue is not what is missing.
+        r.light = row.want.scale((lum(row.want) - lum(row.sum)) / std.f32.max(lum(row.want), 0.0005))
         out.rest.push(r)
     }
     for i in 0..nlamps { m.list[i].color = x[i] }
@@ -142,7 +140,7 @@ priv fn step(x: f32, start: f32, up: f32, down: f32, trust: f32, least: f32) -> 
 }
 
 priv fn predict(mut rows: [Row], links: [Link], x: [q.Vec3]) {
-    for i in 0..rows.len() { rows[i].sum = q.Vec3 {} }
+    for r in mut rows { r.sum = q.Vec3 {} }
     for k in links { if k.row != NO_ROW { rows[k.row].sum = rows[k.row].sum.ma(k.part, x[k.lamp]) } }
 }
 
