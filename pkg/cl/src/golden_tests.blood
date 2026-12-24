@@ -47,11 +47,10 @@ fn guns_of(text: str) -> Vec<(u64, str)> {
     out
 }
 
-/// What the server told the client to type in the last frame: a new map, the flash of a thing that was picked up.
+/// What the server told the client to type in the last frame: the flash of a thing that was picked up. A demo ignores "reconnect".
 fn run_stuffed(mut g: Rig) {
     while g.cx.cmd.next_line() is .Some(line) {
-        let a: q.Args = q.tokenize(line)
-        if a.at(0) == "reconnect" { clear_signons(mut g.c) } else { let _ = input_command(mut g.cx, mut g.c, a) }
+        let _ = input_command(mut g.cx, mut g.c, q.tokenize(line))
     }
 }
 
