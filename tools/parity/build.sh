@@ -20,13 +20,13 @@ files="strlcat strlcpy gl_refrag gl_rlight gl_rmain gl_fog gl_rmisc r_part r_wor
   pr_exec sv_main sv_move sv_phys sv_user world zone lodepng null_gl null_sys parity oracle"
 # Strict arithmetic: SSE2, nothing fused, nothing reordered. Unset variables are zero, so that runs repeat.
 flags="${OPT:--O2} -g -std=gnu11 -w -DNDEBUG -ffp-contract=off -fno-fast-math -fno-strict-aliasing -fwrapv
-  -ftrivial-auto-var-init=zero -fno-builtin-rand -mcmodel=medium -Wno-implicit-function-declaration -I."
+  -ftrivial-auto-var-init=zero -fno-builtin-rand -Wno-implicit-function-declaration -I."
 [ -f lodepng.c ] || files=${files/lodepng/}
 grep -q 'include "lodepng.c"' image.c && files=${files/lodepng/}
 printf '%s\n' $files | xargs -P 4 -I{} sh -c "gcc $(echo $flags) -c {}.c -o ../obj/{}.o || exit 255"
 wrap=
-for f in rand NET_SendUnreliableMessage NET_SendMessage SV_SpawnServer SV_ClearDatagram SV_SendClientMessages SCR_UpdateScreen; do
+for f in rand NET_SendUnreliableMessage NET_SendMessage SV_SpawnServer SV_ClearDatagram SV_SendClientMessages CL_ReadFromServer; do
   wrap+=" -Wl,--wrap=$f"
 done
-gcc -o ../qsref ../obj/*.o $wrap -lm
+gcc ${LINK:-} -o ../qsref ../obj/*.o $wrap -lm
 echo "$to/qsref"
