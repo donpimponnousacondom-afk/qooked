@@ -65,9 +65,9 @@ pub struct SawState {
 
 // --- What the server says --------------------------------------------------------------------------------------------------------------
 
-/// Takes the particles of a bite. False: these are none.
+/// Takes the particles of a bite. False: these are none, and in a game without our saw none ever is.
 priv fn saw_note(mut c: Client, org: q.Vec3, dir: q.Vec3, color: i32) -> bool {
-    if color != BITE_FLESH && color != BITE_HARD { return false }
+    if (color != BITE_FLESH && color != BITE_HARD) || c.st.saw_model.is_none() { return false }
     if c.v.saw.notes.len() < 32 { c.v.saw.notes.push(SawNote { org, dir, flesh: color == BITE_FLESH }) }
     true
 }

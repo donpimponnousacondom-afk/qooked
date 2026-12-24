@@ -104,7 +104,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
             if o.has("--pcm") { for x in mix { heard.push_u32_le(x.to_bits()) } }
         }
         if !quiet && g.log.len() > 0 { std.sys.Stdio.write_out(plain(g.log))? }
-        let _ = qooked.gamedir.serve(mut g, mut setup, "")
+        let _ = qooked.gamedir.serve(mut g, mut setup)
         if g.cl.cls.playing { played = true }
         if g.halted { continue }
         frame += 1
@@ -121,7 +121,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     if o.has("--pcm") { std.sys.Fs.write(o.get("--pcm", ""), std.bytes.Bytes.into_vec(move heard))? }
     g.shutdown()
     if wired { net.pump(mut g.net, mut wire, g.cx.realtime); wire.close() }
-    let _ = qooked.gamedir.serve(mut g, mut setup, "")
+    let _ = qooked.gamedir.serve(mut g, mut setup)
     if g.errors > 0 { 1 } else { 0 }
 }
 

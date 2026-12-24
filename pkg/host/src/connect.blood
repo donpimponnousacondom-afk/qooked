@@ -16,6 +16,7 @@ priv fn Game.leave(mut g: Game) {
         g.dialing = 0
     }
     cl.disconnect(mut g.cx, mut g.cl)
+    g.write_recordings()
     g.flush_client()
     if g.cl.cls.conn != 0 { g.net.close(g.cx.realtime, g.cl.cls.conn) }
     g.cl.cls.conn = 0

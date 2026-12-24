@@ -13,7 +13,7 @@ priv struct Typed {
 pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
     let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
     let base: str = r.setup.base.clone()
-    let qooked.Ready { o, setup, share, files } = move r
+    let qooked.Ready { o, setup, files } = move r
     let args: Vec<str> = o.args.clone()
     let g: host.Game = host.Game.new(move files, args)
     g.mods = qooked.folders.games(base)
@@ -50,13 +50,13 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
         last = now
         net.pump(mut g.net, mut sock, g.cx.realtime)
         say(g.log, log)
-        let _ = qooked.gamedir.serve(mut g, mut setup, share)
+        let _ = qooked.gamedir.serve(mut g, mut setup)
     }
     let errors: u64 = g.errors
     g.shutdown()
     net.pump(mut g.net, mut sock, g.cx.realtime)
     sock.close()
-    let _ = qooked.gamedir.serve(mut g, mut setup, share)
+    let _ = qooked.gamedir.serve(mut g, mut setup)
     say(g.cx.take_out(), log)
     std.sys.Poll.close(mut input) ?? ()
     std.sys.Signals.close(move watch) ?? ()

@@ -348,6 +348,10 @@ test "the finale prints letter by letter, other centre text goes away" {
     frames(mut cx, mut u, c, mut out, 1)
     // scr_printspeed 8: half a second is 4 letters and the first one.
     assert read_text(out).len() == 1 && read_text(out)[0] == "Two w"
+    // A speed beyond all numbers shows everything.
+    cx.cv.set(.ScrPrintspeed, "1e30")
+    frames(mut cx, mut u, c, mut out, 1)
+    assert read_text(out).len() == 2
     assert run(mut cx, mut u, c, "condump")
     let files = take_files(mut u)
     assert files.len() == 1 && files[0].name == "condump.txt"

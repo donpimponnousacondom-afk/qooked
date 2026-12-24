@@ -124,8 +124,6 @@ pub fn options(args: Vec<str>) -> Options fails { Usage } {
 pub struct Ready {
     pub o: Options
     pub setup: qooked.gamedir.Setup
-    /// The folder above the save folders of all games.
-    pub share: str
     pub files: q.Files
 }
 /// The program ends with this code; the player knows why.
@@ -169,10 +167,10 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
             fail Ended { code: refuse(o, "There is no game \"$name\" in ${found.base}.\n${if there.is_empty() { "There are no mods there." } else { "There are: $there" }}", EXIT_NO_DATA) }
         }
     }
-    let share: str = std.path.parent(qooked.folders.save(p, "id1")) ?? ""
     let last: str = if o.games.len() > 0 { o.games[o.games.len() - 1].clone() } else { "id1" }
     let setup: qooked.gamedir.Setup = qooked.gamedir.Setup {
-        base: found.base.clone(), own: qooked.folders.own(p) ?? "", games: o.games.clone(), save: qooked.folders.save(p, last), music: o.sound && !o.dedicated
+        base: found.base.clone(), own: qooked.folders.own(p) ?? "", games: o.games.clone(), save: qooked.folders.save(p, last),
+        share: std.path.parent(qooked.folders.save(p, "id1")) ?? "", music: o.sound && !o.dedicated
     }
     let files: Result<q.Files, str> = try { .Ok(qooked.gamedir.load(setup)?) } catch {
         std.sys.IoError { path, .. } => .Err("The game data in ${found.base} cannot be read: $path")
@@ -188,7 +186,7 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
             if gone.len() > 0 {
                 fail Ended { code: refuse(o, "There is no demo ${gone[0]}. There are: ${std.text.join(f.list("", ".dem"), ", ")}", EXIT_USAGE) }
             }
-            Ready { o: o.clone(), setup: move setup, share, files: move f }
+            Ready { o: o.clone(), setup: move setup, files: move f }
         }
     }
 }

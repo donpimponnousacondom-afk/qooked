@@ -1,0 +1,119 @@
+// What only other servers, other games and broken demos bring: maps that change inside a demo, places that are no numbers, colours that
+// mean something else.
+namespace cl
+
+/// svc_serverinfo for lq_e1m1 in protocol 999, with these models beside the map.
+fn new_level(flags: u32, models: [str]) -> q.MsgReader {
+    let m: q.Msg = q.Msg.new(8000)
+    m.long(q.PROTOCOL_RMQ)
+    m.long(flags.to_i32())
+    m.byte(1)
+    m.byte(0)
+    m.string("A level")
+    m.string("maps/lq_e1m1.bsp")
+    for name in models { m.string(name) }
+    m.string("")
+    m.string("weapons/shotgn2.wav")
+    m.string("")
+    q.MsgReader.new(m.data.clone(), flags)
+}
+fn look(mut g: Rig) -> q.Scene {
+    let s = q.Scene {}
+    g.c.cls.signon = SIGNONS
+    build_scene(mut g.cx, mut g.c, q.View { fov_x: 90.0, fov_y: 59.0 }, mut s)
+    s
+}
+
+test "a new map inside a demo stops the sounds of the old one" {
+    provide { std.sys.Host } {
+        let g: Rig = rig("lq_e1m1", "demo1.dem")?
+        g.c.cls.playing = true
+        parse_serverinfo(mut g.cx, mut g.c, mut new_level(0, []))?
+        assert g.c.sounds.len() > 1 && g.c.sounds[0] is .StopAll
+    }
+}
+
+test "fog, sky and water of the server come after those of the map" {
+    provide { std.sys.Host } {
+        let g: Rig = rig("lq_e1m1", "demo1.dem")?
+        parse_serverinfo(mut g.cx, mut g.c, mut new_level(0, []))?
+        let plain: q.Scene = look(mut g)
+        parse_serverinfo(mut g.cx, mut g.c, mut new_level(0, []))?
+        // What a mod sends with "stufftext" while the player joins, and two messages in one frame: the second fades from the first.
+        assert input_command(mut g.cx, mut g.c, q.tokenize("sky night_")) && input_command(mut g.cx, mut g.c, q.tokenize("fog 0.3 1 0 0"))
+        g.cx.cv.set(.RWateralpha, "0.4")
+        let s: q.Scene = look(mut g)
+        assert s.sky == "night_" && s.fog == [0.3, 1.0, 0.0, 0.0] && s.liquid_alpha[0] == 0.4
+        let m: q.Msg = q.Msg.new(100)
+        m.byte(q.SVC_FOG); m.byte(255); m.byte(0); m.byte(0); m.byte(0); m.short(0)
+        m.byte(q.SVC_FOG); m.byte(0); m.byte(0); m.byte(0); m.byte(0); m.short(200)
+        begin(mut g.cx, mut g.c, 1)
+        assert arrive(mut g, m, 0.0) == ""
+        g.c.st.time += 1.0
+        assert about(look(mut g).fog[0], 0.5)
+        // The same map again: all as the map says.
+        parse_serverinfo(mut g.cx, mut g.c, mut new_level(0, []))?
+        let t: q.Scene = look(mut g)
+        assert t.sky == plain.sky && t.fog == plain.fog && t.map_serial == plain.map_serial + 2
+    }
+}
+
+test "without the saw in a game its colours and its light are nothing special" {
+    provide { std.sys.Host } {
+        let g: Rig = rig("lq_e1m1", "demo1.dem")?
+        for (models, bites) in [(["progs/ogre.mdl", "progs/g_saw.mdl"], true), (["progs/ogre.mdl", "progs/ogre.mdl"], false)] {
+            parse_serverinfo(mut g.cx, mut g.c, mut new_level(0, models))?
+            g.c.v.saw.notes.clear()
+            for color in [75i32, 234] { particle_effect(mut g.cx, mut g.c, q.Vec3 {}, q.v3(0.0, 0.0, 1.0), color, 2) }
+            let s: q.Scene = q.Scene {}
+            run_particles(g.cx, mut g.c, mut s.parts)
+            assert g.c.v.saw.notes.len() == (if bites { 2 } else { 0 }) && s.parts.len() == (if bites { 0 } else { 4 })
+            // Another player with the bit that says "holds a saw".
+            g.c.st.viewentity = 1
+            g.c.st.maxclients = 2
+            while g.c.ents.len() < 3 { g.c.ents.push(Ent {}) }
+            g.c.ents[2] = Ent { model: g.c.st.worldmodel, effects: EF_SAW, msgtime: g.c.st.mtime[0] }
+            show_saws(mut g.c, false, mut s)
+            assert s.saws.len() == (if bites { 1 } else { 0 })
+        }
+    }
+}
+
+test "the red edge of a wound does not stay in an intermission" {
+    provide { std.sys.Host } {
+        let g: Rig = stage()?
+        let s = q.Scene {}
+        tick(mut g, mut s)
+        g.c.v.dmg_time = 0.5
+        g.c.v.dmg_hurt = 1.0
+        tick(mut g, mut s)
+        assert s.hurt > 0.5
+        g.c.st.intermission = 1
+        for _ in 0..100 { tick(mut g, mut s) }
+        assert s.hurt == 0.0
+    }
+}
+
+test "places and angles that are no numbers end nothing" {
+    provide { std.sys.Host } {
+        let flags: u32 = q.PRFL_FLOATCOORD | q.PRFL_FLOATANGLE
+        let odd: [f32; 5] = [std.f32.from_bits(0x7fc00000), std.f32.from_bits(0x7f800000), std.f32.from_bits(0xff800000), 3.0e38, -3.0e38]
+        for v in odd {
+            let r = q.MsgReader.new([], flags)
+            r.data.push_u32_le(std.f32.to_bits(v))
+            r.data.push_u32_le(std.f32.to_bits(v))
+            r.data.push_u32_le(std.f32.to_bits(v))
+            assert r.coord() == 0.0 && r.angle() == 0.0 && r.angle16() == 0.0 && !r.bad
+            for ending in [0i32, 1] {
+                let g: Rig = stage()?
+                let s = q.Scene {}
+                tick(mut g, mut s)
+                // Our own body there, by whatever way it came.
+                g.c.ents[1].origin = q.v3(v, v, v)
+                g.c.st.intermission = ending
+                build_scene(mut g.cx, mut g.c, q.View { fov_x: 90.0, fov_y: 59.0 }, mut s)
+                assert std.f32.is_finite(s.view.org.x) && std.f32.is_finite(s.view.org.z)
+            }
+        }
+    }
+}

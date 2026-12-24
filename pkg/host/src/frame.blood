@@ -241,12 +241,12 @@ priv fn Game.show(mut g: Game) {
         g.cx.print(g.net.found_text())
     }
     if g.sv.active == false { g.cx.cv.notices.clear() }
-    g.keep_recording()
     // SCR_UpdateScreen: a server that never sends its map must not hide the game for ever.
     if !g.ui.loading { g.load_time = g.cx.realtime } else if g.cx.realtime - g.load_time > 60.0 {
         g.ui.loading = false
         g.cx.print("load failed.\n")
     }
+    if cl.next_piece(mut g.cl, g.cx.realtime) is .Some(p) { g.wants.push(Want.Append { path: p.name.clone(), data: p.data.clone(), first: p.first }) }
     let text: str = g.cx.take_out()
     if text.len() > 0 { g.log.push(text) }
     if g.dedicated { return }
