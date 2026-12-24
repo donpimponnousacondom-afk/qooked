@@ -194,6 +194,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_light_scale` | 1 | strength of the lamps |
 | `r_lampcolor` | 1 | torches shine orange, neon tubes bluish; 0 leaves them white as in 1996. Counts from the next map on |
 | `r_wateralpha` | 1 | how solid water and slime look: from 0 to 0.99 you choose, 1 leaves it to the map. In a map that was not made for clear water they are always solid |
+| `r_slimealpha` | 0 | the same for slime alone; 0 and 1 are like water |
 | `r_waterwarp` | 1 | the picture sways under water |
 | `r_particles`, `r_particle_scale` | 1 | sparks, smoke and blood, and how many of them |
 | `r_decals` | 1 | burns, bullet holes and blood on the walls |
@@ -204,14 +205,12 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 
 **Photographed skies.** A panorama can take the place of the sky, and its sun or moon then lights the map. The downloads bring four: moon, night clouds, storm and dusk. Choose one under Options, Graphics, Sky. For another one put a file `NAME.hdr` (Radiance's format, twice as wide as high) into `~/.local/share/qooked/id1/gfx/env`; [Poly Haven](https://polyhaven.com/hdris) gives away many of them. If you built Qooked yourself, `tools/get-skies.sh` fetches the four.
 
-These have a name, and some have a row in the menu, but they change nothing yet:
+These have a name, but they change nothing yet:
 
 | Setting | Default | |
 |---|---|---|
-| `r_detail` | 1 | fine structure on walls when you stand close |
-| `r_classic` | 0 | big pixels and flat light, as in 1996. For now it only turns off the switches above |
-| `r_emissive_scale` | 1 | strength of what glows by itself |
-| `r_slimealpha`, `r_lavaalpha`, `r_telealpha` | 0 | how solid slime, lava and teleporters look |
+| `r_classic` | 0 | flat light as in 1996. The row "Classic look" of the menu sets it, and turns off the switches above |
+| `r_lavaalpha`, `r_telealpha` | 0 | how solid lava and teleporters look |
 | `r_skyfog` | 0.5 | how much of the map's fog lies over the sky |
 
 ### Window and HDR
@@ -279,6 +278,7 @@ For HDR on Linux you need a Wayland desktop with HDR turned on in its settings, 
 | `joy_deadzone_look`, `joy_deadzone_move` | 0.175 | how far a stick moves before it counts |
 | `joy_outer_threshold_look`, `joy_outer_threshold_move` | 0.02 | the edge of the stick that counts as full |
 | `joy_exponent`, `joy_exponent_move` | 2 | higher values make small movements finer |
+| `joy_deadzone_trigger` | 0.2 | how far a trigger is pulled before it counts |
 | `joy_invert`, `joy_swapmovelook` | 0 | turn up and down around, swap the sticks |
 
 ### Sound
@@ -337,7 +337,7 @@ QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's 
 ./qooked -dedicated 8 +map lqdm1
 ```
 
-It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. Without `+map` it takes the map `start`. For a game against the monsters:
+It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. If you start it with `nohup`, it goes on when its terminal is closed. If the port is in use, it says so and ends. Without `+map` it takes the map `start`. For a game against the monsters:
 
 ```sh
 ./qooked -dedicated 4 +deathmatch 0 +coop 1 +skill 2 +map start
@@ -347,8 +347,8 @@ It reads `autoexec.cfg`, too, but not `config.cfg`: what you have set for yourse
 
 ## Saved games, demos and pictures
 
-- `save name` and `load name`, the menu with its 20 places, or F6 and F9. QuakeSpasm can read the files, and the other way around, as long as both have the same game data.
-- `record name` writes everything from now on into `name.dem`, `record name lq_e1m1` starts that map first, `stop` ends it. `playdemo name` plays it, `timedemo name` plays it as fast as possible and tells the frame rate. Demos of Quake and QuakeSpasm work.
+- `save name` and `load name`, the menu with its 20 places, or F6 and F9. Qooked also reads the saved games of QuakeSpasm. The other way round QuakeSpasm needs the files of the chainsaw (see [Multiplayer](#multiplayer)), or it shows wrong models.
+- `record name` writes everything from now on into `name.dem`, piece by piece while you play, `record name lq_e1m1` starts that map first, `stop` ends it. `playdemo name` plays it, `timedemo name` plays it as fast as possible and tells the frame rate. Demos of Quake and QuakeSpasm work.
 - `screenshot` or F12 writes a PNG file.
 
 All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its name beside that:
@@ -367,7 +367,7 @@ If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooke
 
 ## Mods
 
-A mod is a folder beside `id1` with files that replace or add to it. Start with it, or change to it in the console:
+A mod is a folder with files that replace those of the game or add to them. Put it beside `id1`, or into `~/.local/share/qooked`. Start with it, or change to it in the console:
 
 ```sh
 ./qooked -game mymod
@@ -379,7 +379,9 @@ game mymod
 game id1          // back
 ```
 
-A mod begins with your settings of `id1` and keeps its own from then on. Qooked reads the files of a game when it starts, or when `game` changes to it. What you put into the folder later is there the next time.
+A mod begins with your settings of `id1` and keeps its own from then on. What you put into your own folder for `id1`, maps for example, is there in every mod too. Qooked reads the files of a game when it starts, or when `game` changes to it. What you put into a folder later is there the next time.
+
+The mission packs of the original are such folders, too: `./qooked -hipnotic` starts the first, `./qooked -rogue` the second. A mod that builds on one of them needs both: `./qooked -hipnotic -game mymod`, or `game mymod -hipnotic` in the console, also with `-rogue` and `-quoth`.
 
 Mods for QuakeSpasm that need its extensions should work: more entities, big maps (BSP2, 2PSB), coloured light (`.lit`), fog and skies, transparent things, the builtins that QuakeSpasm has. A mod with its own `progs.dat` has no chainsaw. Music as `.mp3`, `.flac` or `.opus`, replacement textures and maps of Half-Life or Quake 64 do not work.
 
@@ -393,6 +395,7 @@ Mods for QuakeSpasm that need its extensions should work: more entities, big map
 |---|---|
 | `-basedir DIR` | the folder with the game data: it holds `id1` |
 | `-game NAME` | play a mod; may be there more than once, the last one wins |
+| `-hipnotic`, `-rogue`, `-quoth` | play a mission pack, or a mod of `-game` that builds on it |
 | `-width N`, `-height N` | size of the window |
 | `-window`, `-fullscreen` | start in a window, or on the whole screen with all its pixels |
 | `-gpu N` | use graphics card number N, 1 is the first; otherwise Qooked takes the fastest |

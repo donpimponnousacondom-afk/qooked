@@ -39,9 +39,12 @@ void main() {
     lit *= 0.75 + 0.5 * n;
     glow = soft * (0.35 + 0.9 * n);
   } else if (i_glow.a >= 1.0) {                    // a body with an edge
+    // A flying drop is thick in front and thin behind.
+    float thin = i_uv.z > 0.3 ? mix(0.15, 1.0, tail) : 1.0;
+    r = length(vec2(i_uv.x / thin, max(abs(i_uv.y) - i_uv.z, 0.0)));
     a = smoothstep(1.0, 0.55, r) * mix(1.0, tail, step(0.01, i_uv.z));
     lit *= 0.7 + 0.6 * clamp(0.5 - 0.5 * i_uv.x, 0.0, 1.0);
-    if (i_id.x == FX_BLOOD) lit += i_color.rgb * 5.0 * smoothstep(0.45, 0.0, length(i_uv.xy - vec2(-0.3, i_uv.z + 0.3)));   // wet
+    if (i_id.x == FX_BLOOD) lit += i_color.rgb * 2.0 * smoothstep(0.45, 0.0, length(i_uv.xy - vec2(-0.3, i_uv.z + 0.3)));   // wet
     glow = a;
   } else {
     glow = mix(soft * soft, exp(-9.0 * r * r) * (1.0 - r), i_glow.a) * tail;

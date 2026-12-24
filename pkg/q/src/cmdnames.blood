@@ -26,7 +26,7 @@ const COMMANDS: str = """
 +zoom|zoom in to zoom_fov while held
 alias|alias <name> [commands]: a new command made of others
 apropos|apropos <text>: commands and settings that contain the text
-ban|ban <address> [mask]: who may not join this server
+ban|ban [address] [mask]: let nobody from there join; "ban off" ends it
 begin|sent by the client when it is ready to play
 bf|bonus flash
 bind|bind <key> [command]: what a key does
@@ -103,7 +103,7 @@ prespawn|sent by the client while it connects
 profile|the QuakeC functions that took the most time
 quit|end the program
 randmap|start a map picked at random
-reconnect|connect to the same server again
+reconnect|connect to the last server again
 record|record <name> [map]: record a demo
 reset|reset <setting>: back to its default
 resetall|all settings back to their defaults

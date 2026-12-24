@@ -245,7 +245,7 @@ priv fn Post.finish(mut p: Post, cx: q.Ctx, fr: Frame, sc: q.Scene, src: u32, bl
     p.white = paper_white(cx)
     // Behind a menu the scene is no brighter than the menu's paper, so that its letters can be read.
     let peak: f32 = 1.0
-    if fr.screen != 0 && !sc.paused { peak = std.f32.max(1.0, cx.cv.f(.RHdrPeak) / p.white) }
+    if fr.screen != 0 && !sc.paused && !sc.covered { peak = std.f32.max(1.0, cx.cv.f(.RHdrPeak) / p.white) }
     let curve: u32 = std.f32.clamp(cx.cv.f(.RTonemap), 0.0, 4.0).to_u32()
     over(fr, p.pipes.tone, w, h, [
         gpu.lo(at), gpu.hi(at), src, bloom, p.img.toned, curve, w, h, bits(cx.cv.f(.RExposure)),

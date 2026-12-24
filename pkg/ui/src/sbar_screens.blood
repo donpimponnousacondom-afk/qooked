@@ -24,21 +24,39 @@ priv fn draw_corners(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad
     if !full { return }
     // Powers, keys and runes above the ammunition, from the right.
     let x: f32 = -16.0
-    for i in 0i32..6 {
-        if !has(c, 1 << (17 + i)) { continue }
-        sb_pic(u, mut out, r, x, -44.0, one(u.sbar.items, i.to_u64()), 1.0)
+    let shown: Vec<Option<u32>> = []
+    for i in 0i32..6 { if has(c, 1 << (17 + i)) { shown.push(one(u.sbar.items, i.to_u64())) } }
+    if u.sbar.hipnotic { for i in 0i32..2 { if has(c, 1 << (24 + i)) { shown.push(one(u.sbar.hip_items, i.to_u64())) } } }
+    if u.sbar.rogue { for i in 0i32..2 { if has(c, 1 << (29 + i)) { shown.push(one(u.sbar.rogue_items, i.to_u64())) } } }
+    for p in shown {
+        sb_pic(u, mut out, r, x, -44.0, p, 1.0)
         x -= 18.0
     }
     if !u.sbar.rogue && !u.sbar.hipnotic { draw_sigils(u, c, mut out, r, x - 18.0, -44.0) }
     // Weapons as a column on the right edge, only those the player has. The first one of each kind of ammunition shows how much is left.
     let y: f32 = -64.0
+    if u.sbar.hipnotic {
+        for i in 0..4u64 {
+            // Laser, hammer and proximity gun, in the numbers of `hip_weapons`.
+            let (bit, of): (i32, u64) = [(q.HIT_LASER_CANNON_BIT, 0u64), (q.HIT_MJOLNIR_BIT, 1u64), (q.HIT_PROXIMITY_GUN_BIT, 4u64), (-1, 0u64)][i]
+            if bit < 0 || !has(c, 1 << bit) { continue }
+            sb_pic(u, mut out, r, -24.0, y, one(u.sbar.hip_weapons, flash(c, bit.to_u64(), 1 << bit) * 5 + of), 1.0)
+            y -= 18.0
+        }
+    }
+    // The five weapons of Dissolution of Eternity are other loads of the usual ones; the one in hand stands in the place of its own.
+    let load: u64 = 5
+    if u.sbar.rogue {
+        for i in 0..5u64 { if stat(c, q.STAT_ACTIVEWEAPON) == q.RIT_LAVA_NAILGUN << i.to_i32() { load = i } }
+    }
     let i: u64 = 7
     while i > 0 {
         i -= 1
         let bit: i32 = q.IT_SHOTGUN << i.to_i32()
         if !has(c, bit) { continue }
         let wide: f32 = if i == 6 { 48.0 } else { 24.0 }
-        sb_pic(u, mut out, r, -wide, y, one(u.sbar.weapons, flash(c, i, bit) * 7 + i), 1.0)
+        let face: Option<u32> = if load < 5 && i == load + 2 { one(u.sbar.rogue_weapons, load) } else { one(u.sbar.weapons, flash(c, i, bit) * 7 + i) }
+        sb_pic(u, mut out, r, -wide, y, face, 1.0)
         if i % 2 == 0 || !has(c, bit >> 1) { small_num(mut out, r, -wide - 26.0, y + 4.0, stat(c, q.STAT_SHELLS + (i / 2).to_i32())) }
         y -= 18.0
     }

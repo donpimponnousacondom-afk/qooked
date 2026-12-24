@@ -16,6 +16,8 @@ pub struct Ui {
     /// Lines of saved games for the menu, slot 0..19; the host fills it when `wants_saves` is set.
     pub saves: Vec<Option<str>> = []
     pub wants_saves: bool = false
+    /// The game folders that `game` knows, for Tab in the console; the host fills it.
+    pub mods: Vec<str> = []
     /// Servers in the local network, for the menu: name, map, players, address.
     pub servers: Vec<[str; 4]> = []
     pub wants_servers: bool = false

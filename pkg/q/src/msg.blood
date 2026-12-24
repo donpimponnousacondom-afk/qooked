@@ -113,8 +113,11 @@ pub fn MsgReader.string(mut r: MsgReader) -> str {
     if r.at < r.data.len() { r.at += 1 } else { r.bad = true }
     s
 }
+/// A place or an angle that came as a float. What no game can calculate with, "not a number" for example, becomes 0.
+pub fn sane(v: f32) -> f32 { if std.f32.abs(v) < 1.0e9 { v } else { 0.0 } }
+
 pub fn MsgReader.coord(mut r: MsgReader) -> f32 {
-    if r.flags & PRFL_FLOATCOORD != 0 { r.float() }
+    if r.flags & PRFL_FLOATCOORD != 0 { sane(r.float()) }
     else if r.flags & PRFL_INT32COORD != 0 { (r.long().to_f64() / 16.0).to_f32() }
     else if r.flags & PRFL_24BITCOORD != 0 { let s: i32 = r.short(); (s.to_f64() + r.byte().to_f64() / 255.0).to_f32() }
     else { (r.short().to_f64() * (1.0 / 8.0)).to_f32() }
@@ -125,10 +128,10 @@ pub fn MsgReader.coord3(mut r: MsgReader) -> Vec3 {
     v3(x, y, r.coord())
 }
 pub fn MsgReader.angle(mut r: MsgReader) -> f32 {
-    if r.flags & PRFL_FLOATANGLE != 0 { r.float() }
+    if r.flags & PRFL_FLOATANGLE != 0 { sane(r.float()) }
     else if r.flags & PRFL_SHORTANGLE != 0 { (r.short().to_f64() * (360.0 / 65536.0)).to_f32() }
     else { (r.char().to_f64() * (360.0 / 256.0)).to_f32() }
 }
 pub fn MsgReader.angle16(mut r: MsgReader) -> f32 {
-    if r.flags & PRFL_FLOATANGLE != 0 { r.float() } else { (r.short().to_f64() * (360.0 / 65536.0)).to_f32() }
+    if r.flags & PRFL_FLOATANGLE != 0 { sane(r.float()) } else { (r.short().to_f64() * (360.0 / 65536.0)).to_f32() }
 }
