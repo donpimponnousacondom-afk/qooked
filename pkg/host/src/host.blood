@@ -47,6 +47,8 @@ pub struct Game {
     /// Frames that ran the server, and errors that ended a game (Host_Error).
     pub ticks: u64 = 0
     pub errors: u64 = 0
+    /// A server without a player of its own (`-dedicated n`): no client, no screen; commands come in through `cx.cmd`.
+    pub dedicated: bool = false
 
     /// For comparing with the C reference.
     pub trace: Trace = Trace {}
@@ -64,12 +66,14 @@ pub struct Game {
     /// Every connection that a client of our server has.
     guests: Vec<u32> = []
     searching: bool = false
+    /// When `Net` was last told about players and rules.
+    told_at: f64 = -1.0
     fps_time: f64 = 0.0
     fps_frames: u32 = 0
 }
 
 /// Host_Init: everything ready, `exec quake.rc` waiting in the command buffer.
-/// Options: -game and -basedir belong to the program; -listen n, -port n, -skill n and "+command" are read here.
+/// Options: -game and -basedir belong to the program; -dedicated n, -listen n, -port n, -skill n and "+command" are read here.
 pub fn Game.new(move files: q.Files, args: Vec<str>) -> Game {
     let g = Game { args: args.clone() }
     g.cx.files = move files
@@ -78,7 +82,8 @@ pub fn Game.new(move files: q.Files, args: Vec<str>) -> Game {
     g.ui = ui.Ui.new(mut g.cx)
     g.options()
     g.cx.print("\n========= Qooked Initialized =========\n\n")
-    g.cx.cmd.insert("exec quake.rc\n")
+    // A dedicated server has no use for keys and settings of a player. It starts the map `start` if the command line names none.
+    g.cx.cmd.insert(if g.dedicated { "exec autoexec.cfg\nstuffcmds\n" } else { "exec quake.rc\n" })
     g
 }
 
@@ -91,6 +96,13 @@ priv fn Game.options(mut g: Game) {
             "-listen" => {
                 let n: i32 = if has { q.atoi(next) } else { 8 }
                 g.set_maxclients(n)
+            }
+            "-dedicated" => {
+                let n: i32 = if has { q.atoi(next) } else { 8 }
+                g.dedicated = true
+                g.sv.main.dedicated = true
+                g.set_maxclients(n)
+                g.net.listen(true, g.sv.maxclients, g.cx.cv.text(.Hostname))
             }
             "-port" => { if has { g.net.set_port(q.atoi(next).to_u16()) } }
             "-skill" => { if has { g.cx.cv.set(.Skill, next) } }
@@ -120,7 +132,7 @@ pub fn Game.shutdown(mut g: Game) {
     if g.quit { return }
     g.disconnect()
     g.shutdown_server(false)
-    g.write("config.cfg", g.config())
+    if !g.dedicated { g.write("config.cfg", g.config()) }
     g.quit = true
 }
 
@@ -156,16 +168,20 @@ pub fn Game.change_game(mut g: Game, move files: q.Files) {
     g.asked = false
     g.cx.files = move files
     g.cl = cl.Client.new()
+    let seats: u32 = g.sv.maxclients
     g.sv = sv.Server.new()
+    g.sv.maxclients = seats
+    g.sv.main.dedicated = g.dedicated
     for c in mut g.cx.cv.list { c.text = c.reset.clone(); c.value = q.atof(c.text).to_f32() }
     g.cx.cv.serial += 1
     g.cx.cmd = q.CmdBuf {}
+    if seats > 1 { g.cx.cv.set(.Deathmatch, "1") }
     let w: f32 = g.ui.w
     let h: f32 = g.ui.h
     g.ui = ui.Ui.new(mut g.cx)
     ui.resize(mut g.cx, mut g.ui, w, h)
     g.cx.print("\"game\" is now \"${g.cx.files.game}\"\n")
-    g.cx.cmd.insert("exec quake.rc\n")
+    g.cx.cmd.insert(if g.dedicated { "exec autoexec.cfg\nmap start\n" } else { "exec quake.rc\n" })
 }
 
 // Input. The program calls these before `frame`.

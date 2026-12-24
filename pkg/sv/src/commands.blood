@@ -305,7 +305,7 @@ fn spawn(mut cx: q.Ctx, mut sv: Server, c: u32) fails { q.Stop } {
         sv.vm.set_gu(progs.G_SELF, e)
         let connect: u32 = sv.vm.gu(progs.G_CLIENTCONNECT)
         execute(mut cx, mut sv, connect)?
-        if cx.realtime - sv.main.connected_at[c] <= sv.time { cx.dprint("${sv.clients[c].name} entered the game\n") }
+        if cx.realtime - sv.main.connected_at[c] <= sv.time { sys_print(mut cx, sv, "${sv.clients[c].name} entered the game\n") }
         let enter: u32 = sv.vm.gu(progs.G_PUTCLIENTINSERVER)
         execute(mut cx, mut sv, enter)?
     }
