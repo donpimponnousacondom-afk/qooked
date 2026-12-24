@@ -1,0 +1,131 @@
+// The chainsaw between two players over the network.
+namespace host
+
+const SAW: i32 = 128
+
+priv fn saw_files() -> q.Files needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f: q.Files = game_files("start")?
+    f.add_file("progs.dat", std.sys.Fs.read("assets/qooked/progs.dat")?)
+    for dir in ["progs", "gfx", "sound/weapons"] {
+        for e in std.sys.Fs.list("assets/qooked/$dir")? { f.add_file("$dir/${e.name}", std.sys.Fs.read("assets/qooked/$dir/${e.name}")?) }
+    }
+    f
+}
+
+/// Puts a player somewhere and lets him look along x, or against it.
+priv fn Lan.put(mut lan: Lan, e: u32, org: q.Vec3, yaw: f32) {
+    lan.games[0].sv.vm.set_v(e, progs.E_ORIGIN, org)
+    lan.games[0].sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {})
+    let _ = try { sv.link_edict(mut lan.games[0].cx, mut lan.games[0].sv, e, false)? } catch { _ => {} }
+    lan.games[e.to_u64()].cl.st.viewangles = q.v3(0.0, yaw, 0.0)
+}
+/// The sounds of the saw that player `i` has heard: entity, name and how far from where that entity is.
+priv struct Heard { ent: i32, name: str, off: f32, channel: i32 }
+priv fn Lan.hear(mut lan: Lan, frames: u64, i: u64, mut into: Vec<Heard>) {
+    for _ in 0..frames {
+        lan.run(1)
+        for s in lan.games[i].sounds {
+            if s is .Start { ent, channel, name, org, .. } {
+                if ent < 1 || ent > 2 { continue }
+                let off: f32 = org.sub(lan.games[0].sv.vm.v(ent.to_u32(), progs.E_ORIGIN)).length()
+                into.push(Heard { ent, name: name.clone(), off, channel })
+            }
+        }
+    }
+}
+/// Loops of the saw of player `ent` that sound at player `i`.
+priv fn Lan.loops(lan: Lan, i: u64, ent: i32) -> u64 {
+    let n: u64 = 0
+    for c in lan.games[i].mixer.chans {
+        if c.sfx < 0 || c.ent != ent { continue }
+        let s: snd.Sfx = lan.games[i].mixer.sfx[c.sfx.to_u64()]
+        if s.loopstart >= 0 && s.name.contains("saw") { n += 1 }
+    }
+    n
+}
+
+test "one player saws the other: message, sounds at the right place that end, a pack with the saw in it" {
+    provide { std.sys.Host } {
+        let lan: Lan = Lan { games: [], said: [] }
+        let files: q.Files = saw_files()?
+        lan.games.push(Game.new(files.clone(), ["-dedicated", "2"]))
+        lan.said.push("")
+        lan.join(files)
+        lan.join(files)
+        for i in 1..3u64 { lan.games[i].audible = true }
+        lan.run(40)
+        assert lan.playing() == 2
+        let at: q.Vec3 = lan.games[0].sv.vm.v(1, progs.E_ORIGIN)
+        lan.put(2, at.add(q.v3(48.0, 0.0, 0.0)), 180.0)
+        lan.put(1, at, 0.0)
+        // The victim has no saw, later he takes the one of the other.
+        lan.games[0].sv.vm.set_f(2, progs.E_ITEMS, 4097.0)
+        lan.say(2, "impulse 2")
+        lan.say(1, "impulse 1")
+        lan.say(1, "impulse 1")
+        let ears: Vec<Heard> = []
+        lan.hear(30, 2, mut ears)
+        if lan.games[0].sv.vm.f(1, progs.E_WEAPON) != 128.0 { lan.say(1, "impulse 1"); lan.hear(20, 2, mut ears) }
+        assert lan.games[1].cl.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] == SAW
+        lan.hear(120, 2, mut ears)
+        assert lan.loops(2, 1) == 1 && lan.loops(1, 1) == 1        // it idles, for both
+
+        lan.say(1, "+attack")
+        let frames: u64 = 0
+        while lan.games[0].sv.vm.f(2, progs.E_HEALTH) > 0.0 && frames < 400 { lan.hear(1, 2, mut ears); frames += 1 }
+        assert lan.games[0].sv.vm.f(2, progs.E_HEALTH) <= 0.0 && frames > 40
+        lan.hear(10, 2, mut ears)
+        lan.say(1, "-attack")
+        lan.hear(10, 2, mut ears)
+        let told: bool = false
+        for w in ["was cut down to size by bot1", "was sent home in several parcels by bot1", "went to pieces over bot1", "asked bot1 for a little off the top", "is now bot1's firewood"] {
+            if lan.said[2].contains("bot2 $w") && lan.said[1].contains("bot2 $w") { told = true }
+        }
+        assert told
+        assert lan.games[2].cl.st.scores[0].frags == 1 && lan.games[1].cl.st.scores[0].frags == 1
+        for name in ["weapons/saw_start.wav", "weapons/saw_idle.wav", "weapons/saw_rev.wav", "weapons/saw_flesh.wav", "weapons/saw_down.wav"] {
+            let known: bool = false
+            for h in ears {
+                if h.name != name || h.ent != 1 { continue }
+                known = true
+                assert h.off < 40.0
+            }
+            assert known
+        }
+
+        // The one with the saw dies: silence, and his pack has it.
+        lan.run(150)
+        lan.say(2, "+attack")
+        lan.run(20)
+        lan.say(2, "-attack")
+        lan.run(60)
+        assert lan.games[0].sv.vm.f(2, progs.E_HEALTH) > 0.0
+        lan.games[0].sv.vm.set_f(2, progs.E_ITEMS, 4097.0)
+        assert lan.loops(2, 1) == 1
+        lan.put(1, at, 0.0)
+        lan.put(2, at.add(q.v3(80.0, 0.0, 0.0)), 180.0)
+        lan.games[0].sv.vm.set_f(1, progs.E_HEALTH, 5.0)
+        lan.say(2, "+attack")
+        lan.run(10)
+        lan.say(2, "-attack")
+        lan.run(10)
+        assert lan.games[0].sv.vm.f(1, progs.E_HEALTH) <= 0.0
+        assert lan.loops(1, 1) == 0 && lan.loops(2, 1) == 0
+        lan.run(100)
+        let pack: u32 = 0
+        for e in 3..lan.games[0].sv.vm.num_edicts {
+            if lan.games[0].sv.vm.s(e, progs.E_MODEL) == "progs/backpack.mdl" && lan.games[0].sv.vm.f(e, progs.E_ITEMS) == 128.0 { pack = e }
+        }
+        assert pack != 0
+        lan.put(2, lan.games[0].sv.vm.v(pack, progs.E_ORIGIN).add(q.v3(0.0, 0.0, 26.0)), 0.0)
+        lan.run(20)
+        assert lan.games[2].cl.st.items & SAW != 0 && lan.said[2].contains("Chainsaw")
+        // Put away or left behind, it is silent too.
+        if lan.games[0].sv.vm.f(2, progs.E_WEAPON) != 128.0 { lan.say(2, "impulse 1") }
+        lan.run(150)
+        assert lan.loops(1, 2) == 1
+        lan.say(2, "disconnect")
+        lan.run(30)
+        assert lan.loops(1, 2) == 0
+    }
+}
