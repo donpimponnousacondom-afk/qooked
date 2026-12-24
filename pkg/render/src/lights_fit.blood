@@ -1,0 +1,264 @@
+// Finds how bright each lamp has to be so that all of them together give what the map's light maps show. The light maps are what the
+// mapper saw; lamps in the entity text only tell where the light comes from. The idea is Hexenlicht's (R102), the method another one:
+// thousands of samples of the light maps, rays to the lamps, then the update of Richardson and Lucy, which never gives a lamp less
+// than nothing and settles within a few rounds.
+namespace render
+
+/// A place on a wall that the light map knows, with its light for one style.
+@derive(Copy)
+priv struct Row { sum: q.Vec3 = q.Vec3 {}, want: q.Vec3 = q.Vec3 {} }
+
+@derive(Copy)
+priv struct Spot { pos: q.Vec3, n: q.Vec3, leaf: u32, first: u32, styles: [u8; 4] }
+
+/// A lamp that lights a row: `row` NO_ROW means that the light map holds nothing of the lamp's style there.
+@derive(Copy)
+priv struct Link { row: u32, lamp: u32, part: f32 }
+priv const NO_ROW: u32 = 0xffff_ffff
+
+pub struct Fit {
+    /// Places looked at, and rays traced.
+    pub spots: u64 = 0
+    pub links: u64 = 0
+    /// Average of |log2(sum of the lamps / light map)| over the places, before and after.
+    pub before: f32 = 0.0
+    pub after: f32 = 0.0
+    /// What the light map shows that no lamp explains (bounces, minimum light), and the whole sky's light, irradiance / pi, average.
+    pub ambient: q.Vec3 = q.Vec3 {}
+    pub dome: q.Vec3 = q.Vec3 {}
+}
+
+priv const SPOTS: u64 = 14_000
+priv const ROUNDS: u64 = 10
+/// How far a lamp's strength may move away from its entity.
+priv const LEAST: f32 = 0.06
+priv const MOST: f32 = 4.0
+
+@inline
+priv fn lum(c: q.Vec3) -> f32 { 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z }
+
+/// Changes the colours of the lamps, of the suns and of the sky's light in `m`.
+pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
+    let out: Fit = Fit {}
+    let spots: Vec<Spot> = []
+    let rows: Vec<Row> = []
+    take_spots(b, mut spots, mut rows)
+    out.spots = spots.len()
+    if spots.len() < 16 { return out }
+    let nlamps: u64 = m.list.len()
+    let all: Vec<Lamp> = Vec.with_capacity(nlamps + m.suns.len())
+    for l in m.list { all.push(l) }
+    for l in m.suns { all.push(l) }
+    let links: Vec<Link> = []
+    let pvs: Vec<u8> = []
+    for i in 0..all.len() {
+        if !all[i].sun { b.fat_pvs(all[i].org, mut pvs) }
+        link_lamp(b.nodes, b.planes, b.leafs, spots, all[i], i.to_u32(), pvs, mut links)
+    }
+    // Two more unknowns that are no lamps: the sky as a whole, and in each block of the map light that comes from everywhere.
+    let first_block: u64 = all.len() + 1
+    let had_dome: bool = lum(m.dome) > 0.0
+    if had_dome { link_dome(b, spots, all.len().to_u32(), mut links) }
+    let blocks: Map<u64, u32> = Map.new()
+    for s in spots { link_block(s, first_block, mut blocks, mut links) }
+    out.links = links.len()
+
+    let start: Vec<q.Vec3> = Vec.with_capacity(first_block + blocks.len())
+    for l in all { start.push(l.color) }
+    start.push(m.dome)
+    let level: Vec<q.Vec3> = block_levels(rows, links, first_block, blocks.len())
+    for v in level { start.push(v) }
+    let x: Vec<q.Vec3> = start.clone()
+    let up: Vec<q.Vec3> = Vec.filled(x.len(), q.Vec3 {})
+    let down: Vec<f32> = Vec.filled(x.len(), 0.0)
+    for round in 0..ROUNDS + 1 {
+        predict(mut rows, links, x)
+        if round == 0 { out.before = error_of(rows) }
+        if round == ROUNDS { break }
+        for i in 0..x.len() {
+            up[i] = q.Vec3 {}
+            down[i] = 0.0
+        }
+        weigh(rows, links, mut up, mut down)
+        for i in 0..x.len() {
+            if down[i] <= 0.0 { continue }
+            // A lamp that hardly anything was seen of keeps what its entity says.
+            let trust: f32 = 0.05
+            // Glowing surfaces are many small lamps that share one brightness, so each may end up far below what the entity says.
+            let least: f32 = if i < nlamps && m.list[i].surface { 0.0002 } else { LEAST }
+            x[i] = q.v3(step(x[i].x, start[i].x, up[i].x, down[i], trust, least), step(x[i].y, start[i].y, up[i].y, down[i], trust, least), step(x[i].z, start[i].z, up[i].z, down[i], trust, least))
+        }
+    }
+    out.after = error_of(rows)
+    for i in 0..nlamps { m.list[i].color = x[i] }
+    for i in 0..m.suns.len() { m.suns[i].color = x[nlamps + i] }
+    if had_dome { m.dome = x[all.len()] }
+    out.dome = m.dome
+    if blocks.len() > 0 {
+        for i in first_block..x.len() { out.ambient = out.ambient.add(x[i]) }
+        out.ambient = out.ambient.scale(1.0 / blocks.len().to_f32())
+    }
+    out
+}
+
+@inline
+priv fn step(x: f32, start: f32, up: f32, down: f32, trust: f32, least: f32) -> f32 {
+    std.f32.clamp(x * (up + trust) / (down + trust), start * least, start * MOST)
+}
+
+priv fn predict(mut rows: [Row], links: [Link], x: [q.Vec3]) {
+    for i in 0..rows.len() { rows[i].sum = q.Vec3 {} }
+    for k in links { if k.row != NO_ROW { rows[k.row].sum = rows[k.row].sum.ma(k.part, x[k.lamp]) } }
+}
+
+priv fn weigh(rows: [Row], links: [Link], mut up: [q.Vec3], mut down: [f32]) {
+    for k in links {
+        down[k.lamp] = down[k.lamp] + k.part
+        if k.row == NO_ROW { continue }
+        let r: Row = rows[k.row]
+        let q3: q.Vec3 = q.v3(r.want.x / std.f32.max(r.sum.x, 0.00001), r.want.y / std.f32.max(r.sum.y, 0.00001), r.want.z / std.f32.max(r.sum.z, 0.00001))
+        up[k.lamp] = up[k.lamp].ma(k.part, q3)
+    }
+}
+
+priv fn error_of(rows: [Row]) -> f32 {
+    let sum: f32 = 0.0
+    let n: f32 = 0.0
+    for r in rows {
+        let want: f32 = lum(r.want)
+        if want < 0.004 { continue }
+        // Bright places count more: that is where a wrong lamp shows.
+        let w: f32 = std.f32.min(want, 1.0)
+        sum += w * std.f32.abs(std.f32.log2(std.f32.max(lum(r.sum), 0.0001) / want))
+        n += w
+    }
+    if n > 0.0 { sum / n } else { 0.0 }
+}
+
+/// Places in the middle of light map samples, spread over all walls of the map.
+priv fn take_spots(b: model.Bsp, mut spots: Vec<Spot>, mut rows: Vec<Row>) {
+    let total: u64 = 0
+    let world: model.SubModel = b.submodels[0]
+    let last: u64 = (world.firstface + world.numfaces).to_u64()
+    for i in world.firstface.to_u64()..last { if b.faces[i].lightofs >= 0 && b.faces[i].kind is .Solid | .Fence { total += b.faces[i].light_w.to_u64() * b.faces[i].light_h.to_u64() } }
+    let every: u64 = std.num.max(total / (SPOTS * 5 / 4), 1)
+    let next: u64 = every / 2
+    let seen: u64 = 0
+    for i in world.firstface.to_u64()..last {
+        let f: model.Face = b.faces[i]
+        if f.lightofs < 0 || f.numstyles() == 0 || !(f.kind is .Solid | .Fence) { continue }
+        let count: u64 = f.light_w.to_u64() * f.light_h.to_u64()
+        while next < seen + count {
+            let k: u64 = next - seen
+            next += every
+            take_spot(b, f, k % f.light_w.to_u64(), k / f.light_w.to_u64(), mut spots, mut rows)
+        }
+        seen += count
+    }
+}
+
+priv fn take_spot(b: model.Bsp, f: model.Face, sx: u64, sy: u64, mut spots: Vec<Spot>, mut rows: Vec<Row>) {
+    let info: model.TexInfo = b.texinfo[f.texinfo]
+    let pl: model.Plane = b.planes[f.plane]
+    let n: q.Vec3 = if f.back { pl.normal.neg() } else { pl.normal }
+    let s: q.Vec3 = q.v3(info.s[0], info.s[1], info.s[2])
+    let t: q.Vec3 = q.v3(info.t[0], info.t[1], info.t[2])
+    // The place where both texture coordinates and the plane meet.
+    let tn: q.Vec3 = t.cross(pl.normal)
+    let det: f32 = s.dot(tn)
+    if std.f32.abs(det) < 0.0001 { return }
+    let ws: f32 = (f.light_s + sx.to_i32() * 16).to_f32() - info.s[3]
+    let wt: f32 = (f.light_t + sy.to_i32() * 16).to_f32() - info.t[3]
+    let p: q.Vec3 = tn.scale(ws).add(pl.normal.cross(s).scale(wt)).add(s.cross(t).scale(pl.dist)).scale(1.0 / det)
+    if !on_face(b, f, n, p) { return }
+    let at: q.Vec3 = p.ma(1.0, n)
+    let leaf: u32 = b.leaf_at(at)
+    if leaf == 0 || b.leafs[leaf].contents == q.CONTENTS_SOLID || b.leafs[leaf].contents == q.CONTENTS_LAVA { return }
+    let size: u64 = f.light_w.to_u64() * f.light_h.to_u64()
+    let raw: [q.Vec3; 4] = [q.Vec3 {}; 4]
+    let sum: q.Vec3 = q.Vec3 {}
+    for k in 0..f.numstyles() {
+        let o: u64 = (f.lightofs.to_u64() + k * size + sy * f.light_w.to_u64() + sx) * 3
+        if o + 2 >= b.light_rgb.len() { return }
+        raw[k] = q.v3(b.light_rgb[o].to_f32(), b.light_rgb[o + 1].to_f32(), b.light_rgb[o + 2].to_f32()).scale(1.0 / 128.0)
+        sum = sum.add(raw[k])
+    }
+    // Light maps are added as numbers for the screen. The power makes light of the sum, shared out by the parts.
+    let first: u64 = rows.len()
+    for k in 0..f.numstyles() { rows.push(Row { want: q.v3(share(raw[k].x, sum.x), share(raw[k].y, sum.y), share(raw[k].z, sum.z)) }) }
+    spots.push(Spot { pos: at, n, leaf, first: first.to_u32(), styles: f.styles })
+}
+
+@inline
+priv fn share(part: f32, sum: f32) -> f32 { if sum <= 0.0 { 0.0 } else { part * std.f32.pow(sum, 1.2) } }
+
+priv fn row_of(s: Spot, style: u32) -> u32 {
+    for k in 0u64..4 {
+        if s.styles[k] == 255 { break }
+        if s.styles[k] == style { return s.first + k.to_u32() }
+    }
+    NO_ROW
+}
+
+priv fn link_lamp(nodes: [model.Node], planes: [model.Plane], leafs: [model.Leaf], spots: [Spot], l: Lamp, number: u32, pvs: [u8], mut links: Vec<Link>) {
+    let bright: f32 = std.f32.max(l.color.x, std.f32.max(l.color.y, l.color.z))
+    for s in spots {
+        let to: q.Vec3 = if l.sun { l.org } else { l.org.sub(s.pos) }
+        let along: f32 = to.dot(s.n)
+        if along <= 0.0 { continue }
+        if !l.sun {
+            let d2: f32 = to.dot(to)
+            if d2 >= l.range * l.range || !model.sees(pvs, s.leaf) { continue }
+            along /= std.f32.max(std.f32.sqrt(d2), 0.001)
+        }
+        let part: f32 = l.reach(s.pos) * along
+        if part * bright < 0.0005 { continue }
+        let hit: i32 = sight(nodes, planes, leafs, 0, s.pos, if l.sun { s.pos.ma(16384.0, l.org) } else { l.org })
+        if hit != (if l.sun { q.CONTENTS_SKY } else { q.CONTENTS_EMPTY }) { continue }
+        links.push(Link { row: row_of(s, l.style), lamp: number, part })
+    }
+}
+
+/// How much of the sky a place sees, by a few rays.
+priv fn link_dome(b: model.Bsp, spots: [Spot], number: u32, mut links: Vec<Link>) {
+    for s in spots {
+        let hits: f32 = 0.0
+        for i in 0u64..6 {
+            let d: q.Vec3 = s.n
+            if i > 0 {
+                let side: q.Vec3 = if std.f32.abs(s.n.z) > 0.7 { q.v3(1.0, 0.0, 0.0) } else { q.v3(0.0, 0.0, 1.0) }
+                let t: q.Vec3 = side.cross(s.n).unit()
+                let u: q.Vec3 = s.n.cross(t)
+                let a: f32 = i.to_f32() * 1.2566371
+                d = s.n.ma(1.2 * std.f32.cos(a), t).ma(1.2 * std.f32.sin(a), u).unit()
+            }
+            if d.z <= 0.0 { continue }
+            if sight(b.nodes, b.planes, b.leafs, 0, s.pos, s.pos.ma(16384.0, d)) == q.CONTENTS_SKY { hits += 1.0 }
+        }
+        if hits > 0.0 { links.push(Link { row: row_of(s, 0), lamp: number, part: hits / 6.0 }) }
+    }
+}
+
+priv fn link_block(s: Spot, first: u64, mut blocks: Map<u64, u32>, mut links: Vec<Link>) {
+    let row: u32 = row_of(s, 0)
+    if row == NO_ROW { return }
+    let k: q.Vec3 = s.pos.scale(1.0 / 384.0).add(q.v3(512.0, 512.0, 512.0))
+    let key: u64 = k.x.to_u64() | k.y.to_u64() << 16 | k.z.to_u64() << 32
+    let at: u32 = blocks.len().to_u32()
+    if blocks.lookup(key) is .Some(old) { at = old } else { blocks.insert(key, at) }
+    links.push(Link { row, lamp: first.to_u32() + at, part: 1.0 })
+}
+
+/// What the everywhere light of each block starts with: a tenth of the light there.
+priv fn block_levels(rows: [Row], links: [Link], first: u64, count: u64) -> Vec<q.Vec3> {
+    let sum: Vec<q.Vec3> = Vec.filled(count, q.Vec3 {})
+    let n: Vec<f32> = Vec.filled(count, 0.0)
+    for k in links {
+        if k.lamp.to_u64() < first { continue }
+        let i: u64 = k.lamp.to_u64() - first
+        sum[i] = sum[i].add(rows[k.row].want)
+        n[i] = n[i] + 1.0
+    }
+    for i in 0..count { sum[i] = sum[i].scale(0.1 / std.f32.max(n[i], 1.0)).add(q.v3(0.0002, 0.0002, 0.0002)) }
+    sum
+}

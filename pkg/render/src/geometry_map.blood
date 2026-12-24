@@ -1,0 +1,154 @@
+// Faces of maps and small brush models as triangles, for drawing and for rays. Part of the scene job.
+namespace render
+
+/// Which part of its model a face belongs to, and its place within that part: liquids are sorted so that they can be drawn apart.
+priv fn bucket_of(k: model.FaceKind) -> u64 {
+    match k { .Fence => 1, .Lava => 2, .Water | .Slime => 3, .Teleport => 4, .Sky => 5, _ => 0 }
+}
+priv const PART_OF_BUCKET: [u64; 6] = [0, 1, 2, 2, 2, 3]
+
+/// Puts a map or small brush model on the GPU. `lit`: use its light map; small models take the light of the place they stand at.
+pub fn Geometry.add_bsp(mut g: Geometry, b: model.Bsp, tex: u32, lit: bool) -> BspMesh needs { gpu.Vk, Pod } fails { RenderError } {
+    let nfaces: u64 = b.faces.len()
+    // One corner per corner of each face, in the order of the file.
+    let verts: Vec<Vert> = Vec.with_capacity(b.face_verts.len())
+    let faces: Vec<Face> = Vec.with_capacity(nfaces)
+    let face0: u64 = g.faces.take(nfaces)?
+    let vert0: u64 = g.verts.take(b.face_verts.len())?
+    let has_light: bool = lit && b.light_rgb.len() >= 3
+    let light0: u64 = if has_light { g.lightmaps.take(b.light_rgb.len() / 3)? } else { 0 }
+    for i in 0..nfaces {
+        let f: model.Face = b.faces[i]
+        let info: model.TexInfo = b.texinfo[f.texinfo]
+        let n: q.Vec3 = b.planes[f.plane].normal
+        if f.back { n = n.neg() }
+        let w: f32 = b.textures[info.tex].w.to_f32()
+        let h: f32 = b.textures[info.tex].h.to_f32()
+        let pack: u32 = oct_pack(n)
+        let v0: u64 = f.firstvert.to_u64()
+        // Whole textures are taken off, so that the numbers stay small and exact.
+        let us: f32 = 0.0
+        let ut: f32 = 0.0
+        while verts.len() < v0 { verts.push(Vert {}) }
+        for k in 0..f.numverts.to_u64() {
+            let p: q.Vec3 = b.face_verts[v0 + k]
+            let s: f32 = tex_at(p, info.s) / w
+            let t: f32 = tex_at(p, info.t) / h
+            if k == 0 {
+                us = std.f32.floor(s)
+                ut = std.f32.floor(t)
+            }
+            verts.push(Vert { pos: p, normal: pack, uv: [s - us, t - ut], face: (face0 + i).to_u32() })
+        }
+        let light: u32 = if has_light && f.lightofs >= 0 { (light0 + f.lightofs.to_u64()).to_u32() } else { NONE }
+        let st: [u8; 4] = f.styles
+        faces.push(Face {
+            s: info.s, t: info.t, normal: n, tex: tex + info.tex, kind: f.kind.tag().to_u32()
+            styles: st[0].to_u32() | st[1].to_u32() << 8 | st[2].to_u32() << 16 | st[3].to_u32() << 24
+            light, light_w: f.light_w, light_h: f.light_h, light_s: f.light_s, light_t: f.light_t
+        })
+    }
+    let _ = put_verts(g.verts.buf, vert0, verts)
+    let _ = put_faces(g.faces.buf, face0, faces)
+    if has_light {
+        let n: u64 = b.light_rgb.len() / 3
+        let rgb: [u8] = b.light_rgb
+        let out: Vec<u32> = Vec.with_capacity(n)
+        for i in 0..n { out.push(rgb[i * 3].to_u32() | rgb[i * 3 + 1].to_u32() << 8 | rgb[i * 3 + 2].to_u32() << 16) }
+        let _ = gpu.Vk.buf_put_u32(g.lightmaps.buf, light0 * 4, out)
+    }
+    let mesh: BspMesh = BspMesh {}
+    let index: Vec<u32> = Vec.with_capacity(b.face_verts.len() * 3)
+    for m in b.submodels { mesh.subs.push(add_submodel(b, m, vert0.to_u32(), mut index)) }
+    let index0: u64 = g.indices.take(index.len())?
+    let _ = gpu.Vk.buf_put_u32(g.indices.buf, index0 * 4, index)
+    for i in 0..mesh.subs.len() {
+        for p in 0u64..4 { mesh.subs[i].first[p] += index0.to_u32() }
+        if g.trace { g.build_sub(mut mesh.subs[i])? }
+    }
+    mesh
+}
+
+@inline
+priv fn tex_at(p: q.Vec3, v: [f32; 4]) -> f32 {
+    (p.x.to_f64() * v[0].to_f64() + p.y.to_f64() * v[1].to_f64() + p.z.to_f64() * v[2].to_f64() + v[3].to_f64()).to_f32()
+}
+
+/// The indices of one submodel, part after part. Corners of the file run clockwise, ours do not.
+priv fn add_submodel(b: model.Bsp, m: model.SubModel, vert0: u32, mut index: Vec<u32>) -> SubMesh {
+    let out: SubMesh = SubMesh { mins: m.mins, maxs: m.maxs }
+    for bucket in 0u64..6 {
+        let part: u64 = PART_OF_BUCKET[bucket]
+        let before: u64 = index.len()
+        if out.count[part] == 0 { out.first[part] = before.to_u32() }
+        for i in m.firstface.to_u64()..m.firstface.to_u64() + m.numfaces.to_u64() {
+            let f: model.Face = b.faces[i]
+            if bucket_of(f.kind) != bucket { continue }
+            let v: u32 = vert0 + f.firstvert
+            for k in 2..f.numverts {
+                index.push(v)
+                index.push(v + k)
+                index.push(v + k - 1)
+            }
+        }
+        let n: u32 = (index.len() - before).to_u32()
+        out.count[part] += n
+        if part == 2 { out.liquid[bucket - 2] = n }
+    }
+    out
+}
+
+/// Ray structures of a submodel: solid and fence share one, the fence as triangles that the shader has to look at.
+pub fn Geometry.build_sub(mut g: Geometry, mut s: SubMesh) needs { gpu.Vk } fails { RenderError } {
+    let v: u64 = g.verts.addr()
+    let ix: u64 = g.indices.addr()
+    let n: u32 = g.verts.used.to_u32()
+    let geom: [gpu.Geom; 4] = [gpu.Geom {}; 4]
+    for p in 0u64..4 {
+        geom[p] = gpu.Geom { vertex_addr: v, index_addr: ix + s.first[p].to_u64() * 4, stride: 32, vertices: n, triangles: s.count[p] / 3, is_opaque: if p == 1 { 0 } else { 1 } }
+    }
+    if s.count[0] > 0 && s.count[1] > 0 {
+        s.blas[0] = static_blas([geom[0], geom[1]])?
+    } else if s.count[0] > 0 {
+        s.blas[0] = static_blas([geom[0]])?
+    } else if s.count[1] > 0 {
+        s.blas[0] = static_blas([geom[1]])?
+    }
+    if s.count[2] > 0 { s.blas[1] = static_blas([geom[2]])? }
+    if s.count[3] > 0 { s.blas[2] = static_blas([geom[3]])? }
+}
+
+priv fn static_blas(geoms: [gpu.Geom]) -> u32 needs { gpu.Vk } fails { RenderError } {
+    let b: u32 = gpu.Vk.blas_new(geoms, gpu.BLAS_FAST_TRACE | gpu.BLAS_COMPACT)
+    if b == 0 || gpu.Vk.blas_build(b, geoms, 0) != 0 { fail RenderError { why: "no ray structure: ${gpu.error_text()}" } }
+    b
+}
+
+/// Forgets all maps and small brush models.
+pub fn Geometry.drop_bsps(mut g: Geometry) needs { gpu.Vk } {
+    for m in g.bsps {
+        for s in m.subs {
+            for b in s.blas { if b != 0 { gpu.Vk.blas_free(b) } }
+        }
+    }
+    g.bsps.clear()
+}
+
+/// Whether the map's visibility data lets one see through water: some leaf of water sees one of air or the other way round
+/// (Mod_DetectWaterTrans of later engines).
+pub fn clear_water(b: model.Bsp) -> bool {
+    if b.vis.len() == 0 { return true }
+    let n: u64 = std.num.min(b.submodels[0].visleafs.to_u64() + 1, b.leafs.len())
+    let any: bool = false
+    let pvs: Vec<u8> = []
+    for i in 1..n {
+        let c: i32 = b.leafs[i].contents
+        if c != q.CONTENTS_WATER && c != q.CONTENTS_SLIME { continue }
+        any = true
+        b.leaf_pvs(i.to_u32(), mut pvs)
+        for k in 1..n {
+            if b.leafs[k].contents == q.CONTENTS_EMPTY && model.sees(pvs, k.to_u32()) { return true }
+        }
+    }
+    !any
+}

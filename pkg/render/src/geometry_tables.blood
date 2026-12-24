@@ -1,0 +1,72 @@
+// GPU tables that grow, and the small records that the CPU keeps about what lies in them. Part of the scene job.
+namespace render
+
+/// A GPU buffer of equal elements, filled from the front.
+@derive(Copy)
+pub struct Table { pub buf: u32 = 0, pub used: u64 = 0, pub cap: u64 = 0, pub stride: u64 = 4 }
+
+/// Makes room for `more` elements and returns the number of the first. What was there stays, but the buffer may be a new one:
+/// ask for its address afterwards.
+pub fn Table.take(mut t: Table, more: u64) -> u64 needs { gpu.Vk } fails { RenderError } {
+    let at: u64 = t.used
+    if at + more > t.cap || t.buf == 0 {
+        let cap: u64 = std.num.max(at + more, t.cap + t.cap / 2)
+        cap = std.num.max(cap, 1024)
+        let buf: u32 = gpu.Vk.buf_new(cap * t.stride, gpu.GPU)
+        if buf == 0 { fail RenderError { why: "no memory for the scene: ${gpu.error_text()}" } }
+        if t.buf != 0 {
+            if at > 0 { gpu.Vk.buf_copy(t.buf, 0, buf, 0, at * t.stride) }
+            gpu.Vk.buf_free(t.buf)
+        }
+        t.buf = buf
+        t.cap = cap
+    }
+    t.used = at + more
+    at
+}
+pub fn Table.addr(t: Table) -> u64 needs { gpu.Vk } { if t.buf == 0 { 0 } else { gpu.Vk.buf_addr(t.buf) } }
+
+/// One submodel of a map (0 is the map itself) or a small brush model.
+@derive(Copy)
+pub struct SubMesh {
+    /// First index and number of indices of its parts, PART_*.
+    pub first: [u32; 4] = [0; 4]
+    pub count: [u32; 4] = [0; 4]
+    /// The liquid part begins with lava, then come water and slime, then teleporters: indices of each.
+    pub liquid: [u32; 3] = [0; 3]
+    /// Ray structures: solid with fence, liquid, sky. 0: none.
+    pub blas: [u32; 3] = [0; 3]
+    pub mins: q.Vec3 = q.Vec3 {}
+    pub maxs: q.Vec3 = q.Vec3 {}
+}
+
+/// A file with faces. `subs` is empty until it is on the GPU.
+pub struct BspMesh { pub subs: Vec<SubMesh> = [] }
+
+/// An alias model on the GPU: its corners, triangles and poses never change.
+@derive(Copy)
+pub struct AliasMesh {
+    pub ready: bool = false
+    /// Corners after the seam was cut: first in the table of corners and how many.
+    pub first_corner: u32 = 0
+    pub corners: u32 = 0
+    pub first_index: u32 = 0
+    pub indices: u32 = 0
+    /// First packed corner of pose 0, corners of a pose in the file, number of poses.
+    pub first_pose: u32 = 0
+    pub pose_verts: u32 = 0
+    pub poses: u32 = 0
+    pub mins: q.Vec3 = q.Vec3 {}
+    pub maxs: q.Vec3 = q.Vec3 {}
+    /// It holds a light: a torch, a flame, a globe.
+    pub lamp: bool = false
+    pub holey: bool = false
+}
+
+/// What the last frame knows of a thing: where it was and where its corners were.
+@derive(Copy)
+pub struct Past { pub xform: [f32; 12], pub first_vert: u32 = 0, pub model: u32 = 0 }
+
+/// One call of draw: a part of a thing.
+@derive(Copy)
+pub struct DrawCall { pub inst: u32, pub first: u32, pub count: u32 }
