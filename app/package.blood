@@ -3,5 +3,5 @@ Package {
     src: "src"
     entry: "qooked.main"
     caps: [.Clock, .Env, .Fs, .Net, .Stdio]
-    deps: [Dep { name: "q" }, Dep { name: "model" }, Dep { name: "progs" }, Dep { name: "sv" }, Dep { name: "cl" }, Dep { name: "ui" }, Dep { name: "net", allow_ffi: true }, Dep { name: "snd" }, Dep { name: "host", allow_ffi: true }, Dep { name: "plat", allow_ffi: true }]
+    deps: [Dep { name: "q" }, Dep { name: "model" }, Dep { name: "progs" }, Dep { name: "sv" }, Dep { name: "cl" }, Dep { name: "ui" }, Dep { name: "net", allow_ffi: true }, Dep { name: "snd" }, Dep { name: "host", allow_ffi: true }, Dep { name: "plat", allow_ffi: true }, Dep { name: "gpu", allow_ffi: true }, Dep { name: "render", allow_ffi: true }]
 }
