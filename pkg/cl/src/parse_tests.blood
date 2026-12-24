@@ -255,6 +255,24 @@ test "a server that never ends its signon does not fill the memory, and record s
     assert g.c.cls.recording && g.c.p.head.len() == 1
 }
 
+test "a server that names ever new models is left, and one that wants the help shown again and again shows it once" {
+    let g: Rig = bare(666, 0)
+    for i in g.c.models.list.len()..MOST_MODELS + 1 { g.c.models.list.push(model.Model { name: "new$i", loaded: true }) }
+    let m: q.Msg = q.Msg.new(8000)
+    m.byte(q.SVC_SERVERINFO)
+    m.long(q.PROTOCOL_FITZQUAKE)
+    m.byte(1)
+    m.byte(0)
+    m.string("Endless")
+    m.string("maps/start.bsp"); m.string("")
+    m.string("a.wav"); m.string("")
+    assert arrive(mut g, m, 0.0).contains("too many models")
+    g = bare(666, 0)
+    m = msg(g, 1.0)
+    for _ in 0..500 { m.byte(q.SVC_SELLSCREEN) }
+    assert arrive(mut g, m, 0.0) == "" && g.cx.cmd.text == "help\n"
+}
+
 test "lightning has a piece every 30 units and starts at the player" {
     let g: Rig = bare(666, 0)
     assert arrive(mut g, msg(g, 0.95), 1.0) == ""

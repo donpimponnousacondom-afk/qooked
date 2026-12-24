@@ -114,6 +114,19 @@ test "a flood of commands from a stranger does not stop the picture" {
     }
 }
 
+test "a server that thought of ever new names of models leaves nothing behind, and the next game works" {
+    provide { std.sys.Host } {
+        let lan: Lan = guest()?
+        for i in 0..cl.MOST_MODELS + 1 { lan.games[1].cl.models.list.push(model.Model { name: "new$i", loaded: true }) }
+        lan.say(1, "disconnect")
+        lan.run(3)
+        assert lan.games[1].cl.models.list.is_empty() && lan.games[1].scene.world.is_none() && lan.games[1].errors == 0
+        lan.say(1, "connect 10.0.0.0")
+        lan.run(60)
+        assert lan.playing() == 1 && lan.games[1].cl.cls.signon == 4 && lan.games[1].cl.models.list.len() > 10
+    }
+}
+
 test "the server of the player's own program types into his console, as in C" {
     provide { std.sys.Host } {
         let g: Game = play("start")?
