@@ -156,7 +156,7 @@ pub struct Config {
 }
 
 /// What was started.
-@repr(C) @derive(Copy)
+@repr(C)
 pub struct Info {
     /// Name of the device, ended by a 0.
     pub name: [u8; 256] = [0; 256]
@@ -290,7 +290,7 @@ pub struct Instance {
 
 pub extern service Vk {
     // Start and end
-    fn init(cfg: Config, mut info: Info) -> u32 = "qvk_init"
+    fn init(config: Config, mut info: Info) -> u32 = "qvk_init"
     fn quit() = "qvk_quit"
     /// Where the validation layer lies if it is not installed: a folder with its .json file. Call it before `init`.
     /// `tools/deps/vulkan.sh` puts it into pkg/gpu/.deps/vulkan/layer.
