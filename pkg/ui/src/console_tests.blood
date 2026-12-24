@@ -389,3 +389,87 @@ test "Escape opens the menu, and the page for keys takes a bound key" {
     press(mut cx, mut u, c, 'w')
     assert u.dest == .Menu
 }
+
+test "the greeting of a server and warnings are bronze as in C" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    print(mut cx, mut u, "\x02\nFITZQUAKE 0.85 SERVER (123 CRC)\nplain\n")
+    assert row(u, 1) == bronze("FITZQUAKE 0.85 SERVER (123 CRC)")
+    assert row(u, 0) == "plain"
+    cx.warn("no such file\n")
+    let said: str = cx.take_out()
+    print(mut cx, mut u, said)
+    assert row(u, 0) == "${bronze("Warning: ")}no such file"
+    print(mut cx, mut u, "Warning")
+    assert row(u, 0) == "Warning"
+    assert take_sounds(mut u).is_empty()
+}
+
+test "what a script prints in the frame of a centre text stays in view" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    let out: Vec<q.Quad> = []
+    cx.cv.set(.Crosshair, "0")
+    cx.cv.set(.Viewsize, "120")
+    frames(mut cx, mut u, c, mut out, 100)
+    clear_notify(mut u.con)
+    print(mut cx, mut u, "You got the gold key\nYou hear a door\n")
+    c.st.center = "one\ntwo\nthree\nfour\nfive"
+    c.st.center_start = 5.0
+    c.st.center_off = 7.0
+    u.dest = .Message
+    frames(mut cx, mut u, c, mut out, 1)
+    let seen: Vec<str> = read_text(out)
+    assert seen[0] == "You got the gold key" && seen[1] == "You hear a door" && seen[2].starts_with("say:") && seen.len() == 3
+    // A line that is written again and again keeps one place.
+    clear_notify(mut u.con)
+    print(mut cx, mut u, "x\n")
+    for i in 0..9 { print(mut cx, mut u, "$i%\r") }
+    frames(mut cx, mut u, c, mut out, 1)
+    assert read_text(out)[0] == "x" && read_text(out)[1] == "8%" && read_text(out).len() == 3
+    // con_logcenterprint 0 logs nothing; in deathmatch only 2 logs.
+    for t in [("0", 0i32, false), ("1", 1, false), ("2", 1, true), ("1", 0, true)] {
+        let _ = cx.cv.set_name("con_logcenterprint", t.0)
+        c.st.gametype = t.1
+        let _ = run(mut cx, mut u, c, "clear")
+        // Another map may say the same again.
+        c.cls.signon = 0
+        frames(mut cx, mut u, c, mut out, 1)
+        c.cls.signon = 4
+        c.st.center_start += 1.0
+        frames(mut cx, mut u, c, mut out, 1)
+        assert q.from_bytes(con_dump(u.con)).contains("three") == t.2
+    }
+}
+
+test "pasted text never replaces, capitals do not cost letters, commands know no capitals" {
+    let cx = q.Ctx.new()
+    let u = plain(mut cx)
+    let c = playing_client()
+    u.dest = .Console
+    type_text(mut cx, mut u, c, "map end")
+    for _ in 0..3 { press(mut cx, mut u, c, q.K_LEFTARROW) }
+    press(mut cx, mut u, c, q.K_INS)
+    paste(mut u, "the")
+    assert input(u) == "map theend"
+    type_text(mut cx, mut u, c, "x")
+    assert input(u) == "map thexnd"
+    press(mut cx, mut u, c, q.K_ENTER)
+    cx.files.add_file("maps/E1M1.bsp", [0u8])
+    cx.files.add_file("maps/e1m2.bsp", [0u8])
+    type_text(mut cx, mut u, c, "map e1")
+    press(mut cx, mut u, c, q.K_TAB)
+    assert std.text.ascii_lower_str(input(u)) == "map e1m"
+    press(mut cx, mut u, c, q.K_ENTER)
+    assert run(mut cx, mut u, c, "BIND x Impulse 3") && binding(u, 'x') == "Impulse 3"
+    assert run(mut cx, mut u, c, "ToggleConsole") && u.dest == .Game
+    // The client zooms: fov, mouse and weapon together.
+    assert !run(mut cx, mut u, c, "+zoom")
+    let _ = cx.cv.set_name("cfg_unbindall", "0")
+    let out: Vec<q.Quad> = []
+    frames(mut cx, mut u, c, mut out, 1)
+    assert bindings_config(u) == "bind \"x\" \"Impulse 3\"\n"
+    assert run(mut cx, mut u, c, "screenshot bmp") && !u.wants_shot
+    assert run(mut cx, mut u, c, "screenshot") && u.wants_shot
+}

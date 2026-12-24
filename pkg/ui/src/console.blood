@@ -32,8 +32,11 @@ pub struct Console {
     pub x: u64 = 0
     /// The last thing was a carriage return: the next text replaces the line.
     pub cr: bool = false
-    /// con_times: when each of the last lines came, 0 for "do not show".
-    pub times: [f64; 4] = [0.0; 4]
+    /// The last lines for the notify area, a ring: number of the line and when it came (con_times), 0 for "do not show". Centre text
+    /// goes into the log without pushing out what else was printed in the same frame.
+    pub note_line: [u64; 4] = [0; 4]
+    pub note_time: [f64; 4] = [0.0; 4]
+    pub notes: u64 = 0
     /// Everything printed, to wrap it again when the width changes.
     pub raw: Vec<u8> = []
     /// con_backscroll, con_vislines (in units of the console layout)
@@ -68,8 +71,8 @@ pub struct Console {
     pub came_alone: bool = true
     /// scr_con_current in pixels
     pub height: f32 = 0.0
-    pub zoom_on: bool = false
-    pub zoom: f32 = 0.0
+    /// cfg_unbindall
+    pub unbind_first: bool = true
     pub turtle: u64 = 0
     pub ask_text: str = ""
     pub ask_yes: str = ""
@@ -93,7 +96,19 @@ priv fn con_resize(mut k: Console, width: u64) {
 }
 
 /// Con_ClearNotify
-pub fn clear_notify(mut k: Console) { k.times = [0.0; 4] }
+pub fn clear_notify(mut k: Console) { k.note_time = [0.0; 4] }
+
+/// Marks the newest line for the notify area.
+priv fn note(mut k: Console, now: f64) {
+    // A line that replaces the one before keeps its place.
+    let last: u64 = (k.notes + NOTIFY_LINES - 1) % NOTIFY_LINES
+    if k.note_line[last] != k.current || k.note_time[last] == 0.0 {
+        last = k.notes
+        k.notes = (k.notes + 1) % NOTIFY_LINES
+    }
+    k.note_line[last] = k.current
+    k.note_time[last] = now
+}
 
 /// Con_Linefeed
 priv fn line_feed(mut k: Console) {
@@ -115,12 +130,16 @@ priv fn most_back(k: Console) -> u64 {
 }
 
 /// Con_Print. `now` is when the lines came, 0 keeps them out of the notify area. A 1 or 2 at the start of a line makes that line
-/// bronze, because the text of a whole frame arrives in one piece.
+/// bronze, because the text of a whole frame arrives in one piece; empty lines after it do not count, or the greeting of the server
+/// would be white.
 priv fn put(mut k: Console, bytes: [u8], now: f64) {
     let n: u64 = bytes.len()
     let mask: u8 = 0
     let boundary: bool = true
     let fresh: bool = true
+    // The line has letters already.
+    let lit: bool = false
+    let gold_end: u64 = n
     for i in 0..n {
         let c: u8 = bytes[i]
         if c == 0 { continue }
@@ -129,6 +148,12 @@ priv fn put(mut k: Console, bytes: [u8], now: f64) {
             fresh = false
             continue
         }
+        // Con_Warning: only the first word is bronze.
+        if fresh && c == 'W' && begins(bytes, i, "Warning: ") {
+            mask = 128
+            gold_end = i + 9
+        }
+        if i == gold_end { mask = 0 }
         fresh = false
         // Bronze text keeps its spaces as 160.
         if (c & 127) <= 32 {
@@ -145,18 +170,20 @@ priv fn put(mut k: Console, bytes: [u8], now: f64) {
         }
         if k.x == 0 {
             line_feed(mut k)
-            k.times[k.current % NOTIFY_LINES] = now
+            if now != 0.0 { note(mut k, now) }
         }
         k.raw.push(if c == 10 || c == 13 { c } else { c | mask })
         if c == 10 {
             k.x = 0
-            mask = 0
+            if lit { mask = 0 }
             fresh = true
+            lit = false
         } else if c == 13 {
             k.x = 0
             k.cr = true
         } else {
             k.cells[(k.current % k.total) * k.width + k.x] = c | mask
+            lit = true
             k.x += 1
             if k.x >= k.width { k.x = 0 }
         }
@@ -168,6 +195,12 @@ priv fn put(mut k: Console, bytes: [u8], now: f64) {
         if keep + 1 < k.raw.len() { rest.push_bytes(k.raw.view_of()[keep + 1..]) }
         k.raw = rest
     }
+}
+
+priv fn begins(b: [u8], at: u64, s: str) -> bool {
+    if at + s.len() > b.len() { return false }
+    for i in 0..s.len() { if b[at + i] != s.byte(i) { return false } }
+    true
 }
 
 /// Text for the console (the host hands over cx.take_out() every frame). Control characters 1 and 2 at the start of a line make it
@@ -219,7 +252,7 @@ priv fn log_center(mut cx: q.Ctx, mut u: Ui, deathmatch: bool, s: str) {
         lines.push(q.from_bytes(l))
     }
     let body: str = center_lines(u, 40, lines)
-    // What a script prints just before must stay in view, so only these lines keep out of it.
+    // C clears the notify lines here, but what a script printed just before should stay in view.
     put(mut u.con, q.to_bytes("$bar$body$bar"), 0.0)
 }
 
@@ -267,14 +300,14 @@ priv fn draw_notify(cx: q.Ctx, u: Ui, mut out: Vec<q.Quad>) {
     let s: f32 = con_scale(cx, u)
     let y: f32 = 0.0
     let stay: f64 = cx.cv.f(.ConNotifytime).to_f64()
-    let first: u64 = if u.con.current >= NOTIFY_LINES { u.con.current - NOTIFY_LINES + 1 } else { 1 }
-    for i in first..u.con.current + 1 {
-        let came: f64 = u.con.times[i % NOTIFY_LINES]
+    for i in 0..NOTIFY_LINES {
+        let at: u64 = (u.con.notes + i) % NOTIFY_LINES
+        let came: f64 = u.con.note_time[at]
         if came == 0.0 { continue }
         let left: f64 = stay - (cx.realtime - came)
         if left < 0.0 { continue }
         let alpha: f32 = std.f32.min((left / 0.33).to_f32(), 1.0)
-        draw_line(u.con, mut out, i, 0.0, y, s, white_alpha(alpha))
+        draw_line(u.con, mut out, u.con.note_line[at], 0.0, y, s, white_alpha(alpha))
         y += 8.0 * s
     }
     if u.dest != .Message { return }
