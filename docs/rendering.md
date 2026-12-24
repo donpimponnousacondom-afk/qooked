@@ -135,10 +135,14 @@ mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, bla
   Tiles are polished stone: as metal the floors of the base lost their brown.
 - **Lava** is shown at 3.3 times white, so that its crust still has a pattern. What it lights gets a little more, and yellower (`LAVA_HEAT`), or everything around
   it turns one flat red.
-- **Liquids** keep a trace of light of their own, because Quake never lit them; slime more, with scum that drifts on it.
+- **Liquids** keep a trace of light of their own, because Quake never lit them; slime more, with scum that drifts on it. From inside, water hides half
+  of what is 600 units away, no more: Quake's water was only a tint, and murk outshines its dark walls as easily as haze does.
 - **Without rays** (`r_rt 0`, `r_quality 0`) the picture has to stay within a fifth of the ray traced one. Joints of the relief darken the light map (`direct_flat.comp`), a
-  map's fog is lit a little everywhere (`BLIND`), liquids take the light of the ground below them and glitter only with lamps that one can see.
+  map's fog is lit a little everywhere (`BLIND`), liquids take the light of the ground below them and glitter only with lamps that one can see. Halls with large lava pools miss the fifth: there
+  the light map gives the walls more than our bounced light, and the picture is up to a half brighter.
 - **The gun** never gets less light than Quake gives it (24 of 255), or it is a black shape in a dark room.
+- **Ammo and health boxes** (`ITEM_GLOW`) keep a third of the light map that Quake gives them wherever they lie. With rays alone a box in a corner without a lamp
+  was a black hole with bright edges.
 
 ## Settings
 
