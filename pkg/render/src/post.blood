@@ -11,8 +11,8 @@ namespace render
 struct PostImages {
     /// This frame's and the last frame's picture, taking turns.
     hist: [u32; 2] = [0; 2]
-    /// How often in a row the past was wrong, for each pixel (post_taa.comp).
-    doubt: [u32; 2] = [0; 2]
+    /// What antialiasing remembers of each pixel besides its colour (post_taa.comp).
+    notes: [u32; 2] = [0; 2]
     blurred: u32 = 0
     toned: u32 = 0
     /// Fastest motion of each tile, then of its neighbours too.
@@ -88,7 +88,7 @@ pub fn Post.new(mut cx: q.Ctx, mut sh: Shaders) -> Post needs { gpu.Vk, Pod } fa
 
 priv fn Post.drop_images(mut p: Post) needs { gpu.Vk } {
     for i in p.img.hist { if i != 0 { gpu.Vk.img_free(i) } }
-    for i in p.img.doubt { if i != 0 { gpu.Vk.img_free(i) } }
+    for i in p.img.notes { if i != 0 { gpu.Vk.img_free(i) } }
     for i in p.img.tiles { if i != 0 { gpu.Vk.img_free(i) } }
     if p.img.blurred != 0 { gpu.Vk.img_free(p.img.blurred) }
     if p.img.toned != 0 { gpu.Vk.img_free(p.img.toned) }
@@ -112,8 +112,8 @@ pub fn Post.resize(mut p: Post, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Po
 
     p.img.hist[0] = new_image(w, h, gpu.FMT_RGBA16F, RW)?
     p.img.hist[1] = new_image(w, h, gpu.FMT_RGBA16F, RW)?
-    p.img.doubt[0] = new_image(w, h, gpu.FMT_R8, RW)?
-    p.img.doubt[1] = new_image(w, h, gpu.FMT_R8, RW)?
+    p.img.notes[0] = new_image(w, h, gpu.FMT_RGBA8, RW)?
+    p.img.notes[1] = new_image(w, h, gpu.FMT_RGBA8, RW)?
     p.img.blurred = new_image(w, h, gpu.FMT_RGBA16F, RW)?
     p.img.toned = new_image(w, h, gpu.FMT_RGBA16F, RW)?
     p.img.tile = std.num.max(8, h / 45)
@@ -149,7 +149,7 @@ pub fn Post.run(mut p: Post, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene) needs { 
     let now: u32 = p.img.hist[p.count % 2]
     if cx.cv.on(.RTaa) {
         let last: u32 = p.img.hist[(p.count + 1) % 2]
-        over(fr, p.pipes.taa, w, h, [fr.d.img.hdr, last, now, if cut || !p.over_time { 1 } else { 0 }, w, h, p.img.doubt[(p.count + 1) % 2], p.img.doubt[p.count % 2]])
+        over(fr, p.pipes.taa, w, h, [fr.d.img.hdr, last, now, if cut || !p.over_time { 1 } else { 0 }, w, h, p.img.notes[(p.count + 1) % 2], p.img.notes[p.count % 2]])
         p.over_time = true
     } else {
         over(fr, p.pipes.fxaa, w, h, [fr.d.img.hdr, now, w, h])

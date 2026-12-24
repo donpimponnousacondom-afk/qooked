@@ -2,10 +2,11 @@
 #extension GL_GOOGLE_include_directive : require
 // Antialiasing over time: gathers the shifted pictures of many frames into one that is sharper than each of them, at the size of the
 // window. Ideas: Karis 2014 (closest depth, tone weights), Salvi 2016 (variance clipping), Yang et al. 2020 (weights of samples).
-// dst.a: how many samples a pixel is made of. doubt: for how many frames in a row the past did not fit to the new picture.
+// dst.a: how many samples a pixel is made of. notes: x for how many frames in a row the past did not fit to the new picture,
+// yz the motion that was used, so that the next frame knows whether something else moved here.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint src; uint hist; uint dst; uint cut; uvec2 size; uint doubt_old; uint doubt_new;)
+PUSH(uint src; uint hist; uint dst; uint cut; uvec2 size; uint notes_old; uint notes_new;)
 #include "view.glsl"
 #include "post_curve.glsl"
 
@@ -30,6 +31,10 @@ vec4 history(vec2 uv) {
   w += w12.x * w0.y + w0.x * w12.y + w3.x * w12.y + w12.x * w3.y;
   return vec4(max(s / w, vec3(0)), mid.a);
 }
+
+// Motion in pixels of the window as two bytes, finer where it is slow.
+vec2 pack_motion(vec2 m) { return clamp(sign(m) * sqrt(abs(m) / 256.0), -1.0, 1.0) * (127.0 / 255.0) + 128.0 / 255.0; }
+vec2 unpack_motion(vec2 b) { vec2 m = (b * 255.0 - 128.0) / 127.0; return m * abs(m) * 256.0; }
 
 // Pulls a colour to the middle of a box until it is inside.
 vec3 clip_box(vec3 mid, vec3 half_size, vec3 c, out float far) {
@@ -83,28 +88,36 @@ void main() {
       front = true;
     }
   }
-  vec2 was = uv + motion.xy;
-  float had = 0.0;
+  vec2 was = uv + motion.xy, step_ = motion.xy * vec2(pc.size);
+  float had = 0.0, fits = 0.0;
+  bool other = false;        // something else moved over this place
   vec3 old = now;
   if (pc.cut == 0u && all(greaterThan(was, vec2(0))) && all(lessThan(was, vec2(1))) && (flags & GB_NOPAST) == 0) {
     vec4 h = history(was);
     old = to_ycocg(h.rgb);
     had = h.a;
+    vec4 note = FETCH(pc.notes_old, clamp(ivec2(was * vec2(pc.size)), ivec2(0), ivec2(pc.size) - 1));
+    fits = note.x;
+    vec2 went = unpack_motion(note.yz);
+    other = length(went - step_) > 1.0 + 0.3 * max(length(went), length(step_));
     // Was something else in front here? Then the past shows that and not this.
     if (F.img.prev_viewz != 0 && !front && near < SKY_Z * 0.5) {
       float want = near + motion.z;
       vec2 pp = was * rsize + F.prev_jitter - 0.5;
       ivec2 b = ivec2(floor(pp));
-      float best = 1e9;
+      float best = 1e9, front_was = 1e9;
       for (int i = 0; i < 4; i++) {
         float z = FETCH(F.img.prev_viewz, clamp(b + ivec2(i & 1, i >> 1), ivec2(0), last)).r;
         best = min(best, abs(z - want));
+        front_was = min(front_was, z);
       }
       had *= 1.0 - smoothstep(0.05, 0.15, best / max(want, 8.0));
+      // Its rim, half of it and half of this: nothing to keep.
+      if (other && front_was < want * 0.9) had = 0.0;
     }
   }
 
-  float speed = length(motion.xy * vec2(pc.size));
+  float speed = length(step_);
   float moving = clamp(speed * 2.0, 0.0, 1.0), doubt = 0.0;
   if (had > 0.0) {
     m1 /= 9.0;
@@ -114,14 +127,14 @@ void main() {
     vec3 inside = clip_box(mix(m1, now, 0.25), half_size, old, far);
     // A thin bar is missed by a frame now and then, and its past must live through that. A light that changed disagrees in every
     // frame: after two or three of them the past gives way.
-    doubt = far > 1.0 ? textureLod(S2D(pc.doubt_old, LINEAR_CLAMP), was, 0.0).r * 8.0 + 1.0 : 0.0;
-    float give = far > 1.0 ? smoothstep(mix(1.0, 0.0, moving), mix(3.5, 2.5, moving), doubt) : 1.0;
+    doubt = far > 1.0 ? fits * 8.0 + 1.0 : 0.0;
+    float give = far > 1.0 && !other ? smoothstep(mix(1.0, 0.0, moving), mix(3.5, 2.5, moving), doubt) : 1.0;
     had *= mix(1.0, 0.35, give * clamp((far - 1.0) * 0.5, 0.0, 1.0));
     old = mix(old, inside, give);
-    had = min(had, mix(mix(24.0, 10.0, moving), 0.6, trust));
+    had = min(had, mix(mix(32.0, 10.0, moving), 0.6, trust));
   }
   float total = had + amount;
   vec3 res = unsqueeze(clamp(from_ycocg(mix(now, old, had / total)), vec3(0), vec3(0.9998)));
   imageStore(img2d[pc.dst], px, vec4(res, total));
-  imageStore(img2d[pc.doubt_new], px, vec4(min(doubt, 8.0) / 8.0));
+  imageStore(img2d[pc.notes_new], px, vec4(min(doubt, 8.0) / 8.0, pack_motion(step_), 1.0));
 }
