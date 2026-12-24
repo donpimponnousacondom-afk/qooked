@@ -4,6 +4,7 @@ namespace render
 
 pub struct Direct {
     light: u32 = 0
+    truth: u32 = 0
     time: u32 = 0
     blur: u32 = 0
     flat: u32 = 0
@@ -26,6 +27,7 @@ pub struct Direct {
 pub fn Direct.new(mut cx: q.Ctx, mut sh: Shaders) -> Direct needs { gpu.Vk, Pod } fails { RenderError } {
     let d: Direct = Direct {}
     d.light = sh.compute(cx, "direct_light.comp")?
+    d.truth = sh.compute(cx, "direct_truth.comp")?
     d.time = sh.compute(cx, "direct_time.comp")?
     d.blur = sh.compute(cx, "direct_blur.comp")?
     d.flat = sh.compute(cx, "direct_flat.comp")?
@@ -69,7 +71,7 @@ pub fn Direct.run(mut d: Direct, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod }
         over(fr, d.flat, w, h, [if cx.cv.on(.RContact) { 1 } else { 0 }])
         return
     }
-    over(fr, d.light, w, h, [d.work[0], rays, d.test_mode])
+    over(fr, if d.test_mode == 1 && rays > 0 { d.truth } else { d.light }, w, h, [d.work[0], rays])
     let rest: u32 = if d.rest { 1 } else { 0 }
     if rays == 0 || d.test_mode == 1 || d.test_mode == 2 {
         gpu.Vk.img_clear(d.variance[0], [0.0, 0.0, 0.0, 0.0])
