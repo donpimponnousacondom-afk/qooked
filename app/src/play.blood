@@ -93,6 +93,10 @@ pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk,
 pub fn no_window(why: str) -> str {
     let out: str = "Qooked could not open its window.\n$why"
     let small: str = std.text.ascii_lower_str(why)
+    if std.os.target() is .Windows {
+        if small.contains("vulkan") { out.push("\n\nQooked draws with Vulkan 1.3. Install the current driver of your graphics card, from NVIDIA, AMD or Intel.") }
+        return out
+    }
     if small.contains("vulkan") {
         out.push("\n\nQooked draws with Vulkan 1.3. Install the driver of your graphics card\n(package mesa-vulkan-drivers, vulkan-radeon, vulkan-intel or nvidia-utils).\nThe program vulkaninfo tells whether it works.")
     } else {
@@ -391,8 +395,17 @@ priv fn Desk.start_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod }
     d.alive = true
     let rays: str = if d.r.info.ray_query != 0 { "with ray tracing" } else { "without ray tracing: light comes from the light maps" }
     d.g.cx.print("${text_of(d.r.info.name)}, ${text_of(d.r.info.driver)}, $rays\n")
+    d.g.cx.print("${screen_text(d.r.info, i)}\n")
     if d.r.info.devices > 1 { d.g.cx.print("${d.r.info.devices} graphics cards, -gpu N picks another one\n") }
     if d.o.validate && d.r.info.validation == 0 { d.g.cx.warn("the validation layer is not there\n") }
+}
+
+/// For reports of players: what the card can do and what the screen gets.
+priv fn screen_text(c: gpu.Info, i: plat.HostInfo) -> str {
+    let v: u32 = c.api_version
+    let gets: str = if c.swap_hdr == 1 { "HDR (scRGB)" } else if c.swap_hdr == 2 { "HDR10" } else { "SDR" }
+    let desktop: str = if i.hdr { "HDR" } else { "SDR" }
+    "Vulkan ${(v >> 22) & 127}.${(v >> 12) & 1023}.${v & 4095}, ${c.memory_mb} MB, ray queries ${if c.ray_query != 0 { "yes" } else { "no" }}, picture ${c.swap_w} x ${c.swap_h} $gets, desktop $desktop, ${i.refresh_hz} Hz"
 }
 
 priv fn no_vulkan(why: str) -> str {

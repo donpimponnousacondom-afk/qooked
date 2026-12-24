@@ -122,6 +122,17 @@ pub layer Host.Null: Host {
 /// after its window closed. False if there is no display.
 pub fn alert(title: str, text: str) -> bool needs { Sdl } { Sdl.alert(title, text) }
 
+/// The folder the program lies in, with `/` between the names and none at the end. Empty if the system does not say. Works without `Host`.
+pub fn program_folder() -> str needs { Sdl } { folder(sdl_text(Sdl.program_dir())) }
+/// The player's folder for `app`, written like `program_folder`. It is made if missing. On Windows %APPDATA%/app.
+pub fn save_folder(app: str) -> str needs { Sdl } { folder(sdl_text(Sdl.save_dir("", app))) }
+priv fn folder(s: str) -> str {
+    if s == "none" || s == "?" { return "" }
+    let out: str = s.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") { out = out[..out.len() - 1].clone() }
+    out
+}
+
 priv fn sdl_poll(mut out: [HostEvent]) -> u64 needs { Sdl } {
     let n: u64 = Sdl.poll(mut out)
     for i in 0..n { out[i].key = event_key(out[i]) }
