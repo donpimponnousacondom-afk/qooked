@@ -77,6 +77,7 @@ fn toggle_move(mut cx: q.Ctx, mut sv: Server, c: u32, a: q.Args, movetype: i32, 
     let e: u32 = sv.clients[c].edict
     let on: bool = if a.len() == 2 { q.atof(a.at(1)) != 0.0 } else { sv.vm.f(e, progs.E_MOVETYPE) != movetype.to_f32() }
     let next: i32 = if on { movetype } else { q.MOVETYPE_WALK }
+    if movetype == q.MOVETYPE_NOCLIP { sv.main.noclip = on }
     sv.vm.set_f(e, progs.E_MOVETYPE, next.to_f32())
     client_print(mut sv, c, if on { "$what ON\n" } else { "$what OFF\n" })
 }
@@ -96,6 +97,7 @@ fn set_position(mut cx: q.Ctx, mut sv: Server, c: u32, a: q.Args) fails { q.Stop
         return
     }
     if sv.vm.f(e, progs.E_MOVETYPE) != q.MOVETYPE_NOCLIP.to_f32() {
+        sv.main.noclip = true
         sv.vm.set_f(e, progs.E_MOVETYPE, q.MOVETYPE_NOCLIP.to_f32())
         client_print(mut sv, c, "noclip ON\n")
     }
@@ -305,7 +307,7 @@ fn spawn(mut cx: q.Ctx, mut sv: Server, c: u32) fails { q.Stop } {
         sv.vm.set_gu(progs.G_SELF, e)
         let connect: u32 = sv.vm.gu(progs.G_CLIENTCONNECT)
         execute(mut cx, mut sv, connect)?
-        if cx.realtime - sv.main.connected_at[c] <= sv.time { cx.dprint("${sv.clients[c].name} entered the game\n") }
+        if cx.realtime - sv.main.connected_at[c] <= sv.time { sys_print(mut cx, sv, "${sv.clients[c].name} entered the game\n") }
         let enter: u32 = sv.vm.gu(progs.G_PUTCLIENTINSERVER)
         execute(mut cx, mut sv, enter)?
     }

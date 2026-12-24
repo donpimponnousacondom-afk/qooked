@@ -1,0 +1,67 @@
+namespace qooked.pace
+
+test "frames keep an exact rate, whatever each of them takes" {
+    let p: Pace = Pace {}
+    let now: u64 = 5_000_000_000
+    let step: u64 = interval(144.0)
+    let _ = p.wait(now, step)
+    let begun: u64 = now
+    let took: [u64; 5] = [1_000_000, 6_900_000, 9_000_000, 0, 3_000_000]
+    for i in 0u64..1440 {
+        let rest: u64 = p.wait(now, step)
+        assert rest <= step
+        now += rest + took[i % 5]
+    }
+    let secs: f64 = (now - begun).to_f64() / 1.0e9
+    assert std.f64.abs(secs - 10.0) < 0.02
+}
+
+test "after a long pause no frame is caught up, and a new rate counts at once" {
+    let p: Pace = Pace {}
+    let now: u64 = 1_000_000_000
+    let _ = p.wait(now, interval(100.0))
+    now += 60_000_000_000
+    assert p.wait(now, interval(100.0)) == 0
+    assert p.wait(now, interval(100.0)) == 10_000_000
+    // From 10 to 1000 frames a second.
+    let _ = p.wait(now, interval(10.0))
+    assert p.wait(now, interval(1000.0)) <= 1_000_000
+    assert interval(0.0) == 100_000_000 && interval(9999.0) == 1_000_000
+    assert step(0) == 0.0 && step(3_600_000_000_000) == 1.0 && step(16_000_000) == 0.016
+}
+
+/// Plays `secs` seconds with frames of the given lengths and says how often the card ran dry.
+priv fn dry(frames: [f64], secs: f64) -> u64 {
+    let s: Stock = Stock { hz: 48000 }
+    let queued: u64 = 0
+    let gaps: u64 = 0
+    let at: f64 = 0.0
+    let last: f64 = 0.0
+    let i: u64 = 0
+    while at < secs {
+        queued += s.missing(queued, last)
+        last = frames[i % frames.len()]
+        let used: u64 = (last * 48000.0).to_u64()
+        if used > queued { gaps += 1; queued = 0 } else { queued -= used }
+        at += last
+        i += 1
+    }
+    gaps
+}
+
+test "the sound never runs dry between frames and never waits long" {
+    assert dry([0.0333], 10.0) == 0
+    assert dry([0.004, 0.0333, 0.040, 0.006], 10.0) == 0
+    assert dry([0.1], 10.0) <= 1
+    let s: Stock = Stock { hz: 44100 }
+    let first: u64 = s.missing(0, 0.004)
+    assert first == 2205
+    assert s.missing(2205, 0.004) == 0 && s.missing(3000, 0.004) == 0
+}
+
+test "a cross fade starts with the old sound and ends with the new" {
+    let old: Vec<f32> = Vec.filled(8, 1.0)
+    let new: Vec<f32> = Vec.filled(8, 0.0)
+    cross_fade(old, mut new, 4)
+    assert new[0] == 0.875 && new[1] == 0.875 && new[6] == 0.125 && new[7] == 0.125
+}

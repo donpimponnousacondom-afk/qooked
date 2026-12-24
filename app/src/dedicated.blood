@@ -1,0 +1,97 @@
+// `qooked -dedicated`: a server on a terminal (the other half of main_sdl.c). No window, no sound, no Vulkan.
+namespace qooked.dedicated
+
+/// Lines typed on the terminal, read without waiting for one.
+priv struct Typed {
+    /// Standard input can be asked whether something waits. A file or /dev/null cannot, and is read at once.
+    polls: bool = false
+    done: bool = false
+    /// The start of a line that is not finished.
+    rest: str = ""
+}
+
+pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
+    let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
+    let base: str = r.setup.base.clone()
+    let qooked.Ready { o, setup, share, files } = move r
+    let args: Vec<str> = o.args.clone()
+    let g: host.Game = host.Game.new(move files, args)
+    g.mods = qooked.folders.games(base)
+    g.paced = true
+    // Without this a signal would end the program in the middle of a frame, and nobody would say goodbye to the players.
+    let watch: std.sys.SignalWatcher = std.sys.Signals.open([.Int, .Term, .Hup]) catch {
+        _ => { std.sys.Stdio.eprintln("qooked: signals cannot be watched"); return qooked.EXIT_FAILED }
+    }
+    let sock: net.Socket = net.Socket.new()
+    let typed: Typed = Typed {}
+    let input: std.sys.Poller = std.sys.Poll.open() catch {
+        _ => {
+            std.sys.Signals.close(move watch) ?? ()
+            return qooked.EXIT_FAILED
+        }
+    }
+    typed.polls = (try std.sys.Poll.register(mut input, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))).is_ok()
+    let last: u64 = std.sys.Clock.now()
+    let pace: qooked.pace.Pace = qooked.pace.Pace {}
+    while !g.quit {
+        let each: f32 = 1.0 / std.f32.clamp(g.cx.cv.f(.SysTicrate), 0.001, 0.1)
+        let rest: u64 = pace.wait(std.sys.Clock.now(), qooked.pace.interval(each))
+        // A signal ends the wait.
+        let got: Option<std.sys.Signal> = std.sys.Signals.wait(watch, .Some(rest)) ?? .None
+        if got is .Some(s) {
+            g.cx.print("The server ends ($s).\n")
+            break
+        }
+        let now: u64 = std.sys.Clock.now()
+        for line in typed.lines(mut input) { g.cx.cmd.add("$line\n") }
+        net.pump(mut g.net, mut sock, g.cx.realtime)
+        let _ = g.frame(qooked.pace.step(now - last))
+        last = now
+        net.pump(mut g.net, mut sock, g.cx.realtime)
+        say(g.log, log)
+        let _ = qooked.gamedir.serve(mut g, mut setup, share)
+    }
+    let errors: u64 = g.errors
+    g.shutdown()
+    net.pump(mut g.net, mut sock, g.cx.realtime)
+    sock.close()
+    let _ = qooked.gamedir.serve(mut g, mut setup, share)
+    say(g.cx.take_out(), log)
+    std.sys.Poll.close(mut input) ?? ()
+    std.sys.Signals.close(move watch) ?? ()
+    if errors > 0 { qooked.EXIT_FAILED } else { qooked.EXIT_OK }
+}
+
+priv fn say(text: str, log: qooked.logfile.Log) needs { std.sys.Stdio, std.sys.Fs } {
+    if text.is_empty() { return }
+    let out: str = qooked.plain(text)
+    std.sys.Stdio.write_out(out) ?? ()
+    log.add(out)
+}
+
+/// The lines that are complete by now.
+priv fn Typed.lines(mut t: Typed, mut input: std.sys.Poller) -> Vec<str> needs { std.sys.Poll, std.sys.Stdio } {
+    let out: Vec<str> = []
+    if t.done { return out }
+    if t.polls {
+        let events: Vec<std.sys.PollEvent> = []
+        let n: u64 = std.sys.Poll.wait(mut input, mut events, .Some(0)) ?? 0
+        if n == 0 { return out }
+    }
+    let bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    let n: u64 = std.sys.Stdio.read_in_max(mut bytes, 4096) ?? 0
+    if n == 0 {
+        // The end of the file, or the terminal is gone: the server goes on without.
+        t.done = true
+        if t.polls { std.sys.Poll.deregister(mut input, 0) ?? () }
+        if t.rest.len() > 0 { out.push(std.mem.take(mut t.rest)) }
+        return out
+    }
+    t.rest.push(q.from_bytes(bytes.view_of()))
+    while t.rest.contains("\n") {
+        let at: u64 = t.rest.find("\n") ?? break
+        out.push(t.rest[..at].clone())
+        t.rest = t.rest[at + 1..].clone()
+    }
+    out
+}

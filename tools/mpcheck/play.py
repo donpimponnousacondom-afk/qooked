@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Runs network games between Qooked and QuakeSpasm on 127.0.0.1 and compares what every player saw with the server.
+Use it through tools/mpcheck.sh; `play.py --list` names the games."""
+import argparse
+import os
+import random
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import check  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(HERE))
+PROGRAMS = {"q": os.environ.get("MP", ROOT + "/build/mpcheck/mp"), "c": os.environ.get("MPREF", ROOT + "/build/mpcheck/mpref")}
+
+
+def bot(seed, begin, end, fight=True):
+    """A player who runs around, shoots at whoever he sees and talks."""
+    r = random.Random(seed)
+    t = begin
+    lines = [(t, "+forward"), (t, "aim 1" if fight else "aim 0")]
+    held = {"+forward"}
+    n = 0
+    while t < end:
+        t += r.uniform(0.15, 0.6)
+        pick = r.choice(["+forward", "+back", "+moveleft", "+moveright", "+jump", "+attack", "+attack", "+left", "+right", "weapon", "say", "aim"])
+        if pick == "weapon":
+            lines.append((t, f"impulse {r.choice([1, 2, 3, 4, 5, 6, 7, 8, 10])}"))
+        elif pick == "say":
+            n += 1
+            if n % 3 == 0:
+                lines.append((t, f"say tick {n // 3}"))
+        elif pick == "aim":
+            if fight:
+                lines.append((t, f"aim {r.choice([0, 1, 1, 1])}"))
+        elif pick in held:
+            held.discard(pick)
+            lines.append((t, "-" + pick[1:]))
+        else:
+            held.add(pick)
+            lines.append((t, pick))
+            if pick in ("+left", "+right"):
+                lines.append((t + r.uniform(0.1, 0.4), "-" + pick[1:]))
+                held.discard(pick)
+    return sorted(lines)
+
+
+class Game:
+    """`server`: q or c. `players`: one letter for each, q or c. `extra`: {who: [(seconds, command)]}, who is "server" or a number."""
+
+    def __init__(self, server, players, map="lqdm1", protocol=999, seconds=12, listen=False, cvars="", extra=None, speed=1.0, fps=72,
+                 late=0.0, lag=2.0, bots=True, slots=None, smooth=False, relay=None, spread=0.05, expect=None, args=None, check=True):
+        self.__dict__.update(locals())
+        self.extra = extra or {}
+        self.args = args or {}
+        self.slots = slots or max(len(players) + (1 if listen else 0), 2)
+
+
+PORTS = iter(range(27100, 32000, 10))
+
+
+def play(name, g, keep):
+    folder = os.path.join(keep, name)
+    os.makedirs(folder, exist_ok=True)
+    port = next(PORTS)
+    data = os.environ["DATA"]
+    started = []
+
+    def start(who, kind, words, script):
+        path = f"{folder}/{who}"
+        with open(path + ".script", "w") as f:
+            f.writelines(f"{t:.3f} {c}\n" for t, c in sorted(script, key=lambda x: x[0]))
+        os.makedirs(path + ".save", exist_ok=True)
+        line = [PROGRAMS[kind], "-basedir", data, "-report", path + ".report", "-script", path + ".script", "-speed", str(g.speed),
+                "-savedir", path + ".save"]
+        if "-fps" not in words:
+            line += ["-fps", str(g.fps)]
+        line += words
+        p = subprocess.Popen(line, stdin=subprocess.DEVNULL, stdout=open(path + ".log", "wb"), stderr=subprocess.STDOUT)
+        started.append((who, p, time.time()))
+        return p
+
+    total = g.seconds + 8 * g.speed
+    words = ["-listen" if g.listen else "-dedicated", str(g.slots), "-port", str(port), "-time", str(total)] + g.args.get("server", [])
+    first = [f"sv_protocol {g.protocol}"] + [x.strip() for x in g.cvars.split(";") if x.strip()] + [f"map {g.map}"]
+    script = list(g.extra.get("server", []))
+    if g.server == "c":
+        script += [(0.0, x) for x in first]             # C cuts its command line after 256 characters
+    else:
+        words += [w for x in first for w in ("+" + x).split()]
+    if g.listen and g.bots:
+        script += bot(name + "server", 3 * g.speed, g.seconds)
+    start("server", g.server, words, script)
+    # Players come when the server answers; loading takes a second or two.
+    ready = time.time() + 20
+    while time.time() < ready:
+        log = open(f"{folder}/server.log", "rb").read()
+        if os.path.exists(f"{folder}/server.report") or b"entered" in log or b"Quake Initialized" in log or b"Qooked Initialized" in log:
+            break
+        time.sleep(0.05)
+    time.sleep(0.5)
+    relay = None
+    target = port
+    if g.relay:
+        target = port + 5
+        relay = subprocess.Popen([sys.executable, "-I", HERE + "/relay.py", str(target), str(port)] + g.relay.split(),
+                                 stdout=open(f"{folder}/relay.log", "wb"), stderr=subprocess.STDOUT)
+        time.sleep(0.2)
+    begun = time.time()
+    for i, kind in enumerate(g.players):
+        wait = g.late * i + g.spread * i
+        script = [(0.0, f"name bot{i}"), (0.0, f"color {i % 14} {(i // 2) % 14}"), (0.05, f"connect 127.0.0.1:{target}")]
+        if g.bots:
+            script += bot(f"{name}{i}", 1.5 * g.speed, g.seconds)
+        script += g.extra.get(i, [])
+        time.sleep(max(0, begun + wait - time.time()))
+        smooth = ["-smooth"] if g.smooth else []
+        start(f"client{i}", kind, ["-time", str(g.seconds + 2 * g.speed - wait * g.speed), "-seed", str(i + 1)] + smooth + g.args.get(i, []), script)
+    problems = []
+    for who, p, t in started:
+        left = total / g.speed + 25 - (time.time() - t)
+        try:
+            code = p.wait(max(left, 1))
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            code = "hang"
+        if code not in (0,):
+            problems.append(f"{who} ended with {code}")
+    if relay:
+        relay.terminate()
+        relay.wait()
+    return folder, problems
+
+
+def judge(name, g, folder, problems):
+    lines = []
+    logs = {}
+    for who in ["server"] + [f"client{i}" for i in range(len(g.players))]:
+        logs[who] = open(f"{folder}/{who}.log", encoding="latin-1").read()
+        for bad in ("Host_Error", "Packet overflow", "ERROR:", "trap", "QUAKE ERROR", "Illegible", "Bad server message"):
+            if bad in logs[who] and "config.cfg" not in logs[who].split(bad)[1][:120]:
+                problems.append(f"{who}: {logs[who][logs[who].index(bad):][:160].splitlines()[0]}")
+    server, _ = check.read(f"{folder}/server.report")
+    kills = 0
+    spoken = []
+    for i, kind in enumerate(g.players):
+        who = f"client{i}"
+        mine, frames = check.read(f"{folder}/{who}.report")
+        got = check.compare(server, mine, g.lag * g.speed)
+        if g.check:
+            for k, n in got.errors.items():
+                problems.append(f"{who} ({kind}): {n} x {k}, first: {got.first[k]}")
+            if got.messages == 0 and i not in g.extra.get("absent", []):
+                problems.append(f"{who} ({kind}) never played")
+        chat = [x for x in logs[who].splitlines() if re.match(r"^(bot\d+): tick \d+$", x)]
+        spoken.append(chat)
+        deaths = len(re.findall(r"^bot\d+ (?!entered|left|renamed)", logs[who], re.M))
+        kills = max(kills, deaths)
+        lines.append(f"    {who} {kind}: {got.messages} messages, {got.others} views of players, worst place {got.worst_place:.3f}, maps {got.maps}")
+        if g.smooth and mine and mine[-1].own:
+            for ent, (n, share, mean, worst) in sorted(check.smoothness(frames, mine[-1].own[-1][1][0]).items(), key=str):
+                lines.append(f"      shown {ent}: {n} moving frames, {100 * share:.2f} % jump, mean miss {mean:.2f}, worst {worst:.1f}")
+    # Reliable messages arrive once and in order: every player hears the same talk, from the moment he came.
+    if g.bots and g.check and spoken:
+        longest = max(spoken, key=len)
+        for i, chat in enumerate(spoken):
+            if i in g.extra.get("absent", []) or not chat:
+                continue
+            if longest[-len(chat):] != chat and chat != longest[:len(chat)] and " ".join(chat) not in " ".join(longest):
+                problems.append(f"client{i} heard other talk: {len(chat)} lines, the longest has {len(longest)}")
+    if g.expect:
+        problems += g.expect(folder, logs, server) or []
+    for x in lines[:4] + (["    ..."] if len(lines) > 4 else []) if len(lines) > 8 and not problems else lines:
+        print(x)
+    print(f"{'BAD ' if problems else 'good'} {name}: server {g.server}{' listening' if g.listen else ''}, players {g.players}, protocol {g.protocol}, "
+          f"{g.map}, {kills} deaths")
+    for p in problems:
+        print("     !", p)
+    sys.stdout.flush()
+    return not problems
+
+
+def main():
+    import games
+    a = argparse.ArgumentParser()
+    a.add_argument("names", nargs="*", help="groups or games (default: all)")
+    a.add_argument("--list", action="store_true")
+    a.add_argument("--keep", help="folder for reports and logs")
+    a.add_argument("--jobs", type=int, default=3)
+    o = a.parse_args()
+    chosen = {n: g for n, g in games.GAMES.items() if not o.names or any(n == x or n.startswith(x + "-") for x in o.names)}
+    if o.list:
+        print("\n".join(games.GAMES))
+        return 0
+    if not chosen:
+        print("no such game")
+        return 2
+    keep = o.keep or tempfile.mkdtemp(prefix="mpcheck.")
+    ok = True
+    with ThreadPoolExecutor(o.jobs) as pool:
+        running = [(n, g, pool.submit(play, n, g, keep)) for n, g in chosen.items()]
+        for n, g, f in running:
+            folder, problems = f.result()
+            ok = judge(n, g, folder, problems) and ok
+    print("all good" if ok else f"something is wrong; reports in {keep}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

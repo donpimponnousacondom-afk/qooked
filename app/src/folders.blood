@@ -1,0 +1,136 @@
+// Where things are on the disk: the folder with the game data (COM_InitFilesystem of common.c, Sys_Init of sys_sdl_unix.c), our own
+// files that belong to the program, and the player's folder. Everything is asked for through std.sys, so tests run it on a pretend disk.
+namespace qooked.folders
+
+/// Places where the search looks, gathered once from the environment.
+pub struct Places {
+    /// -basedir
+    pub given: str = ""
+    /// QOOKED_DATA
+    pub variable: str = ""
+    /// The folder that the program lies in, without a slash at the end.
+    pub program: str = ""
+    /// $XDG_DATA_HOME or ~/.local/share
+    pub share: str = ""
+    pub home: str = ""
+}
+
+/// The answer of `base`: a folder that holds `id1`, or nothing, and every place that was looked at.
+pub struct Found { pub base: str = "", pub looked: Vec<str> = [] }
+
+pub fn places(args: Vec<str>) -> Places needs { std.sys.Env, std.sys.Fs } {
+    let home: str = std.sys.Env.var("HOME") ?? ""
+    let share: str = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    // The specification says that a relative path there is to be ignored.
+    if !share.starts_with("/") { share = if home.is_empty() { "" } else { "$home/.local/share" } }
+    let p: Places = Places { variable: std.sys.Env.var("QOOKED_DATA") ?? "", program: program_folder(), share, home }
+    for i in 0..args.len() { if args[i] == "-basedir" && i + 1 < args.len() { p.given = args[i + 1].clone() } }
+    p
+}
+
+/// The folder that this program was started from, links followed.
+pub fn program_folder() -> str needs { std.sys.Fs } {
+    let exe: str = std.sys.Fs.read_link("/proc/self/exe") ?? return ""
+    std.path.parent(exe) ?? ""
+}
+
+/// Looks for the game data. `-basedir` and QOOKED_DATA are orders: if there is nothing, no other folder is taken instead.
+pub fn base(p: Places) -> Found needs { std.sys.Fs } {
+    let f: Found = Found {}
+    for order in [p.given.clone(), p.variable.clone()] {
+        if order.is_empty() { continue }
+        let _ = try_base(mut f, order)
+        return f
+    }
+    let list: Vec<str> = []
+    if p.program.len() > 0 {
+        list.push(p.program.clone())
+        list.push("${p.program}/../share/qooked")
+    }
+    if p.share.len() > 0 { list.push("${p.share}/qooked") }
+    list.push("/usr/share/qooked")
+    list.push("/usr/share/games/quake")
+    if p.share.len() > 0 { list.push("${p.share}/Steam/steamapps/common/Quake") }
+    if p.home.len() > 0 {
+        list.push("${p.home}/.local/share/Steam/steamapps/common/Quake")
+        list.push("${p.home}/.steam/steam/steamapps/common/Quake")
+        list.push("${p.home}/.steam/root/steamapps/common/Quake")
+        list.push("${p.home}/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Quake")
+        list.push("${p.home}/snap/steam/common/.local/share/Steam/steamapps/common/Quake")
+    }
+    for dir in list {
+        if try_base(mut f, dir) { return f }
+        // The version of 2021 in the same folder.
+        if dir.ends_with("/Quake") && try_base(mut f, "$dir/rerelease") { return f }
+    }
+    f
+}
+
+priv fn try_base(mut f: Found, dir: str) -> bool needs { std.sys.Fs } {
+    let clean: str = std.path.normalize(dir)
+    if f.looked.contains(clean) { return false }
+    f.looked.push(clean.clone())
+    if game(clean, "id1") is .Some(_) {
+        f.base = clean
+        return true
+    }
+    // Somebody named the folder id1 itself, or one with unpacked files.
+    if has_game(clean) {
+        f.base = clean
+        return true
+    }
+    false
+}
+
+/// The folder of a game inside `base`, whatever its capitals. For a base that is itself the folder of id1: that one.
+pub fn game(base: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    if has_game("$base/$name") { return .Some("$base/$name") }
+    for e in std.sys.Fs.list(base) ?? [] {
+        if q.same_nocase(e.name, name) && has_game("$base/${e.name}") { return .Some("$base/${e.name}") }
+    }
+    if name == "id1" && has_game(base) { return .Some(base.clone()) }
+    .None
+}
+
+/// A folder with files of a game in it: paks, maps or a progs.dat.
+pub fn has_game(dir: str) -> bool needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let name: str = std.text.ascii_lower_str(e.name)
+        if name == "pak0.pak" || name == "progs.dat" || name == "maps" { return true }
+    }
+    false
+}
+
+/// The names of all games beside id1, for `mods` and `game` (Modlist_Init).
+pub fn games(base: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(base) ?? [] {
+        if e.name.starts_with(".") || q.same_nocase(e.name, "id1") || q.same_nocase(e.name, "maps") || e.kind == .File { continue }
+        if has_game("$base/${e.name}") { out.push(e.name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// Our own files, which lie over id1 in every game: progs.dat with the chainsaw, its models and sounds, the compiled shaders.
+/// QOOKED_ASSETS wins, then beside the program as it is installed, then as it lies in a checkout.
+pub fn own(p: Places) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let list: Vec<str> = []
+    if std.sys.Env.var("QOOKED_ASSETS") is .Some(dir) { list.push(dir.clone()) }
+    if p.program.len() > 0 {
+        list.push("${p.program}/qooked.game")
+        list.push("${p.program}/assets/qooked")
+        list.push("${p.program}/../share/qooked/assets")
+        list.push("${p.program}/../assets/qooked")
+    }
+    list.push("/usr/share/qooked/assets")
+    list.push("assets/qooked")
+    for dir in list { if std.sys.Fs.exists("$dir/progs.dat") ?? false { return .Some(std.path.normalize(dir)) } }
+    .None
+}
+
+/// The player's folder for a game: settings, saved games, pictures. Never inside the base folder.
+pub fn save(p: Places, game: str) -> str {
+    let name: str = std.text.ascii_lower_str(game)
+    if p.share.is_empty() { "qooked-save/$name" } else { "${p.share}/qooked/$name" }
+}
