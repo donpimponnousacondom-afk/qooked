@@ -50,7 +50,7 @@ A tag is the number with a `v` in front: `v0.1.0`.
    git push origin v0.1.0
    ```
 
-6. After about a quarter of an hour there is a draft under [Releases](https://github.com/donpimponnousacondom-afk/qooked/releases) that only the maintainers see. Read its text, download an archive, start it. Then press "Publish release".
+6. After about ten minutes there is a draft under [Releases](https://github.com/donpimponnousacondom-afk/qooked/releases) that only the maintainers see. Read its text, download an archive, start it. Then press "Publish release".
 7. Begin the next section of the changelog.
 
 ## What the workflow does

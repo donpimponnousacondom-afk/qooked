@@ -130,6 +130,31 @@ test "docs/playing.md: settings do something, except those of which it says that
     }
 }
 
+test "the documents for players: every setting in their text exists" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        let _ = Ui.new(mut cx)
+        let known: str = std.sys.Fs.read_text("qc/chainsaw.qc")?
+        for c in q.cmd_names() { known.push("\"${c.name}\"") }
+        let starts: Vec<str> = ["r", "vid", "joy", "snd", "scr", "con", "host", "sv", "cl", "v", "m", "gl", "saw", "zoom"]
+        let seen: u64 = 0
+        let wrong: str = ""
+        for file in ["README.md", "CHANGELOG.md", "docs/playing.md", "docs/chainsaw.md", "docs/multiplayer.md", "docs/roadmap.md"] {
+            for line in docs_plain(std.sys.Fs.read_text(file)?).lines() {
+                for name in docs_names(line) {
+                    let word: str = name.split(" ")[0].clone()
+                    let start: str = word.split("_")[0].clone()
+                    if start == word || !starts.contains(start) { continue }
+                    seen += 1
+                    if cx.cv.find(word).is_none() && !known.contains("\"$word\"") { wrong.push("$file: there is no setting $word\n") }
+                }
+            }
+        }
+        assert seen > 100
+        std.test.assert_msg(wrong.is_empty(), wrong)
+    }
+}
+
 /// How GitHub turns a heading into the part of an address after "#".
 priv fn docs_slug(heading: str) -> str {
     let small: str = std.text.ascii_lower_str(heading)
