@@ -105,5 +105,5 @@ void main() {
   rnd_seed(uvec2(lo), F.frame, 90u);
   imageStore(img2d[pc.to_a], lo, to_half(mix(oa, A, fresh)));
   imageStore(img2d[pc.to_b], lo, to_half(mix(ob, B, fresh)));
-  imageStore(img2d[pc.to_m], lo, vec4(mix(om.x, mean, quick), mix(om.y, square, fresh), mix(om.z, mean, fresh), min(n, pc.longest) + 1.0));
+  imageStore(img2d[pc.to_m], lo, sane(vec4(mix(om.x, mean, quick), mix(om.y, square, fresh), mix(om.z, mean, fresh), min(n, pc.longest) + 1.0)));
 }

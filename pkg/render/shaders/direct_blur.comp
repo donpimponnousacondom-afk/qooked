@@ -53,10 +53,10 @@ void main() {
     vsum += FETCH(pc.src_variance, q).r * w * w;
     wsum += w;
   }
-  sum /= wsum;
+  sum = sane(sum / wsum);
   if (pc.last == 0) {
     imageStore(img2d[pc.dst], px, sum);
-    imageStore(img2d[pc.dst_variance], px, vec4(vsum / (wsum * wsum)));
+    imageStore(img2d[pc.dst_variance], px, sane(vec4(vsum / (wsum * wsum))));
   }
   finish(px, sum);
 }
