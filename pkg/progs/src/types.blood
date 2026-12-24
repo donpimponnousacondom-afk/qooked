@@ -1,0 +1,86 @@
+// The QuakeC virtual machine and the entities it works on (progs.h, pr_comp.h). It knows nothing of the server: when a program calls
+// a builtin function, `Vm.run` returns and the caller does the work.
+namespace progs
+
+/// Types of definitions (etype_t). The top bit marks globals that go into saved games.
+pub const EV_VOID: u32 = 0
+pub const EV_STRING: u32 = 1
+pub const EV_FLOAT: u32 = 2
+pub const EV_VECTOR: u32 = 3
+pub const EV_ENTITY: u32 = 4
+pub const EV_FIELD: u32 = 5
+pub const EV_FUNCTION: u32 = 6
+pub const EV_POINTER: u32 = 7
+pub const DEF_SAVEGLOBAL: u32 = 0x8000
+
+/// ddef_t: the name of a field or global.
+pub struct Def { pub kind: u32, pub save: bool, pub ofs: u32, pub name: str }
+
+/// dfunction_t
+pub struct Func {
+    /// Below zero: builtin number `0 - first`.
+    pub first: i32
+    pub parm_start: u32
+    pub locals: u32
+    pub name: str
+    pub file: str
+    pub numparms: u32
+    pub parm_size: [u8; 8]
+}
+
+/// Fields that mods may add and the engine then uses: their cell, `.None` if the progs have no such field.
+@derive(Copy)
+pub struct OptFields {
+    pub alpha: Option<u32> = .None
+    pub scale: Option<u32> = .None
+    pub gravity: Option<u32> = .None
+    pub items2: Option<u32> = .None
+    pub ammo_shells1: Option<u32> = .None
+    pub ammo_nails1: Option<u32> = .None
+    pub ammo_lava_nails: Option<u32> = .None
+    pub ammo_rockets1: Option<u32> = .None
+    pub ammo_multi_rockets: Option<u32> = .None
+    pub ammo_cells1: Option<u32> = .None
+    pub ammo_plasma: Option<u32> = .None
+}
+
+/// Why the interpreter came back.
+pub enum Step {
+    /// The function that `enter` started has returned.
+    Done
+    /// The program called this builtin. Its parameters are in the globals; put the result at OFS_RETURN and run on.
+    Builtin(u32)
+    /// PR_RunError: what went wrong. The program is over; `Vm.unwind` cleans up.
+    Fault(str)
+}
+
+/// The machine with the entities of one map. Entity 0 is the world.
+pub struct Vm {
+    /// All globals. Read and write them with `gf`, `gv`, `gi` and `set_...`.
+    pub globals: Vec<u32> = []
+    /// Fields of all entities: field `f` of entity `e` is cell `e * stride + f`.
+    pub cells: Vec<u32> = []
+    /// Cells for each entity.
+    pub stride: u32 = 0
+    pub num_edicts: u32 = 0
+    pub max_edicts: u32 = 0
+    pub free: Vec<bool> = []
+    pub freetime: Vec<f32> = []
+    pub defs: Vec<Def> = []
+    pub fields: Vec<Def> = []
+    pub funcs: Vec<Func> = []
+    /// Every text the programs can reach, each ending in 0. A string_t is an offset into it.
+    pub strings: Vec<u8> = []
+    pub opt: OptFields = OptFields {}
+    pub crc: u32 = 0
+    /// Number of parameters of the current call.
+    pub argc: u32 = 0
+    /// Running function and statement, for messages.
+    pub xfunction: u32 = 0
+    pub xstatement: i32 = 0
+    /// While a map loads, programs may write to the world entity (ss_loading).
+    pub loading: bool = false
+    pub trace: bool = false
+    /// Everything only the interpreter needs.
+    pub code: Code = Code {}
+}

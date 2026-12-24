@@ -1,0 +1,6 @@
+// What only the interpreter needs. Its layout is this package's business.
+namespace progs
+
+pub struct Code {
+    pub depth: u32 = 0
+}

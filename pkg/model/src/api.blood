@@ -1,0 +1,39 @@
+// What other packages call. The bodies here are placeholders until the loaders are ported.
+namespace model
+
+/// Mod_ForName: the index of a model, loaded on first use. Submodels of the current map are "*1", "*2", ...
+/// A missing or broken file gives an entry with `.Missing` and a warning, never a failure.
+pub fn Models.load(mut m: Models, mut cx: q.Ctx, name: str) -> u32 {
+    for i in 0..m.list.len() { if m.list[i].name == name { return i.to_u32() } }
+    m.list.push(Model { name: name.clone() })
+    m.serial += 1
+    (m.list.len() - 1).to_u32()
+}
+
+/// Loads "maps/<x>.bsp" as the world: entry for the map and one for each submodel. Drops the maps before.
+/// `.None` if the file is missing or broken.
+pub fn Models.load_world(mut m: Models, mut cx: q.Ctx, name: str) -> Option<u32> { .None }
+
+/// The map data behind a brush model.
+pub fn Models.bsp_of(m: Models, model: u32) -> Option<u32> {
+    match m.list[model].what { .Brush { bsp, sub } => .Some(bsp), _ => .None }
+}
+
+/// Mod_PointInLeaf
+pub fn Bsp.leaf_at(b: Bsp, p: q.Vec3) -> u32 { 0 }
+
+/// Mod_LeafPVS: one bit for each leaf except the solid one: leaf n is bit n - 1. Leaf 0 sees everything.
+pub fn Bsp.leaf_pvs(b: Bsp, leaf: u32, mut out: Vec<u8>) { out.clear() }
+
+/// SV_FatPVS: everything visible from within 8 units of a point.
+pub fn Bsp.fat_pvs(b: Bsp, p: q.Vec3, mut out: Vec<u8>) { out.clear() }
+
+/// R_LightPoint: light at a point from the light map below it: red, green, blue, 255 is style "m" at full.
+pub fn Bsp.light_at(b: Bsp, p: q.Vec3, styles: [f32]) -> q.Vec3 { q.v3(255.0, 255.0, 255.0) }
+
+/// R_TextureAnimation: which texture to show now. `frame` is the entity's frame.
+pub fn Bsp.animate(b: Bsp, tex: u32, frame: u32, time: f64) -> u32 { tex }
+
+/// A picture from gfx.wad or a gfx/*.lmp file (W_GetLumpName, Draw_CachePic). "conchars" and
+/// "gfx/conback.lmp" work too. The result has w * h palette indices.
+pub fn load_pic(mut cx: q.Ctx, name: str) -> Option<q.Pic> { .None }

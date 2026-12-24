@@ -1,0 +1,274 @@
+// What maps and models look like in memory (bspfile.h, gl_model.h, modelgen.h, spritegn.h).
+// Everybody who draws, moves or hears something reads these; only this package writes them.
+namespace model
+
+/// mplane_t. `kind` 0..2: the normal is the x, y or z axis. 3..5: any direction.
+@derive(Copy)
+pub struct Plane { pub normal: q.Vec3, pub dist: f32, pub kind: u32, pub signbits: u32 }
+
+/// mnode_t. A child below zero is leaf `-1 - child`.
+@derive(Copy)
+pub struct Node {
+    pub plane: u32
+    pub children: [i32; 2]
+    pub mins: q.Vec3
+    pub maxs: q.Vec3
+    pub firstface: u32
+    pub numfaces: u32
+    /// Index of the parent node, -1 at the top.
+    pub parent: i32
+}
+
+/// mleaf_t. Leaf 0 is the solid one outside of everything.
+@derive(Copy)
+pub struct Leaf {
+    /// q.CONTENTS_...
+    pub contents: i32
+    /// Offset into `vis`, -1 without visibility data.
+    pub visofs: i32
+    pub mins: q.Vec3
+    pub maxs: q.Vec3
+    pub firstmark: u32
+    pub nummarks: u32
+    /// Water, sky, slime, lava.
+    pub ambient: [u8; 4]
+    pub parent: i32
+}
+
+/// mclipnode_t. A child below zero is a CONTENTS_ value.
+@derive(Copy)
+pub struct ClipNode { pub plane: u32, pub children: [i32; 2] }
+
+/// Which list of clip nodes a hull walks.
+@derive(Copy, Eq, Show)
+pub enum HullKind {
+    /// `Bsp.hull0`, made from the drawing nodes: for points.
+    Point
+    /// `Bsp.clipnodes`: for the player and big monsters.
+    Clip
+    /// The six planes around a box (SV_HullForBox): `BoxHull`.
+    Box
+}
+
+/// hull_t
+@derive(Copy)
+pub struct Hull {
+    pub kind: HullKind = .Clip
+    pub firstclip: i32 = 0
+    pub lastclip: i32 = 0
+    pub clip_mins: q.Vec3 = q.Vec3 {}
+    pub clip_maxs: q.Vec3 = q.Vec3 {}
+}
+
+/// dmodel_t: the map itself is submodel 0, doors and lifts are the others ("*1", "*2", ...).
+@derive(Copy)
+pub struct SubModel {
+    pub mins: q.Vec3
+    pub maxs: q.Vec3
+    pub origin: q.Vec3
+    pub headnode: [i32; 4]
+    pub visleafs: u32
+    pub firstface: u32
+    pub numfaces: u32
+    /// Hulls 0..3, ready for a trace.
+    pub hulls: [Hull; 4]
+    /// Radius around the origin, for things that turn.
+    pub radius: f32
+}
+
+/// msurface_t. Its corners are `Bsp.face_verts[firstvert .. firstvert + numverts]`, clockwise seen from the front.
+@derive(Copy)
+pub struct Face {
+    pub plane: u32
+    /// The face looks against the direction of its plane.
+    pub back: bool
+    pub texinfo: u32
+    pub firstvert: u32
+    pub numverts: u32
+    /// Light styles, 255 for unused.
+    pub styles: [u8; 4]
+    /// First light sample (one byte each, before the colours of a .lit file), -1 without light.
+    pub lightofs: i32
+    /// Size of the light map in samples, 16 units apart, and the texture coordinate of its first sample.
+    pub light_w: u32
+    pub light_h: u32
+    pub light_s: i32
+    pub light_t: i32
+    pub kind: FaceKind
+}
+
+@repr(u32) @derive(Copy, Eq, Show, std.EnumTag)
+pub enum FaceKind {
+    Solid
+    /// Texture name starts with "{": palette index 255 is a hole.
+    Fence
+    Sky
+    Water
+    Slime
+    Lava
+    Teleport
+    /// The texture is missing from the file.
+    NoTexture
+}
+
+/// texinfo_t: s = dot(p, s.xyz) + s.w
+@derive(Copy)
+pub struct TexInfo { pub s: [f32; 4], pub t: [f32; 4], pub tex: u32, pub flags: u32 }
+
+/// texture_t with its pixels as palette indices.
+pub struct Texture {
+    pub name: str
+    pub w: u32
+    pub h: u32
+    /// Four sizes, one after the other: w*h, w/2*h/2, ... Empty if the file has none.
+    pub pixels: Vec<u8>
+    pub kind: FaceKind
+    /// Number of 0.1 s steps of the whole animation, 0 without one, and when this picture is shown.
+    pub anim_total: u32
+    pub anim_min: u32
+    pub anim_max: u32
+    /// Next picture of the same sequence, and the first of the other sequence (entity frame 1). Own index if none.
+    pub anim_next: u32
+    pub anim_alt: Option<u32>
+}
+
+/// A map, or a small brush model such as an ammo box.
+pub struct Bsp {
+    pub name: str
+    /// 29, or the numbers of BSP2 and 2PSB.
+    pub version: i32
+    pub planes: Vec<Plane> = []
+    pub nodes: Vec<Node> = []
+    pub leafs: Vec<Leaf> = []
+    pub clipnodes: Vec<ClipNode> = []
+    /// Mod_MakeHull0: the drawing nodes as clip nodes.
+    pub hull0: Vec<ClipNode> = []
+    pub submodels: Vec<SubModel> = []
+    pub faces: Vec<Face> = []
+    pub face_verts: Vec<q.Vec3> = []
+    /// Faces of a leaf: marks[firstmark .. firstmark + nummarks].
+    pub marks: Vec<u32> = []
+    pub texinfo: Vec<TexInfo> = []
+    pub textures: Vec<Texture> = []
+    /// Light samples, one byte each.
+    pub light: Vec<u8> = []
+    /// The same samples in colour, three bytes each, from a .lit file or white.
+    pub light_rgb: Vec<u8> = []
+    /// Compressed visibility of the leafs.
+    pub vis: Vec<u8> = []
+    /// Text of the entity lump.
+    pub entities: str = ""
+}
+
+/// One corner of an alias model in one pose, as in the file: packed position and number of the normal.
+@repr(C) @derive(Copy)
+pub struct TriVert { pub x: u8, pub y: u8, pub z: u8, pub normal: u8 }
+
+/// maliasframedesc_t
+pub struct AliasFrame {
+    pub name: str
+    /// First pose, and how many a frame group has.
+    pub firstpose: u32
+    pub numposes: u32
+    /// Seconds between the poses of a group.
+    pub interval: f32
+    pub bmin: q.Vec3
+    pub bmax: q.Vec3
+}
+
+/// A picture on an alias model. A group has more than one, shown for `interval` seconds each.
+pub struct AliasSkin { pub pics: Vec<Vec<u8>>, pub interval: f32 }
+
+/// aliashdr_t: monsters, weapons, torches.
+pub struct Alias {
+    pub name: str
+    pub scale: q.Vec3
+    pub scale_origin: q.Vec3
+    pub radius: f32
+    pub eyepos: q.Vec3
+    pub skin_w: u32
+    pub skin_h: u32
+    pub size: f32
+    pub synctype: i32
+    /// EF_ROCKET and so on (q.EF_ values of models, see `MF_`).
+    pub flags: u32
+    pub skins: Vec<AliasSkin> = []
+    pub frames: Vec<AliasFrame> = []
+    /// Corners in the file.
+    pub numverts: u32
+    pub numposes: u32
+    /// numposes * numverts corners.
+    pub poses: Vec<TriVert> = []
+    /// Triangles, three corner numbers each.
+    pub tris: Vec<[u32; 3]> = []
+    /// Whether the triangle belongs to the front of the skin.
+    pub tri_front: Vec<bool> = []
+    /// Texture coordinates of each corner in texels, and whether it lies on the seam (then s + skin_w / 2 on the back).
+    pub st: Vec<[i32; 2]> = []
+    pub onseam: Vec<bool> = []
+    /// Box around all poses, unturned, turned around z, and turned any way.
+    pub mins: q.Vec3
+    pub maxs: q.Vec3
+    pub ymins: q.Vec3
+    pub ymaxs: q.Vec3
+    pub rmins: q.Vec3
+    pub rmaxs: q.Vec3
+}
+
+/// Model flags in the header of an alias model (EF_ROCKET ... in gl_model.h).
+pub const MF_ROCKET: u32 = 1
+pub const MF_GRENADE: u32 = 2
+pub const MF_GIB: u32 = 4
+pub const MF_ROTATE: u32 = 8
+pub const MF_TRACER: u32 = 16
+pub const MF_ZOMGIB: u32 = 32
+pub const MF_TRACER2: u32 = 64
+pub const MF_TRACER3: u32 = 128
+pub const MF_HOLEY: u32 = 16384
+
+/// mspriteframe_t: a picture with its edges relative to the origin.
+pub struct SpritePic { pub up: f32, pub down: f32, pub left: f32, pub right: f32, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
+/// A frame, or a group of them with the time when each one ends.
+pub struct SpriteFrame { pub pics: Vec<SpritePic>, pub ends: Vec<f32> }
+
+/// msprite_t. `kind`: SPR_VP_PARALLEL_UPRIGHT 0, FACING_UPRIGHT 1, VP_PARALLEL 2, ORIENTED 3, VP_PARALLEL_ORIENTED 4.
+pub struct Sprite {
+    pub name: str
+    pub kind: i32
+    pub maxwidth: u32
+    pub maxheight: u32
+    pub synctype: i32
+    pub frames: Vec<SpriteFrame> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum What {
+    /// `bsps[bsp].submodels[sub]`
+    Brush { bsp: u32, sub: u32 }
+    Alias { at: u32 }
+    Sprite { at: u32 }
+    /// The file is missing or broken. It is drawn as nothing and has no size.
+    Missing
+}
+
+/// qmodel_t: an entry of the model table.
+pub struct Model {
+    pub name: str
+    pub what: What = .Missing
+    /// Box around it, spread by one unit as in Mod_LoadSubmodels; for alias models as QuakeSpasm computes it.
+    pub mins: q.Vec3 = q.Vec3 {}
+    pub maxs: q.Vec3 = q.Vec3 {}
+    pub flags: u32 = 0
+    pub synctype: i32 = 0
+}
+
+/// Everything loaded so far. Entities, client and renderer refer to a model by its index here. Loading a new map
+/// (`Models.clear_maps`) keeps alias models and sprites.
+pub struct Models {
+    pub list: Vec<Model> = []
+    pub bsps: Vec<Bsp> = []
+    pub alias: Vec<Alias> = []
+    pub sprites: Vec<Sprite> = []
+    /// Goes up when an entry is added or replaced, so that the renderer knows it has to look.
+    pub serial: u64 = 0
+}

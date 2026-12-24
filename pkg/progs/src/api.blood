@@ -1,0 +1,124 @@
+// What other packages call. Bodies marked "placeholder" wait for the port of pr_exec.c and pr_edict.c.
+namespace progs
+
+pub struct BadProgs { pub why: str }
+
+/// PR_LoadProgs: a machine without entities. placeholder
+pub fn load(data: [u8]) -> Vm fails { BadProgs } { Vm {} }
+
+/// Makes room for `max` entities, all fields zero, the first `used` in use. placeholder
+pub fn Vm.alloc_edicts(mut vm: Vm, max: u32, used: u32) { vm.max_edicts = max; vm.num_edicts = used }
+
+/// PR_ExecuteProgram, first part: starts a function. Programs nest: a builtin may start another one while the first waits, up to
+/// the limits of C. The result is the depth to hand to `run`. placeholder
+pub fn Vm.enter(mut vm: Vm, func: u32) -> u32 { 0 }
+/// Runs until the function that got `depth` from `enter` returns, or a builtin is called. placeholder
+pub fn Vm.run(mut vm: Vm, depth: u32) -> Step { .Done }
+/// Drops every running program (after a fault, or when a builtin failed).
+pub fn Vm.unwind(mut vm: Vm) { vm.code.depth = 0 }
+/// PR_StackTrace: the running functions, one on each line. placeholder
+pub fn Vm.stack_trace(vm: Vm) -> str { "" }
+
+// Fields of entities, by the E_ constants or a cell from `field`.
+@inline
+pub fn Vm.f(vm: Vm, e: u32, f: u32) -> f32 { std.f32.from_bits(vm.cells[e * vm.stride + f]) }
+@inline
+pub fn Vm.i(vm: Vm, e: u32, f: u32) -> i32 { vm.cells[e * vm.stride + f].to_i32() }
+/// An entity, a function or another number that is never negative.
+@inline
+pub fn Vm.u(vm: Vm, e: u32, f: u32) -> u32 { vm.cells[e * vm.stride + f] }
+@inline
+pub fn Vm.v(vm: Vm, e: u32, f: u32) -> q.Vec3 {
+    let at = e * vm.stride + f
+    q.v3(std.f32.from_bits(vm.cells[at]), std.f32.from_bits(vm.cells[at + 1]), std.f32.from_bits(vm.cells[at + 2]))
+}
+@inline
+pub fn Vm.set_f(mut vm: Vm, e: u32, f: u32, x: f32) { vm.cells[e * vm.stride + f] = std.f32.to_bits(x) }
+@inline
+pub fn Vm.set_i(mut vm: Vm, e: u32, f: u32, x: i32) { vm.cells[e * vm.stride + f] = x.to_u32() }
+@inline
+pub fn Vm.set_u(mut vm: Vm, e: u32, f: u32, x: u32) { vm.cells[e * vm.stride + f] = x }
+@inline
+pub fn Vm.set_v(mut vm: Vm, e: u32, f: u32, x: q.Vec3) {
+    let at = e * vm.stride + f
+    vm.cells[at] = std.f32.to_bits(x.x)
+    vm.cells[at + 1] = std.f32.to_bits(x.y)
+    vm.cells[at + 2] = std.f32.to_bits(x.z)
+}
+/// The text in a field.
+pub fn Vm.s(vm: Vm, e: u32, f: u32) -> str { vm.text(vm.i(e, f)) }
+
+// Globals, by the G_ and OFS_ constants.
+@inline
+pub fn Vm.gf(vm: Vm, g: u32) -> f32 { std.f32.from_bits(vm.globals[g]) }
+@inline
+pub fn Vm.gi(vm: Vm, g: u32) -> i32 { vm.globals[g].to_i32() }
+@inline
+pub fn Vm.gu(vm: Vm, g: u32) -> u32 { vm.globals[g] }
+@inline
+pub fn Vm.gv(vm: Vm, g: u32) -> q.Vec3 {
+    q.v3(std.f32.from_bits(vm.globals[g]), std.f32.from_bits(vm.globals[g + 1]), std.f32.from_bits(vm.globals[g + 2]))
+}
+/// The text in a global: G_STRING.
+pub fn Vm.gs(vm: Vm, g: u32) -> str { vm.text(vm.gi(g)) }
+@inline
+pub fn Vm.set_gf(mut vm: Vm, g: u32, x: f32) { vm.globals[g] = std.f32.to_bits(x) }
+@inline
+pub fn Vm.set_gi(mut vm: Vm, g: u32, x: i32) { vm.globals[g] = x.to_u32() }
+@inline
+pub fn Vm.set_gu(mut vm: Vm, g: u32, x: u32) { vm.globals[g] = x }
+@inline
+pub fn Vm.set_gv(mut vm: Vm, g: u32, x: q.Vec3) {
+    vm.globals[g] = std.f32.to_bits(x.x)
+    vm.globals[g + 1] = std.f32.to_bits(x.y)
+    vm.globals[g + 2] = std.f32.to_bits(x.z)
+}
+
+/// PR_GetString. A bad offset gives "".
+pub fn Vm.text(vm: Vm, ofs: i32) -> str { if ofs <= 0 { "" } else { q.cstr(vm.strings, ofs.to_u64()) } }
+/// PR_SetEngineString, ED_NewString without the escapes: a text that stays until the next map.
+pub fn Vm.new_text(mut vm: Vm, s: str) -> i32 {
+    if s.len() == 0 { return 0 }
+    let at = vm.strings.len()
+    vm.strings.push_bytes(q.to_bytes(s))
+    vm.strings.push(0)
+    at.to_i32()
+}
+/// PR_GetTempString: a text for the next moment, from a ring, as `ftos` and `vtos` return it. placeholder
+pub fn Vm.temp_text(mut vm: Vm, s: str) -> i32 { vm.new_text(s) }
+
+/// ED_FindField, ED_FindGlobal, ED_FindFunction: cell or number for a name. placeholder
+pub fn Vm.field(vm: Vm, name: str) -> Option<u32> { .None }
+pub fn Vm.global(vm: Vm, name: str) -> Option<u32> { .None }
+pub fn Vm.function(vm: Vm, name: str) -> Option<u32> { .None }
+
+/// ED_ClearEdict: all fields zero, not free.
+pub fn Vm.clear_edict(mut vm: Vm, e: u32) {
+    let at = (e * vm.stride).to_u64()
+    for i in at..at + vm.stride.to_u64() { vm.cells[i] = 0 }
+    vm.free[e] = false
+}
+/// ED_Alloc: a free or new entity, cleared. `first` is the first one that is not a player: maxclients + 1. `.None` when all
+/// `max_edicts` are in use ("ED_Alloc: no free edicts"). placeholder
+pub fn Vm.alloc(mut vm: Vm, first: u32, time: f64) -> Option<u32> { .None }
+/// ED_Free, without SV_UnlinkEdict, which the server does first. placeholder
+pub fn Vm.release(mut vm: Vm, e: u32, time: f64) {}
+
+/// ED_ParseEpair: writes a value given as text into a field or global of type `kind` at `cell` of `globals` or of entity `e`.
+/// False if the text makes no sense for the type. placeholder
+pub fn Vm.parse_field(mut vm: Vm, mut cx: q.Ctx, e: u32, field: str, value: str) -> bool { false }
+
+/// ED_ParseEdict: reads one "{ key value ... }" (the brace is already gone) into `e`, with the special keys "angle" and "light".
+/// `.None`: the text is broken (C ends the game). `.Some(false)`: nothing was set, C frees the entity. placeholder
+pub fn Vm.parse_edict(mut vm: Vm, mut cx: q.Ctx, mut p: q.Parser, e: u32) -> Option<bool> { .None }
+
+/// ED_Write, ED_WriteGlobals: text for a saved game, byte for byte as C writes it. placeholder
+pub fn Vm.write_edict(vm: Vm, e: u32) -> str { "" }
+pub fn Vm.write_globals(vm: Vm) -> str { "" }
+/// ED_ParseGlobals: reads that back, after the opening brace. placeholder
+pub fn Vm.parse_globals(mut vm: Vm, mut cx: q.Ctx, mut p: q.Parser) -> bool { false }
+
+/// ED_Print: all fields that are not zero, for the console. placeholder
+pub fn Vm.print_edict(vm: Vm, e: u32) -> str { "" }
+/// PR_Profile_f: the ten functions that ran most, then starts counting again. placeholder
+pub fn Vm.profile(mut vm: Vm) -> str { "" }
