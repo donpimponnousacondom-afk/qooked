@@ -38,6 +38,11 @@ pub struct ViewState {
     /// +zoom is held; 0 normal, 1 zoomed in.
     pub zoom_on: bool = false
     pub zoom: f32 = 0.0
+    /// The interface may zoom by itself, in the view it passes in: the widest view it gave with the settings in `wide_for`, as the
+    /// tangent of half the angle, and the view of the last frame compared with it.
+    pub wide: f32 = 0.0
+    pub wide_for: [f32; 4] = [0.0; 4]
+    pub narrowed: f32 = 1.0
 
     /// What the last frame showed, to notice cuts.
     pub last_org: q.Vec3 = q.Vec3 {}
@@ -320,8 +325,22 @@ priv fn player_view(mut cx: q.Ctx, mut c: Client) {
     if cx.cv.on(.ChaseActive) { chase_view(cx, mut c) }
 }
 
-/// How far the view is zoomed in: 1 normal, less while +zoom is held. Tangents of half the field of view, new by old.
-pub fn zoom_ratio(cx: q.Ctx, c: Client) -> f32 {
+/// How far the view is zoomed in: 1 normal, less while +zoom is held. Tangents of half the field of view, new by old. The mouse and the
+/// sticks turn slower by it.
+pub fn zoom_ratio(cx: q.Ctx, c: Client) -> f32 { own_zoom(cx, c) * c.v.narrowed }
+
+/// Notices a view that is narrower than the widest one with the same settings: then the interface zooms.
+priv fn watch_view(cx: q.Ctx, mut c: Client, view: q.View) {
+    let now: f32 = std.f64.tan(std.f32.clamp(view.fov_x, 1.0, 179.0).to_f64() * std.f64.PI / 360.0).to_f32()
+    let what: [f32; 4] = [cx.cv.f(.Fov), cx.cv.f(.FovAdapt), view.w, view.h]
+    if what != c.v.wide_for || now > c.v.wide {
+        c.v.wide_for = what
+        c.v.wide = now
+    }
+    c.v.narrowed = now / c.v.wide
+}
+
+priv fn own_zoom(cx: q.Ctx, c: Client) -> f32 {
     if c.v.zoom <= 0.0 { return 1.0 }
     let t: f32 = c.v.zoom * c.v.zoom * (3.0 - 2.0 * c.v.zoom)
     let from: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
@@ -343,7 +362,8 @@ priv fn camera(cx: q.Ctx, mut c: Client, view: q.View, contents: i32) -> q.View 
     let out: q.View = view
     out.org = c.v.org
     out.angles = c.v.angles
-    let kx: f64 = zoom_ratio(cx, c).to_f64()
+    watch_view(cx, mut c, view)
+    let kx: f64 = own_zoom(cx, c).to_f64()
     let ky: f64 = kx
     let wet: bool = contents == q.CONTENTS_WATER || contents == q.CONTENTS_SLIME || contents == q.CONTENTS_LAVA
     if wet && cx.cv.on(.RWaterwarp) {
