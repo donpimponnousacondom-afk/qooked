@@ -228,7 +228,7 @@ priv fn replay(play: str, from: str, script: str) -> str needs { std.sys.Fs } fa
             sent_at += 1
         }
 
-        run_world(mut cx, mut sv)?
+        frame_world(mut cx, mut sv)?
         let state: str = "$n ${hex_u64(std.f64.to_bits(sv.time))} ${sv.vm.num_edicts} ${hex_u64(hash_globals(sv.vm, sure, global_texts))} ${hex_u64(hash_entities(sv.vm, texts))}"
         let wanted: str = std.text.join(s, " ")
         if !wanted.starts_with(state) { std.sys.write_text("out/$play.$n.txt", state_text(sv, cx.rng.seed)) catch { _ => {} } }

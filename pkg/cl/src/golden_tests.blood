@@ -1,0 +1,103 @@
+// Camera, blend, light styles and weapon of every frame against the golden files of tools/parity (docs/parity.md), which the C code
+// wrote while it played the same demos.
+namespace cl
+
+/// The bytes of a packed golden file, none if it is damaged.
+fn golden(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let packed: Vec<u8> = std.sys.Fs.read("tools/parity/golden/$path")?
+    std.compress.gzip.decompress(packed, 200_000_000) catch { _ => return [] }
+}
+fn golden_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { q.from_bytes(golden(path)?) }
+
+/// v_blend, with the tint of water in it, as V_UpdateBlend leaves it at the end of a frame.
+fn whole_blend(cx: q.Ctx, c: Client) -> [f32; 4] {
+    let b: [f32; 4] = [0.0; 4]
+    let own: [f32; 4] = [cx.cv.f(.GlCshiftContents), cx.cv.f(.GlCshiftDamage), cx.cv.f(.GlCshiftBonus), cx.cv.f(.GlCshiftPowerup)]
+    for i in 0..4u64 { if i == CSHIFT_CONTENTS || c.st.intermission == 0 { lay_over(mut b, c.st.cshifts[i], cx.cv.f(.GlCshiftpercent), own[i]) } }
+    blend_done(b)
+}
+
+fn vec_text(v: q.Vec3) -> str { "${hexf(v.x)} ${hexf(v.y)} ${hexf(v.z)}" }
+
+fn gun_name(c: Client) -> str { if c.viewent.model is .Some(m) { c.models.list[m.to_u64()].name.clone() } else { "-" } }
+
+/// Fields 4 to 9, 13, 14 and 16 of a C line.
+fn my_fields(cx: q.Ctx, c: Client, s: q.Scene) -> str {
+    let styles: u64 = FNV_START
+    for v in s.styles { styles = fnv_u(styles, (v * 264.0 + 0.5).to_u32()) }
+    let blend: u64 = FNV_START
+    for v in whole_blend(cx, c) { blend = fnv_f(blend, v) }
+    "${vec_text(c.v.org)} ${vec_text(c.v.angles)} ${hex(styles, 16)} ${hex(blend, 16)} ${gun_name(c)}:${c.viewent.frame}"
+}
+
+fn their_fields(line: str) -> str {
+    let f: Vec<str> = line.split(" ")
+    let gun: Vec<str> = f[16].split(":")
+    "${f[4]} ${f[5]} ${f[6]} ${f[7]} ${f[8]} ${f[9]} ${f[13]} ${f[14]} ${gun[0]}:${gun[1]}"
+}
+
+/// "gun0 = progs/v_shot.mdl frame 1 skin 0 alpha 0 origin x y z angles x y z" for each frame of the detail file.
+fn guns_of(text: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let frame: u64 = 0
+    for line in text.lines() {
+        if line.starts_with("== view ") { frame = q.atoi(line.split(" ")[2]).to_u64() }
+        if line.starts_with("gun0 = ") { out.push((frame, line[7..].clone())) }
+    }
+    out
+}
+
+/// What the server told the client to type in the last frame: the flash of a thing that was picked up. A demo ignores "reconnect".
+fn run_stuffed(mut g: Rig) {
+    while g.cx.cmd.next_line() is .Some(line) {
+        let _ = input_command(mut g.cx, mut g.c, q.tokenize(line))
+    }
+}
+
+/// Plays a demo beside its golden trace. Returns how many frames were compared, or the first difference.
+fn beside_golden(maps: [str], demo: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, q.Stop } {
+    let g: Rig = rig(maps[0], "demo3.dem")?
+    for m in maps { if !g.cx.files.has("maps/$m.bsp") { g.cx.files.add_file("maps/$m.bsp", std.sys.Fs.read("data/maps/$m.bsp")?) } }
+    let own: bool = demo.starts_with("parity")
+    let data: Vec<u8> = if own { golden("demos/$demo.dem.gz")? } else { std.sys.Fs.read("data/$demo.dem")? }
+    g.cx.files.add_file("$demo.dem", data)
+    let guns: Vec<(u64, str)> = guns_of(golden_text("demos/$demo.detail.txt.gz")?)
+    assert guns.len() == 2
+    // What the reference has without settings.
+    g.cx.cv.set(.VGunkick, "1")
+    g.cx.cv.set(.RLerplightstyles, "0")
+    g.cx.rng.seed = 1
+    command(mut g, "playdemo $demo")?
+    let s: q.Scene = q.Scene {}
+    let n: u64 = 0
+    let same: u64 = 0
+    for line in golden_text("demos/$demo.trace.txt.gz")?.lines() {
+        if !line.starts_with("C ") { continue }
+        let number: u64 = q.atoi(line.split(" ")[1]).to_u64()
+        while n <= number {
+            run_stuffed(mut g)
+            let why: str = frame(mut g)
+            if !why.is_empty() { return "frame $n of $number: $why" }
+            build_scene(mut g.cx, mut g.c, q.View { fov_x: 90.0, fov_y: 59.0 }, mut s)
+            n += 1
+        }
+        let mine: str = my_fields(g.cx, g.c, s)
+        let theirs: str = their_fields(line)
+        if mine != theirs { return "frame $number\n$mine\n$theirs" }
+        same += 1
+        for (at, want) in guns {
+            if at != number { continue }
+            let v: Ent = g.c.viewent
+            let have: str = "${gun_name(g.c)} frame ${v.frame} skin ${v.skinnum} alpha ${v.alpha} origin ${vec_text(v.origin)} angles ${vec_text(v.angles)}"
+            if have != want { return "gun of frame $number\n$have\n$want" }
+        }
+    }
+    "$same frames"
+}
+
+test "parity1: camera, blend, styles and gun are those of C" { provide { std.sys.Host } { assert beside_golden(["start", "lq_e1m1", "lq_e1m3"], "parity1")? == "1245 frames" } }
+test "parity2: camera, blend, styles and gun are those of C" { provide { std.sys.Host } { assert beside_golden(["start", "lq_e1m1", "lq_e1m3"], "parity2")? == "1247 frames" } }
+test "parity3: camera, blend, styles and gun are those of C" { provide { std.sys.Host } { assert beside_golden(["start", "lq_e1m1", "lq_e1m3"], "parity3")? == "1246 frames" } }
+test "demo1: camera, blend, styles and gun are those of C" { provide { std.sys.Host } { assert beside_golden(["lq_e1m4"], "demo1")? == "2168 frames" } }
+test "demo2: camera, blend, styles and gun are those of C" { provide { std.sys.Host } { assert beside_golden(["lq_e2m5"], "demo2")? == "2195 frames" } }
+test "demo3: camera, blend, styles and gun are those of C" { provide { std.sys.Host } { assert beside_golden(["lqdm3"], "demo3")? == "2184 frames" } }

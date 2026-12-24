@@ -360,12 +360,6 @@ pub fn frame_world(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
         cx.cv.notices.clear()
         return
     }
-    run_world(mut cx, mut sv)?
-    send_client_messages(mut cx, mut sv)?
-}
-
-/// The part of a frame before the messages to the clients.
-fn run_world(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     sv.vm.set_gf(progs.G_FRAMETIME, cx.frametime.to_f32())
     sv.datagram.clear()
     announce_cvars(mut cx, mut sv)

@@ -84,3 +84,26 @@ test "a centre text of a game that runs since long is seen for two seconds" {
     assert arrive(mut g, msg(g, 500.1), 0.1) == ""
     assert g.c.st.center_off - g.c.st.time < 1.95
 }
+
+test "between two messages things move evenly, in as many pictures as there are" {
+    let g: Rig = bare(666, 0)
+    // The server runs here, but only at every fourth picture.
+    set_local(mut g.c, false)
+    let _ = entity_num(mut g.c, 2)?
+    g.c.ents[2].baseline = q.EntityState { modelindex: 3 }
+    let dt: f64 = 1.0 / 240.0
+    let last: f32 = 0.0
+    for i in 0..200 {
+        let now: f64 = 1.0 + i.to_f64() * dt
+        let m: q.Msg = q.Msg.new(100)
+        if i % 4 == 0 {
+            m = msg(g, now.to_f32())
+            m.byte(128 | q.U_ORIGIN1); m.byte(2); m.coord((i.to_f64() * dt * 480.0).to_f32())
+        }
+        assert arrive(mut g, m, dt) == ""
+        let x: f32 = g.c.ents[2].origin.x
+        // 480 units a second are 2 in each picture.
+        if i > 12 { assert std.f32.abs(x - last - 2.0) < 0.02 }
+        last = x
+    }
+}

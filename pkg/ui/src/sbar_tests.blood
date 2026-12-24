@@ -171,6 +171,9 @@ test "pictures of the bar" {
         c.st.faceanimtime = 101.0
         c.st.item_gettime[5] = 99.75
         save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_solid")?
+        cx.cv.set(.Viewsize, "110")
+        save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_110")?
+        cx.cv.set(.Viewsize, "100")
         cx.cv.set(.ScrSbaralpha, "0.75")
         for style in ["1", "2"] {
             cx.cv.set(.ScrHudstyle, style)
