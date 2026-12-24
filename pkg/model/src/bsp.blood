@@ -93,6 +93,11 @@ priv fn cut_span(first: u32, count: u32, len: u64) -> u32 {
 
 /// Mod_LoadBrushModel. `lit` is the content of the .lit file, empty without one. Lines for the console go to `log`.
 pub fn parse_bsp(name: str, d: [u8], lit: [u8], mut log: Vec<str>) -> Bsp fails { BadModel } {
+    parse_map(q.Files.new(), name, d, lit, .None, mut log)?
+}
+
+/// The same with entities from an .ent file and with textures from the WAD files that the entities name.
+priv fn parse_map(files: q.Files, name: str, d: [u8], lit: [u8], move ents_file: Option<str>, mut log: Vec<str>) -> Bsp fails { BadModel } {
     if d.len() < HEADER_BYTES { fail BadModel { why: "$name is too short for a map" } }
     let version: i32 = rd_i32(d, 0)
     let form: Layout = if version == VERSION_29 {
@@ -106,9 +111,9 @@ pub fn parse_bsp(name: str, d: [u8], lit: [u8], mut log: Vec<str>) -> Bsp fails 
     }
     let b: Bsp = Bsp { name: name.clone(), version }
     let ents: Lump = lump(d, LUMP_ENTITIES, 1, name)?
-    b.entities = q.cstr(d[ents.at..ents.at + ents.count], 0)
+    b.entities = ents_file ?? q.cstr(d[ents.at..ents.at + ents.count], 0)
     let tex: Lump = lump(d, LUMP_TEXTURES, 1, name)?
-    load_textures(mut b, d[tex.at..tex.at + tex.count], mut log)?
+    load_textures(mut b, files, d[tex.at..tex.at + tex.count], mut log)?
     let light: Lump = lump(d, LUMP_LIGHTING, 1, name)?
     load_lighting(mut b, d[light.at..light.at + light.count], lit, mut log)
     load_planes(mut b, d)?
