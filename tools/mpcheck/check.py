@@ -157,6 +157,8 @@ def compare(server, client, lag=2.0):
                     if when < t:
                         continue
                     known = {value_at(there, when)} | {x for u, x in there if when - lag <= u <= when + AHEAD} | {value_at(there, when - lag)}
+                    if text == "0 0 unconnected" and any(x != "-" for x in known):
+                        continue        # somebody is just coming in and has not said his name
                     if text not in known and not any("unconnected" in x for x in known):
                         # Name, colour and score are three messages: they may arrive one by one.
                         parts = [set(z) for z in zip(*[(x.split(" ", 2) + ["", ""])[:3] for x in known | {"0 0 "}])]

@@ -116,7 +116,8 @@ GAMES |= {f"foes-mangle{i}": Game("q", "qqqq", slots=6, seconds=20, protocol=p, 
                                   extra={1: AGAIN, 2: AGAIN, 3: AGAIN, "refused": [1, 2, 3], "unchecked": [1, 2, 3]})
           for i, (p, m) in enumerate([(999, 0.3), (999, 5), (666, 1), (15, 1), (15, 10)])}
 GAMES |= {f"foes-{k}": Game("q", "qqc", slots=8, seconds=20, hostile=k, cvars=c) for k, c in
-          [("garbage", ""), ("player", "")]}
+          [("garbage", ""), ("player", "pausable 0")]}
+# With pauses: they stop the clock while some players still turn, so nobody turns here.
 GAMES["foes-crowd"] = Game("q", "qq", slots=8, seconds=22, late=10, hostile="crowd")
 GAMES["foes-coop"] = Game("q", "qqc", slots=8, map="start", seconds=20, hostile="player garbage", cvars="coop 1;deathmatch 0", bots=False)
 # The chainsaw of Qooked: who is killed by it, who hears it and where, and that it falls silent.
