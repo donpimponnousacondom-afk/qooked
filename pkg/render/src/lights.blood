@@ -76,6 +76,9 @@ pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: mode
     let .Some(bsp) = models.bsp_of(world) else { return }
     let pal: Vec<u8> = cx.files.load("gfx/palette.lmp") ?? []
     l.lamps = lamps_of(models.bsps[bsp], pal, cx.cv.on(.RLampcolor), mut l.map, mut l.fit)
+    // A map that no light tool has seen is bright everywhere, and its lamps have no say in that.
+    let bare: bool = models.bsps[bsp].light_rgb.len() < 3
+    if bare { l.lamps.clear() }
     l.grid = build_grid(models.bsps[bsp], l.lamps)
     l.tinted = tint_light_map(models.bsps[bsp], l.lamps, l.grid)
     // What is left takes the colour of the lamps around it.
@@ -85,6 +88,7 @@ pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: mode
     }
     l.grid.add_rest(l.fit.rest)
     l.fit.rest.clear()
+    if bare { l.grid.fill_rest(light_of(q.v3(255.0, 255.0, 255.0))) }
     for x in mut l.lamps { x.color = x.color.mul(x.tint) }
     for b in [l.buf, l.cells, l.items] { if b != 0 { gpu.Vk.buf_free(b) } }
     l.own_sun = if l.lamps.len() > 0 && l.lamps[l.lamps.len() - 1].sun { .Some(l.lamps[l.lamps.len() - 1]) } else { .None }

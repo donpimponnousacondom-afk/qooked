@@ -40,7 +40,7 @@ void main() {
     float d = length(to);
     if (p.kind == FX_BOOM || p.kind == FX_AURA) {
       if (d < p.size * 1.5) {
-        pos = F.eye + (F.fwd + F.right * F.tan_x * c.x * 1.05 - F.up * F.tan_y * c.y * 1.05) * 2.0;
+        pos = F.eye + (F.fwd + F.right * F.tan_x * (c.x * 1.05 - F.shift.x) - F.up * F.tan_y * (c.y * 1.05 - F.shift.y)) * 2.0;
       } else {
         float r = p.size * d / sqrt(d * d - p.size * p.size);
         vec3 w = to / d, x = normalize(cross(w, F.up)), y = cross(x, w);

@@ -29,7 +29,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Sky
   float contrast;      // how much stronger light and dark of the clouds get
 };
 #ifndef SKY_DATA
-#define SKY_DATA SkyRef(F.spare[3])
+#define SKY_DATA SkyRef(F.spare[1])
 #define SKY_PIXEL (2.0 * F.tan_x / float(F.size.x))
 #define SKY_SHARP 1.0          // draw stars and the sun's disc
 #endif
@@ -154,7 +154,7 @@ vec3 sky_draw(SkyRef s, vec3 d, float pixel, float sharp) {
 
 vec3 sky_color(vec3 dir) {
 #ifdef RAYS_GLSL
-  if (F.spare[3] == 0ul) return sky_light(dir, 0.0);
+  if (F.spare[1] == 0ul) return sky_light(dir, 0.0);
 #endif
   return sky_draw(SKY_DATA, normalize(dir), SKY_PIXEL, SKY_SHARP);
 }

@@ -52,6 +52,18 @@ test "a map whose box is nonsense gets a grid all the same" {
     }
 }
 
+test "a broken map without drawing nodes keeps its lamps" {
+    provide { std.sys.Host } {
+        let b: model.Bsp = open_test_map("lq_e0m4")?
+        b.nodes.clear()
+        b.leafs[0].contents = q.CONTENTS_EMPTY
+        let m: MapLamps = MapLamps {}
+        let f: Fit = Fit {}
+        let l: Vec<Lamp> = lamps_of(b, [], false, mut m, mut f)
+        assert l.len() > 0 && build_grid(b, l).cells.len() > 0
+    }
+}
+
 test "lamps without a colour take that of what burns there, and nothing gets brighter" {
     for name in ["light_flame_large_yellow", "light_torch_small_walltorch", "light_flame_small_white", "light_fluoro", "light_globe", "light"] {
         let t: q.Vec3 = tint_of_class(name)
