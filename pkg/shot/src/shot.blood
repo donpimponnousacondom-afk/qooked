@@ -30,6 +30,10 @@ struct ShotOptions {
     ents: bool = true
     validate: bool = false
     speeds: bool = false
+    fx: str = ""
+    fx_at: q.Vec3 = q.Vec3 {}
+    has_fx_at: bool = false
+    fx_time: f32 = 0.2
 }
 
 struct ShotError { why: str }
@@ -44,6 +48,9 @@ shot --map lq_e1m1 --at "x y z" --angles "pitch yaw roll" --size 640x360 --frame
   --move "dx dy dz"         the camera moves so far in each frame and ends at --at
   --turn "dp dy dr"         and turns
   --gun progs/v_shot.mdl    a weapon in the hands
+  --fx NAME                 an effect: explosion, blood, sparks, lightning, trail, teleport, tar, muzzle, marks, fight
+  --fx-at "x y z"           where, otherwise 160 units before the eye
+  --fx-time T               its age in the last frame, 0.2
   --no-ents                 only the map
   --dump FILE               view depth of each pixel as numbers of 32 bits, for comparisons
   --also "lq_e1m2 start"    load these maps first, one after the other, and tell what stays in memory
@@ -136,6 +143,13 @@ priv fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
             o.also = v.trim().split(" ")
         } else if a == "--data" {
             o.data = v
+        } else if a == "--fx" {
+            o.fx = v
+        } else if a == "--fx-at" {
+            o.fx_at = vec_of(v)
+            o.has_fx_at = true
+        } else if a == "--fx-time" {
+            o.fx_time = q.atof(v).to_f32()
         } else if a == "--gun" {
             o.gun = v
         } else if a == "--move" {
@@ -214,6 +228,7 @@ priv fn shot_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     let gun: u32 = if o.gun.len() > 0 { models.load(mut cx, o.gun) } else { 0 }
 
     let start: u64 = std.sys.Clock.now()
+    let things_only: u64 = sc.ents.len()
     for n in 0..o.frames {
         let back: f32 = (o.frames - 1 - n).to_f32()
         sc.time = o.time - (back * o.dt).to_f64()
@@ -226,6 +241,7 @@ priv fn shot_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         sc.styles = q_styles(sc.time)
         sc.contents = contents_at(models.bsps[bsp], v.org)
         for e in mut sc.ents { animate_thing(models, mut e, sc.time) }
+        if o.fx.len() > 0 { shot_effect(mut cx, mut models, o, things_only, o.fx_time - back * o.dt, mut sc) }
         if o.gun.len() > 0 {
             sc.gun = .Some(q.DrawEnt { id: 300000, model: gun, org: q.v3(v.org.x, v.org.y, v.org.z + 2.0), angles: q.v3(0.0 - v.angles.x, v.angles.y, v.angles.z) })
         }
@@ -259,6 +275,20 @@ fn save_picture(mut r: render.Renderer, name: str) needs { std.sys.Fs, gpu.Vk } 
     let (w, h, px) = r.picture()?
     std.sys.Fs.make_dir_all(std.path.parent(name) ?? ".") catch { _ => {} }
     std.sys.Fs.write(name, render.png(w, h, px)) catch { _ => fail ShotError { why: "cannot write $name" } }
+}
+
+/// Puts the demo of an effect behind the first `things` entities of the scene.
+priv fn shot_effect(mut cx: q.Ctx, mut models: model.Models, o: ShotOptions, things: u64, time: f32, mut sc: q.Scene) {
+    sc.ents.truncate(things)
+    sc.parts.clear()
+    sc.lights = o.lights.clone()
+    if time < 0.0 { return }
+    let way: q.Vec3 = q.angle_vectors(q.v3(0.0, o.angles.y, 0.0)).forward
+    let at: q.Vec3 = if o.has_fx_at { o.fx_at } else { sc.view.org.ma(160.0, q.angle_vectors(o.angles).forward) }
+    let d: render.FxDemo = render.effects_demo(mut cx, mut models, o.fx, time, at, way)
+    for e in d.ents { sc.ents.push(e) }
+    for p in d.parts { sc.parts.push(p) }
+    for l in d.lights { sc.lights.push(l) }
 }
 
 /// Loads a map and draws two small frames from where the player starts.
