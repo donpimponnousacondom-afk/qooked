@@ -37,7 +37,7 @@ A tag is the number with a `v` in front: `v0.1.0`.
 ## Make a release
 
 1. Everything is in `main`, and [CI](https://github.com/donpimponnousacondom-afk/qooked/actions) is green.
-2. Run the [larger checks](development.md#tests), and do what no machine does: play a map on a real computer, with sound. Save, load, change the quality, take a picture.
+2. Do what no machine does: play a map on a real computer, with sound. Save, load, change the quality, take a picture. After large changes let the [random player](development.md#tests) run for a night.
 3. Make one commit with
    - the number in `pkg/ui/src/screen.blood` (`VERSION`), which the console and `--version` show. It has to be that of the tag, with all three parts: `0.1.0`,
    - the date in the changelog instead of "unreleased",
@@ -59,7 +59,7 @@ A tag is the number with a `v` in front: `v0.1.0`.
 
 | Step | What happens |
 |---|---|
-| Tests | all that CI does on every push: types, tests, the comparison with the C program, pictures |
+| Tests | all that CI does on every push: types, tests, the comparison with the C program, network games with it, real keys in a window, pictures |
 | Build | first compares three numbers: tag, `VERSION` and the changelog, which must have a date for it. Then compiles the game from nothing on Debian 11, for any 64-bit PC. A program built there starts on every Linux since 2020 (glibc 2.31). A script checks that it needs nothing but the C library, and that no path of the building machine is in it |
 | Pack | compiles the shaders, fetches LibreQuake and compares its checksum, collects the licences, and makes two archives, one with LibreQuake and one without |
 | Try | unpacks both on a bare Ubuntu, 24.04 and 22.04. Fetches the data as a player would, adds the menu entry, plays three demos, runs a server. On 24.04 it also plays in a window, drawn by the CPU, and keeps a picture of it |

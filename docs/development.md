@@ -77,14 +77,17 @@ tools/ci/tests.sh server       # one group, compiled anew
 
 What makes a good test here: real files, real maps, broken input, and numbers that came out of the C program.
 
-Larger checks, for a change that touches much and before a release:
+Larger checks play whole games. CI runs all of them except the last on every push; run one yourself when your change touches what it looks at. `DATA` stands for `~/.cache/qooked/librequake/full`, which `tools/get-data.sh --dev` has filled.
 
 | | |
 |---|---|
 | `tools/parity/check.py build/headless` | nine games and every map [against the C program](#comparing-with-the-c-program): ten seconds |
-| `tools/mpcheck.sh` | network games between Qooked and QuakeSpasm, also over bad lines and against attackers: five minutes ([multiplayer.md](multiplayer.md)) |
+| `DATA=... tools/mpcheck.sh` | network games between Qooked and QuakeSpasm, also over bad lines and against attackers: five minutes ([multiplayer.md](multiplayer.md)) |
 | `tools/play-check.sh OUT` | starts the real program on a private display and plays it with real keys: menu, shooting, saving, the console, window sizes, a network game. Look at the pictures in the folder `OUT`. Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe |
-| `build/soak --minutes 60 --map lq_e1m1` | a player who presses keys at random, for hours if you like: does it crash, hang or eat memory? Without `--map` it takes every map. Build it with `blood build qooked.soak.main --release -o build/soak` |
+| `build/soak --basedir DATA --campaign` | goes from the first hall to the end of the last episode and writes a table: two minutes |
+| `build/soak --basedir DATA --minutes 60` | a player who presses keys at random, here for an hour on each map: does it crash, hang or eat memory? `--map lq_e1m1` takes only one |
+
+`soak` is a program of its own: `blood build qooked.soak.main --release -o build/soak`. The top of `app/src/soak.blood` lists what else it can do.
 
 ## Playing without a window
 
