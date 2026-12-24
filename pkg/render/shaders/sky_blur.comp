@@ -1,0 +1,27 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// One mip of `env`: the sky as a surface of this roughness mirrors it (GGX, importance sampled as Karis 2013 describes; samples read
+// smaller mips where they lie far apart, after Krivanek and Colbert, GPU Gems 3, chapter 20).
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint src; uint dst; uint size; uint src_size; float rough; uint samples;)
+#include "brdf.glsl"
+#include "sky_cube.glsl"
+void main() {
+  uvec3 px = gl_GlobalInvocationID;
+  if (any(greaterThanEqual(px.xy, uvec2(pc.size)))) return;
+  vec3 n = cube_dir(px.z, (vec2(px.xy) + 0.5) / float(pc.size)), t, b;
+  basis(n, t, b);
+  float a = pc.rough * pc.rough, texel = 4.0 * PI / (6.0 * float(pc.src_size * pc.src_size));
+  vec4 sum = vec4(0);
+  for (uint i = 0u; i < pc.samples; i++) {
+    vec2 u = vec2((float(i) + 0.5) / float(pc.samples), float(bitfieldReverse(i)) * 2.3283064365386963e-10);
+    float c2 = (1.0 - u.x) / (1.0 + (a * a - 1.0) * u.x), noh = sqrt(c2), s = sqrt(max(0.0, 1.0 - c2)), phi = 2.0 * PI * u.y;
+    vec3 h = vec3(s * cos(phi), s * sin(phi), noh), l = vec3(2.0 * noh * h.xy, 2.0 * c2 - 1.0);
+    if (l.z <= 0.0) continue;
+    float pdf = d_ggx(noh, a) * 0.25;                 // seen from straight above
+    float lod = max(0.0, 0.5 * log2(1.0 / (float(pc.samples) * pdf * texel)) + 1.0);
+    sum += vec4(textureLod(SCUBE(pc.src, LINEAR_CLAMP), t * l.x + b * l.y + n * l.z, lod).rgb, 1.0) * l.z;
+  }
+  imageStore(img2da[pc.dst], ivec3(px), vec4(sum.rgb / max(sum.w, 1e-4), 1.0));
+}
