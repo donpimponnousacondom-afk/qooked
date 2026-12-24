@@ -12,7 +12,7 @@ Quake reads files and network packets of strangers. These are the places that ma
 
 - a map, model, demo, saved game, sound or pak file that makes the program read or write memory it should not, or write files outside of its own folder
 - a packet from a server or a player that does more than end the connection
-- a server or a demo that reaches more of your computer than the game needs. In Quake both may type commands into the player's console, and mods need that. Qooked runs such text only if its effect ends with the game: flashes, sounds, music, sky, fog, buttons, weapons, and settings of view and movement that are not saved. The only thing of the player that it may change for good is his colour. It cannot touch files, keys, aliases or saved settings, start or save games, or lead the player to another server. [The list is in the source](pkg/host/src/strangers.blood); anything beyond it counts.
+- a server or a demo that reaches more of your computer than the game needs. In Quake both may type commands into the player's console, and mods need that. Qooked runs such text only if nothing of it is left at the next start of the program: flashes, sounds, music, sky, fog, buttons, weapons, and settings of view and movement that are not saved. The one exception is the colour of the player. Such text cannot touch files, keys, aliases or saved settings, start or save games, or lead the player to another server. [The list is in the source](pkg/host/src/strangers.blood); anything beyond it counts.
 
 A mod that you installed yourself runs in your own program. As in Quake it may use the whole console, but whatever it writes lies inside the folder of the game.
 
