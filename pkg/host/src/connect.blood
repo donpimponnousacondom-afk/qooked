@@ -41,7 +41,10 @@ fn Game.shutdown_server(mut g: Game, crash: bool) {
 priv fn Game.establish(mut g: Game, host: str) fails { q.Stop } {
     if g.cl.cls.playing { return }
     g.disconnect()
-    let .Some(conn) = g.net.connect(g.cx.realtime, host) else { fail .Error("CL_Connect: connect failed") }
+    let .Some(conn) = g.net.connect(g.cx.realtime, host) else {
+        let _ = ui.menu_error(mut g.ui, "Could not resolve $host")
+        fail .Error("CL_Connect: connect failed")
+    }
     if g.net.status(conn) == .Open { g.established(conn) } else {
         g.dialing = conn
         g.cl.cls.state = .Connecting

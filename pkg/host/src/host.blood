@@ -73,6 +73,8 @@ pub struct Game {
     /// Every connection that a client of our server has.
     guests: Vec<u32> = []
     searching: bool = false
+    /// The command `slist` waits for the end of the search to print what was found.
+    listing: bool = false
     /// When `Net` was last told about players and rules.
     told_at: f64 = -1.0
     fps_time: f64 = 0.0
