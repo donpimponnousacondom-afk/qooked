@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check  # noqa: E402
+import stranger  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 PROGRAMS = {"q": os.environ.get("MP", ROOT + "/build/mpcheck/mp"), "c": os.environ.get("MPREF", ROOT + "/build/mpcheck/mpref")}
@@ -245,10 +246,11 @@ def main():
     keep = o.keep or tempfile.mkdtemp(prefix="mpcheck.")
     ok = True
     with ThreadPoolExecutor(o.jobs) as pool:
-        running = [(n, g, pool.submit(play, n, g, keep)) for n, g in chosen.items()]
+        running = [(n, g, pool.submit(stranger.play, n, g, keep, next(PORTS), PROGRAMS["q"]) if isinstance(g, stranger.Stranger) else pool.submit(play, n, g, keep))
+                   for n, g in chosen.items()]
         for n, g, f in running:
             folder, problems = f.result()
-            ok = judge(n, g, folder, problems) and ok
+            ok = (stranger.judge if isinstance(g, stranger.Stranger) else judge)(n, g, folder, problems) and ok
     print("all good" if ok else f"something is wrong; reports in {keep}")
     return 0 if ok else 1
 
