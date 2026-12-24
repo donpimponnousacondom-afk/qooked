@@ -1,9 +1,146 @@
 // Light that took a detour: bounces, sky, lava, and what surfaces mirror. Owner: the indirect job (with indirect_*.comp, reference.comp).
+//
+// Bounced light: a ray or two per small pixel, joined with the past, blurred over the surface twice (the result is the next frame's
+// past), then brought up to full size. Mirrors: a ray per small pixel, shared among full-size neighbours by how well it fits their
+// lobe, joined with the past where the mirrored thing was, blurred as wide as the lobe. The shaders say how.
 namespace render
 
-pub struct Indirect {}
+pub struct Indirect {
+    pub geom: u32 = 0
+    pub diff: u32 = 0
+    pub ao: u32 = 0
+    pub diff_time: u32 = 0
+    pub diff_blur: u32 = 0
+    pub up: u32 = 0
+    pub spec: u32 = 0
+    pub spec_time: u32 = 0
+    pub spec_blur: u32 = 0
+    pub truth: Reference = Reference {}
 
-pub fn Indirect.new(mut cx: q.Ctx, mut sh: Shaders) -> Indirect needs { gpu.Vk, Pod } fails { RenderError } { Indirect {} }
-pub fn Indirect.resize(mut d: Indirect, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+    /// Every image below, to free them.
+    pub images: Vec<u32> = []
+    pub w: u32 = 0
+    pub h: u32 = 0
+    /// Pairs: this frame's is [now], the last one's [1 - now].
+    pub geo: [u32; 2] = [0; 2]
+    pub a: [u32; 2] = [0; 2]
+    pub b: [u32; 2] = [0; 2]
+    pub m: [u32; 2] = [0; 2]
+    pub s: [u32; 2] = [0; 2]
+    pub sm: [u32; 2] = [0; 2]
+    pub raw_a: u32 = 0
+    pub raw_b: u32 = 0
+    pub change: u32 = 0
+    pub tmp_a: [u32; 2] = [0; 2]
+    pub tmp_b: [u32; 2] = [0; 2]
+    pub light: u32 = 0
+    pub ray: u32 = 0
+    pub tmp_s: u32 = 0
+    pub now: u64 = 0
+    /// The images hold the last frame.
+    pub past: bool = false
+}
+
+pub fn Indirect.new(mut cx: q.Ctx, mut sh: Shaders) -> Indirect needs { gpu.Vk, Pod } fails { RenderError } {
+    let d: Indirect = Indirect {}
+    d.geom = sh.compute(cx, "indirect_geom.comp")?
+    if sh.rays {
+        d.diff = sh.compute(cx, "indirect_diff.comp")?
+        d.spec = sh.compute(cx, "indirect_spec.comp")?
+        d.spec_time = sh.compute(cx, "indirect_spec_time.comp")?
+        d.spec_blur = sh.compute(cx, "indirect_spec_blur.comp")?
+        d.truth = Reference.new(mut cx, mut sh)?
+    }
+    d.ao = sh.compute(cx, "indirect_ao.comp")?
+    d.diff_time = sh.compute(cx, "indirect_diff_time.comp")?
+    d.diff_blur = sh.compute(cx, "indirect_diff_blur.comp")?
+    d.up = sh.compute(cx, "indirect_up.comp")?
+    d
+}
+
+priv fn Indirect.add(mut d: Indirect, w: u32, h: u32, format: u32) -> u32 needs { gpu.Vk } fails { RenderError } {
+    let i: u32 = new_image(w, h, format, RW)?
+    d.images.push(i)
+    i
+}
+
+pub fn Indirect.resize(mut d: Indirect, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
+    for i in d.images { gpu.Vk.img_free(i) }
+    d.images.clear()
+    d.past = false
+    let fw: u32 = fr.d.size[0]
+    let fh: u32 = fr.d.size[1]
+    let step: u32 = fr.q.indirect_step
+    d.w = (fw + step - 1) / step
+    d.h = (fh + step - 1) / step
+    let w: u32 = d.w
+    let h: u32 = d.h
+    for k in 0..2u64 {
+        d.geo[k] = d.add(w, h, gpu.FMT_RG32U)?
+        d.a[k] = d.add(w, h, gpu.FMT_RGBA16F)?
+        d.b[k] = d.add(w, h, gpu.FMT_RGBA16F)?
+        d.m[k] = d.add(w, h, gpu.FMT_RGBA16F)?
+        d.tmp_a[k] = d.add(w, h, gpu.FMT_RGBA16F)?
+        d.tmp_b[k] = d.add(w, h, gpu.FMT_RGBA16F)?
+        d.s[k] = 0
+        d.sm[k] = 0
+    }
+    d.raw_a = d.add(w, h, gpu.FMT_RGBA16F)?
+    d.raw_b = d.add(w, h, gpu.FMT_RGBA16F)?
+    d.change = d.add(w, h, gpu.FMT_RG16F)?
+    if fr.rays {
+        for k in 0..2u64 {
+            d.s[k] = d.add(fw, fh, gpu.FMT_RGBA16F)?
+            d.sm[k] = d.add(fw, fh, gpu.FMT_RGBA16F)?
+        }
+        d.light = d.add(w, h, gpu.FMT_RGBA16F)?
+        d.ray = d.add(w, h, gpu.FMT_RGBA16F)?
+        d.tmp_s = d.add(fw, fh, gpu.FMT_RGBA16F)?
+    }
+    fr.d.img.indirect_diff = d.add(fw, fh, gpu.FMT_RGBA16F)?
+    fr.d.img.indirect_spec = d.add(fw, fh, gpu.FMT_RGBA16F)?
+}
+
 /// Fills indirect_diff and indirect_spec.
-pub fn Indirect.run(mut d: Indirect, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Indirect.run(mut d: Indirect, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
+    if d.w == 0 { return }
+    if fr.rays && cx.cv.f(.RReference) > 0.0 {
+        d.past = false
+        d.truth.run(mut cx, fr)?
+        return
+    }
+    d.truth.stop()
+    let rays: bool = fr.rays && fr.q.bounce_rays > 0
+    let step: u32 = fr.q.indirect_step
+    let w: u32 = d.w
+    let h: u32 = d.h
+    let now: u64 = d.now
+    let old: u64 = 1 - now
+    let past: u32 = if d.past && !fr.cut { 1 } else { 0 }
+    let changed: u32 = 0
+    for i in 0..64u64 { if fr.d.styles[i] != fr.d.prev_styles[i] { changed = 1 } }
+
+    over(fr, d.geom, w, h, [d.geo[now], step, w, h])
+    let gi: f32 = if cx.cv.on(.RGi) { cx.cv.f(.RGiScale) } else { 0.0 }
+    let first: u32 = if rays { d.diff } else { d.ao }
+    over(fr, first, w, h, [d.geo[now], step, w, h, d.raw_a, d.raw_b, d.change, std.num.max(fr.q.bounce_rays, 1), bits(gi)])
+    over(fr, d.diff_time, w, h, [d.geo[now], step, w, h, d.geo[old], d.raw_a, d.raw_b, d.change, d.a[old], d.b[old], d.m[old],
+        d.tmp_a[0], d.tmp_b[0], d.m[now], past, changed, bits(31.0)])
+    // The disc is measured in small pixels, but should be as large on any screen.
+    let radius: f32 = h.to_f32() / 18.0
+    over(fr, d.diff_blur, w, h, [d.geo[now], step, w, h, d.tmp_a[0], d.tmp_b[0], d.m[now], d.tmp_a[1], d.tmp_b[1], 0, bits(radius)])
+    over(fr, d.diff_blur, w, h, [d.geo[now], step, w, h, d.tmp_a[1], d.tmp_b[1], d.m[now], d.a[now], d.b[now], 1, bits(radius)])
+    let env: f32 = if cx.cv.on(.RIbl) { 1.0 } else { 0.0 }
+    over(fr, d.up, fr.d.size[0], fr.d.size[1], [d.geo[now], step, w, h, d.a[now], d.b[now], bits(env), if cx.cv.on(.RAo) { 1 } else { 0 }])
+
+    if rays && fr.q.mirror_rays > 0 && cx.cv.on(.RReflections) {
+        let limit: u32 = bits(fr.q.mirror_rough)
+        let fw: u32 = fr.d.size[0]
+        let fh: u32 = fr.d.size[1]
+        over(fr, d.spec, w, h, [d.geo[now], step, w, h, d.light, d.ray, limit])
+        over(fr, d.spec_time, fw, fh, [d.geo[now], step, w, h, d.light, d.ray, d.s[old], d.sm[old], d.tmp_s, d.sm[now], past, limit])
+        over(fr, d.spec_blur, fw, fh, [d.tmp_s, d.sm[now], d.s[now], limit, bits(fh.to_f32() / 24.0)])
+    }
+    d.now = old
+    d.past = true
+}
