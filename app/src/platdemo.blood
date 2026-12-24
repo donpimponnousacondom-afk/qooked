@@ -54,6 +54,7 @@ fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, st
     let at: u64 = 0
     let frame: u64 = 0
     let typing: bool = false
+    let focused: bool = true
     let start: u64 = plat.Host.now_ns()
     let next: u64 = start
     let running: bool = true
@@ -78,7 +79,11 @@ fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, st
                 },
             }
         }
-        if input.resized || input.display_changed || !input.focused && plat.Host.info().grabbed {
+        if input.focused != focused {
+            focused = input.focused
+            std.sys.Stdio.write_out("focus $focused, grabbed ${plat.Host.info().grabbed}\n")?
+        }
+        if input.resized || input.display_changed {
             std.sys.Stdio.write_out(describe(plat.Host.info()))?
         }
         if input.quit { running = false }

@@ -125,6 +125,25 @@ test "time stamps never go back, although X11 gives wrong ones" {
     }
 }
 
+test "a tap that X11 reports twice is one click" {
+    provide { Sdl, TestKit } {
+        provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {
+            let i = Input {}
+            settle(mut i)
+            for _ in 0..2 {
+                assert TestKit.button(1, true)
+                assert TestKit.button(1, false)
+            }
+            i.pump(true, 0.2)
+            assert i.acts.len() == 2 && !i.is_down(q.K_MOUSE1)
+            Host.sleep_ns(12_000_000)
+            assert TestKit.button(1, true)
+            i.pump(true, 0.2)
+            assert i.is_down(q.K_MOUSE1)
+        }
+    }
+}
+
 test "a gamepad comes, works and goes" {
     provide { Sdl, TestKit } {
         provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {

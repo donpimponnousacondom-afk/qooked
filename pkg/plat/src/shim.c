@@ -20,6 +20,8 @@ static struct {
     bool focused, hidden, vulkan;
     bool want_grab, grabbed;
     Uint64 drained_ns, last_ns; /* when the queue was last emptied; the newest time stamp given out */
+    Uint64 pressed_ns[32];      /* when each mouse button last went down */
+    bool ghost[32];             /* that press was a repetition, so its release is one too */
     char text[256];             /* typed text not yet handed out */
     size_t text_at, text_len;
     Uint64 text_ns;
@@ -307,6 +309,18 @@ static Uint64 stamp(Uint64 at) {
     return g.last_ns = SDL_max(at, g.last_ns);
 }
 
+/* On X11 a free mouse reports each button twice: as the device and as the pointer it moves. SDL drops the
+ * second report while the button is down, but a window manager can hold it back until the button is up
+ * again, and then a quick tap clicks twice. Nobody presses a button again within 10 ms. */
+static bool ghost_click(const SDL_MouseButtonEvent *b) {
+    if (b->button >= 32) return false;
+    if (b->down) {
+        g.ghost[b->button] = !g.grabbed && g.pressed_ns[b->button] && b->timestamp - g.pressed_ns[b->button] < 10000000;
+        if (!g.ghost[b->button]) g.pressed_ns[b->button] = b->timestamp;
+    }
+    return g.ghost[b->button];
+}
+
 /* Fills `out` and returns true, or returns false for an event the game has no use for. */
 static bool translate(const SDL_Event *e, HostEvent *out) {
     float px = SDL_GetWindowPixelDensity(g.win); /* mouse positions come in window units */
@@ -333,6 +347,7 @@ static bool translate(const SDL_Event *e, HostEvent *out) {
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (ghost_click(&e->button)) return false;
         out->kind = e->button.down ? Ev_MouseDown : Ev_MouseUp;
         out->which = e->button.which;
         out->code = e->button.button;
