@@ -139,3 +139,102 @@ test "the engine of the saw stops with death, a new level, a loaded game and the
         assert humming(g).len() == 0 && g.errors == 0
     }
 }
+
+/// Where a player fits who looks at the point `at` from `far` units away, on the same height.
+fn spot_before(g: Game, at: q.Vec3, far: f32) -> Option<(q.Vec3, f32)> {
+    for i in 0..36 {
+        let yaw: f32 = i.to_f32() * 10.0
+        let org: q.Vec3 = at.ma(0.0 - far, q.angle_vectors(q.v3(0.0, yaw, 0.0)).forward)
+        let t: sv.Trace = sv.move_box(g.sv, org, q.v3(-16.0, -16.0, -24.0), q.v3(16.0, 16.0, 32.0), org, 0, 1)
+        if !t.startsolid && !t.allsolid { return .Some((org, yaw)) }
+    }
+    .None
+}
+/// Saws from one place in one direction, whatever pushes.
+fn saw_at(mut g: Game, org: q.Vec3, yaw: f32, frames: u64, mut said: Vec<str>) {
+    for _ in 0..frames {
+        g.sv.vm.set_v(1, progs.E_ORIGIN, org)
+        g.sv.vm.set_v(1, progs.E_VELOCITY, q.Vec3 {})
+        g.cl.st.viewangles = q.v3(0.0, yaw, 0.0)
+        hear(mut g, 1, mut said)
+    }
+}
+
+test "what the saw does to flesh and stone" {
+    provide { std.sys.Host } {
+        let g: Game = play_saw("lq_e1m1")?
+        let said: Vec<str> = []
+        hear(mut g, 30, mut said)
+        g.cx.cmd.add("god\nimpulse 1\n")
+        hear(mut g, 80, mut said)
+        let shells: f32 = g.sv.vm.f(1, progs.E_AMMO_SHELLS)
+        let victim: u32 = 0
+        let place: Option<(q.Vec3, f32)> = .None
+        for e in 2..g.sv.vm.num_edicts {
+            if g.sv.vm.free[e] || g.sv.vm.s(e, progs.E_CLASSNAME) != "monster_army" { continue }
+            place = spot_before(g, g.sv.vm.v(e, progs.E_ORIGIN), 44.0)
+            if place.is_some() { victim = e; break }
+        }
+        let .Some(p) = place else { assert false; return }
+        // Nine or ten bites a second with 10.5 points each, for five seconds.
+        g.sv.vm.set_f(victim, progs.E_HEALTH, 9000.0)
+        let there: q.Vec3 = g.sv.vm.v(victim, progs.E_ORIGIN)
+        said.clear()
+        g.cx.cmd.add("+attack\n")
+        for _ in 0..360 {
+            g.sv.vm.set_v(victim, progs.E_ORIGIN, there)
+            saw_at(mut g, p.0, p.1, 1, mut said)
+        }
+        let lost: f32 = 9000.0 - g.sv.vm.f(victim, progs.E_HEALTH)
+        assert lost > 380.0 && lost < 620.0
+        assert said.contains("/saw_rev.wav") && said.contains("/saw_flesh.wav") && !said.contains("/saw_stone.wav")
+        // It takes no ammunition, and kills.
+        assert g.sv.vm.f(1, progs.E_AMMO_SHELLS) == shells
+        let kills: f32 = g.sv.vm.gf(progs.G_KILLED_MONSTERS)
+        g.sv.vm.set_f(victim, progs.E_HEALTH, 20.0)
+        saw_at(mut g, p.0, p.1, 60, mut said)
+        assert g.sv.vm.f(victim, progs.E_HEALTH) <= 0.0 && g.sv.vm.gf(progs.G_KILLED_MONSTERS) == kills + 1.0
+
+        // The nearest wall of this room.
+        let from: q.Vec3 = p.0
+        let best: f32 = 4000.0
+        let turn: f32 = 0.0
+        for i in 0..36 {
+            let dir: q.Vec3 = q.angle_vectors(q.v3(0.0, i.to_f32() * 10.0, 0.0)).forward
+            let t: sv.Trace = sv.move_box(g.sv, from, q.v3(-16.0, -16.0, -24.0), q.v3(16.0, 16.0, 32.0), from.ma(4000.0, dir), 1, 1)
+            if t.fraction * 4000.0 < best && t.ent == .Some(0) { best = t.fraction * 4000.0; turn = i.to_f32() * 10.0 }
+        }
+        said.clear()
+        let near: q.Vec3 = from.ma(best - 1.0, q.angle_vectors(q.v3(0.0, turn, 0.0)).forward)
+        saw_at(mut g, near, turn, 60, mut said)
+        assert said.contains("/saw_stone.wav") || said.contains("/saw_metal.wav")
+        assert g.errors == 0
+    }
+}
+
+test "in deathmatch a dead player leaves the saw" {
+    provide { std.sys.Host } {
+        let g: Game = play_saw("lq_e1m1")?
+        g.cx.cmd.add("deathmatch 1\nmap lq_e1m1\n")
+        let said: Vec<str> = []
+        hear(mut g, 40, mut said)
+        assert g.errors == 0 && g.sv.vm.gf(progs.G_DEATHMATCH) == 1.0
+        if (g.sv.vm.f(1, progs.E_ITEMS).to_i32() & 128) == 0 { g.sv.vm.set_f(1, progs.E_ITEMS, 4225.0) }
+        g.cx.cmd.add("impulse 1\n")
+        hear(mut g, 120, mut said)
+        assert weapon(g) == 128 && humming(g) == ["weapons/saw_idle.wav"]
+        // A hard landing with one point of health.
+        g.sv.vm.set_f(1, progs.E_HEALTH, 1.0)
+        g.sv.vm.set_v(1, progs.E_VELOCITY, q.v3(0.0, 0.0, -900.0))
+        g.sv.vm.set_f(1, progs.E_FLAGS, (g.sv.vm.f(1, progs.E_FLAGS).to_i32() & ~512).to_f32())
+        g.sv.vm.set_v(1, progs.E_ORIGIN, g.sv.vm.v(1, progs.E_ORIGIN).add(q.v3(0.0, 0.0, 40.0)))
+        hear(mut g, 20, mut said)
+        assert g.sv.vm.f(1, progs.E_HEALTH) <= 0.0
+        assert humming(g).len() == 0
+        let packs: u64 = 0
+        for e in 2..g.sv.vm.num_edicts {
+            if !g.sv.vm.free[e] && g.sv.vm.f(e, progs.E_ITEMS) == 128.0 && g.sv.vm.s(e, progs.E_MODEL) == "progs/backpack.mdl" { packs += 1 }
+        }
+        assert packs == 1
+    }
+}
