@@ -345,7 +345,8 @@ static u64 hash_particle (particle_t *p)
 	u64 h = fnv (FNV_START, p->org, 12);
 	h = fnv (h, &p->color, 4);
 	h = fnv (h, p->vel, 12);
-	h = fnv (h, &p->ramp, 4);
+	/* the others keep whatever the last particle in this place left */
+	if (p->type == pt_fire || p->type == pt_explode || p->type == pt_explode2) h = fnv (h, &p->ramp, 4);
 	h = fnv (h, &p->die, 4);
 	return fnv_i (h, p->type == pt_slowgrav ? pt_grav : p->type);	/* both move alike, the port has one */
 }

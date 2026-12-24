@@ -58,6 +58,8 @@ pub struct Trace {
     seed_in: u32 = 0
     line: str = ""
     server_ran: bool = false
+    /// v_blend
+    blend: [f32; 4] = [0.0; 4]
     /// d_lightstylevalue
     styles: [i32; 64] = [264; 64]
     /// SV_SendClientMessages is running: goodbyes and "reconnect" don't count.
@@ -92,7 +94,7 @@ priv fn hash_cell(h: u64, vm: progs.Vm, kind: u8, v: u32) -> u64 {
 
 fn Game.trace_spawn(mut g: Game, before: u32) {
     if !g.trace.on { return }
-    let n: u32 = if g.sv.active { g.sv.vm.num_edicts } else { 0 }
+    let n: u32 = if g.sv.active { g.sv.main.born } else { 0 }
     g.trace.text.push("M ${g.cx.framecount} ${g.sv.name} $n ${hex(before.to_u64(), 8)} ${hex(g.cx.rng.seed.to_u64(), 8)}\n")
 }
 
@@ -180,7 +182,8 @@ priv fn hash_part(p: cl.Part) -> u64 {
     let h: u64 = fnv_v(FNV_START, p.org)
     h = fnv_v(fnv_f(h, p.color.to_f32()), p.vel)
     let how: u32 = match p.how { .Static => 0, .Grav => 1, .Fire => 3, .Explode => 4, .Explode2 => 5, .Blob => 6, .Blob2 => 7 }
-    fnv_u(fnv_f(fnv_f(h, p.ramp), p.die), how)
+    if how >= 3 && how <= 5 { h = fnv_f(h, p.ramp) }
+    fnv_u(fnv_f(h, p.die), how)
 }
 
 /// The brightness of a light style as C counts it (R_AnimateLight).
@@ -233,7 +236,8 @@ fn Game.trace_view(mut g: Game) {
     let ph: u64 = 0
     for p in g.cl.v.parts.list { ph = std.u64.wrapping_add(ph, hash_part(p)) }
     let bh: u64 = FNV_START
-    for v in cl.whole_blend(g.cx, g.cl) { bh = fnv_f(bh, v) }
+    if g.cl.cls.signon >= 4 { g.trace.blend = cl.whole_blend(g.cx, g.cl) }
+    for v in g.trace.blend { bh = fnv_f(bh, v) }
     let th: u64 = FNV_START
     for s in g.cl.st.stats { th = fnv_u(th, s.to_u32()) }
     th = fnv_u(fnv_u(th, g.cl.st.items.to_u32()), g.cl.st.intermission.to_u32())
