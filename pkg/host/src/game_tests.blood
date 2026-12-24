@@ -167,3 +167,23 @@ test "the picture that says loading goes away, also when no server answers" {
         assert !h.ui.loading && text.contains("load failed.")
     }
 }
+
+test "a server without a screen starts its map again in another game, or the one that was typed" {
+    provide { std.sys.Host } {
+        for typed in ["", "; map lq_e0m4"] {
+            let g: Game = game_with(["start", "lq_e0m4"], ["-dedicated", "2"])?
+            let _ = frames(mut g, 3, false)
+            assert g.sv.active && g.sv.name == "start"
+            g.mods = ["other"]
+            let same: q.Files = g.cx.files.clone()
+            same.game = "other"
+            g.cx.cmd.add("changelevel lq_e0m4; game other$typed\n")
+            let _ = g.frame(1.0 / 72.0)
+            assert g.halted
+            g.wants.clear()
+            g.change_game(move same)
+            let _ = frames(mut g, 3, false)
+            assert g.sv.active && g.sv.name == (if typed.is_empty() { "start" } else { "lq_e0m4" }) && g.sv.maxclients == 2 && !g.quit
+        }
+    }
+}

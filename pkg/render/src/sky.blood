@@ -232,7 +232,8 @@ fn Sky.advance(mut s: Sky, fr: Frame, step: u32) needs { gpu.Vk } {
         let m: u32 = step - 7
         let size: u32 = ENV_SIZE >> m
         let rough: f32 = m.to_f32() / (ENV_MIPS - 1).to_f32()
-        let p: Vec<u32> = push(fr, [s.draw, s.env_mip[m.to_u64()], size, ENV_SIZE, bits(rough), if m == 0 { 1 } else { 64 }])
+        // The small mips see half of the sky from each texel: with few samples they read it too coarsely and lose light.
+        let p: Vec<u32> = push(fr, [s.draw, s.env_mip[m.to_u64()], size, ENV_SIZE, bits(rough), if m == 0 { 1 } else if m < 3 { 64 } else { 256 }])
         gpu.Vk.dispatch(s.p_blur, (size + 7) / 8, (size + 7) / 8, 6, p.view_of())
     }
     gpu.Vk.barrier()

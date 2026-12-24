@@ -93,6 +93,10 @@ pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk,
 pub fn no_window(why: str) -> str {
     let out: str = "Qooked could not open its window.\n$why"
     let small: str = std.text.ascii_lower_str(why)
+    if std.os.target() is .Windows {
+        if small.contains("vulkan") { out.push("\n\nQooked draws with Vulkan 1.3. Install the current driver of your graphics card, from NVIDIA, AMD or Intel.") }
+        return out
+    }
     if small.contains("vulkan") {
         out.push("\n\nQooked draws with Vulkan 1.3. Install the driver of your graphics card\n(package mesa-vulkan-drivers, vulkan-radeon, vulkan-intel or nvidia-utils).\nThe program vulkaninfo tells whether it works.")
     } else {
@@ -127,12 +131,13 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
     d.w = i.px_w
     d.h = i.px_h
     d.g.resize(d.w.to_f32(), d.h.to_f32())
+    // Before anything can fail, because `end` writes the file again.
+    let old: str = q.from_bytes(std.sys.Fs.read(d.history()) ?? [])
+    ui.load_history(mut d.g.ui, old)
     d.g.cx.print("Window ${i.px_w} x ${i.px_h}, ${plat.Host.drivers()}\n")
     if d.setup.own.is_empty() { d.g.cx.warn("our own files (assets/qooked) were not found: there is no chainsaw\n") }
     d.start_sound(i)
     d.start_renderer()?
-    let old: str = q.from_bytes(std.sys.Fs.read("${d.setup.save}/history.txt") ?? [])
-    ui.load_history(mut d.g.ui, old)
     d.settle = plat.Host.now_ns() + HALF_SECOND
     d.last = plat.Host.now_ns()
     let first: bool = true
@@ -182,6 +187,9 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
     }
 }
 
+/// Where the lines of the console are kept: one file for all games, as in C.
+priv fn Desk.history(d: Desk) -> str { "${if d.share.is_empty() { d.setup.save } else { d.share }}/history.txt" }
+
 /// Saves the settings and closes everything, whatever happened before.
 priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
     let report: str = if d.bench.on { d.report() } else { "" }
@@ -190,14 +198,15 @@ priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
     d.g.shutdown()
     // A measurement leaves the settings of the player alone.
     if d.bench.on { d.g.wants.clear() }
-    net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
+    net.farewell(mut d.g.net, mut d.sock, d.g.cx.realtime)
     d.sock.close()
     if report.len() > 0 {
         let file: str = if d.bench.all { REPORT } else { "bench.txt" }
         qooked.gamedir.write(mut d.g, file, std.bytes.of_str(report))
         std.sys.Stdio.write_out("\n$report\nThis report is also in ${d.g.cx.files.save_dir}/$file\n") ?? ()
     }
-    qooked.gamedir.write(mut d.g, "history.txt", q.to_bytes(ui.history_text(d.g.ui)))
+    let to: str = d.history()
+    qooked.gamedir.write_to(mut d.g, to, q.to_bytes(ui.history_text(d.g.ui)))
     let _ = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
     d.g.log = d.g.cx.take_out()
     d.say()
@@ -378,6 +387,8 @@ priv fn Desk.start_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod }
     let i: plat.HostInfo = plat.Host.info()
     d.hdr = wants_hdr(d.g.cx.cv, i)
     if d.o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
+    // The shaders as this driver translated them: the first start takes seconds, the next ones do not.
+    gpu.Vk.cache_file(if d.share.is_empty() { "" } else { "${d.share}/shaders.bin" })
     let cfg: render.Config = render.Config {
         hooks: plat.Host.vk_hooks(), width: d.w, height: d.h, vsync: vsync_of(d.vsync), hdr: if d.hdr { 1 } else { 0 }, validate: if d.o.validate { 1 } else { 0 }
         device: d.o.gpu.to_i32() - 1
@@ -386,8 +397,17 @@ priv fn Desk.start_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod }
     d.alive = true
     let rays: str = if d.r.info.ray_query != 0 { "with ray tracing" } else { "without ray tracing: light comes from the light maps" }
     d.g.cx.print("${text_of(d.r.info.name)}, ${text_of(d.r.info.driver)}, $rays\n")
+    d.g.cx.print("${screen_text(d.r.info, i)}\n")
     if d.r.info.devices > 1 { d.g.cx.print("${d.r.info.devices} graphics cards, -gpu N picks another one\n") }
     if d.o.validate && d.r.info.validation == 0 { d.g.cx.warn("the validation layer is not there\n") }
+}
+
+/// For reports of players: what the card can do and what the screen gets.
+priv fn screen_text(c: gpu.Info, i: plat.HostInfo) -> str {
+    let v: u32 = c.api_version
+    let gets: str = if c.swap_hdr == 1 { "HDR (scRGB)" } else if c.swap_hdr == 2 { "HDR10" } else { "SDR" }
+    let desktop: str = if i.hdr { "HDR" } else { "SDR" }
+    "Vulkan ${(v >> 22) & 127}.${(v >> 12) & 1023}.${v & 4095}, ${c.memory_mb} MB, ray queries ${if c.ray_query != 0 { "yes" } else { "no" }}, picture ${c.swap_w} x ${c.swap_h} $gets, desktop $desktop, ${i.refresh_hz} Hz"
 }
 
 priv fn no_vulkan(why: str) -> str {

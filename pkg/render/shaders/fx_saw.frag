@@ -40,8 +40,11 @@ void main() {
     if (r >= 1.0) discard;
     add = i_glow.rgb * sq(1.0 - r * r) * tail * tail;
   } else if (i_id.x == SAW_DROP) {
+    // A round head and a tail that gets thin and tears into beads.
+    float slim = mix(0.18, 1.0, tail * tail) * (1.0 - 0.45 * (1.0 - tail) * sq(sin(i_uv.y * 1.9 + float(i_id.y & 63u))));
+    r = length(vec2(i_uv.x / slim, i_uv.y - clamp(i_uv.y, -i_uv.z, i_uv.z)));
     if (r >= 1.0) discard;
-    a = smoothstep(1.0, 0.5, r) * mix(0.35, 1.0, tail);
+    a = smoothstep(1.0, 0.6, r) * mix(0.5, 1.0, tail);
     lit *= 0.75 + 0.5 * clamp(0.5 - 0.5 * i_uv.x, 0.0, 1.0);
     lit += luminance(i_color.rgb) * vec3(3.0, 2.2, 2.2) * smoothstep(0.35, 0.0, length(i_uv.xy - vec2(-0.3, i_uv.z + 0.25)));
   } else if (i_id.x == SAW_CHIP) {

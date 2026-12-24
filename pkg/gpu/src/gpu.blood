@@ -310,6 +310,8 @@ pub extern service Vk {
     /// Reads and writes the pipeline cache. A missing or foreign file is no failure. Load it before making pipelines.
     fn cache_load(path: [u8]) -> u32 = "qvk_cache_load"
     fn cache_save(path: [u8]) -> u32 = "qvk_cache_save"
+    /// A file that `init` reads and that is written by itself, as soon as all pipelines are there and at the end. Call it before `init`; "" for none.
+    fn cache_file(path: [u8]) = "qvk_cache_file"
 
     // Buffers. Offsets and sizes are bytes, multiples of 4 for GPU buffers.
     fn buf_new(size: u64, kind: u32) -> u32 = "qvk_buf_new"

@@ -114,7 +114,7 @@ The numbers that decide how everything looks together, and why they are what the
 mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, black where it is black.
 
 - **Exposure** (`post_exposure.comp`) leaves the picture as the mapper lit it around a middle brightness of 2^-7 (a dim hall). Darker places are opened, a
-  cave at 2^-10 by one stop: one has to see the floor. Lit places get a third of a stop, which gives back what relief and small shadows take from the light
+  cave at 2^-10 by one stop, a black duct by one and a half: one has to see the floor. Lit places get a third of a stop, which gives back what relief and small shadows take from the light
   map. Glare is taken back by half a stop at most.
 - **Toe** (`post_curve.glsl`): what is nearly black gets blacker, but a wall at a thousandth of white stays a wall.
 - **Haze** (`fog_sum.comp`) shows as halos and shafts where light is strong and leaves the dark alone. Quake's walls send back one to five hundredths of
@@ -126,6 +126,8 @@ mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, bla
 - **Lamps** (`lights_fit.blood`) are fitted to 14,000 places of the light map and to a few more around each lamp. A lamp starts with the strength of its entity and the colour of the light map
   around it and leaves that only as far as the places demand (`TRUST`), so that torches of one kind stay alike and none dies because the only place that knows it lies in
   the shadow of its own bowl. Spots without `_softangle` have soft edges, as in the light maps.
+- **Light that no lamp explains** (`light_rest()`, `LightGrid.add_rest`) is kept per cell of 64 units. Places in glaring light count less in it than dark ones, the ground of
+  slime and lava pools not at all, and a surface reads it half a cell in front of itself: otherwise a walkway above a pool shines green.
 - **Lamps near glowing textures** (`lights_color.blood`) take a part of the texture's colour only when the texture is a light: a third of it glows, or its name says
   so. Buttons and screens with a few bright pixels tint nothing.
 - **Explosions and flashes** (`moving_entry`) are as strong as in Quake and care little for angles: they light the whole room, not a spot below them.
@@ -134,6 +136,8 @@ mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, bla
 - **Lava** is shown at 3.3 times white, so that its crust still has a pattern. What it lights gets a little more, and yellower (`LAVA_HEAT`), or everything around
   it turns one flat red.
 - **Liquids** keep a trace of light of their own, because Quake never lit them; slime more, with scum that drifts on it.
+- **Without rays** (`r_rt 0`, `r_quality 0`) the picture has to stay within a fifth of the ray traced one. Joints of the relief darken the light map (`direct_flat.comp`), a
+  map's fog is lit a little everywhere (`BLIND`), liquids take the light of the ground below them and glitter only with lamps that one can see.
 - **The gun** never gets less light than Quake gives it (24 of 255), or it is a black shape in a dark room.
 
 ## Settings

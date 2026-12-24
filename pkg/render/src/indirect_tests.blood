@@ -274,9 +274,6 @@ fn energy(rough: f32, step: q.Vec3) needs { gpu.Vk, Pod, std.sys.Fs } fails { Re
     // One ray in 240 finds the patch. 2560 rays a frame for 160 frames find it often enough to tell a loss of 5 % from bad luck.
     l.frames(16, step)?
     let m: (f32, f32, f32) = l.mean_over(160, step)?
-    let bare: (f32, f32) = (0.0, 0.0)
-    for _i in 0..160 { l.ind.past = false; let z = l.mean_over(1, v3(0.0, 0.0, 0.0))?; bare = (bare.0 + z.0 / 160.0, bare.1 + z.2 / 160.0) }
-    dbg("no past: bounces ${bare.0} (${bare.1} before the blur)")
     l.cx.cv.set(.RReference, "2")
     l.fr.d.eye = v3(-100.0, 0.0, 0.0)
     l.fr.d.prev_eye = l.fr.d.eye

@@ -205,8 +205,8 @@ bool gk_swap_make(uint32_t w, uint32_t h) {
         if (!w || !h) e.width = e.height = 0;
     }
     if (!e.width || !e.height) { drop_swap(); return true; } /* minimised: frame_begin says so */
-    VkSurfaceFormatKHR f;
-    uint32_t hdr;
+    VkSurfaceFormatKHR f = { 0 };
+    uint32_t hdr = 0;
     if (!pick_format(&f, &hdr)) return false;
     VkFormatProperties fp;
     vk.GetPhysicalDeviceFormatProperties(g.phys, f.format, &fp);

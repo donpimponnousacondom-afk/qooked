@@ -167,7 +167,7 @@ priv fn Effects.saw_bite(mut e: Effects, s: q.Saw, sc: q.Scene, dt: f32) {
     let hide: f32 = 0.30
     match s.stuff {
         .Flesh => {
-            for _ in 0..e.saw_some(480.0 * calm, dt) {
+            for _ in 0..e.saw_some(620.0 * calm, dt) {
                 let r: u32 = e.saw_seed()
                 // Three jets: down and back along the bar, up over the shoulder, and a fan to the side that it is held to.
                 let pick: f32 = fx_rnd(r, 1)
@@ -177,7 +177,7 @@ priv fn Effects.saw_bite(mut e: Effects, s: q.Saw, sc: q.Scene, dt: f32) {
                 let v: q.Vec3 = way.scale(70.0 + 230.0 * fx_rnd(r, 4) * fx_rnd(r, 5)).add(fx_ball(r, 6).scale(26.0))
                 let big: f32 = fx_rnd(r, 9)
                 e.saw_put(SawBit {
-                    item: FxItem { pos: s.at.add(fx_ball(r, 10).scale(1.8)), dir: v, size: 0.15 + 0.62 * big * big * big, color: q.v3(0.25, 0.0065, 0.005), kind: FX_SAW_DROP, seed: r }
+                    item: FxItem { pos: s.at.add(fx_ball(r, 10).scale(1.8)), dir: v, size: 0.13 + 0.52 * big * big * big, color: q.v3(0.17, 0.0045, 0.0035), kind: FX_SAW_DROP, seed: r }
                     lasts: 0.45 + 0.6 * fx_rnd(r, 13), falls: 620.0, drag: 0.6, hits: 1, stains: fx_rnd(r, 14) < 0.10
                 })
             }

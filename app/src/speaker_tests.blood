@@ -1,0 +1,6 @@
+namespace qooked.speaker
+
+test "sound is mixed ahead for commands that load, not for words that look like them" {
+    for line in ["map start", "wait; changelevel e1m2", "LOAD s0", "echo Quickloading...; load quick", "\"map\" start", "exec a\nplaydemo b"] { assert waits_for_slow(line) }
+    for line in ["", "maps", "say the demo is on that map", "bind F9 \"echo x; load quick\"", "reload", "record demo9", "gamecfg 1", "mapname; wait"] { assert !waits_for_slow(line) }
+}
