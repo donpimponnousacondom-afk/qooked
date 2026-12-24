@@ -339,3 +339,21 @@ test "notify lines fade and go" {
     frames(mut cx, mut u, c, mut out, 1)
     assert out.is_empty()
 }
+
+test "without game data there is no text, but nothing breaks" {
+    let cx = q.Ctx.new()
+    let u = Ui.new(mut cx)
+    assert cx.take_out().contains("conchars")
+    let c = cl.Client.new()
+    let out: Vec<q.Quad> = []
+    frames(mut cx, mut u, c, mut out, 3)
+    let n: u64 = u.pics.len()
+    reload_pics(mut cx, mut u)
+    assert u.pics.len() <= n && u.pics[0].name == "conchars"
+    // A broken picture is as good as none, and is looked up only once.
+    cx.files.add_file("gfx/pause.lmp", [255u8, 255, 255, 255, 1, 0, 0, 0])
+    assert pic(mut cx, mut u, "gfx/pause.lmp").is_none()
+    let _ = cx.take_out()
+    assert pic(mut cx, mut u, "gfx/pause.lmp").is_none() && cx.take_out().is_empty()
+    draw_pic(u, mut out, 9999, 0.0, 0.0, 1.0, WHITE)
+}

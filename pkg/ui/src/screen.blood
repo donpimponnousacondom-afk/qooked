@@ -16,6 +16,14 @@ pub fn Ui.new(mut cx: q.Ctx) -> Ui {
     u
 }
 
+/// Draw_NewGame: the pictures of another game folder. `pics` starts again from entry 0, so the renderer has to upload all of them.
+pub fn reload_pics(mut cx: q.Ctx, mut u: Ui) {
+    u.pics.clear()
+    u.con.pic_at = Map.new()
+    load_first_pics(mut cx, mut u)
+    sbar_init(mut cx, mut u)
+}
+
 pub fn resize(mut cx: q.Ctx, mut u: Ui, w: f32, h: f32) {
     u.w = std.f32.max(w, 1.0)
     u.h = std.f32.max(h, 1.0)
@@ -50,9 +58,8 @@ priv fn toggle_console(mut cx: q.Ctx, mut u: Ui, c: cl.Client) {
 /// M_ToggleMenu_f
 priv fn toggle_menu(mut cx: q.Ctx, mut u: Ui, c: cl.Client) {
     match u.dest {
-        .Menu => menu_close(mut u)
         .Console => toggle_console(mut cx, mut u, c)
-        _ => { let _ = menu_open(mut cx, mut u, c, "menu_main") }
+        _ => { let _ = menu_open(mut cx, mut u, c, "togglemenu") }
     }
 }
 
