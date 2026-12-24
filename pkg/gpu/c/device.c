@@ -229,7 +229,8 @@ static void probe(VkPhysicalDevice d, Probe *p) {
     NEED(v12, descriptorBindingStorageImageUpdateAfterBind) NEED(v12, descriptorBindingUpdateUnusedWhilePending)
     NEED(v12, shaderSampledImageArrayNonUniformIndexing) NEED(v13, dynamicRendering) NEED(v13, synchronization2)
     /* Reading without a format is not on the list: Intel's integrated Xe graphics cannot do it. */
-    NEED(f.features, shaderStorageImageWriteWithoutFormat) NEED(f.features, shaderInt64) NEED(f.features, independentBlend)
+    NEED(f.features, shaderStorageImageWriteWithoutFormat) NEED(f.features, shaderStorageImageExtendedFormats)
+    NEED(f.features, shaderInt64) NEED(f.features, independentBlend)
     NEED(f.features, shaderSampledImageArrayDynamicIndexing) NEED(f.features, shaderStorageImageArrayDynamicIndexing)
 #undef NEED
     VkPhysicalDeviceVulkan12Properties v12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES };
