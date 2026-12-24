@@ -116,6 +116,25 @@ bool occluded(vec3 org, vec3 dir, float tmin, float tmax, uint mask) {
 #endif
 }
 
+// Does the light of a lamp (up to tmax), or of the sun, get here? The sun's rays end at the first face of the sky, whatever the map has
+// behind it. One loop for both: every copy of it is some 8 KB of code and takes registers.
+bool light_gets(vec3 org, vec3 dir, float tmax, bool sun) {
+#ifdef RAYS
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, accel[F.tlas], sun ? gl_RayFlagsNoneEXT : gl_RayFlagsTerminateOnFirstHitEXT,
+                        sun ? MASK_SHADOW | MASK_SKY : MASK_SHADOW, org, 0.0, dir, tmax);
+  while (rayQueryProceedEXT(q)) {
+    if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+        hit_is_solid(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), PART_OF(q, false),
+                     rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionBarycentricsEXT(q, false)))
+      rayQueryConfirmIntersectionEXT(q);
+  }
+  return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT || (sun && PART_OF(q, true) == PART_SKY);
+#else
+  return true;
+#endif
+}
+
 // Start of a ray that leaves a surface: far enough off it that the surface does not hit itself.
 vec3 ray_start(vec3 p, vec3 ng, vec3 eye) { return p + ng * (0.03 + 2e-5 * distance(p, eye)); }
 
