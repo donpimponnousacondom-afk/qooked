@@ -134,6 +134,11 @@ test "zoom slows the mouse, in and out" {
     key(mut p, "-zoom 5")
     for _ in 0..30 { view = camera(p.cx, mut p.c, q.View { fov_x: 90.0, fov_y: 60.0 }, q.CONTENTS_EMPTY) }
     assert view.fov_x == 90.0 && view.fov_y == 60.0
+    // The interface zooms: the picture is not narrowed again, but the mouse is slower.
+    view = camera(p.cx, mut p.c, q.View { fov_x: 30.0, fov_y: 20.0 }, q.CONTENTS_EMPTY)
+    assert view.fov_x == 30.0 && zoom_ratio(p.cx, p.c) < 0.27
+    view = camera(p.cx, mut p.c, q.View { fov_x: 90.0, fov_y: 60.0 }, q.CONTENTS_EMPTY)
+    assert zoom_ratio(p.cx, p.c) == 1.0
 }
 
 test "unknown commands are not ours" {
