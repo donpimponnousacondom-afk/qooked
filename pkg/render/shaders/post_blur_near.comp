@@ -1,0 +1,21 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Motion blur, second step: the fastest motion of a tile and its eight neighbours, whose trails may reach into it.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint src; uint dst;)
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy), n = imageSize(img2d[pc.dst]);
+  if (any(greaterThanEqual(px, n))) return;
+  vec2 best = vec2(0);
+  float most = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec2 q = px + ivec2(x, y);
+    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, n))) continue;
+    vec2 v = FETCH(pc.src, q).xy;
+    float l = dot(v, v);
+    // A trail from a corner tile only counts if it points here.
+    if (l > most && (x * y == 0 || abs(dot(normalize(v), normalize(vec2(x, y)))) > 0.35)) { most = l; best = v; }
+  }
+  imageStore(img2d[pc.dst], px, vec4(best, 0, 0));
+}
