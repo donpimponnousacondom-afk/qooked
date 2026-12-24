@@ -104,7 +104,7 @@ build/headless --map start --script my.txt --trace trace.txt
 build/headless --demo demo1 --frames 720 --pcm sound.f32      # what the player hears
 ```
 
-A script has lines `frame command`, for example `72 impulse 7` and `80 +attack`. The first lines of `app/src/headless.blood` list all options.
+A script has lines `frame command`, for example `72 impulse 7` and `80 +attack`. The first lines of `app/src/headless.blood` list all options. It plays the game data as they are, because the comparison with C needs that; `--own assets/qooked` adds Qooked's own files, the chainsaw above all.
 
 A server on a terminal, which also needs no window: `build/qooked -dedicated 4 +map lqdm1`. Type `status`, `say hello` or `quit`.
 
