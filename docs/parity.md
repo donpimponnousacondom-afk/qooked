@@ -12,7 +12,7 @@ tools/parity/compare.py tools/parity/golden/plays/walk/trace.txt.gz mine.txt
 tools/parity/compare.py --detail build/parity/out/detail.txt mine_detail.txt --eps 0.001
 ```
 
-`build.sh` needs the QuakeSpasm source (`QS=<folder>`, by default the copy on the development machine) and the OpenGL headers. It
+`build.sh` needs the QuakeSpasm source (`QS=<folder>`, by default `build/quakespasm`) and the OpenGL headers. It
 copies the source and changes the copy with `quakespasm.patch`. The results do not depend on the compiler: gcc `-O0`, gcc `-O2` and
 clang `-O3` give the same traces for all nine plays, and the address and undefined behaviour sanitizers find nothing in them (shifts
 and misaligned reads were not checked).

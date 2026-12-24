@@ -277,3 +277,16 @@ test "sv_protocol takes only what the server speaks, and a wrong number from els
         assert g.sv.active && g.sv.protocol == 999 && g.cl.cls.signon == 4 && g.errors == 0
     }
 }
+
+test "quit asks in the middle of a game, but not on the command line" {
+    provide { std.sys.Host } {
+        assert command_line(["+map", "start", "+quit"]) == "map start; quit now"
+        let g = play("start")?
+        g.cx.cmd.add("quit\n")
+        settle(mut g, 2)
+        assert !g.quit && g.ui.dest == .Menu
+        g.cx.cmd.add("quit now\n")
+        settle(mut g, 2)
+        assert g.quit
+    }
+}

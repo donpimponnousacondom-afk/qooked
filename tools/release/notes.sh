@@ -39,7 +39,7 @@ $changes
 | \`qooked-$version-linux-x86_64.tar.gz\` | Qooked alone, if you own Quake or fetch LibreQuake with \`./get-data.sh\` |
 
 Unpack it and start \`./qooked\`. It runs on 64-bit Linux with glibc 2.31 or newer (Debian 11, Ubuntu 20.04, Fedora 32 or later) and
-needs a graphics card with Vulkan 1.3. There is no version for Windows yet, it is planned.
+needs a graphics card with Vulkan 1.3. For Windows 11 there are only trial versions so far: the pre-releases with "alpha" in the name.
 
 \`SHA256SUMS\` holds the checksums. To see that a file was built from this tag by this repository's workflow and by nobody else:
 

@@ -344,6 +344,8 @@ fn release_client(mut sv: Server, c: u32) {
         if !sv.clients[i].active { continue }
         write_client_gone(mut sv.clients[i].message, c)
     }
+    // Names and colours of this frame are still on their way to everybody and would come after that. (QuakeSpasm forgets it.)
+    if sv.reliable.len() > 0 { write_client_gone(mut sv.reliable, c) }
 }
 fn write_client_gone(mut m: q.Msg, c: u32) {
     let n: i32 = c.to_i32()

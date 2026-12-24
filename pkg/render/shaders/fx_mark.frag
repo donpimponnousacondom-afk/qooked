@@ -44,7 +44,8 @@ void main() {
     float edge = r * (1.35 - 0.75 * streak) + (n.r - 0.5) * 0.35;
     cover = 0.92 * smoothstep(0.86, 0.10, edge) * smoothstep(1.0, 0.8, r);
     color = mix(vec3(0.10, 0.09, 0.085), vec3(0.045, 0.04, 0.04), smoothstep(0.5, 0.0, r));
-    float crack = smoothstep(0.62, 0.95, f.b) * 0.8 + smoothstep(0.60, 0.85, f.r) * 0.6;
+    vec4 fine = fx_noise(vec3(c * 3.1, 0.4) + off);
+    float crack = smoothstep(0.55, 0.85, fine.r) * smoothstep(0.35, 0.65, f.r);
     heat = p.glow * smoothstep(0.52, 0.0, edge) * clamp(crack + (p.glow - 0.6) * 1.2, 0.0, 1.0);
   } else if (p.kind == 49u) {
     const float e = 0.05;
@@ -79,7 +80,7 @@ void main() {
     float dry = p.glow;
     float a = atan(c.y, c.x);
     float finger = fx_noise(vec3(cos(a) * 0.62, sin(a) * 0.62, 0.3) + off).r;
-    float body = 0.50 * (0.45 + 1.15 * finger) - r + (n.r - 0.5) * 0.30;
+    float body = 0.50 * (0.70 + 0.55 * finger) - r + (n.r - 0.5) * 0.55 + (f.r - 0.5) * 0.35;
     float drops = 0.0;
     for (uint k = 0u; k < 7u; k++) {
       float da = 6.2832 * fx_unit(p.seed, 30u + k), dr = 0.45 + 0.45 * fx_unit(p.seed, 40u + k), ds = 0.03 + 0.06 * sq(fx_unit(p.seed, 50u + k));
