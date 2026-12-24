@@ -150,6 +150,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "cmd" => g.forward(a)?
         "status" => g.at_server(a)?
         "kick" => g.at_server(a)?
+        "sv_protocol" => { let _ = sv.console_command(mut g.cx, mut g.sv, line_of(a))? }
         "prespawn" => g.cx.print("prespawn is not valid from the console\n")
         "spawn" => g.cx.print("spawn is not valid from the console\n")
         "begin" => g.cx.print("begin is not valid from the console\n")
@@ -220,7 +221,7 @@ priv fn Game.sound_command(mut g: Game, name: str, a: q.Args) -> bool {
 /// Cmd_ForwardToServer
 fn Game.forward(mut g: Game, a: q.Args) fails { q.Stop } {
     if g.dedicated {
-        let done: bool = sv.console_command(mut g.cx, mut g.sv, "${a.at(0)} ${a.args}")?
+        let done: bool = sv.console_command(mut g.cx, mut g.sv, line_of(a))?
         if !done { g.cx.print("Can't \"${a.at(0)}\", not connected\n") }
         return
     }
@@ -229,15 +230,16 @@ fn Game.forward(mut g: Game, a: q.Args) fails { q.Stop } {
         return
     }
     if g.cl.cls.playing { return }
-    if q.same_nocase(a.at(0), "cmd") { cl.forward(mut g.cx, mut g.cl, a.args) }
-    else if a.args.len() > 0 { cl.forward(mut g.cx, mut g.cl, "${a.at(0)} ${a.args}") }
-    else { cl.forward(mut g.cx, mut g.cl, a.at(0)) }
+    cl.forward(mut g.cx, mut g.cl, if q.same_nocase(a.at(0), "cmd") { a.args.clone() } else { line_of(a) })
 }
+
+/// A command as it was typed.
+priv fn line_of(a: q.Args) -> str { if a.args.is_empty() { a.at(0) } else { "${a.at(0)} ${a.args}" } }
 
 /// status and kick work at the console of the machine that runs the server.
 priv fn Game.at_server(mut g: Game, a: q.Args) fails { q.Stop } {
     if !g.sv.active { g.forward(a)?; return }
-    let _ = sv.console_command(mut g.cx, mut g.sv, "${a.at(0)} ${a.args}")?
+    let _ = sv.console_command(mut g.cx, mut g.sv, line_of(a))?
 }
 
 /// NET_Ban_f, for the console of the server only: in C every player of a cooperative game can ban, here nobody can.

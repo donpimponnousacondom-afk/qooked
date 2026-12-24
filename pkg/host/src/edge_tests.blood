@@ -122,3 +122,22 @@ test "max_edicts is how many entities a map may have" {
         }
     }
 }
+
+test "sv_protocol takes only what the server speaks, and a wrong number from elsewhere ends no game" {
+    provide { std.sys.Host } {
+        let g = play("start")?
+        settle(mut g, 30)
+        g.cx.cmd.add("sv_protocol 667\n")
+        settle(mut g, 1)
+        assert g.log.contains("sv_protocol must be 15 or 666 or 999") && g.cx.cv.i(.SvProtocol) == 999
+        g.cx.cmd.add("SV_Protocol 15\n")
+        settle(mut g, 1)
+        assert g.cx.cv.i(.SvProtocol) == 15
+        g.cx.cmd.add("sv_protocol\n")
+        settle(mut g, 1)
+        assert g.log.contains("\"sv_protocol\" is \"15\"")
+        g.cx.cmd.add("set sv_protocol 667; map start\n")
+        settle(mut g, 60)
+        assert g.sv.active && g.sv.protocol == 999 && g.cl.cls.signon == 4 && g.errors == 0
+    }
+}
