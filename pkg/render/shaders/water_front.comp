@@ -2,9 +2,10 @@
 #extension GL_GOOGLE_include_directive : require
 // What lies in front of the solid picture: liquids and glass, then the air. Writes `hdr`.
 // hdr.a: 0 the pixel stands still, 1 it changes by itself so much that its past is worth nothing.
+// At most two rays per pixel of a liquid (one through it, one mirrored) and one more where a lamp may glint.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint solid;)
+PUSH(uint solid; uint light; uint body; uint place;)
 #include "view.glsl"
 #include "brdf.glsl"
 #include "material.glsl"
@@ -14,17 +15,269 @@ PUSH(uint solid;)
 #include "fog.glsl"
 #include "water.glsl"
 
+bool has_rays() { return (F.flags & FRAME_RAYS) != 0; }
+// The solid picture at a place without jitter.
+vec3 solid_at(vec2 uv) { return textureLod(S2D(pc.solid, LINEAR_CLAMP), uv + F.jitter / vec2(F.size), 0.0).rgb; }
+float solid_z(vec2 uv, out uint flags) {
+  ivec2 at = clamp(ivec2(uv * vec2(F.size) + F.jitter), ivec2(0), ivec2(F.size) - 1);
+  flags = uint(FETCH(F.img.gb_surface, at).a * 255.0 + 0.5);
+  return FETCH(F.img.gb_viewz, at).r;
+}
+
+// --- Surroundings from water_prep.comp ------------------------------------------------------------------------------------------
+struct Around { vec3 light; float shore; vec3 average; float open; };
+Around around(ivec2 px, vec3 p, vec3 n, vec3 color) {
+  vec2 at = (vec2(px) + 0.5) / 8.0 - 0.5;
+  ivec2 a = ivec2(floor(at)), top = (ivec2(F.size) + 7) / 8 - 1;
+  vec2 k = at - vec2(a);
+  vec4 l = vec4(0), b = vec4(0);
+  float sum = 0.0;
+  for (int i = 0; i < 4; i++) {
+    ivec2 o = ivec2(i & 1, i >> 1), t = clamp(a + o, ivec2(0), top);
+    vec4 q = FETCH(pc.light, t);
+    if (q.a < 0.0) continue;
+    // Only tiles that show the same surface.
+    vec3 w = FETCH(pc.place, t).xyz;
+    float f = (o.x == 1 ? k.x : 1.0 - k.x) * (o.y == 1 ? k.y : 1.0 - k.y) + 1e-3;
+    f *= exp(-abs(dot(w - p, n)) * 0.5);
+    l += q * f;
+    b += FETCH(pc.body, t) * f;
+    sum += f;
+  }
+  if (sum < 1e-5) return Around(vec3(0.05), 64.0, color, 128.0);
+  return Around(l.rgb / sum, l.a / sum, b.rgb / sum, b.a / sum);
+}
+
+// --- Looking through and into the mirror --------------------------------------------------------------------------------------------
+struct Seen { vec3 color; float t; bool hit; vec3 pos; float direct; };
+
+// How much of the light on the solid surface at a place of the picture comes straight from lamps: only that makes caustics.
+float share_of_direct(vec2 uv) {
+  if (F.img.direct_diff == 0) return 0.5;
+  ivec2 at = clamp(ivec2(uv * vec2(F.size) + F.jitter), ivec2(0), ivec2(F.size) - 1);
+  float d = luminance(FETCH(F.img.direct_diff, at).rgb);
+  float i = F.img.indirect_diff != 0 ? luminance(FETCH(F.img.indirect_diff, at).rgb) : 0.0;
+  return d / max(d + i, 1e-4);
+}
+
+// What a ray hits. Where the solid picture shows that place, its better light is taken.
+Seen seen_by(Hit h, vec3 org, vec3 dir, float lod) {
+  Seen s = Seen(vec3(0), h.t, h.hit, org + dir * h.t, 0.4);
+  float known = 0.0;
+  vec3 pic = vec3(0);
+  if (h.hit) {
+    vec3 at = h.part == PART_SKY ? project(F.eye + dir * 1e4) : project(s.pos);
+    if (at.z > F.near && all(greaterThan(at.xy, vec2(0))) && all(lessThan(at.xy, vec2(1)))) {
+      uint flags;
+      float z = solid_z(at.xy, flags);
+      if (h.part != PART_SKY && (flags & GB_GUN) == 0 && abs(z - at.z) < 1.5 + 0.015 * at.z) {
+        vec2 e = min(at.xy, 1.0 - at.xy);
+        known = smoothstep(0.0, 0.06, min(e.x, e.y));
+        pic = solid_at(at.xy);
+        s.direct = mix(0.4, share_of_direct(at.xy), known);
+      }
+    }
+  }
+  s.color = known >= 1.0 ? pic : mix(hit_light(h, org, dir, lod), pic, known);
+  return s;
+}
+
+// Through a surface without a ray: follow the bent ray until it agrees with the depths of the picture.
+Seen march_through(vec3 p, vec3 dir, vec2 uv, float front) {
+  uint flags;
+  float z = solid_z(uv, flags);
+  vec3 q = F.eye + view_ray(uv) * min(z, 8192.0);
+  vec2 best = uv;
+  float t = distance(q, p);
+  for (int i = 0; i < 4; i++) {
+    vec3 at = project(p + dir * t);
+    if (at.z < F.near || any(lessThan(at.xy, vec2(0.002))) || any(greaterThan(at.xy, vec2(0.998)))) break;
+    z = solid_z(at.xy, flags);
+    // Something in front of the water: keep what was found before.
+    if ((flags & GB_GUN) != 0 || z < front * 0.995) break;
+    best = at.xy;
+    q = F.eye + view_ray(best) * min(z, 8192.0);
+    t = distance(q, p);
+  }
+  return Seen(solid_at(best), t, true, q, share_of_direct(best));
+}
+
+// A mirror image without rays: walk through the depths of the picture, then the sky or the light around.
+Seen march_mirror(vec3 p, vec3 dir, vec3 light) {
+  float t = 2.0, step_ = 5.0, last = 0.0;
+  for (int i = 0; i < 28; i++) {
+    vec3 at = project(p + dir * t);
+    if (at.z < F.near || any(lessThan(at.xy, vec2(0))) || any(greaterThan(at.xy, vec2(1)))) break;
+    uint flags;
+    float z = solid_z(at.xy, flags);
+    if ((flags & GB_GUN) == 0 && z < at.z && z > at.z - step_ * 2.0 - 4.0) {
+      for (int j = 0; j < 4; j++) {
+        float m = 0.5 * (last + t);
+        vec3 c = project(p + dir * m);
+        if (solid_z(c.xy, flags) < c.z) { t = m; at = c; } else last = m;
+      }
+      vec2 e = min(at.xy, 1.0 - at.xy);
+      return Seen(mix(light * 0.3, solid_at(at.xy), smoothstep(0.0, 0.1, min(e.x, e.y))), t, true, p + dir * t, 0.4);
+    }
+    last = t;
+    t += step_;
+    step_ *= 1.17;
+  }
+  return Seen(light * 0.3, 1024.0, false, p + dir * 1024.0, 0.4);
+}
+
+Seen look_through(vec3 p, vec3 n, vec3 dir, vec2 uv, float front) {
+  uint flags;
+  solid_z(uv, flags);
+  // Rays pass liquids, so lava below water is found in the picture.
+  if (!has_rays() || F.quality < 2 || (flags & GB_LIQUID) != 0) return march_through(p, dir, uv, front);
+  Hit h = trace(p - n * 0.05, dir, 0.0, 6000.0, MASK_WORLD | MASK_MODELS | MASK_LAMPS | MASK_SKY);
+  return seen_by(h, p, dir, 1.5);
+}
+Seen look_mirror(vec3 p, vec3 n, vec3 dir, vec3 light) {
+  if (!has_rays()) return march_mirror(p, dir, light);
+  Hit h = trace(p + n * 0.1, dir, 0.0, 6000.0, MASK_SEEN | MASK_SKY);
+  return seen_by(h, p, dir, 1.0);
+}
+
+// --- Shine of lamps -------------------------------------------------------------------------------------------------------------------
+// The two lamps that glint most, each with a ray. a: GGX alpha.
+vec3 glints(vec3 p, vec3 ng, vec3 n, vec3 v, float a) {
+  vec3 best = vec3(0), next = vec3(0), best_l = ng, next_l = ng;
+  float best_d = 0.0, next_d = 0.0;
+  float nov = max(dot(n, v), 0.02);
+  uvec2 list = light_list(p, ng);
+  uint map = min(list.y, 96u), sun = F.sun != NONE ? 1u : 0u;
+  for (uint i = 0; i < map + (F.num_lights - F.map_lights) + sun; i++) {
+    uint k = i < map ? F.light_items.at[list.x + i] : i - map < F.num_lights - F.map_lights ? F.map_lights + i - map : F.sun;
+    Light l = F.lights.at[k];
+    vec3 L;
+    float d;
+    vec3 e = light_arrives(l, p, L, d);
+    float nol = dot(n, L);
+    if (nol <= 0.0 || dot(ng, L) <= 0.0 || max3(e) <= 0.0) continue;
+    // A ball is wider than a point (Karis 2013).
+    float wide = clamp(a + 0.5 * (l.kind == LIGHT_SUN ? l.radius : l.radius / d), 0.0, 1.0);
+    vec3 h = normalize(L + v);
+    float s = d_ggx(max(dot(n, h), 0.0), wide) * v_smith(nov, nol, wide) * fresnel(max(dot(v, h), 0.0), WATER_IOR) * nol * PI;
+    vec3 c = e * min(s, 400.0);
+    if (max3(c) > max3(best)) { next = best; next_l = best_l; next_d = best_d; best = c; best_l = L; best_d = d - l.radius; }
+    else if (max3(c) > max3(next)) { next = c; next_l = L; next_d = d - l.radius; }
+  }
+  vec3 org = p + ng * 0.2;
+  if (max3(best) > 0.003 && has_rays() && occluded(org, best_l, 0.0, max(best_d - 1.0, 0.1), MASK_SHADOW)) best = vec3(0);
+  if (max3(next) > 0.02 && has_rays() && occluded(org, next_l, 0.0, max(next_d - 1.0, 0.1), MASK_SHADOW)) next = vec3(0);
+  return best + next;
+}
+
+// --- Surfaces -------------------------------------------------------------------------------------------------------------------------
+struct Front { uint kind; vec3 p; vec3 ng; vec3 v; vec4 color; float viewz; float pixel; vec2 uv; };
+
+vec4 water(Front s, Around r) {
+  bool inside = (F.flags & FRAME_UNDERWATER) != 0;
+  Liquid q = liquid_of(s.kind, r.average, s.color.a);
+  float flat_ = step(0.7, abs(s.ng.z));
+  // Small pools are calm, and so is water that touches a wall.
+  float high = q.calm * mix(0.35, 1.0, smoothstep(24.0, 320.0, r.open)) * mix(0.6, 1.0, smoothstep(0.0, 24.0, r.shore));
+  vec3 t, b;
+  water_axes(s.ng, t, b);
+  float cosv = max(dot(s.ng, s.v), 0.02);
+  Wave w = water_wave(vec2(dot(s.p, t), dot(s.p, b)), F.time * q.speed, s.pixel / sqrt(cosv), q.waves);
+  vec3 n = normalize(s.ng - (t * w.grad.x + b * w.grad.y) * high * sign(dot(s.ng, flat_ > 0.5 ? vec3(0, 0, 1) : s.ng)));
+  // A slope that looks away from the eye cannot be seen: lay it flatter.
+  float nov = dot(n, s.v);
+  if (nov < 0.03) { n = normalize(n + s.v * (0.03 - nov)); nov = 0.03; }
+  float alpha = sqrt(q.rough * q.rough + 2.0 * w.lost * high * high);
+
+  float ior = inside ? 1.0 / WATER_IOR : WATER_IOR;
+  float mirror = fresnel(nov, ior);
+  vec3 bent = refract(-s.v, n, 1.0 / ior);
+
+  // Behind the surface.
+  vec3 behind = vec3(0);
+  if (mirror < 0.995) {
+    Seen a = look_through(s.p, s.ng, bent, s.uv, s.viewz);
+    behind = a.color;
+    if (!inside) {
+      float way = a.hit ? a.t : 4000.0;
+      float deep = s.p.z - a.pos.z;
+      if (flat_ > 0.5 && a.hit && deep > 0.5) {
+        float c = caustic(a.pos.xy, deep, F.time * q.speed, s.pixel);
+        behind *= max(0.0, 1.0 + (c - 1.0) * a.direct * 0.85 * smoothstep(0.0, 14.0, deep) * exp(-deep * max3(q.absorb) * 0.5));
+      }
+      vec3 left = exp(-q.absorb * way);
+      behind = behind * left + (q.milk * r.light + q.glow * q.absorb) / q.absorb * (1.0 - left);
+    }
+  }
+  // Quake's own picture of the water, as something thin that floats on it. All there is when the water is opaque.
+  float film = pow(s.color.a, 4.0) * (inside ? 0.5 : 1.0);
+  behind = mix(behind, to_linear(s.color.rgb) * (0.7 + 0.3 * dot(n, vec3(0.4, 0.3, 0.86))) * r.light + q.glow, film);
+
+  vec3 up = reflect(-s.v, n);
+  float below = dot(up, s.ng);
+  if (below < 0.02) up = normalize(up + s.ng * (0.02 - below));
+  vec3 image = vec3(0);
+  if (mirror > 0.004) {
+    Seen m = look_mirror(s.p, s.ng, up, r.light);
+    image = m.color;
+    if (inside) { vec3 left = exp(-q.absorb * m.t); image = image * left + q.milk * r.light / q.absorb * (1.0 - left); }
+  }
+  vec3 c = mix(behind, image, mirror);
+  if (!inside) c += glints(s.p, s.ng, n, s.v, alpha);
+  // Where it wets a wall.
+  if (!inside && flat_ > 0.5) c *= mix(0.62, 1.0, smoothstep(0.0, 5.0, r.shore + 14.0 * dot(w.grad, vec2(1.0))));
+  return vec4(c, 0.3);
+}
+
+vec4 glass(Front s, Around r, vec3 behind) {
+  float rough = FETCH(F.img.fr_surface, ivec2(gl_GlobalInvocationID.xy)).r;
+  vec3 n = oct_decode(FETCH(F.img.fr_normal, ivec2(gl_GlobalInvocationID.xy)).xy);
+  if (dot(n, s.v) < 0.0) n = reflect(n, s.v);
+  float nov = max(dot(n, s.v), 0.03);
+  vec3 color = to_linear(s.color.rgb);
+  // It takes away what is not its colour, more so where one looks through at a flat angle, and the opaque part of it is lit.
+  vec3 tint = mix(vec3(1), color / max(max3(color), 0.02), s.color.a);
+  vec3 c = behind * pow(tint, vec3(min(1.0 / nov, 3.0))) * (1.0 - s.color.a) + color * r.light * s.color.a;
+  // Two surfaces, one behind the other.
+  float f = fresnel(nov, 1.5);
+  f = 2.0 * f / (1.0 + f);
+  Seen m = look_mirror(s.p, s.ng, reflect(-s.v, n), r.light);
+  c = mix(c, m.color, f * (1.0 - 0.7 * rough));
+  c += glints(s.p, s.ng, n, s.v, max(rough * rough, 0.03));
+  return vec4(c, 0.15);
+}
+
 void main() {
   ivec2 px = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(px, ivec2(F.size)))) return;
   vec4 c = FETCH(pc.solid, px);
+  vec2 uv = px_uv(px);
+  vec3 ray = view_ray(uv);
   float viewz = FETCH(F.img.gb_viewz, px).r;
   float front = F.img.fr_viewz != 0 ? FETCH(F.img.fr_viewz, px).r : SKY_Z;
   if (front < viewz) {
-    vec4 f = FETCH(F.img.fr_color, px);
-    c.rgb = mix(c.rgb, to_linear(f.rgb) * 0.2, f.a * 0.8);
+    Front s;
+    s.kind = uint(FETCH(F.img.fr_surface, px).g * 255.0 + 0.5);
+    s.p = F.eye + ray * front;
+    s.v = -normalize(ray);
+    s.ng = oct_decode(FETCH(F.img.fr_normal, px).zw);
+    if (dot(s.ng, s.v) < 0.0) s.ng = -s.ng;
+    s.color = FETCH(F.img.fr_color, px);
+    s.viewz = front;
+    s.pixel = front * 2.0 * F.tan_y / float(F.size.y);
+    s.uv = uv;
+    Around r = around(px, s.p, s.ng, to_linear(s.color.rgb));
+    if (s.kind == KIND_TELEPORT) c = vec4(portal(s.p, s.ng, s.v, r.average, F.time, r.shore, s.pixel), 0.5);
+    else if (s.kind == KIND_WATER || s.kind == KIND_SLIME) c = water(s, r);
+    else c = glass(s, r, c.rgb);
     viewz = front;
-    c.a = 0.3;
+  } else if ((F.flags & FRAME_UNDERWATER) != 0 && viewz < SKY_Z * 0.5) {
+    // The eye is in the water: its waves throw their light on everything around.
+    vec3 p = F.eye + ray * viewz;
+    vec3 n = oct_decode(FETCH(F.img.gb_normal, px).zw);
+    if (F.contents != CONTENTS_LAVA && n.z > -0.3)
+      c.rgb *= 1.0 + (caustic(p.xy + p.z * 0.35, 70.0, F.time, viewz * 2.0 * F.tan_y / float(F.size.y)) - 1.0) * 0.7 * share_of_direct(uv) * clamp(n.z + 0.4, 0.0, 1.0);
+    c.a = max(c.a, 0.1);
   }
-  imageStore(img2d[F.img.hdr], px, vec4(fog_apply(c.rgb, px_uv(px), viewz), c.a));
+  imageStore(img2d[F.img.hdr], px, vec4(min(fog_apply(c.rgb, uv, viewz), vec3(2000.0)), c.a));
 }
