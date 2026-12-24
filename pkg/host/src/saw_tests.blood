@@ -1,0 +1,241 @@
+// The chainsaw in the whole game: keys, sounds from start to stop, damage, pictures, and dropping it.
+namespace host
+
+/// The game with the files of Qooked over those of LibreQuake, and with the sounds of the saw.
+fn play_saw(map: str) -> Game needs { std.sys.Fs } fails { std.sys.IoError } {
+    let g: Game = play(map)?
+    let f: q.Files = std.mem.replace(mut g.cx.files, q.Files.new())
+    f.layer += 1
+    f.add_file("progs.dat", std.sys.Fs.read("assets/qooked/progs.dat")?)
+    for dir in ["progs", "gfx", "sound/weapons"] {
+        for e in std.sys.Fs.list("assets/qooked/$dir")? { f.add_file("$dir/${e.name}", std.sys.Fs.read("assets/qooked/$dir/${e.name}")?) }
+    }
+    f.add_file("sound/misc/null.wav", std.sys.Fs.read("data/sound/misc/null.wav")?)
+    let g2: Game = Game.new(move f, [])
+    g2.exact = true
+    g2.audible = true
+    g2.cx.cmd.text = ""
+    g2.cl.cls.demonum = -1
+    g2.ui.dest = .Game
+    g2.cx.cmd.add("map $map\n")
+    g2
+}
+
+/// Runs and notes what the player's weapon and the chain said, each sound once in a row.
+fn hear(mut g: Game, frames: u64, mut said: Vec<str>) {
+    let mix: Vec<f32> = Vec.filled(1334, 0.0)
+    for _ in 0..frames {
+        let _ = g.frame(1.0 / 72.0)
+        g.mixer.mix(mut mix)
+        for s in g.sounds {
+            if s is .Start { ent, channel, name, .. } {
+                if ent != 1 || (channel != 1 && channel != 5) { continue }
+                let short: str = name[name.find("/") ?? 0..].clone()
+                if said.len() == 0 || said[said.len() - 1] != short { said.push(short) }
+            }
+        }
+    }
+}
+/// The sounds of the saw that the mixer plays now.
+fn humming(g: Game) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in g.mixer.chans { if c.sfx >= 0 && g.mixer.sfx[c.sfx.to_u64()].name.contains("saw_") { out.push(g.mixer.sfx[c.sfx.to_u64()].name.clone()) } }
+    out
+}
+fn weapon(g: Game) -> i32 { g.sv.vm.f(1, progs.E_WEAPON).to_i32() }
+
+test "the saw starts, idles, revs, bites and stops" {
+    provide { std.sys.Host } {
+        let g: Game = play_saw("lq_e1m1")?
+        let said: Vec<str> = []
+        hear(mut g, 60, mut said)
+        assert g.errors == 0 && said.len() == 0
+        // Everybody starts with it, but holds the shotgun. Key 1 takes it, again the axe, again the saw.
+        assert (g.sv.vm.f(1, progs.E_ITEMS).to_i32() & 128) != 0 && weapon(g) == 1
+        g.cx.cmd.add("impulse 1\n")
+        hear(mut g, 20, mut said)
+        assert weapon(g) == 128 && g.sv.vm.s(1, progs.E_WEAPONMODEL) == "progs/v_saw.mdl"
+        assert g.cl.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] == 128 && g.cl.st.stats[q.STAT_AMMO.to_u64()] == 0
+        hear(mut g, 200, mut said)
+        assert said == ["/saw_start.wav", "/saw_idle.wav"]
+        assert humming(g) == ["weapons/saw_idle.wav"]
+        said.clear()
+        face_the_open(mut g)
+        g.cx.cmd.add("+attack\n")
+        hear(mut g, 100, mut said)
+        assert said[0] == "/saw_rev.wav"
+        // The nearest wall.
+        g.cx.cmd.add("-attack\n")
+        hear(mut g, 100, mut said)
+        assert said[said.len() - 2] == "/saw_down.wav" && said[said.len() - 1] == "/saw_idle.wav"
+        said.clear()
+        g.cx.cmd.add("impulse 1\n")
+        hear(mut g, 200, mut said)
+        // The silence comes again a few times, for those who lost the message.
+        assert weapon(g) == 4096 && said == ["/saw_down.wav", "/null.wav"] && humming(g).len() == 0
+        g.cx.cmd.add("impulse 1\n")
+        hear(mut g, 20, mut said)
+        assert weapon(g) == 128
+    }
+}
+
+/// Holds the saw and the trigger.
+fn revving(mut g: Game) {
+    let said: Vec<str> = []
+    hear(mut g, 40, mut said)
+    g.cx.cmd.add("impulse 1\n")
+    hear(mut g, 80, mut said)
+    g.cx.cmd.add("+attack\n")
+    hear(mut g, 40, mut said)
+}
+
+test "the engine of the saw stops with death, a new level, a loaded game and the menu" {
+    provide { std.sys.Host } {
+        let g: Game = play_saw("start")?
+        let said: Vec<str> = []
+        revving(mut g)
+        assert humming(g).contains("weapons/saw_rev.wav")
+
+        // In a menu the world stands still, and so does the noise. Back in the game it runs again.
+        g.cx.cmd.add("togglemenu\n")
+        hear(mut g, 30, mut said)
+        let quiet: Vec<f32> = Vec.filled(9600, 0.0)
+        g.mixer.mix(mut quiet)
+        let loudest: f32 = 0.0
+        for x in quiet { loudest = std.f32.max(loudest, std.f32.abs(x)) }
+        assert g.ui.dest == .Menu
+        // Wind and water stay.
+        assert loudest < 0.01
+        g.cx.cmd.add("togglemenu\n")
+        hear(mut g, 30, mut said)
+        assert g.ui.dest == .Game
+        assert humming(g) == ["weapons/saw_rev.wav"]
+
+        g.cx.cmd.add("save x\n")
+        hear(mut g, 2, mut said)
+        let file: Option<Vec<u8>> = .None
+        for w in std.mem.take(mut g.wants) { if w is .Write { path, data } { if path == "x.sav" { file = .Some(data.clone()) } } }
+        assert file.is_some()
+
+        g.sv.vm.set_f(1, progs.E_HEALTH, 0.0)
+        hear(mut g, 20, mut said)
+        assert std.text.join(humming(g), ",") == ""
+        g.cx.cmd.add("-attack\n")
+
+        // The saved game was sawing: silent while it loads, and the engine comes back by itself.
+        g.cx.cmd.add("load x\n")
+        let _ = g.frame(1.0 / 72.0)
+        assert g.halted
+        g.loaded("x.sav", file)
+        said.clear()
+        hear(mut g, 700, mut said)
+        assert g.errors == 0 && weapon(g) == 128 && said.contains("/saw_idle.wav") && humming(g) == ["weapons/saw_idle.wav"]
+
+        // The next map begins with the saw in the hand, from its first sound on.
+        g.cx.cmd.add("+attack\n")
+        hear(mut g, 40, mut said)
+        said.clear()
+        g.cx.cmd.add("-attack\nrestart\n")
+        hear(mut g, 3, mut said)
+        assert humming(g).len() == 0 && g.errors == 0
+    }
+}
+
+/// Where a player fits who looks at the point `at` from `far` units away, on the same height.
+fn spot_before(g: Game, at: q.Vec3, far: f32) -> Option<(q.Vec3, f32)> {
+    for i in 0..36 {
+        let yaw: f32 = i.to_f32() * 10.0
+        let org: q.Vec3 = at.ma(0.0 - far, q.angle_vectors(q.v3(0.0, yaw, 0.0)).forward)
+        let t: sv.Trace = sv.move_box(g.sv, org, q.v3(-16.0, -16.0, -24.0), q.v3(16.0, 16.0, 32.0), org, 0, 1)
+        if !t.startsolid && !t.allsolid { return .Some((org, yaw)) }
+    }
+    .None
+}
+/// Saws from one place in one direction, whatever pushes.
+fn saw_at(mut g: Game, org: q.Vec3, yaw: f32, frames: u64, mut said: Vec<str>) {
+    for _ in 0..frames {
+        g.sv.vm.set_v(1, progs.E_ORIGIN, org)
+        g.sv.vm.set_v(1, progs.E_VELOCITY, q.Vec3 {})
+        g.cl.st.viewangles = q.v3(0.0, yaw, 0.0)
+        hear(mut g, 1, mut said)
+    }
+}
+
+test "what the saw does to flesh and stone" {
+    provide { std.sys.Host } {
+        let g: Game = play_saw("lq_e1m1")?
+        let said: Vec<str> = []
+        hear(mut g, 30, mut said)
+        g.cx.cmd.add("god\nimpulse 1\n")
+        hear(mut g, 80, mut said)
+        let shells: f32 = g.sv.vm.f(1, progs.E_AMMO_SHELLS)
+        let victim: u32 = 0
+        let place: Option<(q.Vec3, f32)> = .None
+        for e in 2..g.sv.vm.num_edicts {
+            if g.sv.vm.free[e] || g.sv.vm.s(e, progs.E_CLASSNAME) != "monster_army" { continue }
+            place = spot_before(g, g.sv.vm.v(e, progs.E_ORIGIN), 44.0)
+            if place.is_some() { victim = e; break }
+        }
+        let .Some(p) = place else { assert false; return }
+        // Nine or ten bites a second with 10.5 points each, for five seconds.
+        g.sv.vm.set_f(victim, progs.E_HEALTH, 9000.0)
+        let there: q.Vec3 = g.sv.vm.v(victim, progs.E_ORIGIN)
+        said.clear()
+        g.cx.cmd.add("+attack\n")
+        for _ in 0..360 {
+            g.sv.vm.set_v(victim, progs.E_ORIGIN, there)
+            saw_at(mut g, p.0, p.1, 1, mut said)
+        }
+        let lost: f32 = 9000.0 - g.sv.vm.f(victim, progs.E_HEALTH)
+        assert lost > 380.0 && lost < 620.0
+        assert said.contains("/saw_rev.wav") && said.contains("/saw_flesh.wav") && !said.contains("/saw_stone.wav")
+        // It takes no ammunition, and kills.
+        assert g.sv.vm.f(1, progs.E_AMMO_SHELLS) == shells
+        let kills: f32 = g.sv.vm.gf(progs.G_KILLED_MONSTERS)
+        g.sv.vm.set_f(victim, progs.E_HEALTH, 20.0)
+        saw_at(mut g, p.0, p.1, 60, mut said)
+        assert g.sv.vm.f(victim, progs.E_HEALTH) <= 0.0 && g.sv.vm.gf(progs.G_KILLED_MONSTERS) == kills + 1.0
+
+        // The nearest wall of this room.
+        let from: q.Vec3 = p.0
+        let best: f32 = 4000.0
+        let turn: f32 = 0.0
+        for i in 0..36 {
+            let dir: q.Vec3 = q.angle_vectors(q.v3(0.0, i.to_f32() * 10.0, 0.0)).forward
+            let t: sv.Trace = sv.move_box(g.sv, from, q.v3(-16.0, -16.0, -24.0), q.v3(16.0, 16.0, 32.0), from.ma(4000.0, dir), 1, 1)
+            if t.fraction * 4000.0 < best && t.ent == .Some(0) { best = t.fraction * 4000.0; turn = i.to_f32() * 10.0 }
+        }
+        said.clear()
+        let near: q.Vec3 = from.ma(best - 1.0, q.angle_vectors(q.v3(0.0, turn, 0.0)).forward)
+        saw_at(mut g, near, turn, 60, mut said)
+        assert said.contains("/saw_stone.wav") || said.contains("/saw_metal.wav")
+        assert g.errors == 0
+    }
+}
+
+test "in deathmatch a dead player leaves the saw" {
+    provide { std.sys.Host } {
+        let g: Game = play_saw("lq_e1m1")?
+        g.cx.cmd.add("deathmatch 1\nmap lq_e1m1\n")
+        let said: Vec<str> = []
+        hear(mut g, 40, mut said)
+        assert g.errors == 0 && g.sv.vm.gf(progs.G_DEATHMATCH) == 1.0
+        if (g.sv.vm.f(1, progs.E_ITEMS).to_i32() & 128) == 0 { g.sv.vm.set_f(1, progs.E_ITEMS, 4225.0) }
+        g.cx.cmd.add("impulse 1\n")
+        hear(mut g, 120, mut said)
+        assert weapon(g) == 128 && humming(g) == ["weapons/saw_idle.wav"]
+        // A hard landing with one point of health.
+        g.sv.vm.set_f(1, progs.E_HEALTH, 1.0)
+        g.sv.vm.set_v(1, progs.E_VELOCITY, q.v3(0.0, 0.0, -900.0))
+        g.sv.vm.set_f(1, progs.E_FLAGS, (g.sv.vm.f(1, progs.E_FLAGS).to_i32() & ~512).to_f32())
+        g.sv.vm.set_v(1, progs.E_ORIGIN, g.sv.vm.v(1, progs.E_ORIGIN).add(q.v3(0.0, 0.0, 40.0)))
+        hear(mut g, 20, mut said)
+        assert g.sv.vm.f(1, progs.E_HEALTH) <= 0.0
+        assert humming(g).len() == 0
+        let packs: u64 = 0
+        for e in 2..g.sv.vm.num_edicts {
+            if !g.sv.vm.free[e] && g.sv.vm.f(e, progs.E_ITEMS) == 128.0 && g.sv.vm.s(e, progs.E_MODEL) == "progs/backpack.mdl" { packs += 1 }
+        }
+        assert packs == 1
+    }
+}

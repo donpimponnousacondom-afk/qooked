@@ -1,0 +1,95 @@
+namespace qooked.play
+
+/// A window in which exactly these things happen.
+layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo): plat.Host {
+    fn poll(mut out: [plat.HostEvent]) -> u64 {
+        for i in 0..events.len() { out[i] = events[i] }
+        events.len()
+    }
+    fn info() -> plat.HostInfo { i }
+    fn vk_hooks() -> u64 { 0 }
+    fn now_ns() -> u64 { 5_000_000_000 }
+    fn sleep_ns(_ns: u64) {}
+    fn grab_mouse(_on: bool) {}
+    fn show_cursor(_on: bool) {}
+    fn set_text_input(_on: bool) {}
+    fn pad() -> plat.PadState { plat.PadState {} }
+    fn rumble(_pad: u32, _low: f32, _high: f32, _ms: u32) -> bool { false }
+    fn play(_pcm: [f32]) {}
+    fn queued() -> u64 { 0 }
+    fn clear_sound() {}
+    fn mute_unfocused(_on: bool) {}
+    fn set_title(_title: str) {}
+    fn set_icon(_argb: [u32], _side: u32) {}
+    fn set_fullscreen(_on: bool) {}
+    fn set_size(_w: u32, _h: u32) {}
+    fn set_vsync(_vsync: i32) {}
+    fn clipboard() -> str { "pasted é" }
+    fn set_clipboard(_text: str) {}
+    fn save_dir(_org: str, _app: str) -> str { "" }
+    fn program_dir() -> str { "" }
+    fn drivers() -> str { "none/none" }
+}
+
+priv fn key(kind: plat.EventKind, k: i32) -> plat.HostEvent { plat.HostEvent { kind, key: k } }
+
+fn Desk.during(mut d: Desk, move events: Vec<plat.HostEvent>) {
+    provide { Script(move events, plat.HostInfo { grabbed: true }) } { d.take_input() }
+}
+
+test "typing, holding a key, pasting and the mouse reach the console, the menu and the game" {
+    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+    d.g.resize(640.0, 480.0)
+    d.g.ui.dest = .Console
+    // Two letters, then Backspace held until it repeats.
+    d.during([plat.HostEvent { kind: .Text, code: 'a' }, plat.HostEvent { kind: .Text, code: 'b' }, plat.HostEvent { kind: .Text, code: 'c' }])
+    assert q.from_bytes(d.g.ui.con.line) == "abc"
+    d.during([key(.KeyDown, q.K_BACKSPACE), key(.KeyRepeat, q.K_BACKSPACE), key(.KeyUp, q.K_BACKSPACE)])
+    assert q.from_bytes(d.g.ui.con.line) == "a"
+    d.during([key(.KeyDown, q.K_CTRL), key(.KeyDown, 'v'), key(.KeyUp, 'v'), key(.KeyUp, q.K_CTRL)])
+    assert q.from_bytes(d.g.ui.con.line) == "apasted ?"
+}
+
+test "without focus no key stays down" {
+    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+    d.g.ui.dest = .Game
+    d.g.cx.cmd.add("bind w +forward\n")
+    d.during([])
+    let _ = d.g.frame(0.1)
+    d.during([key(.KeyDown, 'w')])
+    let _ = d.g.frame(0.1)
+    assert d.input.is_down('w')
+    d.during([key(.FocusLost, 0)])
+    let _ = d.g.frame(0.1)
+    assert !d.input.is_down('w') && !d.input.focused
+}
+
+/// A frame of the window that has this size and mode now.
+fn Desk.sees(mut d: Desk, move events: Vec<plat.HostEvent>, i: plat.HostInfo) needs { std.sys.Host, gpu.Vk, render.Pod } fails { Broken } {
+    provide { Script(move events, i) } {
+        d.take_input()
+        d.fit()
+        d.window(false)?
+    }
+}
+
+test "drawing the window larger is remembered in its settings, and the whole screen does not change them" {
+    provide { std.sys.Host, gpu.Vk, render.Pod } {
+        let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
+        d.vsync = d.g.cx.cv.i(.VidVsync)
+        let resized: plat.HostEvent = plat.HostEvent { kind: .Resized }
+        d.sees([resized], plat.HostInfo { win_w: 900, win_h: 500, px_w: 900, px_h: 500 })?
+        assert d.g.cx.cv.i(.VidWidth) == 900 && d.g.cx.cv.i(.VidHeight) == 500 && d.w == 900
+        // On a desktop at 200 % the same number means a window twice as large; Wayland counts in units, X11 in pixels.
+        d.sees([resized], plat.HostInfo { win_w: 1600, win_h: 1200, px_w: 1600, px_h: 1200, display_scale: 2.0 })?
+        assert d.g.cx.cv.i(.VidWidth) == 800 && d.g.cx.cv.i(.VidHeight) == 600 && d.w == 1600
+        d.sees([resized], plat.HostInfo { win_w: 700, win_h: 400, px_w: 1400, px_h: 800, density: 2.0, display_scale: 2.0 })?
+        assert d.g.cx.cv.i(.VidWidth) == 700 && d.w == 1400
+        // The whole screen: the picture follows, the size of the window stays.
+        d.g.cx.cv.set(.VidFullscreen, "1")
+        let screen: plat.HostInfo = plat.HostInfo { win_w: 2560, win_h: 1440, px_w: 2560, px_h: 1440, fullscreen: true }
+        d.sees([resized], screen)?
+        d.sees([resized], screen)?
+        assert d.w == 2560 && d.g.cx.cv.i(.VidWidth) == 700 && d.g.cx.cv.on(.VidFullscreen)
+    }
+}

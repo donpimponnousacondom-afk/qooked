@@ -19,6 +19,7 @@ usage: qooked [options] [+command ...]
   -width N -height N size of the window
   -window            start in a window
   -fullscreen        start on the whole screen
+  -gpu N             use the graphics card number N, 1 for the first (otherwise the fastest)
   -nosound           no sound
   -condebug          write the console text to qconsole.log in the folder of your saved games
   -dedicated [N]     a server for N players (8), without window and sound; commands come from the terminal
@@ -43,6 +44,8 @@ pub struct Options {
     /// 1 fullscreen, 0 window, -1 as the settings say.
     pub full: i32 = -1
     pub sound: bool = true
+    /// Number of the graphics card from 1 on, 0: the best.
+    pub gpu: u32 = 0
     pub condebug: bool = false
     pub dedicated: bool = false
     pub bench: bool = false
@@ -91,6 +94,7 @@ pub fn options(args: Vec<str>) -> Options fails { Usage } {
             "-game" => { o.games.push(needed(args, i)?); used = 2 }
             "-width" => { o.width = number(args, i)?; used = 2 }
             "-height" => { o.height = number(args, i)?; used = 2 }
+            "-gpu" => { o.gpu = number(args, i)?; used = 2 }
             "-window" | "-windowed" => o.full = 0
             "-fullscreen" => o.full = 1
             "-nosound" => o.sound = false
@@ -147,7 +151,7 @@ pub fn main() -> u8 {
 
 /// Reads the command line and the game files.
 priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, plat.Sdl } fails { Ended } {
-    if o.help { std.sys.Stdio.write_out(HELP) ?? (); fail Ended { code: EXIT_OK } }
+    if o.help { std.sys.Stdio.write_out("$HELP\n") ?? (); fail Ended { code: EXIT_OK } }
     if o.version { std.sys.Stdio.write_out("Qooked ${ui.VERSION}, a port of Quake 1.09 to Blood\n") ?? (); fail Ended { code: EXIT_OK } }
     let p: qooked.folders.Places = qooked.folders.places(o.args)
     let found: qooked.folders.Found = qooked.folders.base(p)

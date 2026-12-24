@@ -70,6 +70,7 @@ pub fn scancode_key(scancode: u32) -> i32 {
         67 => q.K_F10,
         68 => q.K_F11,
         69 => q.K_F12,
+        70 => q.K_PRINTSCREEN,
         72 => q.K_PAUSE,
         73 => q.K_INS,
         74 => q.K_HOME,

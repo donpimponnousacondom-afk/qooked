@@ -1,0 +1,84 @@
+// The multiplayer pages of the menu, with somebody at the other end.
+namespace host
+
+/// Keys for one of the games, with a frame of everybody after each.
+priv fn Lan.tap(mut lan: Lan, i: u64, list: [i32]) {
+    for k in list {
+        lan.games[i].key(k, true)
+        lan.games[i].key(k, false)
+        lan.run(1)
+    }
+}
+priv fn Lan.write(mut lan: Lan, i: u64, text: str) { for ch in text.chars() { lan.games[i].char(ch.to_i32()) } }
+priv fn Lan.page(mut lan: Lan, i: u64, page: str, line: u64) {
+    lan.say(i, page)
+    lan.run(1)
+    lan.tap(i, [q.K_HOME])
+    for _ in 0..line { lan.tap(i, [q.K_DOWNARROW]) }
+}
+
+test "hosting and joining by keys: new game, search, address, setup, and why it failed" {
+    provide { std.sys.Host } {
+        let lan: Lan = Lan.new("start", 0, [])?
+        let files: q.Files = game_files("start")?
+        for _ in 0u32..2 { lan.games.push(Game.new(files.clone(), [])); lan.said.push("") }
+        for i in 0..3u64 {
+            lan.games[i].cx.cmd.text = "name bot$i\n"
+            lan.games[i].cl.cls.demonum = -1
+        }
+        lan.run(1)
+        // The host: three players at most, then "begin game".
+        lan.page(0, "menu_newgame", 1)
+        lan.tap(0, [q.K_LEFTARROW, q.K_LEFTARROW, q.K_LEFTARROW, q.K_LEFTARROW, q.K_LEFTARROW, q.K_HOME, q.K_ENTER])
+        lan.run(40)
+        assert lan.games[0].sv.active && lan.games[0].sv.maxclients == 3 && lan.games[0].net.is_listening() && lan.games[0].cl.cls.signon == 4
+        assert lan.games[0].cx.cv.on(.Deathmatch) && lan.games[0].ui.dest == .Game
+
+        // One finds it with the search and takes it from the list.
+        lan.page(1, "menu_join", 1)
+        lan.tap(1, [q.K_ENTER])
+        lan.run(10)
+        assert lan.games[1].ui.menu.page == .Servers && lan.games[1].ui.servers.len() == 1
+        assert lan.games[1].ui.servers[0][1] == "start" && lan.games[1].ui.servers[0][2] == "1/3" && lan.games[1].ui.servers[0][3] == "10.0.0.0:26000"
+        lan.tap(1, [q.K_ENTER])
+        lan.run(60)
+        assert lan.playing() == 2 && lan.games[1].ui.dest == .Game && !lan.games[1].ui.loading
+
+        lan.run(60)
+        lan.say(1, "slist")
+        lan.run(120)
+        assert lan.said[1].contains("start            2/ 3\n== end list ==")
+
+        // The other types an address: first one where nobody answers, and the page says so.
+        lan.page(2, "menu_join", 2)
+        lan.write(2, "10.0.0.77")
+        lan.tap(2, [q.K_ENTER])
+        lan.run(8 * 72)
+        assert lan.games[2].ui.menu.page == .Join && lan.games[2].ui.menu.reason == "No Response" && lan.games[2].cl.cls.state == .Disconnected
+        lan.page(2, "menu_join", 2)
+        lan.tap(2, [q.K_BACKSPACE, q.K_BACKSPACE])
+        lan.write(2, "0")
+        lan.tap(2, [q.K_ENTER])
+        lan.run(60)
+        assert lan.playing() == 3 && lan.games[2].ui.dest == .Game
+
+        // A new name and new colours reach everybody.
+        lan.page(1, "menu_setup", 1)
+        for _ in 0u32..15 { lan.tap(1, [q.K_BACKSPACE]) }
+        lan.write(1, "Ranger")
+        lan.tap(1, [q.K_DOWNARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_RIGHTARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_ENTER])
+        lan.run(20)
+        for i in 0..3u64 { assert lan.games[i].cl.st.scores[1].name == "Ranger" && lan.games[i].cl.st.scores[1].colors == 18 }
+
+        // No place for a fourth.
+        lan.games.push(Game.new(files.clone(), []))
+        lan.said.push("")
+        lan.games[3].cl.cls.demonum = -1
+        lan.games[3].cx.cmd.text = ""
+        lan.page(3, "menu_join", 2)
+        lan.write(3, "10.0.0.0")
+        lan.tap(3, [q.K_ENTER])
+        lan.run(10)
+        assert lan.games[3].ui.menu.page == .Join && lan.games[3].ui.menu.reason.contains("full")
+    }
+}
