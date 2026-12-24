@@ -52,15 +52,9 @@ pub fn save_game(mut cx: q.Ctx, mut sv: Server) -> Option<str> {
     }
     out.push(sv.vm.write_globals())
     for e in 0..sv.vm.num_edicts {
-        let text: str = sv.vm.write_edict(e)
-        let alpha: i32 = sv.ents[e].alpha
-        // Programs that know nothing of alpha: the engine keeps it.
-        if sv.vm.opt.alpha is .None && alpha != q.ENTALPHA_DEFAULT && !sv.vm.free[e] && text.ends_with("}\n") {
-            out.push(text[0..text.len() - 2].clone())
-            out.push("\"alpha\" \"${number(q.alpha_to_save(alpha).to_f64())}\"\n}\n")
-        } else {
-            out.push(text)
-        }
+        // The machine writes "alpha" for programs that know nothing of it.
+        sv.vm.alpha[e] = sv.ents[e].alpha.to_u8()
+        out.push(sv.vm.write_edict(e))
     }
     .Some(out)
 }
@@ -139,7 +133,7 @@ pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
     // What the map spawned and the saved game no longer has
     for e in count..sv.vm.num_edicts { if !sv.vm.free[e] { free_edict(mut sv, e) } }
     sv.vm.num_edicts = count
-    check_edicts(sv)?
+    if sv.vm.free[0] || sv.vm.free[1] { fail q.Stop.Error("Savegame is broken: no player") }
     sv.time = time.to_f64()
     sv.clients[0].spawn_parms = parms
 }
@@ -157,7 +151,7 @@ fn load_edicts(mut cx: q.Ctx, mut sv: Server, mut p: q.Parser) -> u32 fails { q.
         }
         if word != "{" { fail q.Stop.Error("First token isn't a brace") }
         if !globals {
-            if !sv.vm.parse_globals(mut cx, mut p) { fail q.Stop.Error("ED_ParseGlobals: parse error") }
+            if !sv.vm.parse_globals(mut cx, mut p) { fail q.Stop.Error(sv.vm.err.clone()) }
             globals = true
             continue
         }
@@ -168,14 +162,13 @@ fn load_edicts(mut cx: q.Ctx, mut sv: Server, mut p: q.Parser) -> u32 fails { q.
             sv.ents[e] = Ent {}
         }
         sv.vm.clear_edict(e)
-        let from: u64 = p.at
-        let had: Option<bool> = sv.vm.parse_edict(mut cx, mut p, e)
-        let .Some(filled) = had else { fail q.Stop.Error("ED_ParseEdict: parse error") }
+        sv.vm.alpha[e] = 0
+        let had: Option<bool> = parse_edict(mut cx, mut sv, mut p, e)
+        let .Some(filled) = had else { fail q.Stop.Error(sv.vm.err.clone()) }
         if filled {
-            if sv.vm.opt.alpha is .None { restore_alpha(mut sv, p, from, e) }
             check_model(sv, e)?
             link_edict(mut cx, mut sv, e, false)?
-        } else if !sv.vm.free[e] {
+        } else {
             free_edict(mut sv, e)
         }
         e += 1
@@ -188,26 +181,8 @@ fn skip_comment(mut p: q.Parser) {
     while p.at + 1 < p.src.len() && !(p.src[p.at] == '*' && p.src[p.at + 1] == '/') { p.at += 1 }
     p.at = std.num.min(p.at + 2, p.src.len())
 }
-/// The key "alpha" of a program that has no such field (the hack in ED_ParseEdict).
-fn restore_alpha(mut sv: Server, p: q.Parser, from: u64, e: u32) {
-    let one = q.Parser.new(q.from_bytes(p.src.view_of()[from..p.at]))
-    while true {
-        let .Some(key) = one.next() else { return }
-        if key == "}" { return }
-        let .Some(value) = one.next() else { return }
-        if key == "alpha" { sv.ents[e].alpha = q.alpha_encode(q.atof(value).to_f32()) }
-    }
-}
 /// A number that the engine uses as an index has to be one, before the entity goes into the world.
 fn check_model(sv: Server, e: u32) fails { q.Stop } {
     let at: f32 = sv.vm.f(e, progs.E_MODELINDEX)
     if !(at >= 0.0 && at < sv.model_precache.len().to_f32()) { fail q.Stop.Error("Savegame is broken: entity $e has an unknown model") }
-}
-/// Entities point at each other. C trusts them.
-fn check_edicts(sv: Server) fails { q.Stop } {
-    let links: [u32; 7] = [progs.E_GROUNDENTITY, progs.E_CHAIN, progs.E_ENEMY, progs.E_AIMENT, progs.E_GOALENTITY, progs.E_DMG_INFLICTOR, progs.E_OWNER]
-    for e in 0..sv.vm.num_edicts {
-        for f in links { if sv.vm.u(e, f) >= sv.vm.max_edicts { fail q.Stop.Error("Savegame is broken: entity $e points nowhere") } }
-    }
-    if sv.vm.free[0] || sv.vm.free[1] { fail q.Stop.Error("Savegame is broken: no player") }
 }

@@ -18,8 +18,8 @@ priv fn num(sv: Server, i: u32) -> f32 { sv.vm.gf(progs.OFS_PARM0 + i * 3) }
 @inline
 priv fn wide(sv: Server, i: u32) -> f64 { sv.vm.gf(progs.OFS_PARM0 + i * 3).to_f64() }
 @inline
-priv fn give(mut sv: Server, v: f32) { sv.vm.set_gf(progs.OFS_RETURN, v) }
-priv fn give_text(mut sv: Server, s: str) {
+priv fn answer(mut sv: Server, v: f32) { sv.vm.set_gf(progs.OFS_RETURN, v) }
+priv fn answer_text(mut sv: Server, s: str) {
     let at: i32 = sv.vm.temp_text(s)
     sv.vm.set_gi(progs.OFS_RETURN, at)
 }
@@ -29,10 +29,10 @@ priv fn bytes(sv: Server, i: u32) -> Vec<u8> { q.to_bytes(sv.vm.gs(progs.OFS_PAR
 /// False if nobody knows the number.
 priv fn call_extension(mut cx: q.Ctx, mut sv: Server, n: u32) -> bool fails { q.Stop } {
     match n {
-        60 => give(mut sv, std.f64.sin(wide(sv, 0)).to_f32())
-        61 => give(mut sv, std.f64.cos(wide(sv, 0)).to_f32())
-        62 => give(mut sv, std.f64.sqrt(wide(sv, 0)).to_f32())
-        65 => give_text(mut sv, "entity ${sv.vm.gu(progs.OFS_PARM0)}")
+        60 => answer(mut sv, std.f64.sin(wide(sv, 0)).to_f32())
+        61 => answer(mut sv, std.f64.cos(wide(sv, 0)).to_f32())
+        62 => answer(mut sv, std.f64.sqrt(wide(sv, 0)).to_f32())
+        65 => answer_text(mut sv, "entity ${sv.vm.gu(progs.OFS_PARM0)}")
         90 => ext_tracebox(mut cx, mut sv)?
         91 => ext_randomvec(mut cx, mut sv)
         93 => ext_registercvar(mut cx, mut sv)
@@ -41,22 +41,22 @@ priv fn call_extension(mut cx: q.Ctx, mut sv: Server, n: u32) -> bool fails { q.
         96 => {
             let v: f32 = num(sv, 1)
             if v < num(sv, 0) { v = num(sv, 0) } else if v > num(sv, 2) { v = num(sv, 2) }
-            give(mut sv, v)
+            answer(mut sv, v)
         }
-        97 => give(mut sv, std.f64.pow(wide(sv, 0), wide(sv, 1)).to_f32())
+        97 => answer(mut sv, std.f64.pow(wide(sv, 0), wide(sv, 1)).to_f32())
         98 => ext_find_number(mut cx, mut sv, false)?
         99 => {
             let yes: bool = has_extension(sv.vm.gs(progs.OFS_PARM0))
-            give(mut sv, if yes { 1.0 } else { 0.0 })
+            answer(mut sv, if yes { 1.0 } else { 0.0 })
         }
         114 => {
             let len: u64 = bytes(sv, 0).len()
-            give(mut sv, len.to_i32().to_f32())
+            answer(mut sv, len.to_i32().to_f32())
         }
         115 => {
             let s: str = ""
             for i in 0u32..std.num.min(sv.vm.argc, 8) { s.push(sv.vm.gs(progs.OFS_PARM0 + i * 3)) }
-            give_text(mut sv, s)
+            answer_text(mut sv, s)
         }
         116 => ext_substring(mut sv)
         117 => {
@@ -71,26 +71,26 @@ priv fn call_extension(mut cx: q.Ctx, mut sv: Server, n: u32) -> bool fails { q.
         400 => ext_copyentity(mut cx, mut sv)?
         402 => ext_chain_text(mut cx, mut sv)?
         403 => ext_chain_number(mut cx, mut sv, false)?
-        448 => give_text(mut sv, cx.cv.text_of(sv.vm.gs(progs.OFS_PARM0)))
+        448 => answer_text(mut sv, cx.cv.text_of(sv.vm.gs(progs.OFS_PARM0)))
         449 => ext_find_number(mut cx, mut sv, true)?
         450 => ext_chain_number(mut cx, mut sv, true)?
         459 => {
             let e: i32 = num(sv, 0).to_i32()
             sv.vm.set_gu(progs.OFS_RETURN, if e >= 0 && e.to_u32() < sv.vm.num_edicts { e.to_u32() } else { 0 })
         }
-        471 => give(mut sv, std.f64.asin(wide(sv, 0)).to_f32())
-        472 => give(mut sv, std.f64.acos(wide(sv, 0)).to_f32())
-        473 => give(mut sv, std.f64.atan(wide(sv, 0)).to_f32())
-        474 => give(mut sv, std.f64.atan2(wide(sv, 0), wide(sv, 1)).to_f32())
-        475 => give(mut sv, std.f64.tan(wide(sv, 0)).to_f32())
-        480 => give_text(mut sv, std.text.ascii_lower_str(sv.vm.gs(progs.OFS_PARM0)))
-        481 => give_text(mut sv, std.text.ascii_upper_str(sv.vm.gs(progs.OFS_PARM0)))
+        471 => answer(mut sv, std.f64.asin(wide(sv, 0)).to_f32())
+        472 => answer(mut sv, std.f64.acos(wide(sv, 0)).to_f32())
+        473 => answer(mut sv, std.f64.atan(wide(sv, 0)).to_f32())
+        474 => answer(mut sv, std.f64.atan2(wide(sv, 0), wide(sv, 1)).to_f32())
+        475 => answer(mut sv, std.f64.tan(wide(sv, 0)).to_f32())
+        480 => answer_text(mut sv, std.text.ascii_lower_str(sv.vm.gs(progs.OFS_PARM0)))
+        481 => answer_text(mut sv, std.text.ascii_upper_str(sv.vm.gs(progs.OFS_PARM0)))
         484 => ext_strreplace(mut sv)
-        512 => give(mut sv, sv.vm.gu(progs.OFS_PARM0).to_i32().to_f32())
+        512 => answer(mut sv, sv.vm.gu(progs.OFS_PARM0).to_i32().to_f32())
         532 => {
             let v: f64 = std.f64.ln(wide(sv, 0))
             if sv.vm.argc > 1 { v = v / std.f64.ln(wide(sv, 1)) }
-            give(mut sv, v.to_f32())
+            answer(mut sv, v.to_f32())
         }
         _ => return false
     }
@@ -124,11 +124,11 @@ priv fn ext_randomvec(mut cx: q.Ctx, mut sv: Server) {
 priv fn ext_registercvar(mut cx: q.Ctx, mut sv: Server) {
     let name: str = sv.vm.gs(progs.OFS_PARM0)
     if name.len() == 0 || cx.cv.find(name) is .Some(_) {
-        give(mut sv, 0.0)
+        answer(mut sv, 0.0)
         return
     }
     cx.cv.add(name, sv.vm.gs(progs.OFS_PARM1), false, false)
-    give(mut sv, 1.0)
+    answer(mut sv, 1.0)
 }
 
 /// min and max of two or more numbers
@@ -138,7 +138,7 @@ priv fn ext_least(mut sv: Server, most: bool) {
         let v: f32 = num(sv, i)
         if (most && v > best) || (!most && v < best) { best = v }
     }
-    give(mut sv, best)
+    answer(mut sv, best)
 }
 
 /// `substring(s, start, length)`: numbers below zero count from the end.
@@ -150,11 +150,11 @@ priv fn ext_substring(mut sv: Server) {
     if start < 0 { start = std.num.max(len + start, 0) }
     if count < 0 { count = len - start + count + 1 }
     if start >= len || count <= 0 {
-        give_text(mut sv, "")
+        answer_text(mut sv, "")
         return
     }
     let end: i64 = start + std.num.min(count, len - start)
-    give_text(mut sv, q.from_bytes(b.view_of()[start.to_u64()..end.to_u64()]))
+    answer_text(mut sv, q.from_bytes(b.view_of()[start.to_u64()..end.to_u64()]))
 }
 
 /// `'x y z'`, with or without the quotes.
@@ -174,7 +174,7 @@ priv fn ext_strreplace(mut sv: Server) {
     let find: str = sv.vm.gs(progs.OFS_PARM0)
     let with: str = sv.vm.gs(progs.OFS_PARM1)
     let text: str = sv.vm.gs(progs.OFS_PARM2)
-    if find.len() == 0 { give_text(mut sv, text) } else { give_text(mut sv, text.replace(find, with)) }
+    if find.len() == 0 { answer_text(mut sv, text) } else { answer_text(mut sv, text.replace(find, with)) }
 }
 
 /// All fields of one entity to another.
