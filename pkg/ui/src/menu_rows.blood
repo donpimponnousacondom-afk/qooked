@@ -44,8 +44,7 @@ priv fn page_rows(page: Page) -> Vec<Row> {
         ]
         .Graphics => [
             special("Quality", .Quality, "Auto finds out in the first seconds of play what your graphics card can do.")
-            choice("Render scale", .RScale, ["0", "0.5", "0.58", "0.67", "0.77", "1", "1.5", "2"]
-                ["by quality", "50 %", "58 %", "67 %", "77 %", "100 %", "150 %", "200 %"]
+            choice("Render scale", .RScale, ["0", "0.5", "0.58", "0.67", "0.77", "1"], ["by quality", "50 %", "58 %", "67 %", "77 %", "100 %"]
                 "Part of the pixels that is computed. The rest comes from past frames.")
             switch_row("Ray tracing", .RRt, "Light that follows real rays. Off uses the light stored in the map.")
             switch_row("Global light", .RGi, "Light that bounces from wall to wall.")
@@ -58,8 +57,7 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             slider("Bloom", .RBloom, 0.0, 1.0, 0.05, 2, "Glow around bright things. 0 is off.")
             switch_row("Temporal smoothing", .RTaa, "Clean edges from several frames (TAA).")
             slider("Film grain", .RGrain, 0.0, 1.0, 0.05, 2, "Fine noise like on film. 0 is off.")
-            switch_row("Texture detail", .RDetail, "Fine structure that walls get when you stand close.")
-            special("Classic look", .Classic, "Big pixels and flat light as in 1996.")
+            special("Classic look", .Classic, "Flat light as in 1996, without rays and effects.")
             switch_row("Texture depth", .RPom, "Gaps between stones look deep.")
             slider("Sharpness", .RSharpen, 0.0, 1.0, 0.1, 1, "Makes up for the softness of smoothing.")
             slider("Vignette", .RVignette, 0.0, 1.0, 0.1, 1, "Darker corners of the picture. 0 is off.")
@@ -67,8 +65,9 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             switch_row("Depth of field", .RDof, "Blurs what you do not look at.")
             switch_row("Eye adaptation", .RAutoexposure, "Eyes get used to dark and bright rooms.")
             slider("Exposure", .RExposure, 0.25, 4.0, 0.25, 2, "How much light the camera takes in.")
-            slider("Particle size", .RParticleScale, 0.5, 3.0, 0.5, 1, "Size of sparks, smoke and blood.")
-            slider("Water opacity", .RWateralpha, 0.2, 1.0, 0.1, 1, "Lower and you see through the surface.")
+            slider("Particles", .RParticleScale, 0.5, 3.0, 0.5, 1, "How many sparks, how much smoke and blood.")
+            choice("Water", .RWateralpha, ["1", "0.2", "0.4", "0.6", "0.8", "0.99"], ["as the map says", "20 %", "40 %", "60 %", "80 %", "opaque"]
+                "How much the surface hides of what lies below.")
         ]
         .Sound => [
             slider("Effects", .Volume, 0.0, 1.0, 0.1, 1, "Volume of weapons, monsters and doors.")
@@ -135,7 +134,6 @@ priv fn preset(quality: i32, classic: bool) -> Vec<(q.Cv, str)> {
         (.RContact, mid.clone())
         (.RFog, mid.clone())
         (.RIbl, mid.clone())
-        (.RDetail, mid.clone())
         (.RGi, high.clone())
         (.RReflections, high.clone())
         (.RPom, high.clone())
