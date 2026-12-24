@@ -18,6 +18,8 @@ pub struct Direct {
     variance: [u32; 2] = [0; 2]
     noise: u32 = 0
     turn: u64 = 0
+    /// `past` holds the last frame. Not after r_shadows was 0.
+    gathered: bool = false
     /// For tests: 1 one ray to every lamp, 2 the noisy share as it is, 3 without shadows.
     pub test_mode: u32 = 0
     /// Adds the light of the map that no lamp explains. Off where lamps are measured.
@@ -56,7 +58,7 @@ pub fn Direct.resize(mut d: Direct, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk
         d.work[i] = new_image(w, h, gpu.FMT_RGBA16F, RW)?
         d.variance[i] = new_image(w, h, gpu.FMT_R16F, RW)?
     }
-    for i in [d.past[0], d.past[1], d.moments[0], d.moments[1]] { gpu.Vk.img_clear(i, [0.0, 0.0, 0.0, 0.0]) }
+    d.gathered = false
     fr.d.img.direct_diff = d.diff
     fr.d.img.direct_spec = d.spec
     fr.d.img.noise = d.noise
@@ -74,6 +76,7 @@ pub fn Direct.run(mut d: Direct, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod }
     over(fr, if d.test_mode == 1 && rays > 0 { d.truth } else { d.light }, w, h, [d.work[0], rays])
     let rest: u32 = if d.rest { 1 } else { 0 }
     if rays == 0 || d.test_mode == 1 || d.test_mode == 2 {
+        d.gathered = false
         gpu.Vk.img_clear(d.variance[0], [0.0, 0.0, 0.0, 0.0])
         over(fr, d.blur, w, h, [d.work[0], d.variance[0], d.work[1], d.variance[1], 0, 1, rest])
         return
@@ -81,6 +84,9 @@ pub fn Direct.run(mut d: Direct, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod }
     let now: u64 = d.turn
     let old: u64 = 1 - now
     d.turn = old
+    // Nothing gathered: no frames in the moments.
+    if !d.gathered { gpu.Vk.img_clear(d.moments[old], [0.0, 0.0, 0.0, 0.0]) }
+    d.gathered = true
     over(fr, d.time, w, h, [d.work[0], d.past[old], d.moments[old], d.past[now], d.moments[now], d.variance[0], 32])
     let src: u32 = d.past[now]
     for i in 0u64..4 {

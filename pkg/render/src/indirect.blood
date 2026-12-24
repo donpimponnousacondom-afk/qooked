@@ -42,6 +42,8 @@ pub struct Indirect {
     pub now: u64 = 0
     /// The images hold the last frame.
     pub past: bool = false
+    /// The same for the images of mirrors: they stand still while r_reflections is 0.
+    pub spec_past: bool = false
 }
 
 pub fn Indirect.new(mut cx: q.Ctx, mut sh: Shaders) -> Indirect needs { gpu.Vk, Pod } fails { RenderError } {
@@ -71,6 +73,7 @@ pub fn Indirect.resize(mut d: Indirect, mut cx: q.Ctx, mut fr: Frame) needs { gp
     for i in d.images { gpu.Vk.img_free(i) }
     d.images.clear()
     d.past = false
+    d.spec_past = false
     let fw: u32 = fr.d.size[0]
     let fh: u32 = fr.d.size[1]
     let step: u32 = fr.q.indirect_step
@@ -112,6 +115,7 @@ pub fn Indirect.run(mut d: Indirect, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, P
     if d.w == 0 { return }
     if fr.rays && cx.cv.f(.RReference) > 0.0 {
         d.past = false
+        d.spec_past = false
         d.truth.run(mut cx, fr)?
         return
     }
@@ -141,14 +145,17 @@ pub fn Indirect.run(mut d: Indirect, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, P
     let env: f32 = if cx.cv.on(.RIbl) { 1.0 } else { 0.0 }
     over(fr, d.up, fr.d.size[0], fr.d.size[1], [d.geo[now], step, w, h, d.raw_a, d.raw_b, bits(env), (if cx.cv.on(.RAo) { 1 } else { 0 }) + (if rays { 0 } else { 2 }), d.raw_c])
 
-    if rays && fr.q.mirror_rays > 0 && cx.cv.on(.RReflections) {
+    let mirrors: bool = rays && fr.q.mirror_rays > 0 && cx.cv.on(.RReflections)
+    if mirrors {
+        let seen: u32 = if d.spec_past && !fr.cut { 1 } else { 0 }
         let limit: u32 = bits(fr.q.mirror_rough)
         let fw: u32 = fr.d.size[0]
         let fh: u32 = fr.d.size[1]
         over(fr, d.spec, w, h, [d.geo[now], step, w, h, d.light, d.ray, limit])
-        over(fr, d.spec_time, fw, fh, [d.geo[now], step, w, h, d.light, d.ray, d.s[old], d.sm[old], d.tmp_s, d.sm[now], past, limit])
+        over(fr, d.spec_time, fw, fh, [d.geo[now], step, w, h, d.light, d.ray, d.s[old], d.sm[old], d.tmp_s, d.sm[now], seen, limit])
         over(fr, d.spec_blur, fw, fh, [d.tmp_s, d.sm[now], d.s[now], limit, bits(fh.to_f32() / 24.0)])
     }
     d.now = old
     d.past = true
+    d.spec_past = mirrors
 }
