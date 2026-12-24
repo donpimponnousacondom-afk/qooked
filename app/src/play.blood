@@ -37,6 +37,9 @@ pub struct Desk {
     /// When the last picture was drawn, and the last frame began.
     drawn: u64 = 0
     last: u64 = 0
+    /// r_autoquality at work, and what it measures for.
+    auto: qooked.autoquality.Auto = qooked.autoquality.Auto {}
+    auto_key: str = ""
     bench: qooked.bench.Bench = qooked.bench.Bench {}
     /// For r_speeds: the passes since the last line, and when that was.
     speeds: qooked.bench.Speeds = qooked.bench.Speeds {}
@@ -150,6 +153,7 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
             // The settings files have been read: the command line has the last word.
             first = false
             put_mode(mut d.g.cx.cv, d.mode)
+            d.guess_quality()
         }
         d.say()
         let left: qooked.gamedir.Left = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
@@ -162,7 +166,10 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
         if d.bench.on {
             if d.input.hidden { fail Broken { why: "The window was hidden, so there is nothing to measure. Leave it in view while --bench runs." } }
             if d.bench.step(mut d.g, past, played) { return }
-        } else if d.g.cx.cv.on(.RSpeeds) { d.tell_speeds(now) }
+        } else {
+            if d.g.cx.cv.on(.RSpeeds) { d.tell_speeds(now) }
+            d.watch_quality(past, if d.auto.on { gpu_time() } else { 0.0 })
+        }
     }
 }
 
@@ -332,8 +339,8 @@ fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.
     i = plat.Host.info()
     let hdr: bool = wants_hdr(d.g.cx.cv, i)
     if hdr != d.hdr { d.restart_renderer()? }
-    else if d.g.cx.cv.i(.VidVsync) != d.vsync && !d.bench.on {
-        d.vsync = d.g.cx.cv.i(.VidVsync)
+    else if d.vsync_now() != d.vsync && !d.bench.on {
+        d.vsync = d.vsync_now()
         d.r.cfg.vsync = vsync_of(d.vsync)
         if d.alive && gpu.Vk.resize(d.w, d.h, d.r.cfg.vsync, d.r.cfg.hdr, mut d.r.info) != 0 { fail Broken { why: gpu.error_text() } }
     }
