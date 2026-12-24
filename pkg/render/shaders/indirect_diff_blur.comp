@@ -1,11 +1,12 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 // Spreads bounced light over the surface it lies on: points in a disc on the plane of the face. The disc shrinks with the number of
-// frames gathered and near other surfaces, so that corners keep their shade. Runs twice; the second result is also the past of the
-// next frame. Where there is no past the first run takes three times the points on a much larger disc.
+// frames gathered and near other surfaces, so that corners keep their shade. Runs twice. The second run also writes the past of the next frame:
+// the blurred light while it is young, later the light as it was before the blur, or it would spread a little further with every frame.
+// Where there is no past the first run takes three times the points on a much larger disc.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint geo; int step_; uvec2 size; uint a; uint b; uint m; uint to_a; uint to_b; uint round; float radius;)
+PUSH(uint geo; int step_; uvec2 size; uint a; uint b; uint m; uint to_a; uint to_b; uint round; float radius; uint kept_a; uint kept_b; uint past_a; uint past_b;)
 #include "view.glsl"
 #include "indirect.glsl"
 void main() {
@@ -13,13 +14,15 @@ void main() {
   if (any(greaterThanEqual(lo, ivec2(pc.size)))) return;
   Geo g = geo_at(pc.geo, lo, pc.step_);
   vec4 A = FETCH(pc.a, lo), B = FETCH(pc.b, lo);
+  float n = 0.0;
   if (!g.sky) {
-    vec3 M = FETCH(pc.m, lo).xyw;
-    float n = M.z;
+    vec4 M = FETCH(pc.m, lo);
+    n = M.w;
     bool lost = n < 4.0;
     int taps = lost && pc.round == 0u ? 24 : 8;
-    float spread = sqrt(max(M.y - M.x * M.x, 0.0)) / max(M.x, 1e-4);
-    float r = pc.radius * (0.12 + 0.88 * A.a) * mix(1.0, 0.2, min(1.0, n / 20.0)) * clamp(spread, 0.5, 1.25);
+    // Light from small bright things comes in few rays and needs more of them.
+    float spread = sqrt(max(M.y - M.z * M.z, 0.0)) / max(M.z, 1e-4);
+    float r = pc.radius * (0.12 + 0.88 * A.a) * mix(1.0, 0.2, min(1.0, n / 20.0)) * clamp(spread, 0.5, 2.5);
     if (lost) r *= pc.round == 0u ? 2.2 : 1.4;
     r = max(r, 1.0);
     vec3 p = geo_pos(g), T, Bt;
@@ -47,4 +50,9 @@ void main() {
   }
   imageStore(img2d[pc.to_a], lo, A);
   imageStore(img2d[pc.to_b], lo, B);
+  if (pc.round == 1u) {
+    float old = smoothstep(4.0, 16.0, n);
+    imageStore(img2d[pc.past_a], lo, to_half(mix(A, FETCH(pc.kept_a, lo), old)));
+    imageStore(img2d[pc.past_b], lo, to_half(mix(B, FETCH(pc.kept_b, lo), old)));
+  }
 }

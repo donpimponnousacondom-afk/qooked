@@ -9,7 +9,8 @@ float v_smith(float nov, float nol, float a) {
   float gl = nov * sqrt((nol - a2 * nol) * nol + a2);
   return 0.5 / max(gv + gl, 1e-6);
 }
-vec3 f_schlick(vec3 f0, float voh) { float f = pow(1.0 - clamp(voh, 0.0, 1.0), 5.0); return f0 + (max(vec3(50.0 * f0.g), f0) - f0) * f * step(1e-5, f0.g); }
+// Seen from the side everything mirrors, except what hardly mirrors at all (Lagarde and de Rousiers 2014).
+vec3 f_schlick(vec3 f0, float voh) { return f0 + (max(vec3(min(50.0 * f0.g, 1.0)), f0) - f0) * pow(1.0 - clamp(voh, 0.0, 1.0), 5.0); }
 // What a surface makes of evenly spread light from its mirror direction (Karis 2013, fit by Lazarov): f0 * x + y.
 vec2 env_brdf(float rough, float nov) {
   const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);

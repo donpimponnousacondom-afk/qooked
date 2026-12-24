@@ -1,0 +1,79 @@
+// The scene of real maps, drawn and traced on the GPU: rays have to meet what the rasterizer draws, and maps that go leave nothing.
+namespace render
+
+struct GeoStage { cx: q.Ctx, r: Renderer, models: model.Models, serial: u64 }
+
+const GEO_W: u32 = 160
+const GEO_H: u32 = 96
+
+fn geo_open(maps: [str], things: [str]) -> GeoStage needs { gpu.Vk, Pod, std.sys.Fs } fails { RenderError, std.sys.IoError } {
+    let cx: q.Ctx = q.Ctx.new()
+    for f in std.sys.Fs.list("assets/qooked/shaders")? {
+        if f.name.ends_with(".spv") { cx.files.add_file("shaders/${f.name}", std.sys.Fs.read("assets/qooked/shaders/${f.name}")?) }
+    }
+    for n in ["gfx/palette.lmp", "gfx/colormap.lmp"] { cx.files.add_file(n, std.sys.Fs.read("data/$n")?) }
+    for m in maps { cx.files.add_file("maps/$m.bsp", std.sys.Fs.read("data/maps/$m.bsp")?) }
+    for t in things { cx.files.add_file("progs/$t.mdl", std.sys.Fs.read("data/progs/$t.mdl")?) }
+    let _ = cx.cv.set_name("r_quality", "1")
+    let _ = cx.cv.set_name("r_scale", "1")
+    let _ = cx.cv.set_name("r_taa", "0")
+    let r: Renderer = Renderer.new(mut cx, Config { width: GEO_W, height: GEO_H, validate: 1 })?
+    if r.info.validation == 0 { fail RenderError { why: "the validation layer is missing" } }
+    GeoStage { cx, r, models: model.Models {}, serial: 0 }
+}
+
+/// Loads a map with models around the eye and draws a frame. The brightest number of each pixel.
+fn geo_draw(mut s: GeoStage, map: str, org: q.Vec3, angles: q.Vec3, things: [str], debug: str) -> Vec<u8> needs { gpu.Vk, Pod } fails { RenderError } {
+    let .Some(world) = s.models.load_world(mut s.cx, "maps/$map.bsp") else { fail RenderError { why: "no map $map" } }
+    s.serial += 1
+    let sc: q.Scene = q.Scene { world: .Some(world), map_serial: s.serial, time: 1.0, dt: 0.02, cut: true }
+    sc.view = q.View { org, angles, w: GEO_W.to_f32(), h: GEO_H.to_f32(), fov_x: 90.0, fov_y: 61.93 }
+    let a: q.Axes = q.angle_vectors(angles)
+    for i in 0..things.len() {
+        let side: f32 = (i.to_f32() - 1.0) * 60.0
+        sc.ents.push(q.DrawEnt { id: (i + 1).to_u32(), model: s.models.load(mut s.cx, "progs/${things[i]}.mdl"), org: org.ma(120.0, a.forward).ma(side, a.right), angles: q.v3(0.0, 40.0, 0.0), pose_b: 1, lerp: 0.3 })
+    }
+    let _ = s.cx.cv.set_name("r_debug", debug)
+    let st: u32 = s.r.frame(mut s.cx, s.models, sc, [], [], GEO_W, GEO_H)?
+    if st != gpu.FRAME_OK { fail RenderError { why: "state $st" } }
+    let (w, h, px) = s.r.picture()?
+    let out: Vec<u8> = []
+    for i in 0..(w * h).to_u64() { out.push(std.num.max(px[i * 4], std.num.max(px[i * 4 + 1], px[i * 4 + 2]))) }
+    out
+}
+fn over_limit(v: Vec<u8>, limit: u8) -> u64 {
+    let n: u64 = 0
+    for x in v { if x > limit { n += 1 } }
+    n
+}
+
+test "scene: rays meet what is drawn, and maps leave nothing behind" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let things: [str; 3] = ["soldier", "g_shot", "armor"]
+        let s: GeoStage = geo_open(["lq_e1m1", "lq_e4m3"], things)?
+        let fight: q.Vec3 = q.v3(177.0, -471.0, 217.0)
+        let look: q.Vec3 = q.v3(26.0, 269.0, 0.0)
+        // Base colour first: there is a picture at all.
+        let seen: u64 = over_limit(geo_draw(mut s, "lq_e1m1", fight, look, things, "1")?, 20)
+        assert seen > 10000
+        // 23: how far the depth of a ray through the pixel is from the drawn one. An edge may fall to either side.
+        let wrong: u64 = over_limit(geo_draw(mut s, "lq_e1m1", fight, look, things, "23")?, 25)
+        assert wrong < 8
+        let before: gpu.Stats = gpu.Stats {}
+        assert gpu.Vk.wait_idle() == 0
+        gpu.Vk.stats(mut before)
+        let other: u64 = over_limit(geo_draw(mut s, "lq_e4m3", q.v3(968.0, -2568.0, 1288.0), q.v3(15.0, 150.0, 0.0), things, "23")?, 25)
+        assert other < 8
+        let _ = geo_draw(mut s, "lq_e1m1", fight, look, things, "23")?
+        let _ = geo_draw(mut s, "lq_e1m1", fight, look, things, "23")?
+        assert gpu.Vk.wait_idle() == 0
+        let after: gpu.Stats = gpu.Stats {}
+        gpu.Vk.stats(mut after)
+        assert after.blases == before.blases
+        assert after.buffers == before.buffers
+        assert after.images == before.images
+        assert after.validation == 0
+        assert after.errors == 0
+        s.r.close()
+    }
+}

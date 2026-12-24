@@ -148,8 +148,8 @@ void main() {
     dir = tn * l.x + bn * l.y + p.n * l.z;
     if (l.z > 0.0 && dot(dir, p.ng) > 0.0) {
       vec3 c;
-      if (pc.mode == 1u) c = path(org, dir, p.rough, MASK_MIRROR, t);
-      else { Seen s = see(org, dir, MASK_MIRROR, p.rough, 0.0); c = s.light; t = s.t; }
+      if (pc.mode == 1u) c = path(org, dir, p.rough, mirror_mask(p.rough), t);
+      else { Seen s = see(org, dir, mirror_mask(p.rough), p.rough, 0.0); c = s.light; t = s.t; }
       vec3 f0 = specular_color(p);
       vec2 e = env_brdf(p.rough, v.z);
       float a2 = a * a, g1 = 2.0 * v.z / (v.z + sqrt(a2 + (1.0 - a2) * v.z * v.z));

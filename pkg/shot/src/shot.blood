@@ -80,7 +80,7 @@ priv fn vec_of(s: str) -> q.Vec3 {
     q.v3(n[0], n[1], n[2])
 }
 
-priv fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
+fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
     let o: ShotOptions = ShotOptions {}
     let i: u64 = 0
     while i < args.len() {

@@ -19,6 +19,15 @@ vec2 material_uv(Material m, vec2 uv) {
   return clamp(uv, half_texel, 1.0 - half_texel);
 }
 
+// How much of the usual shine a surface gets. Quake's pictures are painted dark, for lamps twice as bright as white: their stone scatters
+// two hundredths of the light, real stone a fifth. Against that the 4 % that every polished thing mirrors would be as strong as the
+// wall itself and turn all colours grey. So shine is measured in the units of the picture; what is smooth keeps more of it.
+float material_shine(Material m, vec3 albedo, float rough) {
+  if ((m.flags & MAT_LIQUID) != 0u) return m.reflectance;
+  float k = clamp(luminance(albedo) * 5.0, 0.05, 1.0);
+  return m.reflectance * mix(1.0, k, smoothstep(0.1, 0.5, rough) * 0.3 + 0.7);
+}
+
 vec2 material_xy(vec2 v) { return (v * 255.0 - 128.0) / 127.0; }
 
 // pad[0]: picture of the fine detail, 0 for none. pad[1]: how often it repeats per texture; negative: its grain runs along s.
@@ -35,7 +44,6 @@ Surf material_sample(Material m, vec2 uv, vec2 duvdx, vec2 duvdy, vec3 T, vec3 B
   s.height = c.x;
   s.cavity = c.y;
   s.glow = s.albedo * c.z * m.glow;
-  s.f0 = m.reflectance;
   vec2 n = material_xy(b.xy);
   float z = sqrt(max(1.0 - dot(n, n), 0.04));
   if (m.pad[0] != 0u && m.detail > 0.0) {
@@ -59,6 +67,7 @@ Surf material_sample(Material m, vec2 uv, vec2 duvdx, vec2 duvdy, vec3 T, vec3 B
   vec3 t = normalize(T), bb = normalize(B);
   bool good = dot(T, T) > 1e-12 && dot(B, B) > 1e-12;
   s.n = good ? normalize(t * n.x + bb * n.y + N * z) : N;
+  s.f0 = material_shine(m, s.albedo, s.rough);
   return s;
 }
 
@@ -74,7 +83,7 @@ Surf material_sample_lod(Material m, vec2 uv, float lod) {
   s.cavity = 1.0;
   s.height = 1.0;
   s.glow = (m.flags & MAT_GLOWS) != 0u ? s.albedo * textureLod(S2D(m.surface, LINEAR_REPEAT), uv, lod).z * m.glow : vec3(0.0);
-  s.f0 = m.reflectance;
+  s.f0 = material_shine(m, s.albedo, s.rough);
   return s;
 }
 

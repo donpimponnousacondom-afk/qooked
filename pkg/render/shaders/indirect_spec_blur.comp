@@ -41,7 +41,7 @@ void main() {
   }
   sum = to_half(sum / weight);
   imageStore(img2d[pc.to], px, sum);
-  float fade = 1.0 - smoothstep(pc.mirror_rough * 0.75, pc.mirror_rough, p.rough);
+  float fade = 1.0 - smoothstep(pc.mirror_rough * 0.9, pc.mirror_rough * 1.1, p.rough);
   vec4 guess = FETCH(F.img.indirect_spec, px);
   imageStore(img2d[F.img.indirect_spec], px, vec4(mix(guess.rgb, sum.rgb, fade), sum.a));
 }
