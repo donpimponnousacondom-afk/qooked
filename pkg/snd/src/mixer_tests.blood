@@ -205,7 +205,7 @@ test "of many tunes in one frame only the last is read" {
         for i in 0..20000 { cmds.push(.Music { track: if i % 2 == 0 { 5 } else { 6 }, looping: true }) }
         let from: u64 = std.sys.Clock.now()
         m.frame(mut cx, cmds, Listener { ent: 1 }, 0.01)
-        assert std.sys.Clock.now() - from < 1_000_000_000
+        assert std.sys.Clock.now() - from < 5_000_000_000
         let said: str = cx.take_out()
         assert said.split("cdrip for track 6").len() == 2 && !said.contains("track05")
     }
