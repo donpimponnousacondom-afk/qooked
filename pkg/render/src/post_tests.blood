@@ -1,0 +1,94 @@
+// The way from light to a picture, on a real device (lavapipe is enough), with made-up pictures instead of a scene.
+namespace render
+
+/// A stage without a renderer: the device, the shaders from assets/, a frame whose images the test fills itself.
+struct PostStage { cx: q.Ctx, sh: Shaders, fr: Frame, buf: u32 }
+
+fn stage_new(w: u32, h: u32, ow: u32, oh: u32) -> PostStage needs { gpu.Vk, Pod, std.sys.Fs } {
+    let info: gpu.Info = gpu.Info {}
+    gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer")
+    let bad: u32 = gpu.Vk.init(gpu.Config { width: ow, height: oh, validate: 1 }, mut info)
+    if bad != 0 { dbg(gpu.error_text()) }
+    assert bad == 0 && info.validation == 1
+    let cx: q.Ctx = q.Ctx.new()
+    let dir: str = "assets/qooked/shaders"
+    let names: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    for e in names {
+        if (e.name.starts_with("post_") || e.name.starts_with("overlay")) && e.name.ends_with(".spv") {
+            cx.files.add_file("shaders/${e.name}", std.sys.Fs.read("$dir/${e.name}") ?? [])
+        }
+    }
+    let fr: Frame = Frame {}
+    fr.d.size = [w, h]
+    fr.d.out_size = [ow, oh]
+    fr.d.dt = 0.016
+    let buf: u32 = gpu.Vk.buf_new(std.mem.size_of<FrameData>(), gpu.GPU)
+    fr.addr = gpu.Vk.buf_addr(buf)
+    fr.d.img.hdr = gpu.Vk.img_new(gpu.ImageDesc { w, h, format: gpu.FMT_RGBA16F, usage: RW })
+    PostStage { cx, sh: Shaders {}, fr, buf }
+}
+
+/// Ends, and fails if the validation layer said anything.
+fn stage_end() needs { gpu.Vk } {
+    gpu.Vk.quit()
+    let s: gpu.Stats = gpu.Stats {}
+    gpu.Vk.stats(mut s)
+    if s.errors != 0 { dbg(gpu.error_text()) }
+    let said: str = gpu.Vk.validation().to_str() ?? "?"
+    if said != "" { dbg(said) }
+    assert s.validation == 0 && s.errors == 0
+}
+
+fn save(name: str, p: (u32, u32, Vec<u8>)) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all("out")
+    let _ = try std.sys.Fs.write("out/$name.png", png(p.0, p.1, p.2))
+}
+
+/// A picture of colours that a function gives for each pixel.
+fn ramp(w: u32, h: u32) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for y in 0..h {
+        for x in 0..w {
+            let v: f32 = std.f32.pow(2.0, x.to_f32() / w.to_f32() * 14.0 - 8.0)
+            let band: u32 = y * 6 / h
+            out.push(if band == 0 || band == 1 || band == 5 { v } else { v * 0.04 })
+            out.push(if band == 0 || band == 2 || band == 4 { v } else if band == 1 || band == 5 { v * 0.25 } else { v * 0.04 })
+            out.push(if band == 0 || band == 3 || band == 4 { v } else { v * 0.04 })
+            out.push(0.0)
+        }
+    }
+    out
+}
+
+test "light becomes a picture" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: PostStage = stage_new(320, 180, 320, 180)
+        let p: Post = Post.new(mut s.cx, mut s.sh)?
+        p.resize(mut s.cx, mut s.fr)?
+        let _ = put_frame(s.buf, 0, s.fr.d)
+        assert gpu.Vk.img_put_f32(s.fr.d.img.hdr, 0, 0, ramp(320, 180)) == 0
+        p.run(mut s.cx, mut s.fr, q.Scene {})?
+        let pic: (u32, u32, Vec<u8>) = p.picture(s.fr)?
+        assert pic.2[3] == 255
+        save("ramp", pic)
+        stage_end()
+    }
+}
+
+test "a PNG file holds the pixels" {
+    let px: Vec<u8> = []
+    for i in 0..5 * 4 * 4u64 { px.push((i * 37 % 256).to_u8()) }
+    let f: Vec<u8> = png(5, 4, px)
+    assert std.bytes.load_u32_be(f, 16) == 5 && std.bytes.load_u32_be(f, 20) == 4
+    let n: u64 = std.bytes.load_u32_be(f, 33).to_u64()
+    assert std.hash.crc32(f.view_of()[37..41 + n]) == std.bytes.load_u32_be(f, 41 + n)
+    let raw: Vec<u8> = std.compress.deflate.inflate_zlib(f.view_of()[41..41 + n], std.compress.deflate.Options.default())?
+    let got: Vec<u8> = []
+    for y in 0..4u64 {
+        for i in 0..15u64 {
+            let ref: u8 = if raw[y * 16] == 2 { got[(y - 1) * 15 + i] } else if i >= 3 { got[y * 15 + i - 3] } else { 0 }
+            got.push(raw[y * 16 + 1 + i].wrapping_add(ref))
+            assert got[y * 15 + i] == px[(y * 5 + i / 3) * 4 + i % 3]
+        }
+    }
+}

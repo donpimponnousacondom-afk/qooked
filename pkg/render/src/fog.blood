@@ -1,9 +1,79 @@
 // Air that one can see: fog, dust and murky water with light in it. Owner: the air job (with fog.glsl, fog_*.comp).
+//
+// The view is cut into cells. fog_light.comp finds the light in each, fog_sum.comp adds it up from the eye outwards into `fog`, which
+// fog_apply() in fog.glsl lays over a surface.
 namespace render
 
-pub struct Fog {}
+pub struct Fog {
+    p_light: u32 = 0
+    p_sum: u32 = 0
+    dim: [u32; 3] = [0; 3]
+    light: u32 = 0
+    /// Shares of light that arrive, of this frame and the last.
+    share: [u32; 2] = [0; 2]
+    fog: u32 = 0
+    turn: u64 = 0
+    /// `share` of the last frame can be used.
+    past: bool = false
+    /// Numbers of the last run, for tests.
+    pub haze: f32 = 0.0
+}
 
-pub fn Fog.new(mut cx: q.Ctx, mut sh: Shaders) -> Fog needs { gpu.Vk, Pod } fails { RenderError } { Fog {} }
-pub fn Fog.resize(mut f: Fog, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+/// Optical thickness of the haze per unit with r_fog_density 1: at the far end of a hall of 1000 units a twentieth is gone.
+priv const HAZE: f32 = 0.00005
+
+/// Cells across, down and into the depth for `Quality.fog` 1..3.
+pub fn fog_size(level: u32) -> [u32; 3] {
+    match level { 0 => [0, 0, 0], 1 => [96, 54, 48], 2 => [160, 90, 64], _ => [240, 135, 96] }
+}
+
+pub fn Fog.new(mut cx: q.Ctx, mut sh: Shaders) -> Fog needs { gpu.Vk, Pod } fails { RenderError } {
+    Fog { p_light: sh.compute(cx, "fog_light.comp")?, p_sum: sh.compute(cx, "fog_sum.comp")? }
+}
+
+pub fn Fog.resize(mut f: Fog, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
+    let dim: [u32; 3] = fog_size(fr.q.fog)
+    if dim[0] == f.dim[0] && (dim[0] == 0 || f.fog != 0) {
+        fr.d.img.fog = f.fog
+        return
+    }
+    for i in [f.light, f.share[0], f.share[1], f.fog] { gpu.Vk.img_free(i) }
+    f.light = 0
+    f.share = [0; 2]
+    f.fog = 0
+    f.past = false
+    f.dim = dim
+    if dim[0] != 0 {
+        f.light = volume(dim, gpu.FMT_RG11B10F)?
+        f.share[0] = volume(dim, gpu.FMT_RGBA16F)?
+        f.share[1] = volume(dim, gpu.FMT_RGBA16F)?
+        f.fog = volume(dim, gpu.FMT_RGBA16F)?
+    }
+    fr.d.img.fog = f.fog
+}
+
+priv fn volume(d: [u32; 3], format: u32) -> u32 needs { gpu.Vk } fails { RenderError } {
+    made(gpu.Vk.img_new(gpu.ImageDesc { w: d[0], h: d[1], d: d[2], format, usage: RW }))?
+}
+
 /// Fills the 3D image `fog`.
-pub fn Fog.run(mut f: Fog, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Fog.run(mut f: Fog, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
+    if f.fog == 0 { return }
+    let now: u32 = f.share[f.turn]
+    let old: u32 = f.share[1 - f.turn]
+    let use_past: u32 = if f.past && !fr.cut { 1 } else { 0 }
+    let sky: u32 = if sky_lum(fr.d.sky_average) > 0.0 { 1 } else { 0 }
+    let x: u32 = (f.dim[0] + 7) / 8
+    let y: u32 = (f.dim[1] + 7) / 8
+    let p: Vec<u32> = push(fr, [f.light, now, old, f.dim[0], f.dim[1], f.dim[2], use_past, sky])
+    gpu.Vk.dispatch(f.p_light, x, y, f.dim[2], p.view_of())
+    gpu.Vk.barrier()
+    f.haze = HAZE * std.f32.clamp(cx.cv.f(.RFogDensity), 0.0, 20.0)
+    // A map's fog is never quite black where no light reaches it. Without rays nobody knows where the sky is seen: half of it, then.
+    let base: f32 = if fr.rays { 0.1 } else { 0.5 }
+    let s: Vec<u32> = push(fr, [f.light, f.fog, f.dim[0], f.dim[1], f.dim[2], bits(f.haze), bits(base)])
+    gpu.Vk.dispatch(f.p_sum, x, y, 1, s.view_of())
+    gpu.Vk.barrier()
+    f.turn = 1 - f.turn
+    f.past = true
+}

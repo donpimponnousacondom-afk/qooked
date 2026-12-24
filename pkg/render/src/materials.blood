@@ -1,23 +1,275 @@
-// Textures and skins as physically based materials. Owner: the material job (with materials_*.blood, material.glsl, mat_*.comp).
+// The materials of everything that is drawn: walls, skins, sprites. Each palette picture becomes base colour, normal, roughness,
+// metal, height, cavity and glow when it is loaded, on the GPU (materials_make.blood). shaders/material.glsl reads them.
+//
+// Records 1 .. SKINS - 1 belong to brush models and go with the map, the ones from SKINS on belong to skins and sprites and stay.
+// Record 0 is plain grey, for what is missing.
 namespace render
 
+/// Records on the GPU, and the first one for skins.
+pub const MAX_MATERIALS: u32 = 8192
+const SKINS: u32 = 4096
+
+/// The animation of one texture: `model.Texture` without its pixels.
+@derive(Copy)
+struct MatStep { total: i64, min: i64, max: i64, next: u32, alt: u32 }
+
+/// The animated textures of one brush model.
+struct MatLoop { first: u32, steps: Vec<MatStep> }
+
+@derive(Copy)
+struct MatSkin { skin: u32, pic: u32, team: u32, material: u32 }
+struct MatSkins { list: Vec<MatSkin> }
+
 pub struct Materials {
-    /// The records, numbered as shaders number them.
     pub list: Vec<Material> = []
-    /// GPU buffers: the records, and what `tex_now` in common.glsl says.
+    /// GPU buffer of the records.
     pub buf: u32 = 0
+    /// GPU buffer: now[2 * (first + tex) + entity_frame] is the material that texture shows at this time.
     pub now: u32 = 0
+    /// How much the pictures may be enlarged: 1, 2 or 4, or 0 for what r_quality says. Counts for what is loaded afterwards.
+    pub quality: u32 = 0
+    /// Bytes that the materials of all brush models may take together.
+    pub budget: u64 = 398_458_880
+    /// Bytes that brush models, and skins with sprites, take now.
+    pub used: u64 = 0
+    pub used_skins: u64 = 0
+    maker: MatMaker = MatMaker {}
+    details: Vec<u32> = []
+    next: u32 = 1
+    next_skin: u32 = SKINS
+    loops: Vec<MatLoop> = []
+    shown: Vec<u32> = []
+    tenth: i64 = std.i64.MIN
+    /// Model name to its place in `looks`; "sprite name" to a record.
+    models: Map<str, u64> = Map.new()
+    looks: Vec<MatSkins> = []
+    sprites: Map<str, u32> = Map.new()
+    /// What `flush` has to send: records and entries of `now`, from and to.
+    dirty: [u32; 2] = [0, 0]
+    dirty_now: [u32; 2] = [0, 0]
 }
 
-pub fn Materials.new(mut cx: q.Ctx, mut sh: Shaders) -> Materials needs { gpu.Vk, Pod } fails { RenderError } { Materials {} }
+pub fn Materials.new(mut cx: q.Ctx, mut sh: Shaders) -> Materials needs { gpu.Vk, Pod } fails { RenderError } {
+    let maker: MatMaker = MatMaker.new(mut cx, mut sh)?
+    let detail: u32 = sh.compute(cx, "mat_detail.comp")?
+    let details: Vec<u32> = make_details(detail)
+    let n: u64 = MAX_MATERIALS.to_u64()
+    let buf: u32 = gpu.Vk.buf_new(n * 80, gpu.GPU)
+    let now: u32 = gpu.Vk.buf_new(n * 8, gpu.GPU)
+    if buf == 0 || now == 0 { fail RenderError { why: "no memory for the materials: ${gpu.error_text()}" } }
+    let shown: Vec<u32> = Vec.with_capacity(n * 2)
+    let list: Vec<Material> = Vec.with_capacity(n)
+    for i in 0..MAX_MATERIALS {
+        shown.push(i)
+        shown.push(i)
+        list.push(Material {})
+    }
+    let m: Materials = Materials { list, buf, now, maker, details, shown }
+    let grey: Vec<u8> = []
+    for _ in 0u32..256 { grey.push(6) }
+    let _ = m.make(0, grey, 16, 16, 1, STUFF_STONE, 0, false)
+    let _ = m.maker.run()
+    // Whoever reads a record that nobody has filled gets the grey one.
+    for i in 1..n { m.list[i] = m.list[0] }
+    m.dirty = [0, MAX_MATERIALS]
+    m.dirty_now = [0, MAX_MATERIALS * 2]
+    m.flush()
+    m
+}
+
+fn mark(mut range: [u32; 2], from: u32, to: u32) {
+    if range[0] >= range[1] { range = [from, to] } else { range = [std.num.min(range[0], from), std.num.max(range[1], to)] }
+}
+
+/// Orders the images of one picture and writes its record. `flags`: MAT_FENCE, MAT_LIQUID, MAT_SKY, MAT_SKIN. `shine`: all of it glows.
+/// Returns the bytes it takes.
+fn Materials.make(mut m: Materials, at: u32, px: [u8], w: u32, h: u32, scale: u32, kind: u32, flags: u32, shine: bool) -> u64 needs { gpu.Vk } {
+    let holes: bool = flags & MAT_FENCE != 0
+    let i: u64 = at.to_u64()
+    let done: Option<MatOrder> = m.maker.order(px, w, h, scale, kind, holes, flags & MAT_SKIN != 0)
+    let .Some(o) = done else {
+        m.list[i] = m.list[0]
+        return 0
+    }
+    let last: u64 = m.maker.orders.len() - 1
+    if shine { m.maker.orders[last].flags |= JOB_SHINE }
+    let r: Recipe = recipe(kind)
+    let whole: bool = shine || kind == STUFF_TELEPORT
+    let share: f32 = if whole { 1.0 } else { o.stats.glow }
+    let rec: Material = Material {
+        albedo: o.albedo, normal: o.normal, surface: o.surface, flags
+        glow: q.v3(r.glow, r.glow, r.glow), relief: r.relief, size: [w.to_f32(), h.to_f32()]
+        reflectance: r.reflectance, detail: r.fine_strength, average: q.v3(o.stats.average[0], o.stats.average[1], o.stats.average[2]), average_glow: share, kind
+    }
+    if share > 0.0 { rec.flags |= MAT_GLOWS }
+    if r.metal >= 0.4 { rec.flags |= MAT_METAL }
+    if flags & (MAT_FENCE | MAT_LIQUID | MAT_SKY | MAT_SKIN) != 0 { rec.relief = 0.0 }
+    let picture: u32 = m.details[r.fine_kind.to_u64()]
+    if picture != 0 && r.fine_strength > 0.0 {
+        // Metal, wood and cloth have a grain: it follows the one in the picture.
+        let rate: f32 = 1.0 / r.fine_size
+        let turned: bool = o.stats.sideways && r.fine_kind == 4
+        rec.pad = [picture, if turned { (0.0 - rate).to_bits() } else { rate.to_bits() }, 0]
+    }
+    m.list[i] = rec
+    mark(mut m.dirty, at, at + 1)
+    material_bytes(w, h, scale)
+}
+
+fn Materials.largest(m: Materials, cx: q.Ctx) -> u32 { if m.quality > 0 { m.quality } else { quality_of(cx, true).texture_scale } }
+
+/// How much to enlarge a picture: at most to 512 pixels, small ones four times.
+fn scale_for(w: u32, h: u32, kind: u32, quality: u32) -> u32 {
+    if kind == STUFF_SKY || kind == STUFF_PLAIN { return 1 }
+    let most: u32 = std.num.max(w, h)
+    let s: u32 = if most <= 128 { 4 } else if most <= 256 { 2 } else { 1 }
+    if kind == STUFF_WATER || kind == STUFF_SLIME || kind == STUFF_TELEPORT { s = std.num.min(s, 2) }
+    if quality <= 1 { 1 } else if quality <= 3 { std.num.min(s, 2) } else { s }
+}
+
 /// Makes materials for all textures of a map or small brush model. Returns the number of its first texture.
-pub fn Materials.add_bsp(mut m: Materials, mut cx: q.Ctx, b: model.Bsp) -> u32 needs { gpu.Vk, Pod } fails { RenderError } { 0 }
+pub fn Materials.add_bsp(mut m: Materials, mut cx: q.Ctx, b: model.Bsp) -> u32 needs { gpu.Vk } {
+    let count: u64 = b.textures.len()
+    if m.next.to_u64() + count > SKINS.to_u64() {
+        cx.warn("too many textures, ${b.name} is drawn in grey\n")
+        return m.next - 1
+    }
+    let first: u32 = m.next
+    let quality: u32 = m.largest(cx)
+    m.next += count.to_u32()
+    // The scale of each picture, then smaller ones until all fit: the largest pictures give way first.
+    let kinds: Vec<u32> = []
+    let scales: Vec<u32> = []
+    let total: u64 = 0
+    for t in b.textures {
+        let kind: u32 = kind_of_wall(t.name)
+        let s: u32 = scale_for(t.w, t.h, kind, quality)
+        kinds.push(kind)
+        scales.push(s)
+        if t.pixels.len() > 0 { total += material_bytes(t.w, t.h, s) }
+    }
+    let room: u64 = if m.budget > m.used { m.budget - m.used } else { 0 }
+    while total > room {
+        let big: u64 = 0
+        let bytes: u64 = 0
+        for i in 0..count {
+            let here: u64 = if b.textures[i].pixels.len() > 0 { material_bytes(b.textures[i].w, b.textures[i].h, scales[i]) } else { 0 }
+            if scales[i] > 1 && here > bytes {
+                bytes = here
+                big = i
+            }
+        }
+        if bytes == 0 { break }
+        scales[big] /= 2
+        total = total - bytes + material_bytes(b.textures[big].w, b.textures[big].h, scales[big])
+    }
+    for i in 0..count {
+        let at: u32 = first + i.to_u32()
+        let w: u32 = b.textures[i].w
+        let h: u32 = b.textures[i].h
+        if b.textures[i].pixels.len() < w.to_u64() * h.to_u64() {
+            m.list[at.to_u64()] = m.list[0]
+            mark(mut m.dirty, at, at + 1)
+            continue
+        }
+        let flags: u32 = match b.textures[i].kind {
+            .Fence => MAT_FENCE
+            .Sky => MAT_SKY
+            .Water | .Slime | .Lava | .Teleport => MAT_LIQUID
+            _ => 0
+        }
+        let took: u64 = m.make(at, b.textures[i].pixels, w, h, scales[i], kinds[i], flags, false)
+        m.used += took
+    }
+    if !m.maker.run() { cx.warn("no memory for the materials of ${b.name}: ${gpu.error_text()}\n") }
+    m.add_loops(first, b)
+    first
+}
+
+/// Notes how the textures of a model move, and shows the pictures of the start.
+fn Materials.add_loops(mut m: Materials, first: u32, b: model.Bsp) {
+    let steps: Vec<MatStep> = []
+    let moves: bool = false
+    for i in 0..b.textures.len() {
+        let me: u32 = i.to_u32()
+        let alt: u32 = b.textures[i].anim_alt.clone() ?? me
+        steps.push(MatStep { total: b.textures[i].anim_total.to_i64(), min: b.textures[i].anim_min.to_i64(), max: b.textures[i].anim_max.to_i64(), next: b.textures[i].anim_next, alt })
+        if b.textures[i].anim_total > 0 { moves = true }
+        m.shown[2 * (first + me).to_u64()] = first + me
+        m.shown[2 * (first + me).to_u64() + 1] = first + alt
+    }
+    mark(mut m.dirty_now, 2 * first, 2 * (first + b.textures.len().to_u32()))
+    if moves { m.loops.push(MatLoop { first, steps }) }
+    m.tenth = std.i64.MIN
+}
+
 /// Forgets the materials of all brush models (new map). Skins stay.
-pub fn Materials.clear_bsps(mut m: Materials) needs { gpu.Vk } {}
-/// Texture animation: which material each texture shows now, in `now[2 * (first + texture) + frame of the entity]`.
-pub fn Materials.animate(mut m: Materials, time: f64) needs { gpu.Vk } {}
-/// The material of a model's skin at this time. `team`: shirt and trouser colours of a player, 0..15 each.
-pub fn Materials.skin(mut m: Materials, mut cx: q.Ctx, a: model.Alias, skin: u32, time: f64, team: Option<[u32; 2]>) -> u32 needs { gpu.Vk, Pod } fails { RenderError } { 0 }
-pub fn Materials.sprite(mut m: Materials, mut cx: q.Ctx, name: str, p: model.SpritePic) -> u32 needs { gpu.Vk, Pod } fails { RenderError } { 0 }
-/// Sends what changed, before anything is drawn.
-pub fn Materials.flush(mut m: Materials) needs { gpu.Vk, Pod } {}
+pub fn Materials.clear_bsps(mut m: Materials) needs { gpu.Vk } {
+    let grey: Material = m.list[0]
+    for i in 1..m.next.to_u64() {
+        // Pictures that are missing share those of record 0.
+        if m.list[i].albedo != grey.albedo {
+            gpu.Vk.img_free(m.list[i].albedo)
+            gpu.Vk.img_free(m.list[i].normal)
+            gpu.Vk.img_free(m.list[i].surface)
+        }
+        m.list[i] = grey
+    }
+    mark(mut m.dirty, 0, m.next)
+    m.next = 1
+    m.used = 0
+    m.loops.clear()
+}
+
+/// R_TextureAnimation for one texture: `at` and what follows are numbers inside of its model.
+fn frame_of(steps: [MatStep], tex: u32, frame: u32, tenth: i64) -> u32 {
+    let at: u32 = if frame != 0 { steps[tex.to_u64()].alt } else { tex }
+    let total: i64 = steps[at.to_u64()].total
+    if total == 0 { return at }
+    let now: i64 = tenth % total
+    if now < 0 { return at }
+    for _ in 0u32..100 {
+        let s: MatStep = steps[at.to_u64()]
+        if s.min <= now && s.max > now { return at }
+        at = s.next
+    }
+    at
+}
+
+/// Texture animation ("+0lava" ...): once a frame. now[2 * (first + tex) + entity_frame] is the number of the material that texture
+/// shows at this time.
+pub fn Materials.animate(mut m: Materials, time: f64) {
+    let tenth: i64 = (time * 10.0).to_i64()
+    if tenth == m.tenth { return }
+    m.tenth = tenth
+    for l in 0..m.loops.len() {
+        let first: u32 = m.loops[l].first
+        for t in 0..m.loops[l].steps.len() {
+            let s: MatStep = m.loops[l].steps[t]
+            if s.total == 0 { continue }
+            for frame in 0u32..2 {
+                let see: u32 = first + frame_of(m.loops[l].steps, t.to_u32(), frame, tenth)
+                let at: u32 = 2 * (first + t.to_u32()) + frame
+                if m.shown[at.to_u64()] != see {
+                    m.shown[at.to_u64()] = see
+                    mark(mut m.dirty_now, at, at + 1)
+                }
+            }
+        }
+    }
+}
+
+/// Uploads what changed. Called once a frame before anything draws.
+pub fn Materials.flush(mut m: Materials) needs { gpu.Vk, Pod } {
+    if m.dirty[0] < m.dirty[1] {
+        let from: u64 = m.dirty[0].to_u64()
+        let _ = put_materials(m.buf, from, m.list.view_of()[from..m.dirty[1].to_u64()])
+    }
+    if m.dirty_now[0] < m.dirty_now[1] {
+        let from: u64 = m.dirty_now[0].to_u64()
+        let _ = gpu.Vk.buf_put_u32(m.now, from * 4, m.shown.view_of()[from..m.dirty_now[1].to_u64()])
+    }
+    if m.dirty[0] < m.dirty[1] || m.dirty_now[0] < m.dirty_now[1] { gpu.Vk.barrier() }
+    m.dirty = [0, 0]
+    m.dirty_now = [0, 0]
+}

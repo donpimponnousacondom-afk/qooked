@@ -1,0 +1,36 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// One mirror ray per small pixel into the shine of its surface. Neighbours reuse it (indirect_spec_time.comp), so the ray is stored too:
+// `ray` xyz from the surface to what was hit, w density of the direction.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint geo; int step_; uvec2 size; uint light; uint ray; float mirror_rough;)
+#include "view.glsl"
+#include "brdf.glsl"
+#include "noise.glsl"
+#include "material.glsl"
+#include "lights.glsl"
+#include "rays.glsl"
+#include "indirect.glsl"
+#include "indirect_rays.glsl"
+void main() {
+  ivec2 lo = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(lo, ivec2(pc.size)))) return;
+  Geo g = geo_at(pc.geo, lo, pc.step_);
+  vec4 light = vec4(0), ray = vec4(0);
+  if (!g.sky) {
+    Pixel p = read_pixel(g.px);
+    if (p.rough < pc.mirror_rough) {
+      vec3 org = (g.flags & GB_GUN) != 0 ? mix(p.pos, F.eye, 0.5) : ray_start(p.pos, p.ng, F.eye);
+      vec2 u = blue(lo, 12u).xy;
+      u.x *= 0.95;                        // the last bit of the lobe is all sparkle
+      float pdf;
+      vec3 dir = mirror_dir(p.n, p.ng, p.v, p.rough, u, pdf);
+      Seen s = see(org, dir, MASK_MIRROR, p.rough, 0.0);
+      light = vec4(s.light, s.t);
+      ray = vec4(dir * min(s.t, 6e4), min(pdf, 6e4));
+    }
+  }
+  imageStore(img2d[pc.light], lo, light);
+  imageStore(img2d[pc.ray], lo, ray);
+}

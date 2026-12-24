@@ -1,0 +1,22 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Draws one side of the sky's cube: the picture of sky.glsl as light, without stars and the sun's disc.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint64_t sky; uint dst; uint face; uint size;)
+#define SKY_DATA SkyRef(pc.sky)
+#define SKY_PIXEL (2.0 / float(pc.size))
+#define SKY_SHARP 0.0
+#include "sky.glsl"
+#include "sky_cube.glsl"
+void main() {
+  uvec2 px = gl_GlobalInvocationID.xy;
+  if (any(greaterThanEqual(px, uvec2(pc.size)))) return;
+  vec3 d = cube_dir(pc.face, (vec2(px) + 0.5) / float(pc.size));
+  SkyRef s = SKY_DATA;
+  vec3 c = min(sky_color(d), vec3(64.0));
+  c = mix(c, s.average, s.flat_light) * s.gain;
+  // Nothing shines from below: only what the lamps of the map leave there.
+  c = mix(c, s.ground, smoothstep(0.02, -0.12, d.z));
+  imageStore(img2da[pc.dst], ivec3(px, pc.face), vec4(c, 1.0));
+}

@@ -1,0 +1,25 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// For tests: the whole sky as an equirectangular panorama. kind 0: sky_color as pixels see it, 1: a cube at one mip.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint64_t sky; uint dst; uint kind; uint cube; float lod; uvec2 size; vec4 view;)
+#define SKY_DATA SkyRef(pc.sky)
+#define SKY_PIXEL (pc.kind == 2u ? 2.0 * pc.view.z / float(pc.size.x) : 2.0 * PI / float(pc.size.x))
+#define SKY_SHARP 1.0
+#include "sky.glsl"
+void main() {
+  uvec2 px = gl_GlobalInvocationID.xy;
+  if (any(greaterThanEqual(px, pc.size))) return;
+  vec2 uv = (vec2(px) + 0.5) / vec2(pc.size);
+  float a = (0.5 - uv.x) * 2.0 * PI, b = (0.5 - uv.y) * PI;
+  vec3 d = vec3(cos(a) * cos(b), sin(a) * cos(b), sin(b));
+  if (pc.kind == 2u) {          // a camera: yaw, pitch up, tangent of half the field of view
+    float cy = cos(pc.view.x), sy = sin(pc.view.x), cp = cos(pc.view.y), sp = sin(pc.view.y);
+    vec3 f = vec3(cy * cp, sy * cp, sp), r = vec3(sy, -cy, 0), u = vec3(-cy * sp, -sy * sp, cp);
+    float ty = pc.view.z * float(pc.size.y) / float(pc.size.x);
+    d = normalize(f + r * (pc.view.z * (2.0 * uv.x - 1.0)) - u * (ty * (2.0 * uv.y - 1.0)));
+  }
+  vec3 c = pc.kind == 1u ? textureLod(SCUBE(pc.cube, LINEAR_CLAMP), d, pc.lod).rgb : sky_color(d);
+  imageStore(img2d[pc.dst], ivec2(px), vec4(c, 1.0));
+}
