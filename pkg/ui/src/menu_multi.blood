@@ -211,7 +211,7 @@ priv fn search_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
 }
 
 /// The first `n` letters, filled up with blanks ("%-15.15s").
-priv fn cut(s: str, n: i32) -> str {
+priv fn column(s: str, n: i32) -> str {
     let out: str = ""
     let have: i32 = 0
     for ch in s.chars() { if have < n { out.push_scalar(ch); have += 1 } }
@@ -229,7 +229,7 @@ priv fn servers_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) 
     for i in top..end {
         let s: [str; 4] = u.servers[i.to_u64()].clone()
         let y: f32 = 32.0 + 8.0 * (i - top).to_f32()
-        m_print(mut out, k, 16.0, y, "${cut(s[0], 15)} ${cut(s[1], 15)} ${cut(s[2], 6)}")
+        m_print(mut out, k, 16.0, y, "${column(s[0], 15)} ${column(s[1], 15)} ${column(s[2], 6)}")
         hot(mut u, k, 0.0, y, 320.0, 8.0, i)
     }
     m_char(mut out, k, 0.0, 32.0 + 8.0 * (n - top).to_f32(), arrow(cx))
@@ -437,7 +437,7 @@ priv fn new_game_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas)
         (88.0, "Frag Limit", if frags == 0 { "none" } else { "$frags frags" })
         (96.0, "Time Limit", if minutes == 0 { "none" } else { "$minutes minutes" })
         (112.0, "Episode", episode)
-        (120.0, "Level", cut(title, 22))
+        (120.0, "Level", column(title, 22))
         (128.0, "", map)
     ]
     for (y, label, value) in lines {

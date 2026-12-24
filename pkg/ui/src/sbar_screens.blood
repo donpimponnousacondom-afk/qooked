@@ -6,7 +6,11 @@ priv fn draw_corners(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad
     let s: f32 = sbar_scale(cx, u)
     // Left and right bottom corner, with a little air around.
     let l: Canvas = Canvas { x: 8.0 * s, y: u.h - 8.0 * s, s }
-    let r: Canvas = Canvas { x: u.w - 8.0 * s, y: u.h - 8.0 * s, s }
+    // Frame rate and clock stand in the right corner too.
+    let used: f32 = 0.0
+    if cx.cv.on(.ScrShowfps) { used += 8.0 * con_scale(cx, u) }
+    if cx.cv.on(.ScrClock) { used += 8.0 * con_scale(cx, u) }
+    let r: Canvas = Canvas { x: u.w - 8.0 * s, y: u.h - std.f32.max(8.0 * s, used + 4.0 * s), s }
     let health: i32 = stat(c, q.STAT_HEALTH)
     let ammo: i32 = stat(c, q.STAT_AMMO)
     draw_face(cx, u, c, mut out, l, 0.0, -24.0)

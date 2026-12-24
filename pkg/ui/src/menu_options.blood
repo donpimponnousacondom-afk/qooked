@@ -64,7 +64,7 @@ priv fn rows_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
         .Do(what) => {
             if what == .Apply || what == .Console || what == .Reset {
                 leads = true
-                if is_enter(k) { run_special(mut cx, mut u, what) }
+                if is_enter(k) { run_special(mut cx, mut u, c, what) }
             }
         }
         _ => {}
@@ -80,7 +80,7 @@ priv fn rows_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
     local_sound(mut u, "misc/menu3.wav")
 }
 
-priv fn run_special(mut cx: q.Ctx, mut u: Ui, what: Special) {
+priv fn run_special(mut cx: q.Ctx, mut u: Ui, c: cl.Client, what: Special) {
     match what {
         .Apply => {
             let m: [i32; 3] = u.menu.mode
@@ -91,8 +91,7 @@ priv fn run_special(mut cx: q.Ctx, mut u: Ui, what: Special) {
             local_sound(mut u, "misc/menu2.wav")
         }
         .Console => {
-            menu_close(mut u)
-            cx.cmd.add("toggleconsole\n")
+            toggle_console(mut cx, mut u, c)
         }
         .Reset => {
             over(mut u, .Confirm)
@@ -281,6 +280,7 @@ priv fn bind_rows() -> Vec<(str, str)> {
         ("impulse 6", "grenades")
         ("impulse 7", "rockets")
         ("impulse 8", "thunderbolt")
+        ("+zoom", "zoom")
         ("+showscores", "show scores")
         ("messagemode", "talk")
         ("pause", "pause")

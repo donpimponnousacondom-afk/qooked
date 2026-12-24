@@ -250,8 +250,8 @@ pub fn menu_char(mut cx: q.Ctx, mut u: Ui, ch: i32) {
     if u.dest != .Menu { return }
     match u.menu.page {
         .Quit | .Confirm => {
-            if ch == 'y' || ch == 'Y' { answer(mut cx, mut u, true) }
-            if ch == 'n' || ch == 'N' { answer(mut cx, mut u, false) }
+            if ch == 'y' || ch == 'Y' { menu_answer(mut cx, mut u, true) }
+            if ch == 'n' || ch == 'N' { menu_answer(mut cx, mut u, false) }
         }
         .Setup => setup_char(mut u, ch)
         .Join => join_char(mut u, ch)
@@ -364,7 +364,7 @@ priv fn help_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
 
 /// M_Quit_Key, and the same for "are you sure". Left and right choose, the cursor starts on "no".
 priv fn question_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
-    if k == q.K_ESCAPE { answer(mut cx, mut u, false); return }
+    if k == q.K_ESCAPE { menu_answer(mut cx, mut u, false); return }
     if k == q.K_LEFTARROW || k == q.K_RIGHTARROW || k == q.K_UPARROW || k == q.K_DOWNARROW || k == q.K_TAB {
         u.menu.yes = !u.menu.yes
         local_sound(mut u, "misc/menu1.wav")
@@ -372,12 +372,12 @@ priv fn question_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
     }
     if is_enter(k) {
         let yes: bool = u.menu.yes
-        answer(mut cx, mut u, yes)
+        menu_answer(mut cx, mut u, yes)
     }
 }
 
 /// M_Quit_Char, SCR_ModalMessage
-priv fn answer(mut cx: q.Ctx, mut u: Ui, yes: bool) {
+priv fn menu_answer(mut cx: q.Ctx, mut u: Ui, yes: bool) {
     let page: Page = u.menu.page
     let back: Page = u.menu.prev
     if !yes {
