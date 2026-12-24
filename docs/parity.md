@@ -70,7 +70,8 @@ C frame time signon x y z pitch yaw roll visible particles dlights styles blend 
   messages since the last S line. Nothing sent is `0:cbf29ce484222325`.
 - The first seed is that at the start of `Host_ServerFrame`, the second that after `SV_SendClientMessages`. No client code runs in
   between. **So the server can be tested without a client**: set the seed from the line before each server frame, and feed it the
-  messages of `clc.txt`.
+  messages of `clc.txt`. The commands `map`, `changelevel`, `restart`, `save` and `load` do not come as messages: take them from the script
+  and the M lines.
 
 **N** lines appear where they happen. `kind` is `start` (`S_StartSound`), `static`, `stop` (name `-`), `local` or `music` (the name is
 the track number). Volume is 0 to 1 as f32. A missing sound file changes nothing.
@@ -92,6 +93,13 @@ the track number). Volume is 0 to 1 as f32. A missing sound file changes nothing
 - The seed at this moment.
 
 `compare.py --only MS` compares only the server, `--skip gun,rng` leaves fields out, `--more 5` shows more.
+
+## The Blood side
+
+`pkg/parity` writes these lines and reads the golden files: `server_state` before sending and `server_line` after it, `map_line`,
+`sound_line`, `ClientFrame.line`, `detail_server`, `call_line`, `move_line`; `read_lines`, `read_messages`, `read_script`,
+`first_difference`. Its tests build the state of some frames from the golden detail and arrive at the hashes that C wrote, so the hashes
+of both sides are known to agree.
 
 ## The client's messages
 
@@ -121,13 +129,26 @@ Floats and vectors are hex bits, text is quoted with `\n`, `\"`, `\\` and `\xNN`
 empty texts and floats whose name ends in `_x`, `_y` or `_z` (parts of vectors) are left out. `compare.py --detail` prints floats as decimal
 numbers, accepts small differences with `--eps`, and does not care about the order of particles.
 
+## Calls
+
+For the same frames `calls.txt` tells in which order the server worked, for finding the first wrong step inside a frame:
+
+```
+X frame function self other time seed        PR_ExecuteProgram begins; time is the QuakeC global (f32), the seed the one before
+V frame start mins maxs end type pass fraction endpos normal flags entity        SV_Move and its result
+P frame entity hit                           SV_TestEntityPosition; hit is 1 when the entity is stuck
+```
+
+Vectors are three f32. `flags` are those of `trace` below, `entity` is -1 for none. The `SV_Move` inside `SV_TestEntityPosition` has no line of
+its own. Frame 0 also has all calls of the loading map.
+
 ## Golden files
 
 All in `tools/parity/golden`, made by `tools/parity/record.sh`, gzipped. The input scripts come from `tools/parity/plays.py`.
 
 | Files | What |
 |---|---|
-| `maps/<map>.trace.txt.gz` | every map, 200 frames standing still, skill 1 |
+| `maps/<map>` | `trace` and `clc` of every map, 200 frames standing still, skill 1; for start, lq_e1m1, lq_e1m3 and lq_e2m4 also `detail` and `calls` of frames 0 to 3 and 50 |
 | `maps/table.txt` | one line for each map with short SHA-256 sums of its M+S and C+N lines |
 | `plays/walk` | the hub, teleporters, two level changes |
 | `plays/fight` | lq_e1m1 on skill 2: every weapon, quad damage, killed by its own rocket, god, notarget, fly |
@@ -140,7 +161,7 @@ All in `tools/parity/golden`, made by `tools/parity/record.sh`, gzipped. The inp
 | `demos/demo1`, `demo2`, `demo3` | the client's trace of LibreQuake's own demos |
 | `oracle/` | single functions, see below |
 
-Each play has `args.txt` (how it was started), `trace`, `clc`, and `detail` for some frames. The deathmatch maps `lqdm*` are not in
+Each play has `args.txt` (how it was started), `trace`, `clc`, and `detail` and `calls` for some frames. The deathmatch maps `lqdm*` are not in
 `data/`: they are in the folder `full/id1/maps` of LibreQuake, and `demo3` needs `lqdm3`.
 
 ## Single functions
