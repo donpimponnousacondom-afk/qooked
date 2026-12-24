@@ -17,6 +17,7 @@ pub fn tint_of_class(name: str) -> q.Vec3 {
 }
 
 /// A face whose texture has pixels that glow, with their average colour.
+@derive(Copy)
 priv struct GlowFace { face: u64, n: q.Vec3, lo: q.Vec3, hi: q.Vec3, tint: q.Vec3 }
 
 /// Average colour of the pixels that glow (the palette's last 32) for each texture, if they are more than a speck.
