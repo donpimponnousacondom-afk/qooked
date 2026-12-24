@@ -2,9 +2,10 @@
 #extension GL_GOOGLE_include_directive : require
 // A made-up scene for the tests of the post passes: a wall with fine patterns, a fence, lamps, a disc that flies past, a gun.
 // The game never runs it. Everything stands still but the disc (`move` pixels of the window per frame) and the camera (`pan`).
+// `plain` leaves a dark gun before an even wall: whatever a pass draws on that wall is its own fault.
 #include "common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
-PUSH(uint dst; uvec2 size; uint samples; uint motion; uint viewz; uint surface; float tick; float move; float pan;)
+PUSH(uint dst; uvec2 size; uint samples; uint motion; uint viewz; uint surface; float tick; float move; float pan; uint plain;)
 
 struct Dot { vec3 c; float z; vec2 speed; uint flags; };
 // p: pixels of a window 640 wide.
@@ -13,9 +14,11 @@ Dot scene(vec2 p, float t) {
   o.flags = 0u;
   if (p.y > 300.0 && abs(p.x - 420.0) < 40.0 - (360.0 - p.y) * 0.3) {          // the gun: goes with the camera
     o.c = mix(vec3(0.05, 0.05, 0.06), vec3(0.4), step(0.8, fract(p.x / 13.0)));
+    if (pc.plain != 0u) o.c = vec3(0.01);
     o.z = 12.0; o.speed = vec2(0); o.flags = GB_GUN | GB_MODEL;
     return o;
   }
+  if (pc.plain != 0u) { o.c = vec3(0.5); o.z = 400.0; o.speed = vec2(-pc.pan, 0); return o; }
   vec2 disc = vec2(100.0 + pc.move * t, 200.0);
   if (distance(p, disc) < 40.0) {
     vec2 q = p - disc;

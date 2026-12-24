@@ -216,6 +216,15 @@ vec4 water(Front s, Around r) {
   float mirror = fresnel(nov, ior);
   vec3 bent = refract(-s.v, n, 1.0 / ior);
 
+  // Scum drifts on slime, thick here and thin there, as Quake painted it. Without it a pool is one green sheet.
+  float scum = 1.0;
+  if (s.kind == KIND_SLIME) {
+    vec2 at = quake_warp(vec2(dot(s.p, t), dot(s.p, b)), F.time * 0.5) / 46.0 + vec2(0.021, -0.014) * F.time;
+    float f = fbm(at + 1.5 * fbm(at * 0.6 + 7.3, 2), 4);
+    scum = mix(0.30, 1.55, smoothstep(0.34, 0.66, f));
+    q.milk *= scum;
+  }
+
   // Behind the surface.
   vec3 behind = vec3(0);
   if (mirror < 0.995) {
@@ -234,7 +243,7 @@ vec4 water(Front s, Around r) {
   }
   // Quake's own picture of the water, as something thin that floats on it. All there is when the water is opaque.
   float film = pow(s.color.a, 4.0) * (inside ? 0.5 : 1.0);
-  behind = mix(behind, to_linear(s.color.rgb) * (0.7 + 0.3 * dot(n, vec3(0.4, 0.3, 0.86))) * r.light + q.glow, film);
+  behind = mix(behind, to_linear(s.color.rgb) * scum * (0.7 + 0.3 * dot(n, vec3(0.4, 0.3, 0.86))) * r.light + q.glow, film);
 
   vec3 up = reflect(-s.v, n);
   float below = dot(up, s.ng);

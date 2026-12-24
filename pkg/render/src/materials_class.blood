@@ -109,7 +109,7 @@ pub fn recipe(kind: u32) -> Recipe {
         STUFF_PAINT => Recipe { fine: 0.1, mid: 0.3, coarse: 0.3, seam: 0.5, bump: 0.8, relief: 0.5, rough: 0.72, delight: 0.0, delight_wide: 0.0, fine_kind: 1, fine_strength: 0.3 }
         STUFF_WATER => Recipe { fine: 0.1, mid: 0.4, coarse: 0.8, seam: 0.0, bump: 1.4, relief: 0.0, rough: 0.12, rough_dark: 0.0, rough_light: 0.0, grain: 0.0, delight: 0.1, cavity: 0.0, rough_min: 0.05, fine_strength: 0.0, reflectance: 0.02 }
         STUFF_SLIME => Recipe { fine: 0.1, mid: 0.5, coarse: 0.8, seam: 0.0, bump: 1.8, relief: 0.0, rough: 0.28, rough_light: 0.05, grain: 0.0, delight: 0.1, cavity: 0.4, rough_min: 0.12, fine_strength: 0.0, reflectance: 0.03 }
-        STUFF_LAVA => Recipe { seam: 0.0, bump: 3.0, relief: 0.0, rough: 0.90, delight: 0.0, delight_wide: 0.0, cavity: 0.3, fine_strength: 0.0, glow: 5.0 }
+        STUFF_LAVA => Recipe { seam: 0.0, bump: 3.0, relief: 0.0, rough: 0.90, delight: 0.0, delight_wide: 0.0, cavity: 0.3, fine_strength: 0.0, glow: 4.5 }
         STUFF_TELEPORT => Recipe { fine: 0.0, mid: 0.2, coarse: 0.4, seam: 0.0, bump: 0.5, relief: 0.0, rough: 0.35, delight: 0.0, delight_wide: 0.0, cavity: 0.0, rough_min: 0.1, fine_strength: 0.0, glow: 4.0 }
         STUFF_SKY => Recipe { bump: 0.0, relief: 0.0, rough: 1.0, delight: 0.0, delight_wide: 0.0, cavity: 0.0, fine_strength: 0.0, glow: 1.0 }
         STUFF_PLAIN => Recipe { bump: 0.0, relief: 0.0, rough: 0.9, delight: 0.0, delight_wide: 0.0, cavity: 0.0, fine_strength: 0.0 }

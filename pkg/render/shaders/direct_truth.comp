@@ -22,7 +22,6 @@ void main() {
   if (!p.sky) {
     vec3 f0 = specular_color(p);
     uvec2 list = light_list(p.pos, p.ng);
-    Relief relief = find_relief(px, p);
     rnd_seed(uvec2(px), F.frame, 77u);
     uint lamps = lamp_count(list);
     for (uint i = 0; i < lamps; i++) {
@@ -34,7 +33,7 @@ void main() {
       if (dot(c, vec4(1)) <= 0.0) continue;
       sums += c;
       sum_spec += spec;
-      got += c * arrives(l, p, L, d, rnd2()) * relief_lets(relief, p, L);
+      got += c * arrives(l, p, L, d, rnd2());
     }
   }
   imageStore(img2d[F.img.direct_diff], px, vec4(sums.rgb, 0));

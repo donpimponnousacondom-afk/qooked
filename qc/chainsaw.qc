@@ -111,7 +111,9 @@ void() Saw_Stop =
 // So the silence comes again a few times, unless another weapon is using the channel.
 void() Saw_Hush =
 {
-	if (!self.saw_hush || time < self.saw_until || self.button0 || time < self.attack_finished + 0.5)
+	if (!self.saw_hush || time < self.saw_until)
+		return;
+	if (self.health > 0 && (self.button0 || time < self.attack_finished + 0.5))
 		return;
 
 	self.saw_hush = self.saw_hush - 1;
@@ -157,7 +159,7 @@ void() Saw_Frame =
 	}
 
 	// Picking something up ends the frames of sawing (W_SetCurrentAmmo), and nobody else would see that the trigger is free.
-	if (self.saw_state == SAW_REV && !self.button0 && time > self.attack_finished)
+	if ((self.saw_state == SAW_REV || self.saw_state == SAW_LOAD) && !self.button0 && time > self.attack_finished)
 	{
 		Saw_Engine (SAW_DOWN, "weapons/saw_down.wav", 1, 0.75);
 		return;

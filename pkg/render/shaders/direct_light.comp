@@ -77,12 +77,8 @@ void main() {
   imageStore(img2d[F.img.direct_spec], px, vec4(sum_spec, 0));
 #ifdef RAYS
   if (pc.rays > 0 && dot(sums, vec4(1)) > 0.0) {
-    // What each ray brings, and from where. The relief is looked for afterwards and only where light arrives: during the rays it would
-    // take a quarter of all registers.
-    vec4 got[2] = vec4[2](vec4(0), vec4(0));
-    vec3 from[2] = vec3[2](p.n, p.n);
-    uint n = min(pc.rays, 2u);
-    for (uint k = 0; k < n; k++) {
+    share = vec4(0);
+    for (uint k = 0; k < pc.rays; k++) {
       vec4 v = k == 0 ? u : blue(px, 2u);
       // More than one ray: the others take the choices of the other sums, turned round.
       float x = fract(v.y + 0.5 * float(k));
@@ -94,17 +90,9 @@ void main() {
       lamp_on(l, p, f0, diff, spec, L, d);
       vec4 part = vec4(diff, luminance(spec)) / max(sums, vec4(1e-12));
       float chance = dot(mixing, part);
-      if (chance > 0.0) { got[k] = part / chance * arrives(l, p, L, d, v.zw); from[k] = L; }
+      if (chance > 0.0) share += part / chance * arrives(l, p, L, d, v.zw);
     }
-    vec4 all = got[0] + got[1];
-    if (dot(all, vec4(1)) > 0.0) {
-      Relief relief = find_relief(px, p);
-      if (relief.on) {
-        all = vec4(0);
-        for (uint k = 0; k < n; k++) all += got[k] * relief_lets(relief, p, from[k]);
-      }
-    }
-    share = mix(vec4(1), all / float(n), greaterThan(sums, vec4(0)));
+    share = mix(vec4(1), share / float(pc.rays), greaterThan(sums, vec4(0)));
   }
 #endif
   imageStore(img2d[pc.share], px, share);

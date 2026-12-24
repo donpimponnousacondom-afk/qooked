@@ -120,6 +120,11 @@ while the camera rests. Settings can turn each part off. With HDR output, paper 
 | 3 | full | 1 | half size, 1 ray | 0.55 | medium | 4x |
 | 4 | full | 2 | full size, 2 rays | 0.7 | large | 4x |
 
+`r_skyhdr NAME` puts the panorama `gfx/env/NAME.hdr` in the place of every map's sky (menu: Graphics, Sky); `0` draws the sky from the map's texture.
+`tools/get-skies.sh` fetches four: `moon`, `night_clouds`, `storm`, `dusk`. Its sun or moon becomes the map's sun with real shadows and is taken out of the cube,
+so that it counts once. The whole is as strong as the drawn sky and the map's sun were for a floor in the open, so rooms stay as the mapper lit them. The ground of
+the photo turns into haze. `sky_pano.blood` has the maths. A panorama with the name of a map's own sky replaces only that one, without any setting.
+
 `r_debug` shows one image instead of the picture (1 base colour, 2 normal, 3 roughness and metal, 4 motion, 5 depth, 6 direct light, 7 indirect light, 8 mirrors, 9 fog,
 10 glow, 11 light map, 12 number of lamps, 20 colour times light map, 21 normal of the face, 22 what a ray through the pixel hits, 23 its error in depth, 24 the front
 surface). `r_reference 1` traces full paths and gathers them while the camera rests: the truth to compare with, and good for
