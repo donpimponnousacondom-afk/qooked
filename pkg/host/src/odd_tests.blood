@@ -98,6 +98,10 @@ test "a saved game that was cut off leaves the running game alone, wherever it e
             while n > 0 && good[..n].trim().ends_with("}") { n = good.floor_char_boundary(n - 1) }
             assert sv.load_refused(g.cx, good[..n].clone()).is_some()
         }
+        // A server that saved while nobody played: the third block, the player, is empty.
+        let at: u64 = 0
+        for _ in 0..3 { at = good.find_from("\n{", at + 1) ?? 0 }
+        assert at > 0 && sv.load_refused(g.cx, "${good[..at]}\n{\n}\n{\n}\n") is .Some(_)
         // Text of newer engines behind the last entity, and a brace in the name of a player, are no faults.
         assert sv.load_refused(g.cx, "$good/*\n{ \"a\"\n*/\n").is_none()
         assert sv.load_refused(g.cx, good.replace("\"netname\" \"player\"", "\"netname\" \"}\"")).is_none()
