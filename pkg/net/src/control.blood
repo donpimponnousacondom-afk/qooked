@@ -100,6 +100,9 @@ priv fn Net.serve_connect(mut n: Net, now: f64, from: Addr, version: i32) {
         return
     }
 
+    // Somebody who was sent away and is back at once must not get the rest of the old connection.
+    let k: u64 = 0
+    while k < n.leaving.len() { if n.leaving[k].server && n.leaving[k].addr == from { let _ = n.leaving.try_remove(k) } else { k += 1 } }
     let id: u32 = n.new_id()
     n.conns.push(Conn { id, server: true, via: VIA_SERVER, addr: from, address: from.text(), connect_time: now, last_message: now })
     n.fresh.push(id)

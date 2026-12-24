@@ -198,7 +198,7 @@ priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
     d.g.shutdown()
     // A measurement leaves the settings of the player alone.
     if d.bench.on { d.g.wants.clear() }
-    net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
+    net.farewell(mut d.g.net, mut d.sock, d.g.cx.realtime)
     d.sock.close()
     if report.len() > 0 {
         let file: str = if d.bench.all { REPORT } else { "bench.txt" }
