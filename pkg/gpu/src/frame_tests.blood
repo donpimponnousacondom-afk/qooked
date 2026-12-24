@@ -64,11 +64,12 @@ test "rays hit built, updated and compacted structures" {
         // Mistakes.
         assert Vk.blas_build(one, [soft], 0) == 1
         assert Vk.blas_new([Geom { stride: 8 }], 0) == 0
+        assert Vk.blas_build(blas, [Geom { vertex_addr: Vk.buf_addr(verts), vertices: 3, triangles: 1 }], 1) == 1
         assert Vk.tlas_build(3, []) == 1
         Vk.blas_free(blas)
         Vk.blas_free(one)
         Vk.tlas_free(top)
-        finish(3)
+        finish(4)
     }
 }
 

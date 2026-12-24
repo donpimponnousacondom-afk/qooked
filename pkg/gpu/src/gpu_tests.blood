@@ -13,6 +13,7 @@ fn start(hooks: u64) -> Info needs { Vk } {
     let bad = Vk.init(Config { hooks: hooks, width: 320, height: 200, validate: 1 }, mut info)
     if bad != 0 { dbg(error_text()) }
     assert bad == 0
+    if info.validation == 0 { dbg("no validation layer: run tools/deps/vulkan.sh once") }
     assert info.validation == 1
     info
 }

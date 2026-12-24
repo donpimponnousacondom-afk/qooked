@@ -68,7 +68,7 @@ uint32_t qvk_blas_new(const Geom *q, size_t n, uint32_t flags) {
     if (!ready() || !sound(q, n, "blas_new")) return 0;
     if ((flags & BLAS_UPDATABLE) && (flags & BLAS_COMPACT)) return gk_fail("blas_new: UPDATABLE and COMPACT do not go together");
     VkAccelerationStructureGeometryKHR *vg = calloc(n, sizeof *vg);
-    uint32_t *tris = calloc(n, sizeof *tris), h = 0;
+    uint32_t *tris = calloc(n, 2 * sizeof *tris), h = 0; /* the most triangles, then those of the last build */
     if (!vg || !tris) { free(vg), free(tris); return gk_fail("out of memory"); }
     translate(q, n, vg);
     for (size_t i = 0; i < n; i++) tris[i] = q[i].triangles;
@@ -104,6 +104,8 @@ uint32_t qvk_blas_build(uint32_t blas, const Geom *q, size_t n, uint32_t update)
     if (b->compact) { gk_fail("blas_build: structure %u was compacted", blas); return 1; }
     for (size_t i = 0; i < n; i++)
         if (q[i].triangles > b->tris[i] || (q[i].triangles && !q[i].vertex_addr)) { gk_fail("blas_build: geometry %zu has %u triangles, room for %u", i, q[i].triangles, b->tris[i]); return 1; }
+    for (size_t i = 0; update && i < n; i++)
+        if (q[i].triangles != b->tris[n + i]) { gk_fail("blas_build: an update of geometry %zu with %u triangles, it was built with %u", i, q[i].triangles, b->tris[n + i]); return 1; }
     VkAccelerationStructureGeometryKHR *vg = calloc(n, sizeof *vg);
     VkAccelerationStructureBuildRangeInfoKHR *vr = calloc(n, sizeof *vr);
     uint64_t sc = 0;
@@ -113,7 +115,7 @@ uint32_t qvk_blas_build(uint32_t blas, const Geom *q, size_t n, uint32_t update)
         /* Builds side by side need no barrier, building the same one twice does. */
         if (g.dirty || g.nxfer || (g.nbuilds && b->batch == g.batch)) gk_full_barrier(cmd);
         translate(q, n, vg);
-        for (size_t i = 0; i < n; i++) vr[i].primitiveCount = q[i].triangles;
+        for (size_t i = 0; i < n; i++) vr[i].primitiveCount = b->tris[n + i] = q[i].triangles;
         VkAccelerationStructureBuildGeometryInfoKHR bi = {
             VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR, .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, .flags = build_flags(b->flags),
             .mode = update ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR, .srcAccelerationStructure = update ? b->h : VK_NULL_HANDLE,

@@ -389,7 +389,7 @@ pub extern service Vk {
     /// Makes room for the triangles; it holds nothing before `blas_build`. The addresses may still be 0 here.
     fn blas_new(geoms: [Geom], flags: u32) -> u32 = "qvk_blas_new"
     /// Same or fewer triangles as in `blas_new`. `update` 1 moves the vertices of a structure that was built before: faster
-    /// than a build, slower to trace when they move far.
+    /// than a build, slower to trace when they move far. An update must have the counts, indices and flags of the last build.
     fn blas_build(blas: u32, geoms: [Geom], update: u32) -> u32 = "qvk_blas_build"
     /// For `Instance.blas_addr`. `blas_compact` changes it.
     fn blas_addr(blas: u32) -> u64 = "qvk_blas_addr"
