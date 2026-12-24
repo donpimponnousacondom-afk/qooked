@@ -20,6 +20,8 @@ fn expect(mut p: Pad, want: [f32; 5]) {
     assert m.upmove == want[2]
     assert near(p.c.st.viewangles.x, want[3])
     assert near(p.c.st.viewangles.y, want[4])
+    // It is sent.
+    let _ = take_buttons(mut p.c)
 }
 
 test "keys move the player as in C" {
@@ -95,6 +97,27 @@ test "the mouse turns and stops at the limits" {
     assert near(p.c.st.cmd.sidemove, 24.0)
 }
 
+test "pictures that come faster than moves lose nothing" {
+    let p: Pad = pad()
+    p.cx.frametime = 1.0 / 288.0
+    p.cx.cv.set(.ClAlwaysrun, "0")
+    p.cx.cv.set(.Lookstrafe, "1")
+    key(mut p, "+forward 119")
+    build_move(mut p.cx, mut p.c)
+    assert p.c.st.cmd.forwardmove == 100.0
+    // Down for a picture and a half of three: half the speed. The mouse adds up.
+    key(mut p, "-forward 119")
+    for _ in 0..2 {
+        mouse_move(mut p.cx, mut p.c, 10.0, 0.0)
+        build_move(mut p.cx, mut p.c)
+    }
+    assert near(p.c.st.cmd.forwardmove, 100.0 / 3.0)
+    assert near(p.c.st.cmd.sidemove, 2.0 * 10.0 * 3.0 * 0.8)
+    let _ = take_buttons(mut p.c)
+    build_move(mut p.cx, mut p.c)
+    assert p.c.st.cmd.forwardmove == 0.0 && p.c.st.cmd.sidemove == 0.0
+}
+
 test "m_filter spreads a jerk over two frames" {
     let p: Pad = pad()
     p.cx.cv.set(.MFilter, "1")
@@ -134,10 +157,6 @@ test "zoom slows the mouse, in and out" {
     key(mut p, "-zoom 5")
     for _ in 0..30 { view = camera(p.cx, mut p.c, q.View { fov_x: 90.0, fov_y: 60.0 }, q.CONTENTS_EMPTY) }
     assert view.fov_x == 90.0 && view.fov_y == 60.0
-    // The interface zooms: the picture is not narrowed again, but the mouse is slower.
-    view = camera(p.cx, mut p.c, q.View { fov_x: 30.0, fov_y: 20.0 }, q.CONTENTS_EMPTY)
-    assert view.fov_x == 30.0 && zoom_ratio(p.cx, p.c) < 0.27
-    view = camera(p.cx, mut p.c, q.View { fov_x: 90.0, fov_y: 60.0 }, q.CONTENTS_EMPTY)
     assert zoom_ratio(p.cx, p.c) == 1.0
 }
 

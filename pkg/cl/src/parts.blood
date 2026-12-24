@@ -352,27 +352,34 @@ priv fn step_parts(mut ps: [Part], time: f64, dt: f32, gravity: f32) -> u64 {
 /// How much of its life is left, 1..0: by its time or by its ramp, whichever ends first.
 priv fn life_of(p: Part, time: f32) -> f32 {
     let whole: f32 = p.die - p.born
-    let by_time: f32 = if whole > 0.0 { std.f32.clamp((p.die - time) / whole, 0.0, 1.0) } else { 0.0 }
+    // A fifth of all sparks and drops live for no time at all: C shows them until the next picture.
+    let by_time: f32 = if whole > 0.0 { std.f32.clamp((p.die - time) / whole, 0.0, 1.0) } else { 1.0 }
     let end: f32 = match p.how { .Fire => 6.0, .Explode => 8.0, .Explode2 => 8.0, _ => 0.0 }
     if end == 0.0 { return by_time }
     let by_ramp: f32 = std.f32.clamp(1.0 - p.ramp / end, 0.0, 1.0)
     if p.die < 0.0 { by_ramp } else { std.f32.min(by_time, by_ramp) }
 }
 
-/// CL_RunParticles and R_DrawParticles: moves them to the client's time and hands them to the renderer.
+/// R_DrawParticles and CL_RunParticles, in the order of C: they are shown first and moved after that, so that a new one is seen where it was
+/// born, and one that lives for less than a picture is seen at all.
 priv fn run_particles(cx: q.Ctx, mut c: Client, mut out: Vec<q.Particle>) {
     let time: f64 = c.st.time
+    show_particles(cx, c, mut out)
     let dt: f32 = std.f64.clamp(time - c.v.part_step, 0.0, 1.0).to_f32()
     c.v.part_step = time
     c.v.parts.time = time
     let live: u64 = step_parts(mut c.v.parts.list, time, dt, cx.cv.f(.SvGravity))
     c.v.parts.list.truncate(live)
+}
+
+priv fn show_particles(cx: q.Ctx, c: Client, mut out: Vec<q.Particle>) {
     out.clear()
     if !cx.cv.on(.RDrawparticles) { return }
-    if out.cap() < live { out.reserve(MAX_PARTS) }
-    let now: f32 = time.to_f32()
+    if out.cap() < c.v.parts.list.len() { out.reserve(MAX_PARTS) }
+    let now: f32 = c.st.time.to_f32()
     for p in c.v.parts.list {
         let life: f32 = life_of(p, now)
+        if life <= 0.0 { continue }
         out.push(q.Particle {
             org: p.org, vel: p.vel, color: (p.color & 255).to_u32(), kind: p.kind, life, seed: p.seed
             // Smoke spreads while it fades.
