@@ -1,0 +1,12 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The finished picture as eight bits per colour, for screenshots of an HDR window.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint src; uint dst; uvec2 size; uint hdr; float white;)
+#include "post_curve.glsl"
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(pc.size)))) return;
+  imageStore(img2d[pc.dst], px, vec4(clamp(decode_screen(FETCH(pc.src, px).rgb, pc.hdr, pc.white), 0.0, 1.0), 1.0));
+}
