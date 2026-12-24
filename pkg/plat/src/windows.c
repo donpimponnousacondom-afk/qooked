@@ -19,15 +19,6 @@
 #pragma comment(linker, "/ENTRY:mainCRTStartup")
 #pragma comment(linker, "/STACK:16777216")
 
-/* The C library goes into the program. Otherwise it needs VCRUNTIME140.dll, which a fresh Windows does not have
- * (anomalyco/blood#1470). */
-#pragma comment(linker, "/NODEFAULTLIB:msvcrt")
-#pragma comment(linker, "/NODEFAULTLIB:vcruntime")
-#pragma comment(linker, "/NODEFAULTLIB:ucrt")
-#pragma comment(linker, "/DEFAULTLIB:libcmt")
-#pragma comment(linker, "/DEFAULTLIB:libvcruntime")
-#pragma comment(linker, "/DEFAULTLIB:libucrt")
-
 static bool writable(DWORD which) {
     HANDLE h = GetStdHandle(which);
     return h && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN;
