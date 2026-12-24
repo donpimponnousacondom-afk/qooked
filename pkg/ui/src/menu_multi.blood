@@ -71,7 +71,7 @@ priv fn setup_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
         if n == 2 { u.menu.top_color = (u.menu.top_color + dir + 14) % 14 } else { u.menu.bottom_color = (u.menu.bottom_color + dir + 14) % 14 }
     }
     if n != 4 || !is_enter(k) { return }
-    if u.menu.name != cx.cv.text(.ClName) { cx.cmd.add("name \"${u.menu.name}\"\n") }
+    if u.menu.name != cx.cv.text(.ClName) { cx.cmd.add("name ${q.quoted(u.menu.name)}\n") }
     if u.menu.hostname != cx.cv.text(.Hostname) { cx.cv.set(.Hostname, u.menu.hostname) }
     let color: i32 = u.menu.top_color * 16 + u.menu.bottom_color
     if color != cx.cv.i(.ClColor) { cx.cmd.add("color ${u.menu.top_color} ${u.menu.bottom_color}\n") }

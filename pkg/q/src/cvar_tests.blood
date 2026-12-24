@@ -16,3 +16,31 @@ test "every setting has its row at the place its number says" {
     assert cv.f(.SvGravity) == 800.0
     assert cv.on(.RLerpmove)
 }
+
+test "config.cfg brings back every text, only quotation marks and line breaks become others" {
+    let texts: Vec<str> = ["", " ", "two words ", "a; quit", "// no comment", "/* */", "{a}(b):'c'", "\\", "\r\t", "-1.5", "a\"b", "\"", "\"\"", "one\ntwo\n", "x\"\nquit\n\""]
+    for c in 1u32..256 { texts.push(from_bytes([c.to_u8()])) }
+    for t in texts {
+        let cv = Cvars.new()
+        cv.set(.ClName, t)
+        cv.add("mine", "", true, false)
+        let _ = cv.set_name("mine", t)
+        cv.list[cv.find("mine") ?? 0].seta = true
+        let want: str = t.replace("\"", "'").replace("\n", " ")
+        // Read as the host reads it, from the bytes of the file.
+        let b = CmdBuf {}
+        b.insert(cstr(to_bytes(cv.config()), 0))
+        let names: u64 = 0
+        let lines: u64 = 0
+        while b.next_line() is .Some(line) {
+            let a: Args = tokenize(line)
+            if a.len() == 0 { continue }
+            lines += 1
+            if a.at(0) == "_cl_name" { assert a.len() == 2 && a.at(1) == want; names += 1 }
+            if a.at(0) == "seta" { assert a.len() == 3 && a.at(1) == "mine" && a.at(2) == want; names += 1 }
+        }
+        let saved: u64 = 0
+        for v in cv.list { if v.save { saved += 1 } }
+        assert names == 2 && lines == saved
+    }
+}

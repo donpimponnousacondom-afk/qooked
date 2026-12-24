@@ -528,11 +528,14 @@ pub fn Cvars.set_at(mut cv: Cvars, i: u64, text: str) {
     if cv.list[i].notify { cv.notices.push(i) }
 }
 
+/// A text as one word of a command. A quotation mark in it would end the word, and a line break the command, so they become others.
+pub fn quoted(text: str) -> str { "\"${text.replace("\"", "'").replace("\n", " ")}\"" }
+
 /// Cvar_WriteVariables: the lines for config.cfg.
 pub fn Cvars.config(cv: Cvars) -> str {
     let out: str = ""
     for v in cv.list {
-        if v.save { out.push("${if v.seta { "seta " } else { "" }}${v.name} \"${v.text}\"\n") }
+        if v.save { out.push("${if v.seta { "seta " } else { "" }}${v.name} ${quoted(v.text)}\n") }
     }
     out
 }

@@ -221,6 +221,10 @@ test "bindings: default.cfg, plus commands, config.cfg" {
         for l in saved.lines() { assert run(mut cx, mut v, c, l) }
         assert bindings_config(v) == saved
         assert saved.contains("bind \"/\" \"impulse 10\"\n") && saved.contains("bind \"BACKQUOTE\"") == false
+        set_binding(mut u, 'x', "say a\"b\nquit; // c")
+        assert run(mut cx, mut v, c, bindings_config(u).lines().filter { l => l.starts_with("bind \"x\"") }[0])
+        assert binding(v, 'x') == "say a'b quit; // c"
+        set_binding(mut u, 'x', "")
 
         assert run(mut cx, mut u, c, "bind 1 impulse 1")
         assert binding(u, '1') == "impulse 1"
