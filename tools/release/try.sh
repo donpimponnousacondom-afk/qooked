@@ -5,7 +5,7 @@
 #
 # GAME is the folder from the archive, OUT gets the pictures and game.log, OPTION goes to the game. Without a map the game
 # shows its demos. Passes if it finds data and graphics, plays, draws, saves the settings and ends well when its window is closed.
-# HOME should be a new folder, for the game writes there. Needs Xvfb and ImageMagick.
+# HOME should be a new folder, for the game writes there. Needs Xvfb, and ImageMagick or ffmpeg.
 #
 #   LOAD=240   seconds it may take until the demo runs    PLAY=60   seconds it plays before the last picture
 set -euo pipefail
@@ -41,10 +41,10 @@ grep -q 'LibreQuake Version' "$out/game.log" || fail "no demo runs after ${LOAD:
 echo "The demo runs after $s seconds."
 sleep "${PLAY:-60}"
 alive || fail "the game ended while it played"
-import -window root "$out/window.png"
-colours=$(identify -format %k "$out/window.png")
-echo "The window shows $colours colours."
-[ "$colours" -gt 1000 ] || fail "that is no picture of a game"
+if command -v import > /dev/null; then import -window root "$out/window.png"
+else ffmpeg -loglevel error -y -f x11grab -video_size 1280x720 -i "$DISPLAY" -frames:v 1 "$out/window.png" < /dev/null; fi
+# A black screen is a very small file.
+[ "$(stat -c %s "$out/window.png")" -gt 25000 ] || fail "the window shows nothing"
 
 kill -TERM $pid
 for _ in $(seq 60); do alive || break; sleep 0.5; done
