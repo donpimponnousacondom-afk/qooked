@@ -72,3 +72,114 @@ test "docs/playing.md: commands" {
         std.test.assert_msg(wrong.is_empty(), wrong)
     }
 }
+
+/// Every Blood file of the program itself, without tests and without the table of settings and the menu.
+priv fn docs_sources() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let folders: Vec<str> = ["app/src"]
+    for e in std.sys.Fs.list("pkg")? { folders.push("pkg/${e.name}/src") }
+    let out: Vec<str> = []
+    for dir in folders {
+        for e in std.sys.Fs.list(dir) ?? [] {
+            if !e.name.ends_with(".blood") || e.name.ends_with("_tests.blood") || e.name.starts_with("menu") || e.name == "cvar.blood" { continue }
+            out.push(std.sys.Fs.read_text("$dir/${e.name}")?)
+        }
+    }
+    out
+}
+
+/// Whether `text` holds `word` and no longer word that begins with it.
+priv fn docs_has(text: str, word: str) -> bool {
+    let rest: str = text.clone()
+    while rest.contains(word) {
+        let next: u64 = (rest.find(word) ?? 0) + word.len()
+        if next >= rest.len() { return true }
+        let c: u8 = rest.byte(next)
+        if !(c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { return true }
+        rest = rest[next..].clone()
+    }
+    false
+}
+
+test "docs/playing.md: settings do something, except those of which it says that they do not" {
+    provide { std.sys.Host } {
+        let text: str = std.sys.Fs.read_text("docs/playing.md")?
+        // Rows below this line are about settings without effect.
+        let idle: u64 = text.find("they change nothing yet") ?? text.len()
+        let after: u64 = idle + (text[idle..].find("\n#") ?? 0)
+        let real: str = "${text[..idle]}${text[after..]}"
+        let ids: Map<str, str> = Map.new()
+        for l in std.sys.Fs.read_text("pkg/q/src/cvar.blood")?.lines() {
+            let line: str = l.trim().clone()
+            if !line.starts_with("cvar_def(.") { continue }
+            let id: str = line["cvar_def(".len()..line.find(",") ?? 0].clone()
+            ids.insert(line.split("\"")[1].clone(), id)
+        }
+        assert ids.len() > 150
+        let sources: str = std.text.join(docs_sources()?, "\n")
+        let quakec: str = ""
+        for e in std.sys.Fs.list("qc")? { if e.name.ends_with(".qc") { quakec.push(std.sys.Fs.read_text("qc/${e.name}")?) } }
+        let wrong: str = ""
+        for row in docs_rows(real, "Setting | Default") {
+            for name in docs_names(row[1]) {
+                let id: str = ids.lookup(name) ?? continue
+                if docs_has(sources, id) || sources.contains("\"$name\"") || quakec.contains("\"$name\"") { continue }
+                wrong.push("no code reads $name\n")
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), wrong)
+    }
+}
+
+/// How GitHub turns a heading into the part of an address after "#".
+priv fn docs_slug(heading: str) -> str {
+    let small: str = std.text.ascii_lower_str(heading)
+    let out: str = ""
+    for i in 0..small.len() {
+        let c: u8 = small.byte(i)
+        if c == ' ' || c == '-' { out.push("-") }
+        else if c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') { out.push(small[i..i + 1]) }
+    }
+    out
+}
+
+/// A document without its comments and its blocks of code.
+priv fn docs_plain(text: str) -> str {
+    let out: str = ""
+    let code: bool = false
+    let hidden: bool = false
+    for l in text.lines() {
+        if l.trim().starts_with("```") { code = !code; continue }
+        if l.contains("<!--") { hidden = true }
+        if !code && !hidden { out.push("$l\n") }
+        if l.contains("-->") { hidden = false }
+    }
+    out
+}
+
+test "the documents: every link to a file leads somewhere" {
+    provide { std.sys.Host } {
+        let files: Vec<str> = []
+        for dir in ["", "docs/", ".github/"] {
+            for e in std.sys.Fs.list(if dir.is_empty() { "." } else { dir }) ?? [] { if e.name.ends_with(".md") { files.push("$dir${e.name}") } }
+        }
+        assert files.len() > 10
+        let wrong: str = ""
+        for file in files {
+            let folder: str = if file.contains("/") { "${std.path.parent(file) ?? ""}/" } else { "" }
+            for part in docs_plain(std.sys.Fs.read_text(file)?).split("](")[1..] {
+                let link: str = part[..part.find(")") ?? 0].clone()
+                if link.contains(":") || link.is_empty() { continue }
+                let at: u64 = link.find("#") ?? link.len()
+                let to: str = if at == 0 { file.clone() } else { std.path.normalize("$folder${link[..at]}") }
+                if !(std.sys.Fs.exists(to) ?? false) { wrong.push("$file: $link is not there\n"); continue }
+                if at == link.len() { continue }
+                let found: bool = false
+                for l in docs_plain(std.sys.Fs.read_text(to)?).lines() {
+                    if l.starts_with("#") && docs_slug(l[(l.find(" ") ?? 0) + 1..]) == link[at + 1..] { found = true }
+                }
+                if !found { wrong.push("$file: no heading for $link\n") }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), wrong)
+    }
+}

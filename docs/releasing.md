@@ -55,7 +55,7 @@ A tag is the number with a `v` in front: `v0.1.0`.
 
 ## What the workflow does
 
-[`release.yml`](../.github/workflows/release.yml) starts with a tag that begins with `v`. Each step waits for the ones it needs, and any fault ends it.
+`.github/workflows/release.yml` starts with a tag that begins with `v`. Each step waits for the ones it needs, and any fault ends it.
 
 | Step | What happens |
 |---|---|

@@ -28,7 +28,7 @@ is made of those reports. What only one of them suspected was tried again or lef
 
 **Floating point is the same as in C.** Quake's monsters, demos and saved games depend on the last bit of every calculation. Nine scripted
 games with 18,800 frames, and the first 200 frames of 54 maps, give the same entities, network messages, sounds and view as
-[QuakeSpasm](https://github.com/sezero/quakespasm) compiled with gcc -O2 ([parity.md](parity.md)). Development and release builds agree with each other: 80 float
+[QuakeSpasm](https://github.com/sezero/quakespasm) compiled with gcc -O2, apart from a few wanted differences that [parity.md](parity.md) lists. Development and release builds agree with each other: 80 float
 functions with 300,000 inputs each gave the same bits in eleven kinds of build.
 
 **No wrong code.** 3,000 random QuakeC programs with 471 million calls of builtins, 54 random programs generated in both Blood and C, 480,000
@@ -184,7 +184,7 @@ Not mistakes, but a port of C runs into each of them:
 - Libraries for games. The Blood repository has good packages for mathematics, pictures and tests, but nothing for Vulkan, SPIR-V, Ogg Vorbis or the mixing
   of game sound. We wrote ours. Qooked uses no package besides the standard library.
 - Broadcasts in `std.sys.Net`. Manifests refuse most flags of the C compiler and linker, `$ORIGIN` among them, which finds libraries beside the program.
-- Careful defaults for programs that are given away: a release build uses AVX2 (x86-64-v3) and stops on older CPUs, unless `BLOOD_CPU=generic` is set.
+- Careful defaults for programs that are given away: a release build uses AVX2 (x86-64-v3) and stops on older CPUs, unless `BLOOD_CPU=x86-64` was set for the build, as we do for downloads.
 - Time. The language changes nearly every day, and packages are tied to the version of the compiler. We pin one version and update on purpose.
 
 ## Would we do it again?

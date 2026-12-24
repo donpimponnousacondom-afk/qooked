@@ -66,9 +66,9 @@ We aim at 60 frames per second at 1920 x 1080 on a GeForce RTX 3060 or Radeon RX
 
 ## How close it is to the original
 
-Our yardstick is [QuakeSpasm](https://github.com/sezero/quakespasm). Its code and ours run without a window, get the same input and write down in every frame what the server knows and what the player sees and hears. Nine games with 18,800 frames, the start of all 54 maps of LibreQuake and random play on each of them come out equal. One difference is wanted: when a map starts, the eye is in its place at once, while in C it may climb out of the floor first. Every change is tested against that. [docs/parity.md](docs/parity.md) explains how it works and how to repeat it.
+Our yardstick is [QuakeSpasm](https://github.com/sezero/quakespasm). Its code and ours run without a window, get the same input and write down in every frame what the server knows and what the player sees and hears. Nine games with 18,800 frames, the start of all 54 maps of LibreQuake and random play on each of them come out equal, and every change is tested against that. In a few small places Qooked differs on purpose: particles roll random numbers of their own, and when a map starts, the sparks of the old one are gone and the eye is in its place at once. [docs/parity.md](docs/parity.md) lists them, explains how the comparison works and how to repeat it.
 
-Different on purpose: the picture, the echo of rooms, the chainsaw, and the rhythm above 72 frames per second, where the picture runs faster than the world, as in vkQuake.
+What you notice as different is the picture, the echo of rooms, the chainsaw, and the rhythm above 72 frames per second, where the picture runs faster than the world, as in vkQuake.
 
 ## Build it
 
