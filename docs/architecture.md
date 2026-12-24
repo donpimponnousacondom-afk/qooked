@@ -110,9 +110,9 @@ Blood writes down what a function may do to the outside as part of its type: `ne
 
 ## Where C is used, and why
 
-Two packages contain C, about 3,400 lines together:
+Two packages contain C, about 3,500 lines together:
 
-- `pkg/plat/src/shim.c` talks to SDL3: window, keyboard, mouse, gamepad, sound card.
+- `pkg/plat/src/shim.c` talks to SDL3: window, keyboard, mouse, gamepad, sound card. `windows.c` beside it is for Windows alone: a file for the log, a message after a crash, a larger stack.
 - `pkg/gpu/c/` talks to Vulkan: memory, images, pipelines, ray structures, frames.
 
 Both libraries describe themselves in C headers, with nested structs full of pointers, unions and callbacks. Blood can call C functions, but it does not read headers. Writing all those structs again in Blood would be a second, unchecked copy of them, in the part of the language where the compiler no longer helps (`Unsafe`). A small C file knows them exactly, and Blood sees a few functions with numbers, slices and flat structs. For the structs that both sides share a test compares every offset.
@@ -158,10 +158,10 @@ When a game starts, `app/src/gamedir.blood` reads its folders into memory, in la
 
 1. `id1`, the game data
 2. `assets/qooked`, our own files: the chainsaw with its QuakeC, and the compiled shaders
-3. the folder of the mod, if one runs
-4. the player's folder with settings and demos, `~/.local/share/qooked/<game>`
+3. the player's folder for `id1`, with settings and demos: `~/.local/share/qooked/id1`
+4. for a mod its folder, and then the player's folder for it: `~/.local/share/qooked/<game>`
 
-A later layer wins. Inside of a folder `pak` files win over loose files, as in Quake. After that the game reads only from memory (`cx.files`); what it wants to write goes through `wants`. Nothing is ever written into the folder with the game data.
+A later layer wins. Inside of a folder `pak` files win over loose files, as in Quake. After that the game reads only from memory (`cx.files`); what it wants to write goes through `wants`. That goes into the player's folder and nowhere else.
 
 ## Threads
 
