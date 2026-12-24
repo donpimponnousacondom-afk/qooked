@@ -2,6 +2,12 @@
 
 What changed, for people who play Qooked and for those who build on it. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the numbers follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+
+- You have a body: it throws a shadow and shows in mirrors, wet floors and water, with the chainsaw in its hands when you hold it. `r_body 0` turns it off.
+
 ## [0.1.0] - 2026-12-24
 
 The first version: all of Quake, for Linux.
