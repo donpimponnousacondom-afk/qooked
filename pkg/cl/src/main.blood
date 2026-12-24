@@ -1,26 +1,368 @@
-// Follows what the server says (cl_main.c, cl_parse.c, cl_demo.c, cl_tent.c).
+// Follows what the server says (cl_main.c). Messages are read in parse.blood, demos are in demo.blood, beams in tent.blood.
 namespace cl
 
-pub struct ParseState {}
+/// What parse.blood, main.blood, demo.blood and tent.blood keep for themselves. view.blood reads `temps`, `sky` and `fog`.
+pub struct ParseState {
+    /// Lightning of this frame, 30 units each (cl_temp_entities). Drawn like entities.
+    pub temps: Vec<Ent> = []
+    pub beams: Vec<Beam> = []
+    /// svc_skybox: a new sky. The view takes it.
+    pub sky: Option<str> = .None
+    /// svc_fog: density, red, green, blue 0..1 and the seconds to get there. The view takes it.
+    pub fog: Option<[f32; 5]> = .None
+    /// Centre texts for the console's log (Con_LogCenterPrint), see `take_center_log`.
+    pub center_log: str = ""
+    pub last_center: str = ""
+    /// The server runs in this program and sends a message every frame: no smoothing between messages.
+    pub local: bool = false
+    /// Numbers of the last messages, for the text of an error. 128 is a fast update.
+    pub history: [i32; 12] = [0; 12]
+    pub history_len: u64 = 0
+    pub warn_nehahra: bool = true
+    pub beam_warning: f64 = -1000.0
 
-pub fn Client.new() -> Client { Client {} }
+    /// The demo that plays, and how far.
+    pub demo: Vec<u8> = []
+    pub demo_at: u64 = 0
+    pub td_lastframe: Option<u64> = .None
+    pub td_startframe: u64 = 0
+    pub td_starttime: f64 = 0.0
+    /// The demo that is recorded.
+    pub rec: Vec<u8> = []
+    pub rec_name: str = ""
+    pub finished: Option<(str, Vec<u8>)> = .None
+    /// Messages before the full connection, so that a recording can start later.
+    pub head: Vec<Vec<u8>> = []
+}
+
+pub const SIGNONS: i32 = 4
+/// Effects of the rerelease (gl_model.h).
+pub const EF_QEX_QUADLIGHT: i32 = 16
+pub const EF_QEX_PENTALIGHT: i32 = 32
+
+pub fn Client.new() -> Client {
+    let c: Client = Client {}
+    // The demo loop is wanted until somebody starts a game.
+    c.cls.demonum = 0
+    clear_state(mut c)
+    c
+}
+
 /// CL_ClearState: forgets the map.
-pub fn clear_state(mut c: Client) {}
+pub fn clear_state(mut c: Client) {
+    c.st = State {}
+    c.cls.message.clear()
+    c.ents.clear()
+    // The world is always there, so that `ents[st.viewentity]` is never out of range.
+    c.ents.push(Ent {})
+    c.statics.clear()
+    c.viewent = Ent {}
+    c.lights.clear()
+    for i in 0..q.MAX_DLIGHTS { c.lights.push(Light {}) }
+    for i in 0..q.MAX_LIGHTSTYLES { c.st.lightstyles.push("") }
+    c.p.temps.clear()
+    c.p.beams.clear()
+    for i in 0..q.MAX_BEAMS { c.p.beams.push(Beam {}) }
+    c.p.last_center = ""
+    clear_particles(mut c)
+}
+
+/// CL_ClearSignons: the signon starts again. Also what "reconnect" does.
+pub fn clear_signons(mut c: Client) {
+    c.p.head.clear()
+    c.cls.signon = 0
+}
+
+/// Whether the server runs in this program and sends a message every frame (sv.active in CL_LerpPoint). The host sets it after `begin`.
+pub fn set_local(mut c: Client, on: bool) { c.p.local = on }
+
 /// CL_EstablishConnection, once the host has a connection: waits for the signon.
-pub fn begin(mut cx: q.Ctx, mut c: Client, conn: u32) {}
+pub fn begin(mut cx: q.Ctx, mut c: Client, conn: u32) {
+    if c.cls.playing || c.cls.state == .Connected { disconnect(mut cx, mut c) }
+    // Not in the demo loop now.
+    c.cls.demonum = 0 - 1
+    c.cls.state = .Connected
+    c.cls.conn = conn
+    c.cls.can_send = true
+    c.cls.inbox.clear()
+    c.cls.outbox.clear()
+    c.cls.message.clear()
+    clear_signons(mut c)
+    c.cls.message.byte(q.CLC_NOP)
+}
+
 /// CL_Disconnect: says goodbye, stops demos and sounds. The host then closes the connection.
-pub fn disconnect(mut cx: q.Ctx, mut c: Client) {}
-/// CL_ReadFromServer: advances client time by `cx.frametime`, reads packets or the demo, moves entities, beams, lights.
-pub fn read_from_server(mut cx: q.Ctx, mut c: Client) fails { q.Stop } {}
-/// CL_SendCmd: puts the player's movement and pending text into `outbox`. `move` comes from input.blood.
-pub fn send_cmd(mut cx: q.Ctx, mut c: Client) {}
+pub fn disconnect(mut cx: q.Ctx, mut c: Client) {
+    c.sounds.push(.StopAll)
+    c.sounds.push(.Music { track: 0, looping: false })
+    if c.cls.playing {
+        stop_playback(mut cx, mut c)
+    } else if c.cls.state == .Connected {
+        if c.cls.recording { stop_recording(mut cx, mut c) }
+        c.cls.message.clear()
+        c.cls.outbox.push(q.Packet { reliable: false, data: [q.CLC_DISCONNECT.to_u8()] })
+    }
+    c.cls.state = .Disconnected
+    c.cls.inbox.clear()
+    c.cls.playing = false
+    c.cls.timedemo = false
+    c.cls.demopaused = false
+    c.st.intermission = 0
+    clear_signons(mut c)
+}
+
+/// CL_SignonReply: the next step of the way into the game.
+fn signon_reply(mut cx: q.Ctx, mut c: Client) {
+    cx.dprint("CL_SignonReply: ${c.cls.signon}\n")
+    if c.cls.signon == 1 {
+        string_cmd(mut c, "prespawn")
+    } else if c.cls.signon == 2 {
+        string_cmd(mut c, "name \"${cx.cv.text(.ClName)}\"\n")
+        let color: i32 = cx.cv.i(.ClColor)
+        string_cmd(mut c, "color ${color >> 4} ${color & 15}\n")
+        string_cmd(mut c, "spawn ")
+    } else if c.cls.signon == 3 {
+        string_cmd(mut c, "begin")
+    }
+}
+
+fn string_cmd(mut c: Client, text: str) {
+    c.cls.message.byte(q.CLC_STRINGCMD)
+    c.cls.message.string(text)
+}
+
 /// Cmd_ForwardToServer: a console line for the server.
-pub fn forward(mut cx: q.Ctx, mut c: Client, line: str) {}
-/// CL_NextDemo
-pub fn next_demo(mut cx: q.Ctx, mut c: Client) {}
-/// record, stop, playdemo, timedemo, startdemos, demos, stopdemo, entities, viewpos, reconnect helpers: true if it was one of them.
-/// A finished recording leaves in `take_recording` as name and bytes; the host writes it.
-pub fn demo_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool fails { q.Stop } { false }
-pub fn take_recording(mut c: Client) -> Option<(str, Vec<u8>)> { .None }
+pub fn forward(mut cx: q.Ctx, mut c: Client, line: str) {
+    let a: q.Args = q.tokenize(line)
+    if a.len() == 0 { return }
+    if c.cls.state != .Connected {
+        cx.print("Can't \"${a.argv[0]}\", not connected\n")
+        return
+    }
+    if c.cls.playing { return }
+    let text: str = ""
+    if !q.same_nocase(a.argv[0], "cmd") { text.push("${a.argv[0]} ") }
+    if a.len() > 1 { text.push(a.args) } else { text.push("\n") }
+    string_cmd(mut c, text)
+}
+
 /// CL_AllocDlight: a light that replaces the one with the same key, the oldest dead one or the first.
-pub fn alloc_light(mut c: Client, key: i32) -> u64 { 0 }
+pub fn alloc_light(mut c: Client, key: i32) -> u64 {
+    let at: u64 = free_light(c, key)
+    c.lights[at] = Light { key }
+    at
+}
+
+fn free_light(c: Client, key: i32) -> u64 {
+    if key != 0 {
+        for i in 0..c.lights.len() { if c.lights[i].key == key { return i } }
+    }
+    for i in 0..c.lights.len() { if c.lights[i].die.to_f64() < c.st.time { return i } }
+    0
+}
+
+/// CL_DecayLights
+fn decay_lights(mut c: Client) {
+    let time: f32 = (c.st.time - c.st.oldtime).to_f32()
+    let now: f64 = c.st.time
+    for l in mut c.lights {
+        if l.die.to_f64() < now || l.radius == 0.0 { continue }
+        l.radius -= time * l.decay
+        if l.radius < 0.0 { l.radius = 0.0 }
+    }
+}
+
+/// CL_LerpPoint: how far between the last two messages things are now, 0..1.
+fn lerp_point(cx: q.Ctx, mut c: Client) -> f32 {
+    let f: f32 = (c.st.mtime[0] - c.st.mtime[1]).to_f32()
+    if f == 0.0 || c.cls.timedemo || (c.p.local && !c.cls.playing) {
+        c.st.time = c.st.mtime[0]
+        return 1.0
+    }
+    if f.to_f64() > 0.1 {
+        // A packet got lost, or a demo starts.
+        c.st.mtime[1] = c.st.mtime[0] - 0.1
+        f = 0.1
+    }
+    let frac: f32 = ((c.st.time - c.st.mtime[1]) / f.to_f64()).to_f32()
+    if frac < 0.0 {
+        if frac.to_f64() < 0.0 - 0.01 { c.st.time = c.st.mtime[1] }
+        frac = 0.0
+    } else if frac > 1.0 {
+        if frac.to_f64() > 1.01 { c.st.time = c.st.mtime[0] }
+        frac = 1.0
+    }
+    if cx.cv.on(.ClNolerp) { return 1.0 }
+    frac
+}
+
+/// The short way from one angle to another: a difference in -180..180.
+@inline
+fn short_turn(d: f32) -> f32 { if d > 180.0 { d - 360.0 } else if d < 0.0 - 180.0 { d + 360.0 } else { d } }
+
+fn turn(from: q.Vec3, to: q.Vec3, f: f32) -> q.Vec3 {
+    q.v3(from.x + f * short_turn(to.x - from.x), from.y + f * short_turn(to.y - from.y), from.z + f * short_turn(to.z - from.z))
+}
+
+/// Whether R_SetupEntityTransform smooths the steps of monsters. There may be no such setting: then it does.
+pub fn lerp_move(cx: q.Ctx) -> bool { if cx.cv.find("r_lerpmove") is .Some(i) { cx.cv.list[i].value != 0.0 } else { true } }
+
+/// CL_RelinkEntities: everything moves to where it is at `st.time`.
+fn relink_entities(mut cx: q.Ctx, mut c: Client) {
+    let frac: f32 = lerp_point(cx, mut c)
+    let old: q.Vec3 = c.st.mvelocity[1]
+    c.st.velocity = old.ma(frac, c.st.mvelocity[0].sub(old))
+    if c.cls.playing { c.st.viewangles = turn(c.st.mviewangles[1], c.st.mviewangles[0], frac) }
+    let rotate: f32 = q.anglemod((100.0 * c.st.time).to_f32())
+    let steps: bool = lerp_move(cx)
+    for i in 1..c.ents.len() {
+        let .Some(m) = c.ents[i].model else { continue }
+        // It was not in the last message: it is gone.
+        if c.ents[i].msgtime != c.st.mtime[0] {
+            c.ents[i].model = .None
+            c.ents[i].lerpflags = c.ents[i].lerpflags | LERP_RESETMOVE | LERP_RESETANIM
+            continue
+        }
+        let from: q.Vec3 = c.ents[i].origin
+        move_entity(mut c.ents[i], frac, steps)
+        let flags: u32 = c.models.list[m].flags
+        if flags & model.MF_ROTATE != 0 { c.ents[i].angles.y = rotate }
+        entity_effects(mut cx, mut c, i)
+        entity_trail(mut cx, mut c, i, flags, from)
+        c.ents[i].forcelink = false
+    }
+}
+
+fn move_entity(mut e: Ent, frac: f32, steps: bool) {
+    if e.forcelink {
+        e.origin = e.msg_origins[0]
+        e.angles = e.msg_angles[0]
+        return
+    }
+    let f: f32 = frac
+    let d: q.Vec3 = e.msg_origins[0].sub(e.msg_origins[1])
+    if d.x > 100.0 || d.x < -100.0 || d.y > 100.0 || d.y < -100.0 || d.z > 100.0 || d.z < -100.0 {
+        // A teleport, not a motion.
+        f = 1.0
+        e.lerpflags = e.lerpflags | LERP_RESETMOVE
+    }
+    // R_SetupEntityTransform smooths these.
+    if steps && e.lerpflags & LERP_MOVESTEP != 0 { f = 1.0 }
+    e.origin = e.msg_origins[1].ma(f, d)
+    e.angles = turn(e.msg_angles[1], e.msg_angles[0], f)
+}
+
+/// The lights and particles of an entity's EF_ flags.
+fn entity_effects(mut cx: q.Ctx, mut c: Client, i: u64) {
+    let effects: i32 = c.ents[i].effects
+    if effects == 0 { return }
+    let org: q.Vec3 = c.ents[i].origin
+    let key: i32 = i.to_i32()
+    if effects & q.EF_BRIGHTFIELD != 0 { entity_particles(mut cx, mut c, org) }
+    if effects & q.EF_MUZZLEFLASH != 0 {
+        let at: u64 = alloc_light(mut c, key)
+        let dir: q.Vec3 = q.angle_vectors(c.ents[i].angles).forward
+        let more: i32 = cx.rng.next() & 31
+        c.lights[at].origin = q.v3(org.x, org.y, org.z + 16.0).ma(18.0, dir)
+        c.lights[at].radius = (200 + more).to_f32()
+        c.lights[at].minlight = 32.0
+        c.lights[at].die = (c.st.time + 0.1).to_f32()
+        // The flash is part of the model and looks bad when it is blended.
+        if cx.cv.f(.RLerpmodels) != 2.0 {
+            if key == c.st.viewentity { c.viewent.lerpflags = c.viewent.lerpflags | LERP_RESETANIM | LERP_RESETANIM2 }
+            else { c.ents[i].lerpflags = c.ents[i].lerpflags | LERP_RESETANIM | LERP_RESETANIM2 }
+        }
+    }
+    if effects & q.EF_BRIGHTLIGHT != 0 { entity_light(mut cx, mut c, key, q.v3(org.x, org.y, org.z + 16.0), 400, q.v3(1.0, 1.0, 1.0)) }
+    if effects & q.EF_DIMLIGHT != 0 { entity_light(mut cx, mut c, key, org, 200, q.v3(1.0, 1.0, 1.0)) }
+    if effects & EF_QEX_QUADLIGHT != 0 { entity_light(mut cx, mut c, key, org, 200, q.v3(0.25, 0.25, 1.0)) }
+    if effects & EF_QEX_PENTALIGHT != 0 { entity_light(mut cx, mut c, key, org, 200, q.v3(1.0, 0.25, 0.25)) }
+}
+
+/// A flickering light for this frame.
+fn entity_light(mut cx: q.Ctx, mut c: Client, key: i32, org: q.Vec3, radius: i32, color: q.Vec3) {
+    let at: u64 = alloc_light(mut c, key)
+    let more: i32 = cx.rng.next() & 31
+    c.lights[at].origin = org
+    c.lights[at].radius = (radius + more).to_f32()
+    c.lights[at].die = (c.st.time + 0.001).to_f32()
+    c.lights[at].color = color
+}
+
+fn entity_trail(mut cx: q.Ctx, mut c: Client, i: u64, flags: u32, from: q.Vec3) {
+    let kind: i32 = if flags & model.MF_GIB != 0 { 2 }
+        else if flags & model.MF_ZOMGIB != 0 { 4 }
+        else if flags & model.MF_TRACER != 0 { 3 }
+        else if flags & model.MF_TRACER2 != 0 { 5 }
+        else if flags & model.MF_ROCKET != 0 { 0 }
+        else if flags & model.MF_GRENADE != 0 { 1 }
+        else if flags & model.MF_TRACER3 != 0 { 6 }
+        else { 0 - 1 }
+    if kind < 0 { return }
+    let to: q.Vec3 = c.ents[i].origin
+    rocket_trail(mut cx, mut c, from, to, kind)
+    if kind == 0 {
+        let at: u64 = alloc_light(mut c, i.to_i32())
+        c.lights[at].origin = to
+        c.lights[at].radius = 200.0
+        c.lights[at].die = (c.st.time + 0.01).to_f32()
+    }
+}
+
+/// CL_ReadFromServer: advances client time by `cx.frametime`, reads packets or the demo, moves entities, beams, lights.
+pub fn read_from_server(mut cx: q.Ctx, mut c: Client) fails { q.Stop } {
+    // The host of the C source does this after it has drawn the last frame.
+    if c.cls.signon == SIGNONS { decay_lights(mut c) }
+    c.st.oldtime = c.st.time
+    c.st.time += cx.frametime
+    while c.cls.state == .Connected {
+        let next: Option<Vec<u8>> = get_message(mut cx, mut c)?
+        let .Some(data) = next else { break }
+        c.st.last_received_message = cx.realtime
+        parse_message(mut cx, mut c, move data)?
+    }
+    relink_entities(mut cx, mut c)
+    update_beams(mut cx, mut c)
+}
+
+/// CL_SendCmd: puts the player's movement and pending text into `outbox`. `move` comes from input.blood.
+pub fn send_cmd(mut cx: q.Ctx, mut c: Client) {
+    if c.cls.state != .Connected { return }
+    if c.cls.signon == SIGNONS { send_move(mut c) }
+    if c.cls.playing {
+        c.cls.message.clear()
+        return
+    }
+    if c.cls.message.is_empty() { return }
+    if !c.cls.can_send {
+        cx.dprint("CL_SendCmd: can't send\n")
+        return
+    }
+    let data: Vec<u8> = std.mem.take(mut c.cls.message.data)
+    c.cls.outbox.push(q.Packet { reliable: true, data: data })
+    c.cls.message.clear()
+}
+
+/// CL_SendMove
+fn send_move(mut c: Client) {
+    let m: q.Msg = q.Msg.new(128)
+    m.flags = c.st.protocolflags
+    m.byte(q.CLC_MOVE)
+    // The server measures the ping with it.
+    m.float(c.st.mtime[0].to_f32())
+    let a: q.Vec3 = c.st.viewangles
+    for i in 0..3 {
+        if c.st.protocol == q.PROTOCOL_NETQUAKE { m.angle(a.at(i)) } else { m.angle16(a.at(i)) }
+    }
+    m.short(c.st.cmd.forwardmove.to_i32())
+    m.short(c.st.cmd.sidemove.to_i32())
+    m.short(c.st.cmd.upmove.to_i32())
+    let (buttons, impulse) = take_buttons(mut c)
+    m.byte(buttons)
+    m.byte(impulse)
+    if c.cls.playing { return }
+    // The first two may hold keys from the last map.
+    c.st.movemessages += 1
+    if c.st.movemessages <= 2 { return }
+    c.cls.outbox.push(q.Packet { reliable: false, data: std.mem.take(mut m.data) })
+}
