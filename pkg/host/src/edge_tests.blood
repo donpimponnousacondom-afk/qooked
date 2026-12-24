@@ -90,3 +90,16 @@ test "setting the quality by command is a choice, and config.cfg brings back wha
         assert g.cx.cv.on(.RAutoquality) && g.cx.cv.i(.RQuality) == 1 && g.cx.cv.text(.RMeasured) == "Card (X)|size 1"
     }
 }
+
+test "quit asks in the middle of a game, but not on the command line" {
+    provide { std.sys.Host } {
+        assert command_line(["+map", "start", "+quit"]) == "map start; quit now"
+        let g = play("start")?
+        g.cx.cmd.add("quit\n")
+        settle(mut g, 2)
+        assert !g.quit && g.ui.dest == .Menu
+        g.cx.cmd.add("quit now\n")
+        settle(mut g, 2)
+        assert g.quit
+    }
+}

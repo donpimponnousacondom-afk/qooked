@@ -86,12 +86,12 @@ window() {
   wrong "no window"
   return 1
 }
-finish() { # CODE [SECONDS]: waits for the end of the game
+finish() { # CODE [SECONDS]: waits for the end of the game. "0 143" allows both
   local n code
   for ((n = 0; n < ${2:-20} * 10; n++)); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
   kill -0 "$run" 2>/dev/null && { wrong "it does not end"; kill "$run"; }
   wait "$run"; code=$?
-  [ $code = "$1" ] && ok "exit code $code" || wrong "exit code $code instead of $1"
+  [[ " $1 " = *" $code "* ]] && ok "exit code $code" || wrong "exit code $code instead of $1"
 }
 tick() { # the game has worked off all keys up to here, however slow it is: F8 makes it say so, see start
   local n end=$((SECONDS + 60)) had
@@ -311,7 +311,7 @@ window_() { # what a window manager does to a swapchain, and ends at bad moments
   for n in 0.2 0.8 1.5 3; do                         # and of the start
     start "early_$n" --validate +map "$map"
     sleep "$n"; kill -TERM "$run"
-    finish 0 90
+    finish "0 143" 90                                # 143: the signal was there before the program could watch for it
     quiet
   done
   start at_once --validate +map "$map" +quit

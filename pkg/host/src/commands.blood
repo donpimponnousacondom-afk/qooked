@@ -89,7 +89,7 @@ priv fn Game.host_command(mut g: Game, name: str, a: q.Args) -> bool fails { q.S
         "set" => g.set(a, false)
         "seta" => g.set(a, true)
         "version" => g.cx.print("Qooked, a port of Quake 1.09 to Blood\n")
-        "quit" => g.ask_quit()?
+        "quit" => g.ask_quit(a.len() > 1 && a.at(1) == "now")?
         "writeconfig" => {
             let path: str = if a.len() > 1 { with_extension(a.at(1), ".cfg") } else { "config.cfg" }
             if good_path(path) { g.write(path, g.config()) }
@@ -247,9 +247,9 @@ priv fn Game.ban(mut g: Game, a: q.Args) fails { q.Stop } {
     g.cx.print(text)
 }
 
-/// Host_Quit_f: asks first, unless the console is open.
-priv fn Game.ask_quit(mut g: Game) fails { q.Stop } {
-    if g.ui.dest != .Console && !g.dedicated {
+/// Host_Quit_f: asks first, unless the console is open. `quit now` never asks.
+priv fn Game.ask_quit(mut g: Game, now: bool) fails { q.Stop } {
+    if !now && g.ui.dest != .Console && !g.dedicated {
         let asked: bool = ui.menu_open(mut g.cx, mut g.ui, g.cl, "menu_quit")
         if asked { return }
     }
