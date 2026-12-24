@@ -45,7 +45,8 @@ pub fn Game.execute(mut g: Game, line: str) fails { q.Stop } {
     if demo { return }
     if g.cx.cmd.alias(name) is .Some(text) { g.cx.cmd.insert(text); return }
     if g.cvar_line(a) { return }
-    g.cx.print("Unknown command \"${a.argv[0]}\"\n")
+    // The first frame runs config files, and those of LibreQuake are full of settings of other engines.
+    if g.cx.framecount == 0 { g.cx.dprint("Unknown command \"${a.argv[0]}\"\n") } else { g.cx.print("Unknown command \"${a.argv[0]}\"\n") }
 }
 
 /// Host_InitCommands, Cmd_Init, Cvar_Init, NET_Init: true if there is such a command.
