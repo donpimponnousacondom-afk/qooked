@@ -145,7 +145,7 @@ priv fn open_proof(o: ShotOptions, sets: Vec<str>) -> Proof needs { std.sys.Fs, 
 
 priv fn proof_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
     // Only what direct light needs, and no jitter: pixels are to stay the same.
-    let l: Proof = open_proof(o, ["r_quality 2", "r_scale 1", "r_taa 0", "r_gi 0", "r_reflections 0", "r_fog 0", "r_bloom 0"])?
+    let l: Proof = open_proof(o, ["r_quality 2", "r_renderscale 1", "r_taa 0", "r_gi 0", "r_reflections 0", "r_fog 0", "r_bloom 0"])?
     let w: u64 = o.w.to_u64()
     let h: u64 = o.h.to_u64()
 
@@ -211,7 +211,7 @@ priv fn proof_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
 /// Direct light, bounced light and the light map of a view, mean luminance where the light map knows something (128 in it: 1), and a sheet
 /// of the picture, the three, and the shine. blood build balance.main -o build/balance; the options are those of shot.
 priv fn balance_run(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, gpu.Vk, render.Pod } fails { ShotError, render.RenderError } {
-    let l: Proof = open_proof(o, ["r_quality 2", "r_scale 1"])?
+    let l: Proof = open_proof(o, ["r_quality 2", "r_renderscale 1"])?
     for n in 0..o.frames { l.draw((o.frames - 1 - n).to_f32(), n == 0, o.time)? }
     let lit: Lit = l.lit()?
     let around: Vec<f32> = l.read(l.r.fr.d.img.indirect_diff)?
