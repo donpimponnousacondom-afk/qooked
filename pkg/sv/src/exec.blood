@@ -16,7 +16,7 @@ pub fn execute(mut cx: q.Ctx, mut sv: Server, func: u32) fails { q.Stop } {
     let first: i32 = sv.vm.funcs[func].first
     if first < 0 {
         // Map text or a think field that names a builtin. C runs whatever lies before the statements.
-        call_or_unwind(mut cx, mut sv, (0 - first).to_u32())?
+        call_or_unwind(mut cx, mut sv, (0i64 - first.to_i64()).to_u32())?
         return
     }
     let depth: u32 = sv.vm.enter(func)

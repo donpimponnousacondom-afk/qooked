@@ -62,6 +62,8 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         g.ui.dest = .Game
         g.cl.cls.demonum = -1
         g.cx.cmd.add("sv_protocol ${o.get("--protocol", "666")}\nskill ${o.get("--skill", "1")}\n")
+        // Where Qooked's settings start differently from QuakeSpasm's.
+        g.cx.cmd.add("cl_alwaysrun 0\nv_gunkick 1\nm_forward 1\nhostname UNNAMED\nhost_maxfps 72\ncrosshair 0\n")
     } else if o.has("--map") || o.has("--demo") {
         // Settings as in the real program, but no demo loop.
         g.cl.cls.demonum = -1
