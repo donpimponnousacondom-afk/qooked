@@ -460,16 +460,20 @@ priv fn Desk.picture(mut d: Desk, now: u64, shots: Vec<str>) needs { std.sys.Fs,
     for name in shots { d.shot(name) }
 }
 
+/// The next name for a picture in this folder. Empty when all numbers are taken.
+fn free_name(dir: str) -> str needs { std.sys.Fs } {
+    for n in 10000u32..20000 {
+        let digits: str = "$n"
+        let name: str = "qooked${digits[1..]}.png"
+        if !(std.sys.Fs.exists("$dir/$name") ?? false) { return name }
+    }
+    ""
+}
+
 /// SCR_ScreenShot_f
 priv fn Desk.shot(mut d: Desk, name: str) needs { std.sys.Fs, gpu.Vk } {
-    let file: str = name.clone()
-    let n: u64 = 0
-    while file.is_empty() {
-        let digits: str = "${10000 + n}"
-        let next: str = "qooked${digits[1..]}.png"
-        if !(std.sys.Fs.exists("${d.g.cx.files.save_dir}/$next") ?? false) || n > 8999 { file = next }
-        n += 1
-    }
+    let file: str = if name.is_empty() { free_name(d.g.cx.files.save_dir) } else { name.clone() }
+    if file.is_empty() { d.g.cx.print("No picture: ${d.g.cx.files.save_dir} has qooked0000.png to qooked9999.png already\n"); return }
     try {
         let (w, h, px) = d.r.picture()?
         // If it fails the console says why.

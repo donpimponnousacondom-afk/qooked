@@ -209,3 +209,21 @@ test "the window opens as config.cfg says, then autoexec.cfg, then the command l
     let own: qooked.Ready = qooked.Ready { o: qooked.options(["+vid_width", "1100"])?, setup: qooked.gamedir.Setup {}, files: move f }
     assert first_mode(own) == Mode { w: 1100, h: 700, full: true }
 }
+
+test "pictures get the next free number, and none is overwritten when there is none" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-shots")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir: str = t.path()
+        assert free_name("$dir/none") == "qooked0000.png" && free_name(dir) == "qooked0000.png"
+        for n in 10000u32..20000 {
+            let digits: str = "$n"
+            std.sys.Fs.write("$dir/qooked${digits[1..]}.png", [])?
+        }
+        assert free_name(dir) == ""
+        std.sys.Fs.remove("$dir/qooked9999.png")?
+        assert free_name(dir) == "qooked9999.png"
+        std.sys.Fs.remove("$dir/qooked0012.png")?
+        assert free_name(dir) == "qooked0012.png"
+    }
+}
