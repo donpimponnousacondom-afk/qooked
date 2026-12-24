@@ -56,4 +56,6 @@ void main() {
   o_z = dot(pos - F.eye, F.fwd);
   o_air = fx_fog(mid);
   o_light = p.kind == FX_PICTURE || p.kind == FX_BUBBLE || p.kind == FX_BOOM ? fx_light(mid, p.b, p.kind == FX_BOOM ? p.size * 0.8 : 0.0) : vec3(0);
+  // Along a beam all its halos lie over each other: weaker there, so that they do not add up to a white ball before the gun.
+  if (p.kind == FX_HALO) o_light = vec3(mix(0.10, 1.0, length(cross(normalize(mid - F.eye), normalize(p.dir)))));
 }
