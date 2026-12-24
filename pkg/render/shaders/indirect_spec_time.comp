@@ -108,13 +108,11 @@ void main() {
     float longest = mix(10.0, 31.0, smoothstep(0.05, 0.35, p.rough));
     n = min(n, longest);
     // As in indirect_diff_time.comp: forget the past when the last few frames differ from it by more than noise.
-    float k = 1.0 / (n + 1.0);
     quick = mix(m.x, m1, 0.25);
-    float all = mix(m.y, m2, k);
-    float noise = sqrt(max(all - m.w * m.w, 0.0) / (7.0 * max(n1, 1.0))) + 0.25 * spread / sqrt(max(n1, 1.0));
+    float noise = sqrt(max(m.y - m.w * m.w, 0.0) / (7.0 * max(n1, 1.0))) + 0.25 * spread / sqrt(max(n1, 1.0));
     float off = max(0.0, abs(quick - m.w) - 2.0 * noise) / max(max(quick, m.w), 1e-4);
-    n *= 1.0 - smoothstep(0.06, 0.22, off);
-    k = 1.0 / (n + 1.0);
+    n *= 1.0 - smoothstep(0.04, 0.12, off);
+    float k = 1.0 / (n + 1.0);
     square = mix(m.y, m2, k);
     slow = mix(m.w, m1, k);
     now = mix(was.rgb, now, k);

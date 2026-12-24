@@ -45,12 +45,11 @@ void main() {
   if (!lit) indirect.rgb = plain_light(p, ray);
 
   float nov = max(dot(p.n, p.v), 0.02);
-  vec2 k = env_brdf(p.rough, nov);
   vec3 mirror = F.img.indirect_spec != 0 ? FETCH(F.img.indirect_spec, px).rgb : (direct + indirect.rgb) * 0.5;
   // indirect_spec knows what stands in the way of a mirror ray; only the cavities of the relief are missing there.
   float occ = mix(1.0, p.cavity, 0.5);
 
-  vec3 c = diffuse_color(p) * (direct + indirect.rgb * p.cavity) + shine + mirror * (specular_color(p) * k.x + k.y) * occ;
+  vec3 c = diffuse_color(p) * (direct + indirect.rgb * p.cavity) + shine + mirror * env_share(specular_color(p), p.rough, nov) * occ;
   float moves = 0.0;
   if (F.img.gb_glow != 0) {
     vec3 glow = FETCH(F.img.gb_glow, px).rgb;
