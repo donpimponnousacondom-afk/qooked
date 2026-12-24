@@ -49,7 +49,8 @@ closer than 5 units to one, the program stops and says where. In the game, `setp
 ## The trailer
 
 Everything is in `tools/film/scenes.json`: the shots, where they are cut, letters, music. `make.py` needs ffmpeg, Python with numpy,
-scipy and Pillow, the font Cantarell (Debian: `fonts-cantarell`), and the game data of LibreQuake in `data`, with its music.
+scipy and Pillow, the font Cantarell (Debian: `fonts-cantarell`), the game data of LibreQuake in `data`, with its music, and a photographed
+sky over the castle (`tools/get-skies.sh moon`).
 
     tools/film/make.py --preview          the whole film small, with cheap light: a few minutes
     tools/film/make.py --list             the parts of the work
@@ -93,4 +94,5 @@ written lies in `letters` in the scenes file, with times in seconds of the film.
 
 Pictures and sounds come out of our own engine. Maps, monsters, sounds and music: [LibreQuake](https://github.com/lavenderdotpet/LibreQuake),
 BSD 3-clause licence, copyright 2019-2023 contributors to the LibreQuake project; its credits name Futuretime23, Markie Music and John S.
-Weekley as musicians, not who made which track. Chainsaw: our own. Letters: Cantarell, SIL Open Font License 1.1.
+Weekley as musicians, not who made which track. Chainsaw: our own. The sky over the castle: Kloppenheim 02 (Pure Sky) by Greg Zaal, sky
+edits by Jarod Guest, [Poly Haven](https://polyhaven.com/a/kloppenheim_02_puresky), CC0. Letters: Cantarell, SIL Open Font License 1.1.
