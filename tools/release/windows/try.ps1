@@ -57,20 +57,20 @@ if ($Part -ne "errors") {
 "vulkan-1.dll of the system: $(Test-Path C:\Windows\System32\vulkan-1.dll)"
 
 if ($Part -eq "play") {
-    # A script for the console: some pictures until the map is there and drawn, then what a player would type.
+    # `quit` asks first, unless the console is open. A script for the console: some pictures until the map is there and drawn, then what a player would type.
     New-Item -ItemType Directory "$home_\id1" -Force | Out-Null
     $w = "wait;" * 20
-    Set-Content "$home_\id1\autoexec.cfg" "alias w20 `"$w`"`nalias show `"w20;w20;w20;screenshot;wait;wait;impulse 1;w20;w20;screenshot;wait;wait;save try;wait;wait;sensitivity 7;quit`""
+    Set-Content "$home_\id1\autoexec.cfg" "alias w20 `"$w`"`nalias show `"w20;w20;w20;screenshot;wait;wait;impulse 1;w20;w20;screenshot;wait;wait;save try;wait;wait;sensitivity 7;toggleconsole;wait;quit`""
     $p = Start-Game -options "-window", "-width", "320", "-height", "200", "-condebug", "+r_quality", "0", "+map", "lq_e1m1", "+show"
-    foreach ($s in 10, 40) { Start-Sleep $s; if (!$p.HasExited) { Desktop "play-$s" } }
-    Ends $p 330 0 "play"
+    foreach ($s in 10, 30) { Start-Sleep $s; if (!$p.HasExited) { Desktop "play-$s" } }
+    Ends $p 150 0 "play"
     Log "play"
     Get-ChildItem $home_ -Recurse -File | Format-Table FullName, Length -AutoSize | Out-String -Width 200
     Copy-Item "$home_\id1\*" $Out -Recurse
     foreach ($f in "config.cfg", "try.sav", "qooked0000.png", "qooked0001.png", "history.txt") { if (!(Test-Path "$home_\id1\$f")) { Wrong "play: there is no $f" } }
     # The second time: files are replaced, the settings are still there.
-    Set-Content "$home_\id1\autoexec.cfg" "alias show `"wait;wait;crosshair 0;quit`""
-    Ends (Start-Game -options "-window", "-width", "320", "-height", "200", "+map", "lq_e1m1", "+show") 150 0 "again"
+    Set-Content "$home_\id1\autoexec.cfg" "alias show `"wait;wait;crosshair 0;toggleconsole;wait;quit`""
+    Ends (Start-Game -options "-window", "-width", "320", "-height", "200", "+map", "lq_e1m1", "+show") 90 0 "again"
     Log "again"
     if (!(Select-String -Quiet 'sensitivity "7"' "$home_\id1\config.cfg")) { Wrong "again: the settings were lost" }
     if (!(Test-Path "$home_\qooked.previous.log")) { Wrong "again: there is no qooked.previous.log" }
@@ -78,7 +78,7 @@ if ($Part -eq "play") {
 }
 if ($Part -eq "title") {
     $p = Start-Game
-    foreach ($s in 15, 45, 90) { Start-Sleep $s; if (!$p.HasExited) { $p.Refresh(); "after $s more seconds: '$($p.MainWindowTitle)', answers: $($p.Responding), $([int]($p.PeakWorkingSet64 / 1MB)) MB"; Desktop "title-$s" } }
+    foreach ($s in 15, 25, 30) { Start-Sleep $s; if (!$p.HasExited) { $p.Refresh(); "after $s more seconds: '$($p.MainWindowTitle)', answers: $($p.Responding), $([int]($p.PeakWorkingSet64 / 1MB)) MB"; Desktop "title-$s" } }
     if ($p.HasExited) { Wrong "title: it ended by itself with $($p.ExitCode)" } else { $null = $p.CloseMainWindow(); Ends $p 60 0 "title" }
     Log "title"
 }

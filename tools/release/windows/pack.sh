@@ -50,7 +50,7 @@ cp "$src/LICENSE.txt" "$dir/licenses/SDL3.txt"
   echo "SDL $sdl holds parts by others. These are their notices."
   printf '\n\nsrc/video/yuv2rgb\n\n'; cat "$src/src/video/yuv2rgb/LICENSE"
   printf '\n\nsrc/libm\n\n'; awk '/\/\*/ { on = 1 } on { print } on && /\*\// { exit }' "$src/src/libm/e_pow.c"
-  printf '\n\nsrc/hidapi\n\n'; cat "$src"/src/hidapi/LICENSE*.txt
+  printf '\n\nsrc/hidapi\n\n'; cat "$src/src/hidapi/LICENSE.txt" "$src/src/hidapi/LICENSE-bsd.txt"
 } > "$dir/licenses/SDL3-parts.txt"
 [ "$(grep -ci copyright "$dir/licenses/SDL3-parts.txt")" -ge 3 ] || stop "a notice of SDL3 is missing"
 
