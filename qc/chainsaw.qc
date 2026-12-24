@@ -353,6 +353,14 @@ float() Saw_Bite =
 		if (trace_fraction == 1)
 			return FALSE;
 
+		// Who has just died stands in the way for a moment longer. That is still meat, and no wall.
+		if (trace_ent.flags & (FL_MONSTER | FL_CLIENT))
+		{
+			Saw_Blood (trace_endpos - v_forward * 4, damage);
+			Saw_Grind ("weapons/saw_flesh.wav", 0.4);
+			return TRUE;
+		}
+
 		// wall, door, machine
 		Saw_Sparks (trace_endpos - v_forward * 2);
 

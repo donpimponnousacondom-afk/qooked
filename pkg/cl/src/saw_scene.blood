@@ -112,7 +112,7 @@ priv fn meet(mut s: q.Saw, eye: q.Vec3) {
     // What is behind the surface would not be seen: to the place of the wall that hides it.
     let deep: f32 = s.wall.sub(s.at).dot(s.normal)
     let high: f32 = eye.sub(s.at).dot(s.normal)
-    if deep > 0.0 && high > deep + 0.5 { s.at = s.at.ma(deep / high, eye.sub(s.at)) }
+    if deep > 0.0 && high > deep + 0.5 { s.at = s.at.ma(std.f32.min(deep / high, 0.4), eye.sub(s.at)) }
     s.wall = s.at.ma(s.wall.sub(s.at).dot(s.normal), s.normal)
 }
 
