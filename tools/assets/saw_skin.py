@@ -206,7 +206,7 @@ def paint(m, scale, size, own_ao=True, pictures=4):
     for k in range(pictures):
         pic = np.zeros((H, W, 3), "f4")
         pic[todo] = rgb[k] * light[:, None]
-        idx = quantise(pic, USABLE)
+        idx = quantise(pic, USABLE, dither=3.0)
         g = np.zeros((H, W)); g[todo] = glow[k]
         b = np.tile([[-0.25, 0.25], [0.0, -0.5]], (H // 2 + 1, W // 2 + 1))[:H, :W]
         idx = np.where(g > 0.12, np.clip(np.rint(225 + g * 12.5 + b), 225, 238), idx).astype(np.uint8)

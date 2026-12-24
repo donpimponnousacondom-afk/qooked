@@ -196,7 +196,7 @@ void(vector org, float damage) Saw_Blood =
 
 	side = crandom ();
 
-	dir = v_right * side * 90 + v_up * (50 + random () * 60) - v_forward * 40;
+	dir = v_right * side * 90 + v_up * (50 + random () * 60) - v_forward * 15;
 	particle (org, dir * 0.1, 73, damage * 2);
 
 	dir = v_forward * 60 - v_right * side * 60 - v_up * 30;
@@ -255,12 +255,13 @@ entity() Saw_FindFallen =
 	spot = self.origin + v_forward * 40;
 	spot_z = self.origin_z - 10;
 
-	head = findradius (spot, 48);
+	// findradius leaves out everything that is SOLID_NOT, so go through all zombies
+	head = find (world, classname, "monster_zombie");
 	while (head)
 	{
-		if (head.classname == "monster_zombie" && head.health > 0 && head.solid == SOLID_NOT)
+		if (head.solid == SOLID_NOT && head.health > 0 && vlen (head.origin - spot) < 48)
 			return head;
-		head = head.chain;
+		head = find (head, classname, "monster_zombie");
 	}
 
 	return world;
