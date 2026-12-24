@@ -124,7 +124,7 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
     s.drawn = average
     fr.d.img.env = if cx.cv.on(.RIbl) { s.env } else { 0 }
     fr.d.img.env_mips = ENV_MIPS
-    fr.d.spare[3] = gpu.Vk.buf_addr(s.buf)
+    fr.d.spare[1] = gpu.Vk.buf_addr(s.buf)
 }
 
 priv fn Sky.no_pano(mut s: Sky) needs { gpu.Vk } {

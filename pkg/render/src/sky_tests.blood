@@ -108,7 +108,7 @@ fn check_skies(names: [str]) needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys
             assert near(a, whole, 0.03)
         }
         if pictures {
-            let a: u64 = fr.d.spare[3]
+            let a: u64 = fr.d.spare[1]
             let lo: u32 = (a & 0xffff_ffff).to_u32()
             let hi: u32 = (a >> 32).to_u32()
             gpu.Vk.barrier()

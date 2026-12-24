@@ -1,0 +1,114 @@
+// The order of things from frame to frame, with the stage of geometry_tests.blood: what a pass remembers after it stood still, a window that
+// changes its kind, a view that is not in the middle of the window.
+namespace render
+
+/// Draws one frame from the place of the fight.
+fn turn_draw(mut s: GeoStage, v: q.View, set: [(str, str)]) needs { gpu.Vk, Pod } fails { RenderError } {
+    for (name, to) in set { let _ = s.cx.cv.set_name(name, to) }
+    let .Some(world) = s.models.load_world(mut s.cx, "maps/lq_e1m1.bsp") else { fail RenderError { why: "no map" } }
+    let sc: q.Scene = q.Scene { world: .Some(world), map_serial: 1, time: 1.0, dt: 0.02, view: v }
+    let st: u32 = s.r.frame(mut s.cx, s.models, sc, [], [], GEO_W, GEO_H)?
+    assert st == gpu.FRAME_OK
+}
+const TURN_VIEW: q.View = q.View { org: q.Vec3 { x: 177.0, y: -471.0, z: 217.0 }, angles: q.Vec3 { x: 26.0, y: 269.0 }, w: 160.0, h: 96.0, fov_x: 90.0, fov_y: 61.93 }
+
+/// The numbers of an image of the rendered size, four for each pixel.
+fn turn_image(s: GeoStage, img: u32) -> Vec<f32> needs { gpu.Vk } {
+    let out: Vec<f32> = Vec.filled(GEO_W.to_u64() * GEO_H.to_u64() * 4, 0.0)
+    assert gpu.Vk.img_get_f32(img, 0, 0, mut out) == 0
+    out
+}
+fn turn_most(px: Vec<f32>, channel: u64) -> f32 {
+    let most: f32 = 0.0
+    for i in 0..px.len() / 4 { most = std.f32.max(most, px[i * 4 + channel]) }
+    most
+}
+fn turn_end(mut s: GeoStage) needs { gpu.Vk } {
+    let st: gpu.Stats = gpu.Stats {}
+    gpu.Vk.stats(mut st)
+    let said: str = gpu.Vk.validation().to_str() ?? "?"
+    if said != "" { dbg(said) }
+    assert st.validation == 0 && st.errors == 0
+    s.r.close()
+}
+
+test "scene: mirrors and shadows that were off begin without a past" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1"], [])?
+        // The map comes with the small textures of quality 1. More surfaces mirror with 3.
+        turn_draw(mut s, TURN_VIEW, [])?
+        for _ in 0..3 { turn_draw(mut s, TURN_VIEW, [("r_quality", "3")])? }
+        // How many frames a pixel has gathered.
+        assert turn_most(turn_image(s, s.r.indirect.sm[1 - s.r.indirect.now]), 2) == 3.0
+        assert turn_most(turn_image(s, s.r.direct.moments[1 - s.r.direct.turn]), 2) == 3.0
+        turn_draw(mut s, TURN_VIEW, [("r_reflections", "0"), ("r_shadows", "0")])?
+        turn_draw(mut s, TURN_VIEW, [("r_reflections", "1"), ("r_shadows", "1")])?
+        let mirrors: f32 = turn_most(turn_image(s, s.r.indirect.sm[1 - s.r.indirect.now]), 2)
+        let shadows: f32 = turn_most(turn_image(s, s.r.direct.moments[1 - s.r.direct.turn]), 2)
+        std.sys.Stdio.eprintln("frames gathered: mirrors $mirrors, shadows $shadows")
+        assert mirrors == 1.0 && shadows == 1.0
+        turn_end(mut s)
+    }
+}
+
+test "scene: a window that turns to HDR and back gets its picture, without a map too" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1"], [])?
+        let quad: q.Quad = q.Quad { x: 0.0, y: 0.0, w: 80.0, h: 96.0, pic: q.NO_PIC }
+        for kind in [0u32, 1, 2, 0] {
+            // What a new swapchain would say.
+            s.r.info.swap_hdr = kind
+            assert s.r.frame(mut s.cx, s.models, q.Scene {}, [quad], [], GEO_W, GEO_H)? == gpu.FRAME_OK
+            let (w, h, px) = s.r.picture()?
+            assert w == GEO_W && h == GEO_H && px[0] > 200 && px[(GEO_W.to_u64() - 1) * 4] < 10
+        }
+        turn_end(mut s)
+    }
+}
+
+test "scene: the camera looks at the middle of its view, not of the window" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1"], [])?
+        // A status bar of 24 lines below, a frame of 10 pixels at the left only.
+        let v: q.View = TURN_VIEW
+        v.x = 10.0
+        v.w = 150.0
+        v.h = 72.0
+        v.fov_y = 53.13
+        turn_draw(mut s, v, [("r_debug", "23")])?
+        let m: [f32; 16] = s.r.fr.d.still_view_proj
+        let p: q.Vec3 = v.org.ma(100.0, q.angle_vectors(v.angles).forward)
+        let o: [f32; 4] = [0.0; 4]
+        for r in 0u64..4 { o[r] = m[r] * p.x + m[4 + r] * p.y + m[8 + r] * p.z + m[12 + r] }
+        let x: f32 = (0.5 + 0.5 * o[0] / o[3]) * 160.0
+        let y: f32 = (0.5 + 0.5 * o[1] / o[3]) * 96.0
+        std.sys.Stdio.eprintln("the camera looks at pixel $x $y")
+        assert (x - 85.0).abs() < 0.01 && (y - 36.0).abs() < 0.01
+        // Rays through the pixels still meet what is drawn there.
+        let (_, _, px) = s.r.picture()?
+        let off: u64 = 0
+        for i in 0..px.len() / 4 { if px[i * 4] > 25 || px[i * 4 + 1] > 25 || px[i * 4 + 2] > 25 { off += 1 } }
+        assert off < 8
+        turn_end(mut s)
+    }
+}
+
+test "scene: without rays corners get darker, never brighter, and no mirror takes light away" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let s: GeoStage = geo_open(["lq_e1m1"], [])?
+        turn_draw(mut s, TURN_VIEW, [("r_quality", "0"), ("r_contact", "0"), ("r_fog", "0"), ("r_ao", "0")])?
+        let plain: Vec<f32> = turn_image(s, s.r.fr.d.img.hdr)
+        turn_draw(mut s, TURN_VIEW, [("r_ao", "1")])?
+        let shaded: Vec<f32> = turn_image(s, s.r.fr.d.img.hdr)
+        let (before, after, brighter, less): (f64, f64, u64, u64) = (0.0, 0.0, 0, 0)
+        for i in 0..plain.len() / 4 {
+            before += plain[i * 4 + 1].to_f64()
+            after += shaded[i * 4 + 1].to_f64()
+            if shaded[i * 4 + 1] > plain[i * 4 + 1] * 1.01 + 0.0001 { brighter += 1 }
+        }
+        for x in turn_image(s, s.r.fr.d.img.indirect_spec) { if x < 0.0 { less += 1 } }
+        std.sys.Stdio.eprintln("light with r_ao ${after / before} of that without, $brighter pixels brighter, $less mirrors below 0")
+        assert after < before * 0.97 && after > before * 0.6 && brighter == 0 && less == 0
+        turn_end(mut s)
+    }
+}

@@ -206,7 +206,9 @@ layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Fra
   Lights lights;           // map lights first, then moving ones
   Uvec2s light_cells;      // light grid: first item and number of items per cell
   Uints light_items;       // numbers of lights
-  uint64_t spare[4];
+  vec2 shift;              // where the middle of the view lies, -1..1: not 0 when a status bar takes a part of the window
+  vec2 prev_shift;
+  uint64_t spare[2];
 
   mat4 view_proj;          // world to clip space, with this frame's jitter. Reversed depth: 1 near, 0 far away
   mat4 prev_view_proj;     // the last frame's, without jitter

@@ -92,10 +92,13 @@ pub fn Geometry.begin(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene
     if fr.cut_size || sc.cut || !g.started { fr.cut = true }
     g.was = g.cam
     g.cam = camera_of(sc.view)
-    // A picture smaller than the window (viewsize): the angles are those of the part. The rest is hidden behind the frame.
+    // A picture smaller than the window (viewsize, a status bar that hides what is behind it): the angles are those of the part, and the
+    // camera looks at its middle, where the crosshair is. The rest is hidden behind the frame.
     if sc.view.w >= 1.0 && sc.view.h >= 1.0 {
         g.cam.tan_x *= std.num.max(1.0, w.to_f32() / sc.view.w)
         g.cam.tan_y *= std.num.max(1.0, h.to_f32() / sc.view.h)
+        g.cam.shift_x = std.f32.clamp((2.0 * sc.view.x + sc.view.w) / w.to_f32() - 1.0, -1.0, 1.0)
+        g.cam.shift_y = std.f32.clamp((2.0 * sc.view.y + sc.view.h) / h.to_f32() - 1.0, -1.0, 1.0)
     }
     if fr.cut { g.was = g.cam }
     g.started = true
@@ -122,12 +125,14 @@ pub fn Geometry.begin(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene
     fr.d.up = c.up
     fr.d.tan_x = c.tan_x
     fr.d.tan_y = c.tan_y
+    fr.d.shift = [c.shift_x, c.shift_y]
     fr.d.prev_eye = p.eye
     fr.d.prev_fwd = p.fwd
     fr.d.prev_right = p.right
     fr.d.prev_up = p.up
     fr.d.prev_tan_x = p.tan_x
     fr.d.prev_tan_y = p.tan_y
+    fr.d.prev_shift = [p.shift_x, p.shift_y]
     fr.d.time = (sc.time - std.f64.floor(sc.time / 3600.0) * 3600.0).to_f32()
     fr.d.dt = sc.dt
     fr.d.contents = sc.contents

@@ -10,6 +10,9 @@ pub struct Camera {
     pub up: q.Vec3 = q.Vec3 { z: 1.0 }
     pub tan_x: f32 = 1.0
     pub tan_y: f32 = 1.0
+    /// Where the picture has the point that the camera looks at, -1..1 across and down. 0: in its middle.
+    pub shift_x: f32 = 0.0
+    pub shift_y: f32 = 0.0
 }
 
 pub fn camera_of(v: q.View) -> Camera {
@@ -20,8 +23,8 @@ priv fn half_tan(degrees: f32) -> f32 { std.f32.tan(std.f32.clamp(degrees, 1.0, 
 
 /// World to clip space in columns. Depth is `near` / view depth, y points down. `jx`, `jy`: shift of the picture in clip units.
 pub fn Camera.matrix(c: Camera, near: f32, jx: f32, jy: f32) -> [f32; 16] {
-    let x: q.Vec3 = c.right.scale(1.0 / c.tan_x).ma(jx, c.fwd)
-    let y: q.Vec3 = c.up.scale(-1.0 / c.tan_y).ma(jy, c.fwd)
+    let x: q.Vec3 = c.right.scale(1.0 / c.tan_x).ma(jx + c.shift_x, c.fwd)
+    let y: q.Vec3 = c.up.scale(-1.0 / c.tan_y).ma(jy + c.shift_y, c.fwd)
     [x.x, y.x, 0.0, c.fwd.x, x.y, y.y, 0.0, c.fwd.y, x.z, y.z, 0.0, c.fwd.z, 0.0 - x.dot(c.eye), 0.0 - y.dot(c.eye), near, 0.0 - c.fwd.dot(c.eye)]
 }
 
@@ -29,9 +32,12 @@ pub fn Camera.matrix(c: Camera, near: f32, jx: f32, jy: f32) -> [f32; 16] {
 pub fn Camera.sees(c: Camera, mins: q.Vec3, maxs: q.Vec3) -> bool {
     let mid: q.Vec3 = mins.add(maxs).scale(0.5).sub(c.eye)
     let half: q.Vec3 = maxs.sub(mins).scale(0.5)
-    let side: q.Vec3 = c.fwd.scale(c.tan_x)
-    let high: q.Vec3 = c.fwd.scale(c.tan_y)
-    reaches(c.fwd, mid, half) && reaches(side.add(c.right), mid, half) && reaches(side.sub(c.right), mid, half) && reaches(high.add(c.up), mid, half) && reaches(high.sub(c.up), mid, half)
+    // A picture whose middle is shifted sees less to one side and more to the other.
+    let left: q.Vec3 = c.fwd.scale(c.tan_x * (1.0 + c.shift_x)).add(c.right)
+    let right: q.Vec3 = c.fwd.scale(c.tan_x * (1.0 - c.shift_x)).sub(c.right)
+    let below: q.Vec3 = c.fwd.scale(c.tan_y * (1.0 - c.shift_y)).add(c.up)
+    let above: q.Vec3 = c.fwd.scale(c.tan_y * (1.0 + c.shift_y)).sub(c.up)
+    reaches(c.fwd, mid, half) && reaches(left, mid, half) && reaches(right, mid, half) && reaches(below, mid, half) && reaches(above, mid, half)
 }
 @inline
 priv fn reaches(n: q.Vec3, mid: q.Vec3, half: q.Vec3) -> bool {
