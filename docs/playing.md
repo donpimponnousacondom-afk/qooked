@@ -25,7 +25,9 @@ cd qooked-*-linux-x86_64-librequake
 
 `./add-to-menu.sh` puts Qooked into the menu of your desktop, `./add-to-menu.sh --remove` takes it out again.
 
-Then choose Single Player and New Game. The first map is a hall: one of four gates sets the skill, the gates behind it lead to the episodes.
+Then choose Solo and New Game. The first map is a hall: three gates set the skill, the gates behind them lead to the episodes.
+
+The words of the big menus are pictures of the game data. With the original it says Single Player instead of Solo, Multiplayer instead of Online, and Help instead of Manual.
 
 ## Game data
 
@@ -38,7 +40,7 @@ Qooked is a program. Levels, monsters, sounds and pictures are separate files, i
 tools/get-data.sh       # in the source code
 ```
 
-**Your own Quake** works too. Qooked finds the one of Steam by itself, the version of 2021 included, as long as no other data comes first in the list below. For any other copy, name the folder that holds `id1`:
+**Your own Quake** works too. Qooked finds the one of Steam by itself, as long as no other data comes first in the list below. For any other copy, name the folder that holds `id1`:
 
 ```sh
 ./qooked -basedir ~/games/quake        # holds id1/pak0.pak and id1/pak1.pak
@@ -133,7 +135,7 @@ LibreQuake's `default.cfg` sets a few of them itself before that (your name to "
 
 ### Picture
 
-`r_quality` is the one to start with. In the menu it is Options, Graphics, Quality, and there it also turns the switches of the table below on or off.
+`r_quality` is the one to start with. Change it in the menu, under Options, Graphics, Quality: there it also turns the switches of the table below on or off, so that you get what this table says. Typed in the console it leaves them as they are.
 
 | `r_quality` | Pixels computed | Light |
 |---|---|---|
@@ -181,6 +183,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_decals` | 1 | burns, bullet holes and blood on the walls |
 | `r_lerpmodels`, `r_lerpmove` | 1 | monsters move smoothly; 0 is jerky as in 1996 |
 | `r_dynamic` | 1 | explosions and muzzle flashes light the room |
+| `r_reference` | 0 | for still pictures: 1 follows the light along all its ways and gathers it while nothing moves and no lamp flickers (`pause` helps). Needs ray tracing, is slow |
 | `r_speeds` | 0 | 1 prints once a second how many milliseconds the graphics card needs for each part of the picture |
 
 These have a name, and some have a row in the menu, but they change nothing yet:
@@ -208,8 +211,7 @@ Resolution and mode change with Options, Video, Apply, or with `vid_restart` in 
 | `r_sdr_white` | 203 | HDR: brightness of menus and white walls in nits |
 | `r_hdr_peak` | 1000 | HDR: the brightest your screen can show in nits |
 
-For HDR on Linux you need a Wayland desktop with HDR turned on in its settings, and a graphics driver that passes it on (Debian 13's own is too old). Under X11 the picture is always SDR. Then set `r_hdr_peak` to
-what your screen can do; its data sheet or a review tells you. If white menus blind you, lower `r_sdr_white`.
+For HDR on Linux you need a Wayland desktop with HDR turned on in its settings, and a graphics driver that passes it on (Debian 13's own is too old). Under X11 the picture is always SDR. Then set `r_hdr_peak` to what your screen can do; its data sheet or a review tells you. If white menus blind you, lower `r_sdr_white`.
 
 ### View and status bar
 
@@ -292,14 +294,14 @@ They count on the computer that runs the server, that is yours in single player.
 
 Up to 16 players, over a local network or the internet, together against the monsters or against each other. Everybody needs the same maps and the same game folder.
 
-**Start a game:** Multiplayer, New Game. Or in the console:
+**Start a game:** Online, Start Game. Or in the console:
 
 ```
 maxplayers 8        // this also sets deathmatch to 1; for coop: deathmatch 0, then coop 1
 map lqdm1
 ```
 
-**Join:** Multiplayer, Join a Game. "Search for local games" finds games in your network. For others type the address, or `connect 192.0.2.7` in the console. `slist` searches there, `status` shows who plays.
+**Join:** Online, Join Game. "Search for local games" finds games in your network. For others type the address, or `connect 192.0.2.7` in the console. `slist` searches there, `status` shows who plays.
 
 **In the game:** `say hello` or the key T talks to all, `say_team` to your team. The one who runs the server can `kick NAME`, or `ban 192.0.2.7` to keep an address out.
 

@@ -37,9 +37,9 @@ A tag is the number with a `v` in front: `v0.1.0`.
 ## Make a release
 
 1. Everything is in `main`, and [CI](https://github.com/donpimponnousacondom-afk/qooked/actions) is green.
-2. Do what no machine does: play a map on a real computer, with sound. Save, load, change the quality, take a picture.
+2. Run the [larger checks](development.md#tests), and do what no machine does: play a map on a real computer, with sound. Save, load, change the quality, take a picture.
 3. Make one commit with
-   - the number in `pkg/ui/src/screen.blood` (`VERSION`), which the console and `--version` show,
+   - the number in `pkg/ui/src/screen.blood` (`VERSION`), which the console and `--version` show. It has to be that of the tag, with all three parts: `0.1.0`,
    - the date in the changelog instead of "unreleased",
    - what is no longer true in the readme and the [roadmap](roadmap.md).
 4. Rehearse: on GitHub open Actions, Release, "Run workflow", or type `gh workflow run release.yml`. It does everything except the signature and the draft. The archives stay with the run for seven days.
@@ -60,9 +60,9 @@ A tag is the number with a `v` in front: `v0.1.0`.
 | Step | What happens |
 |---|---|
 | Tests | all that CI does on every push: types, tests, the comparison with the C program, pictures |
-| Build | compiles the game from nothing on Debian 11, for any 64-bit PC. A program built there starts on every Linux since 2020 (glibc 2.31). A script then checks that it needs nothing but the C library, and that no path of the building machine is in it |
-| Pack | compiles the shaders, fetches LibreQuake and compares its checksum, collects the licences, and makes two archives, one with LibreQuake and one without. No section in the changelog for this version: no release |
-| Try | unpacks both on a bare Ubuntu, 24.04 and 22.04. Fetches the data as a player would, adds the menu entry, plays a demo, draws a picture with a driver for the CPU, asks for `--version` |
+| Build | first compares three numbers: tag, `VERSION` and the changelog, which must have a date for it. Then compiles the game from nothing on Debian 11, for any 64-bit PC. A program built there starts on every Linux since 2020 (glibc 2.31). A script checks that it needs nothing but the C library, and that no path of the building machine is in it |
+| Pack | compiles the shaders, fetches LibreQuake and compares its checksum, collects the licences, and makes two archives, one with LibreQuake and one without |
+| Try | unpacks both on a bare Ubuntu, 24.04 and 22.04. Fetches the data as a player would, adds the menu entry, plays three demos, runs a server. On 24.04 it also plays in a window, drawn by the CPU, and keeps a picture of it |
 | Draft | only for a tag: signs the archives and puts them with `SHA256SUMS` and the text into a draft |
 
 Nothing that was compiled earlier is used anywhere. Every download has its checksum in the script that fetches it, and the actions of others are named by commit, not by tag.

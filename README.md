@@ -17,7 +17,7 @@ Qooked is Quake, the shooter from 1996, ported to the programming language [Bloo
 
 1. Download the file that ends in `-linux-x86_64-librequake.tar.gz` from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases). It holds the program and [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), a free game with its own maps, monsters and music.
 2. Unpack it and start `./qooked`. There is nothing to install.
-3. Choose Single Player, New Game.
+3. Choose Solo, New Game. (With the data of the original it says Single Player.)
 
 **You own Quake?** Take the smaller file without LibreQuake. Qooked finds the Quake of Steam by itself. For any other copy, name the folder that holds `id1`:
 
