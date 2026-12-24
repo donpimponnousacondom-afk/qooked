@@ -162,6 +162,8 @@ test "demos that are cut off end the game" {
     }
 }
 
+// 60000 messages: more than 30 seconds in a debug build on a busy machine.
+@timeout(ms: 120000)
 test "messages that are cut off or nonsense never trap" {
     provide { std.sys.Host } {
         for (demo, map) in [("play15", "lq_e0m1"), ("play666", "lq_e1m1"), ("play999", "lq_e1m1")] {

@@ -161,6 +161,15 @@ fn saw_at(mut g: Game, org: q.Vec3, yaw: f32, frames: u64, mut said: Vec<str>) {
     }
 }
 
+/// A grunt with room for a player before him, and that place.
+fn find_victim(g: Game) -> Option<(u32, (q.Vec3, f32))> {
+    for e in 2..g.sv.vm.num_edicts {
+        if g.sv.vm.free[e] || g.sv.vm.s(e, progs.E_CLASSNAME) != "monster_army" { continue }
+        if spot_before(g, g.sv.vm.v(e, progs.E_ORIGIN), 44.0) is .Some(p) { return .Some((e, p)) }
+    }
+    .None
+}
+
 test "what the saw does to flesh and stone" {
     provide { std.sys.Host } {
         let g: Game = play_saw("lq_e1m1")?
@@ -169,14 +178,7 @@ test "what the saw does to flesh and stone" {
         g.cx.cmd.add("god\nimpulse 1\n")
         hear(mut g, 80, mut said)
         let shells: f32 = g.sv.vm.f(1, progs.E_AMMO_SHELLS)
-        let victim: u32 = 0
-        let place: Option<(q.Vec3, f32)> = .None
-        for e in 2..g.sv.vm.num_edicts {
-            if g.sv.vm.free[e] || g.sv.vm.s(e, progs.E_CLASSNAME) != "monster_army" { continue }
-            place = spot_before(g, g.sv.vm.v(e, progs.E_ORIGIN), 44.0)
-            if place.is_some() { victim = e; break }
-        }
-        let .Some(p) = place else { assert false; return }
+        let .Some((victim, p)) = find_victim(g) else { assert false; return }
         // Nine or ten bites a second with 10.5 points each, for five seconds.
         g.sv.vm.set_f(victim, progs.E_HEALTH, 9000.0)
         let there: q.Vec3 = g.sv.vm.v(victim, progs.E_ORIGIN)
@@ -210,6 +212,40 @@ test "what the saw does to flesh and stone" {
         saw_at(mut g, near, turn, 60, mut said)
         assert said.contains("/saw_stone.wav") || said.contains("/saw_metal.wav")
         assert g.errors == 0
+    }
+}
+
+test "flesh sounds like flesh, also when it cannot be hurt or counts for no monster" {
+    provide { std.sys.Host } {
+        let g: Game = play_saw("lq_e1m1")?
+        let said: Vec<str> = []
+        hear(mut g, 30, mut said)
+        g.cx.cmd.add("god\nnotarget\nimpulse 1\n")
+        hear(mut g, 80, mut said)
+        let .Some((victim, p)) = find_victim(g) else { assert false; return }
+        let there: q.Vec3 = g.sv.vm.v(victim, progs.E_ORIGIN)
+        g.sv.vm.set_f(victim, progs.E_HEALTH, 9000.0)
+        g.cx.cmd.add("+attack\n")
+        // Class, flags, takedamage, whether it is flesh: a body that has not fallen yet, a crucified zombie, Shub-Niggurath, whom no
+        // weapon hurts, and a barrel.
+        let list: [(str, f32, f32, bool); 4] = [
+            ("monster_army", 32.0, 0.0, true), ("monster_zombie", 0.0, 0.0, true), ("monster_oldone", 0.0, 1.0, true), ("misc_explobox", 0.0, 1.0, false),
+        ]
+        for (class, flags, takes, flesh) in list {
+            g.sv.vm.set_i(victim, progs.E_CLASSNAME, g.sv.vm.new_text(class))
+            let before: f32 = g.sv.vm.f(victim, progs.E_HEALTH)
+            said.clear()
+            for _ in 0..60 {
+                g.sv.vm.set_v(victim, progs.E_ORIGIN, there)
+                g.sv.vm.set_f(victim, progs.E_FLAGS, flags)
+                g.sv.vm.set_f(victim, progs.E_TAKEDAMAGE, takes)
+                saw_at(mut g, p.0, p.1, 1, mut said)
+            }
+            let hurt: bool = g.sv.vm.f(victim, progs.E_HEALTH) < before
+            if said.contains("/saw_flesh.wav") != flesh || said.contains("/saw_metal.wav") == flesh || hurt == flesh { std.sys.Stdio.eprintln("$class: $said, hurt $hurt") }
+            assert said.contains("/saw_flesh.wav") == flesh && said.contains("/saw_metal.wav") != flesh && !said.contains("/saw_stone.wav")
+            assert hurt != flesh && g.errors == 0
+        }
     }
 }
 

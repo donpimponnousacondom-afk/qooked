@@ -4,7 +4,7 @@ namespace sv
 
 /// Room for each player's name in the machine's texts, so that `netname` follows a change of name (client->name in C).
 const NAME_ROOM: u64 = 32
-/// The cvar max_edicts of QuakeSpasm, unless the host adds one of that name.
+/// If there is no setting max_edicts. pkg/host adds it.
 const DEFAULT_MAX_EDICTS: i32 = 8192
 
 pub struct Main {
@@ -119,7 +119,10 @@ pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {
     sv.name = name.clone()
     let wanted: i32 = cx.cv.i(.SvProtocol)
     if wanted != q.PROTOCOL_NETQUAKE && wanted != q.PROTOCOL_FITZQUAKE && wanted != q.PROTOCOL_RMQ {
-        fail q.Stop.Error("Bad protocol version request $wanted. Accepted values: ${q.PROTOCOL_NETQUAKE}, ${q.PROTOCOL_FITZQUAKE}, ${q.PROTOCOL_RMQ}.")
+        // The command checks its number, but `set`, a mod or a config file can say anything. That is no reason to end a server.
+        cx.warn("There is no protocol $wanted, only ${q.PROTOCOL_NETQUAKE}, ${q.PROTOCOL_FITZQUAKE} and ${q.PROTOCOL_RMQ}.\n")
+        wanted = q.PROTOCOL_RMQ
+        cx.cv.set(.SvProtocol, "$wanted")
     }
     sv.protocol = wanted
     sv.protocolflags = if wanted == q.PROTOCOL_RMQ { sv.main.rmq_flags } else { 0 }

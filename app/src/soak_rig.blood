@@ -124,7 +124,7 @@ fn Rig.serve(mut r: Rig) {
             .Game { name, .. } => {
                 if r.once_in(2) { r.g.game_failed() } else {
                     let files: q.Files = std.mem.replace(mut r.g.cx.files, q.Files.new())
-                    files.game = name.clone()
+                    files.enter(name)
                     r.g.change_game(move files)
                 }
             }

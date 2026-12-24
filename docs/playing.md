@@ -99,6 +99,7 @@ There is no key for the zoom until you choose one: Options, Controls, "zoom".
 
 **Gamepad:** left stick walks, right stick looks. Right trigger attacks, left trigger, A and B jump. The shoulder buttons change the weapon, the directional pad picks a kind of weapon
 (up shotguns, right nail guns, left explosives, down lightning). Pressing the left stick walks slowly, pressing the right one hits with axe or chainsaw. Y saves, X loads.
+If it does nothing, SDL does not know it: put a `gamecontrollerdb.txt` with a line for it into the folder that holds `id1` or into `~/.local/share/qooked`. [This list](https://github.com/mdqinc/SDL_GameControllerDB) has most of them.
 
 With your own copy of Quake its `default.cfg` counts at the first start: Ctrl attacks, the arrow keys walk. Keys that you have used before stay as they are.
 
@@ -347,7 +348,7 @@ It reads `autoexec.cfg`, too, but not `config.cfg`: what you have set for yourse
 
 ## Saved games, demos and pictures
 
-- `save name` and `load name`, the menu with its 20 places, or F6 and F9. It also loads what QuakeSpasm saved, as long as both have the same game data.
+- `save name` and `load name`, the menu with its 20 places, or F6 and F9. Qooked also loads what QuakeSpasm saved, if both have the same game data. The other way round QuakeSpasm needs the files of the chainsaw (see [Multiplayer](#multiplayer)), or it shows wrong models.
 - `record name` writes everything from now on into `name.dem`, piece by piece while you play, `record name lq_e1m1` starts that map first, `stop` ends it. `playdemo name` plays it, `timedemo name` plays it as fast as possible and tells the frame rate. Demos of Quake and QuakeSpasm work.
 - `screenshot` or F12 writes a PNG file.
 
@@ -363,7 +364,7 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 
 Two files lie one folder higher, because all games share them: `history.txt`, what you typed in the console, and `shaders.bin`, which makes the next start faster. You may delete both.
 
-If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too. The other way round does not work well: in a game that Qooked saved, another Quake shows wrong models.
+If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too.
 
 ## Mods
 

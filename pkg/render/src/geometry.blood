@@ -282,6 +282,10 @@ priv fn Geometry.add_gun(mut g: Geometry, mut cx: q.Ctx, models: model.Models, e
     if models.list[e.model].what is .Alias { at } { g.add_model(mut cx, models, e, at, true, sc, mut mats)? }
 }
 
+/// Ammo and health boxes have a light map of their own that is equally bright (0.36) wherever they lie, so that a player finds them. Rays
+/// light them like everything else and leave them black in a corner without a lamp: a third of that light stays with them.
+priv const ITEM_GLOW: f32 = 0.12
+
 /// A map, a door, an ammo box.
 pub fn Geometry.add_brush(mut g: Geometry, models: model.Models, e: q.DrawEnt, bsp: u32, sub: u32, sc: q.Scene) needs { gpu.Vk } {
     let s: SubMesh = g.bsps[bsp].subs[sub]
@@ -291,6 +295,7 @@ pub fn Geometry.add_brush(mut g: Geometry, models: model.Models, e: q.DrawEnt, b
     if sub == 0 && e.id != NONE && models.world is .Some(w) {
         let light: q.Vec3 = models.bsps[models.bsp_of(w) ?? 0].light_at(e.org.add(s.mins.add(s.maxs).scale(0.5)), sc.styles)
         i.light = light_of(light)
+        if g.tracing { i.glow = std.num.max(i.glow, ITEM_GLOW) }
     }
     g.insts.push(i)
     let glass: bool = e.alpha < 0.999

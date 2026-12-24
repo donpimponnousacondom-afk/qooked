@@ -22,7 +22,7 @@ struct Lamp { vec3 light; vec3 dir; float face; };
 float face_part(Light l, vec3 n, vec3 ng, vec3 dir) {
   float nol = dot(n, dir), flat_nol = dot(ng, dir);
   if (nol <= 0.0 || flat_nol <= 0.0) return 0.0;
-  return l.kind == LIGHT_MOVING ? nol : lamp_angle(l, flat_nol) * min((nol + 0.1) / (flat_nol + 0.1), 2.0);
+  return lamp_angle(l, flat_nol) * min((nol + 0.1) / (flat_nol + 0.1), 2.0);
 }
 
 bool sees_sun(vec3 org, vec3 dir) {
