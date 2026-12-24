@@ -213,7 +213,12 @@ priv fn log_center(mut cx: q.Ctx, mut u: Ui, deathmatch: bool, s: str) {
     u.con.last_center = s.clone()
     if how == 0.0 { return }
     let bar: str = quakebar(u, 40)
-    let body: str = center_lines(u, 40, s)
+    let lines: str = ""
+    for l in wrap(s, 40) {
+        lines.push(if lines.is_empty() { "" } else { "\n" })
+        lines.push(q.from_bytes(l))
+    }
+    let body: str = center_lines(u, 40, lines)
     // What a script prints just before must stay in view, so only these lines keep out of it.
     put(mut u.con, q.to_bytes("$bar$body$bar"), 0.0)
 }
