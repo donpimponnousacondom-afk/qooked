@@ -1,0 +1,30 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// What lies in front of the solid picture: liquids and glass, then the air. Writes `hdr`.
+// hdr.a: 0 the pixel stands still, 1 it changes by itself so much that its past is worth nothing.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint solid;)
+#include "view.glsl"
+#include "brdf.glsl"
+#include "material.glsl"
+#include "lights.glsl"
+#include "rays.glsl"
+#include "sky.glsl"
+#include "fog.glsl"
+#include "water.glsl"
+
+void main() {
+  ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(px, ivec2(F.size)))) return;
+  vec4 c = FETCH(pc.solid, px);
+  float viewz = FETCH(F.img.gb_viewz, px).r;
+  float front = F.img.fr_viewz != 0 ? FETCH(F.img.fr_viewz, px).r : SKY_Z;
+  if (front < viewz) {
+    vec4 f = FETCH(F.img.fr_color, px);
+    c.rgb = mix(c.rgb, to_linear(f.rgb) * 0.2, f.a * 0.8);
+    viewz = front;
+    c.a = 0.3;
+  }
+  imageStore(img2d[F.img.hdr], px, vec4(fog_apply(c.rgb, px_uv(px), viewz), c.a));
+}
