@@ -276,9 +276,9 @@ For HDR on Linux you need a Wayland desktop with HDR turned on in its settings, 
 | `joy_sensitivity_yaw` | 240 | degrees per second to the sides |
 | `joy_sensitivity_pitch` | 130 | and up and down |
 | `joy_deadzone_look`, `joy_deadzone_move` | 0.175 | how far a stick moves before it counts |
+| `joy_deadzone_trigger` | 0.2 | how far a trigger must go before it counts, for one that is worn |
 | `joy_outer_threshold_look`, `joy_outer_threshold_move` | 0.02 | the edge of the stick that counts as full |
 | `joy_exponent`, `joy_exponent_move` | 2 | higher values make small movements finer |
-| `joy_deadzone_trigger` | 0.2 | how far a trigger is pulled before it counts |
 | `joy_invert`, `joy_swapmovelook` | 0 | turn up and down around, swap the sticks |
 
 ### Sound
@@ -347,7 +347,7 @@ It reads `autoexec.cfg`, too, but not `config.cfg`: what you have set for yourse
 
 ## Saved games, demos and pictures
 
-- `save name` and `load name`, the menu with its 20 places, or F6 and F9. Qooked also reads the saved games of QuakeSpasm. The other way round QuakeSpasm needs the files of the chainsaw (see [Multiplayer](#multiplayer)), or it shows wrong models.
+- `save name` and `load name`, the menu with its 20 places, or F6 and F9. It also loads what QuakeSpasm saved, as long as both have the same game data.
 - `record name` writes everything from now on into `name.dem`, piece by piece while you play, `record name lq_e1m1` starts that map first, `stop` ends it. `playdemo name` plays it, `timedemo name` plays it as fast as possible and tells the frame rate. Demos of Quake and QuakeSpasm work.
 - `screenshot` or F12 writes a PNG file.
 
@@ -363,7 +363,7 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 
 Two files lie one folder higher, because all games share them: `history.txt`, what you typed in the console, and `shaders.bin`, which makes the next start faster. You may delete both.
 
-If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too.
+If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too. The other way round does not work well: in a game that Qooked saved, another Quake shows wrong models.
 
 ## Mods
 
