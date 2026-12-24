@@ -1,0 +1,116 @@
+// Tries the platform layer on its own: opens the window, makes a Vulkan surface, prints every event, plays
+// a tone. Escape quits, F11 switches fullscreen, M grabs the mouse, T types, V copies the clipboard.
+//
+//   blood build qooked.platdemo.main -o build/platdemo && build/platdemo --tone
+namespace qooked.platdemo
+
+struct Options {
+    cfg: plat.HostConfig = plat.HostConfig {}
+    /// Stop after this many frames; 0 runs until the window closes.
+    frames: u64 = 0
+    tone: bool = false
+}
+
+fn options(args: [str]) -> Option<Options> {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let word: str = args[i].clone()
+        i += 1
+        if word == "--headless" { o.cfg.headless = true }
+        else if word == "--fullscreen" { o.cfg.fullscreen = true }
+        else if word == "--no-audio" { o.cfg.audio = false }
+        else if word == "--tone" { o.tone = true }
+        else if word == "--frames" && i < args.len() {
+            o.frames = std.num.parse_u64(args[i]) ?? 0
+            i += 1
+        }
+        else { return .None }
+    }
+    .Some(o)
+}
+
+/// Keeps about 50 ms queued: 440 Hz on the left, 660 Hz on the right.
+fn feed(mut pcm: Vec<f32>, mut at: u64) needs { plat.Host } fails { plat.HostError } {
+    let hz: u64 = 48000
+    let have: u64 = plat.Host.queued()
+    pcm.clear()
+    for _ in have..2400 {
+        let t: f32 = (at % hz).to_f32() / hz.to_f32()
+        pcm.push(0.2 * (t * 440.0 * std.f32.TAU).sin())
+        pcm.push(0.2 * (t * 660.0 * std.f32.TAU).sin())
+        at += 1
+    }
+    if pcm.len() > 0 { plat.Host.play(pcm)? }
+}
+
+fn describe(i: plat.HostInfo) -> str {
+    "window ${i.win_w}x${i.win_h} pixels ${i.px_w}x${i.px_h} density ${i.density} scale ${i.display_scale} refresh ${i.refresh_hz} fullscreen ${i.fullscreen} focused ${i.focused} grabbed ${i.grabbed} audio ${i.audio} hdr ${i.hdr} headroom ${i.hdr_headroom}\n"
+}
+
+fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, std.sys.IoError } {
+    let input = plat.Input.new()
+    let pcm: Vec<f32> = []
+    let at: u64 = 0
+    let frame: u64 = 0
+    let typing: bool = false
+    let start: u64 = plat.Host.now_ns()
+    let next: u64 = start
+    let running: bool = true
+    while running {
+        input.pump(true, 0.2)
+        if input.dx != 0.0 || input.dy != 0.0 { std.sys.Stdio.write_out("mouse ${input.dx} ${input.dy}\n")? }
+        for a in input.acts.clone() {
+            match a {
+                .Char(c) => { std.sys.Stdio.write_out("char $c\n")? },
+                .Key { key, down, .. } => {
+                    std.sys.Stdio.write_out("key ${q.keynum_to_string(key)} $down\n")?
+                    if down {
+                        if key == q.K_ESCAPE { running = false }
+                        if key == q.K_F11 { plat.Host.set_fullscreen(!plat.Host.info().fullscreen)? }
+                        if key == 'm' && !typing { plat.Host.grab_mouse(!plat.Host.info().grabbed)? }
+                        if key == 'v' && !typing { std.sys.Stdio.write_out("clipboard ${plat.Host.clipboard()}\n")? }
+                        if key == 't' {
+                            typing = !typing
+                            plat.Host.set_text_input(typing)?
+                        }
+                    }
+                },
+            }
+        }
+        if input.resized || input.display_changed || !input.focused && plat.Host.info().grabbed {
+            std.sys.Stdio.write_out(describe(plat.Host.info()))?
+        }
+        if input.quit { running = false }
+        if o.tone { feed(mut pcm, mut at)? }
+        frame += 1
+        if o.frames > 0 && frame >= o.frames { running = false }
+        // 100 frames a second.
+        next += 10_000_000
+        let now: u64 = plat.Host.now_ns()
+        if next > now { plat.Host.sleep_ns(next - now) } else { next = now }
+    }
+    std.sys.Stdio.write_out("$frame frames in ${(plat.Host.now_ns() - start) / 1000} us, ${plat.Host.queued()} samples left\n")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, plat.Sdl, plat.TestKit } {
+        let .Some(o) = options(std.os.args()) else {
+            std.sys.Stdio.eprintln("platdemo [--headless] [--fullscreen] [--no-audio] [--tone] [--frames N]")
+            return 2
+        }
+        try {
+            provide { plat.Host.Sdl("Qooked platform demo", "org.qooked.Qooked", o.cfg) } {
+                std.sys.Stdio.write_out("drivers ${plat.Host.drivers()}\nsaves ${plat.Host.save_dir("", "qooked")?}\nprogram ${plat.Host.program_dir()?}\n")?
+                std.sys.Stdio.write_out("vulkan ${plat.TestKit.vulkan().to_str() ?? "?"}\n")?
+                std.sys.Stdio.write_out(describe(plat.Host.info()))?
+                run(o)?
+            }
+            std.sys.Stdio.write_out("closed\n")?
+            0
+        } catch {
+            plat.HostError { why } => { std.sys.Stdio.eprintln("platdemo: $why"); 1 },
+            std.sys.IoError { .. } => 1,
+        }
+    }
+}

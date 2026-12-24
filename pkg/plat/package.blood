@@ -1,0 +1,24 @@
+// Window, input and sound card, through SDL3 and one C file (gl_vidsdl.c, in_sdl.c and snd_sdl.c of the C source).
+// SDL is a static library that tools/deps/sdl3.sh builds into .deps/sdl3 of this folder.
+Package {
+    name: "plat"
+    src: "src"
+    deps: [Dep { name: "q" }]
+    ffi: Ffi {
+        symbols: ["plat_*"]
+        common: Link {
+            c_sources: ["src/shim.c", "src/testkit.c"]
+            include_dirs: [".deps/sdl3/include"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+        }
+        linux: Link {
+            lib_dirs: [".deps/sdl3/linux-x64"]
+            libs: ["SDL3", "m"]
+        }
+        // `user32` also makes Blood write a manifest for high DPI into the .exe.
+        windows: Link {
+            lib_dirs: [".deps/sdl3/windows-x64"]
+            libs: ["SDL3", "user32"]
+        }
+    }
+}
