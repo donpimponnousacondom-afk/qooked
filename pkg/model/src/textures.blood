@@ -1,0 +1,164 @@
+// The pictures in a map and their animation (Mod_LoadTextures in gl_model.c, R_TextureAnimation in r_brush.c).
+namespace model
+
+/// Pixels that may be made up for textures which the file cuts off, all together. More than that is a broken file.
+priv const MAX_MADE_UP: u64 = 1 << 26
+
+/// Which kind of surface a texture makes, by its name.
+pub fn kind_of(name: str) -> FaceKind {
+    if name.len() >= 3 && std.text.ascii_lower_str(name).starts_with("sky") { return .Sky }
+    if name.starts_with("*") || name.starts_with("!") {
+        if name.starts_with("*lava") || name.starts_with("!lava") { return .Lava }
+        if name.starts_with("*slime") || name.starts_with("!slime") { return .Slime }
+        if name.starts_with("*tele") || name.starts_with("!tele") { return .Teleport }
+        return .Water
+    }
+    if name.starts_with("{") { return .Fence }
+    .Solid
+}
+
+/// A texture that is not there. It has a size, so that nobody divides by zero, and no pixels.
+priv fn no_texture(name: str, self_index: u64) -> Texture {
+    Texture {
+        name: name.clone(), w: 32, h: 32, pixels: [], kind: .NoTexture
+        anim_total: 0, anim_min: 0, anim_max: 0, anim_next: self_index.to_u32(), anim_alt: .None
+    }
+}
+
+/// Mod_LoadTextures. `d` is the texture lump. Texture numbers stay those of the file, and two entries that stand
+/// for missing ones follow: "notexture" for faces with light and "notexture2" for those without.
+priv fn load_textures(mut b: Bsp, d: [u8], mut log: Vec<str>) fails { BadModel } {
+    let count: u64 = 0
+    if d.len() >= 4 { count = std.bytes.load_u32_le(d, 0).to_u64() } else { log.push("Mod_LoadTextures: no textures in ${b.name}\n") }
+    if 4 + count * 4 > d.len() && count > 0 { fail BadModel { why: "${b.name}: the list of textures is cut off" } }
+    let out: Vec<Texture> = Vec.with_capacity(count + 2)
+    let made_up: u64 = 0
+    for i in 0..count {
+        let ofs: u64 = std.bytes.load_u32_le(d, 4 + i * 4).to_u64()
+        // -1 says that there is none. Anything else past the end is a broken file.
+        if ofs + 40 > d.len() {
+            if ofs != 0xffff_ffff { log.push("Warning: texture $i lies outside of ${b.name}\n") }
+            out.push(no_texture("", i))
+            continue
+        }
+        let name: str = q.fixed_name(d, ofs, 16)
+        let w: u64 = std.bytes.load_u32_le(d, ofs + 16).to_u64()
+        let h: u64 = std.bytes.load_u32_le(d, ofs + 20).to_u64()
+        if w == 0 || h == 0 || w > 16384 || h > 16384 {
+            log.push("Warning: texture $name in ${b.name} has a size of $w x $h\n")
+            out.push(no_texture(name, i))
+            continue
+        }
+        if w % 16 != 0 || h % 16 != 0 { log.push("Warning: texture $name ($w x $h) is not 16 aligned\n") }
+        let have: u64 = std.num.min(w * h, d.len() - ofs - 40)
+        if have < w * h {
+            made_up += w * h - have
+            log.push("Warning: texture $name extends past the end of ${b.name}\n")
+        }
+        // No offset: the pixels are in a WAD file on the mapper's disk.
+        if std.bytes.load_u32_le(d, ofs + 24) == 0 || made_up > MAX_MADE_UP {
+            log.push("Warning: texture $name is not in ${b.name}\n")
+            out.push(no_texture(name, i))
+            continue
+        }
+        let pixels: Vec<u8> = Vec.with_capacity(w * h / 64 * 85 + 64)
+        pixels.push_bytes(d[ofs + 40..ofs + 40 + have])
+        if have < w * h { pixels.resize_u8(w * h, 0) }
+        for level in 1u64..4 {
+            let size: u64 = (w >> level) * (h >> level)
+            let at: u64 = ofs + std.bytes.load_u32_le(d, ofs + 24 + level * 4).to_u64()
+            if at >= ofs + 40 && at + size <= d.len() { pixels.push_bytes(d[at..at + size]) } else { push_mip(mut pixels, w, h, level) }
+        }
+        let kind: FaceKind = kind_of(name)
+        out.push(Texture { name, w: w.to_u32(), h: h.to_u32(), pixels, kind, anim_total: 0, anim_min: 0, anim_max: 0, anim_next: i.to_u32(), anim_alt: .None })
+    }
+    out.push(no_texture("notexture", count))
+    out.push(no_texture("notexture2", count + 1))
+    link_animations(mut out, d, count, mut log)
+    b.textures = out
+}
+
+/// Makes a smaller size from the first pixels, for a file that has none.
+priv fn push_mip(mut pixels: Vec<u8>, w: u64, h: u64, level: u64) {
+    for y in 0..h >> level {
+        for x in 0..w >> level {
+            let p: u8 = pixels[(y << level) * w + (x << level)]
+            pixels.push(p)
+        }
+    }
+}
+
+/// Where a "+" texture belongs: the bytes of its name after the second one, and its place, 0..9 or 10..19 for a..j.
+priv struct AnimName { tex: u64, place: u64, rest: str }
+
+/// The second half of Mod_LoadTextures: joins "+0name", "+1name", ... and the other sequence "+aname", "+bname", ...
+/// The C code ends the game if a picture of a sequence is missing. Here such textures stand still.
+priv fn link_animations(mut tex: Vec<Texture>, d: [u8], count: u64, mut log: Vec<str>) {
+    let names: Vec<AnimName> = []
+    for i in 0..count {
+        if tex[i].kind == .NoTexture || !tex[i].name.starts_with("+") { continue }
+        let ofs: u64 = std.bytes.load_u32_le(d, 4 + i * 4).to_u64()
+        let c: u8 = d[ofs + 1]
+        let place: u64 = 99
+        if c >= '0' && c <= '9' { place = (c - '0').to_u64() }
+        if c >= 'a' && c <= 'j' { place = (c - 'a').to_u64() + 10 }
+        if c >= 'A' && c <= 'J' { place = (c - 'A').to_u64() + 10 }
+        if place == 99 {
+            log.push("Warning: bad animating texture ${tex[i].name}\n")
+            continue
+        }
+        names.push(AnimName { tex: i, place, rest: q.fixed_name(d, ofs + 2, 14) })
+    }
+    let groups: Map<str, u64> = Map.new()
+    // For each group the texture at each of the 20 places, 0xffffffff for none.
+    let places: Vec<[u32; 20]> = []
+    for n in names {
+        let g: u64 = groups.lookup(n.rest) ?? places.len()
+        if g == places.len() {
+            groups.insert(n.rest.clone(), g)
+            places.push([0xffff_ffff; 20])
+        }
+        places[g][n.place] = n.tex.to_u32()
+    }
+    for g in 0..places.len() {
+        let set: [u32; 20] = places[g]
+        let len: [u64; 2] = [0, 0]
+        let whole: bool = true
+        for s in 0u64..2 {
+            for k in 0u64..10 { if set[s * 10 + k] != 0xffff_ffff { len[s] = k + 1 } }
+            for k in 0..len[s] { if set[s * 10 + k] == 0xffff_ffff { whole = false } }
+        }
+        if !whole {
+            let any: u32 = 0
+            for t in set { if t != 0xffff_ffff { any = t } }
+            log.push("Warning: missing frame of ${tex[any.to_u64()].name}\n")
+            continue
+        }
+        for s in 0u64..2 {
+            let total: u64 = len[s]
+            for k in 0..total {
+                let i: u64 = set[s * 10 + k].to_u64()
+                tex[i].anim_total = (total * 2).to_u32()
+                tex[i].anim_min = (k * 2).to_u32()
+                tex[i].anim_max = (k * 2 + 2).to_u32()
+                tex[i].anim_next = set[s * 10 + (k + 1) % total]
+                if len[1 - s] > 0 { tex[i].anim_alt = .Some(set[(1 - s) * 10]) }
+            }
+        }
+    }
+}
+
+/// R_TextureAnimation: which texture to show now. `frame` is the entity's frame.
+pub fn Bsp.animate(b: Bsp, tex: u32, frame: u32, time: f64) -> u32 {
+    let at: u32 = tex
+    if frame != 0 { if b.textures[at].anim_alt is .Some(other) { at = other } }
+    let total: i64 = b.textures[at].anim_total.to_i64()
+    if total == 0 { return at }
+    let now: i64 = (time * 10.0).to_i64() % total
+    if now < 0 { return at }
+    for _ in 0u32..100 {
+        if b.textures[at].anim_min.to_i64() <= now && b.textures[at].anim_max.to_i64() > now { return at }
+        at = b.textures[at].anim_next
+    }
+    at
+}

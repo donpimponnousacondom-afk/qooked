@@ -1,39 +1,120 @@
-// What other packages call. The bodies here are placeholders until the loaders are ported.
+// The table of models: everything that is loaded, under one number each (Mod_ForName and friends, gl_model.c).
 namespace model
+
+/// Mod_FindName without making a new entry: the number of a model that is in the table and loaded.
+pub fn Models.find(m: Models, name: str) -> Option<u32> {
+    let .Some(i) = m.slot(name) else { return .None }
+    if m.list[i].loaded { .Some(i) } else { .None }
+}
+
+/// The entry with that name, loaded or not.
+priv fn Models.slot(m: Models, name: str) -> Option<u32> {
+    for i in 0..m.list.len() { if m.list[i].name == name { return .Some(i.to_u32()) } }
+    .None
+}
+
+/// Puts an entry into the table, in its old place if the name was there before.
+priv fn Models.put(mut m: Models, move entry: Model) -> u32 {
+    m.serial += 1
+    if m.slot(entry.name) is .Some(i) {
+        m.list[i] = entry
+        return i
+    }
+    m.list.push(entry)
+    (m.list.len() - 1).to_u32()
+}
 
 /// Mod_ForName: the index of a model, loaded on first use. Submodels of the current map are "*1", "*2", ...
 /// A missing or broken file gives an entry with `.Missing` and a warning, never a failure.
 pub fn Models.load(mut m: Models, mut cx: q.Ctx, name: str) -> u32 {
-    for i in 0..m.list.len() { if m.list[i].name == name { return i.to_u32() } }
-    m.list.push(Model { name: name.clone() })
-    m.serial += 1
-    (m.list.len() - 1).to_u32()
+    if m.find(name) is .Some(i) { return i }
+    let entry: Model = Model { name: name.clone(), loaded: true }
+    if name.starts_with("*") {
+        cx.warn("the map has no model $name\n")
+        return m.put(entry)
+    }
+    let log: Vec<str> = []
+    try { m.read(cx.files, name, mut entry, mut log)? } catch { BadModel { why } => log.push("Warning: $why\n") }
+    for line in log { cx.print(line) }
+    m.put(entry)
+}
+
+/// Mod_LoadModel: reads a file of any of the three kinds and describes it in `entry`.
+priv fn Models.read(mut m: Models, files: q.Files, name: str, mut entry: Model, mut log: Vec<str>) fails { BadModel } {
+    let .Some(at) = files.find(name) else { fail BadModel { why: "$name not found" } }
+    let d: [u8] = files.view(at)
+    if d.len() < 4 { fail BadModel { why: "$name is empty" } }
+    let id: u32 = std.bytes.load_u32_le(d, 0)
+    if id == 0x4f50_4449 {
+        let a: Alias = parse_alias(name, d)?
+        entry.what = .Alias { at: m.alias.len().to_u32() }
+        entry.mins = a.mins
+        entry.maxs = a.maxs
+        entry.flags = a.flags
+        entry.synctype = a.synctype
+        m.alias.push(a)
+    } else if id == 0x5053_4449 {
+        let s: Sprite = parse_sprite(name, d)?
+        entry.what = .Sprite { at: m.sprites.len().to_u32() }
+        let half: f32 = (s.maxwidth / 2).to_f32()
+        let high: f32 = (s.maxheight / 2).to_f32()
+        entry.mins = q.v3(0.0 - half, 0.0 - half, 0.0 - high)
+        entry.maxs = q.v3(half, half, high)
+        entry.synctype = s.synctype
+        m.sprites.push(s)
+    } else {
+        let b: Bsp = read_map(files, name, d, mut log)?
+        entry.what = .Brush { bsp: m.bsps.len().to_u32(), sub: 0 }
+        entry.mins = b.submodels[0].mins
+        entry.maxs = b.submodels[0].maxs
+        m.bsps.push(b)
+    }
+}
+
+/// A map with the .lit and .ent files that lie next to it.
+priv fn read_map(files: q.Files, name: str, d: [u8], mut log: Vec<str>) -> Bsp fails { BadModel } {
+    let base: str = if name.ends_with(".bsp") { name[0..name.len() - 4].clone() } else { name.clone() }
+    let b: Bsp = if files.find("$base.lit") is .Some(lit) { parse_bsp(name, d, files.view(lit), mut log)? } else { parse_bsp(name, d, [], mut log)? }
+    if files.load_text("$base.ent") is .Some(ents) { b.entities = ents }
+    b
 }
 
 /// Loads "maps/<x>.bsp" as the world: entry for the map and one for each submodel. Drops the maps before.
-/// `.None` if the file is missing or broken.
-pub fn Models.load_world(mut m: Models, mut cx: q.Ctx, name: str) -> Option<u32> { .None }
+/// `.None` if the file is missing or broken; then no map is loaded.
+/// If that map is the world already, nothing happens: client and server can both call this.
+pub fn Models.load_world(mut m: Models, mut cx: q.Ctx, name: str) -> Option<u32> {
+    if m.world is .Some(w) { if m.list[w].name == name { return .Some(w) } }
+    m.clear_maps()
+    let at: u32 = m.load(mut cx, name)
+    let .Some(bsp) = m.bsp_of(at) else {
+        // Look for the file again next time.
+        m.list[at].loaded = false
+        return .None
+    }
+    for sub in 1..m.bsps[bsp].submodels.len() {
+        let s: SubModel = m.bsps[bsp].submodels[sub]
+        let _ = m.put(Model { name: "*$sub", what: .Brush { bsp, sub: sub.to_u32() }, mins: s.mins, maxs: s.maxs, loaded: true })
+    }
+    m.world = .Some(at)
+    .Some(at)
+}
+
+/// Mod_ClearAll: forgets all maps and small brush models. Their entries stay in the table as `.Missing`, so that all
+/// numbers keep their meaning, and are filled again by the next `load`.
+pub fn Models.clear_maps(mut m: Models) {
+    for i in 0..m.list.len() {
+        let drop: bool = match m.list[i].what { .Brush { bsp, sub } => true, .Missing => true, _ => false }
+        if drop {
+            m.list[i].what = .Missing
+            m.list[i].loaded = false
+        }
+    }
+    m.bsps.clear()
+    m.world = .None
+    m.serial += 1
+}
 
 /// The map data behind a brush model.
 pub fn Models.bsp_of(m: Models, model: u32) -> Option<u32> {
     match m.list[model].what { .Brush { bsp, sub } => .Some(bsp), _ => .None }
 }
-
-/// Mod_PointInLeaf
-pub fn Bsp.leaf_at(b: Bsp, p: q.Vec3) -> u32 { 0 }
-
-/// Mod_LeafPVS: one bit for each leaf except the solid one: leaf n is bit n - 1. Leaf 0 sees everything.
-pub fn Bsp.leaf_pvs(b: Bsp, leaf: u32, mut out: Vec<u8>) { out.clear() }
-
-/// SV_FatPVS: everything visible from within 8 units of a point.
-pub fn Bsp.fat_pvs(b: Bsp, p: q.Vec3, mut out: Vec<u8>) { out.clear() }
-
-/// R_LightPoint: light at a point from the light map below it: red, green, blue, 255 is style "m" at full.
-pub fn Bsp.light_at(b: Bsp, p: q.Vec3, styles: [f32]) -> q.Vec3 { q.v3(255.0, 255.0, 255.0) }
-
-/// R_TextureAnimation: which texture to show now. `frame` is the entity's frame.
-pub fn Bsp.animate(b: Bsp, tex: u32, frame: u32, time: f64) -> u32 { tex }
-
-/// A picture from gfx.wad or a gfx/*.lmp file (W_GetLumpName, Draw_CachePic). "conchars" and
-/// "gfx/conback.lmp" work too. The result has w * h palette indices.
-pub fn load_pic(mut cx: q.Ctx, name: str) -> Option<q.Pic> { .None }
