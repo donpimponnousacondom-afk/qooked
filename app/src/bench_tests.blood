@@ -22,3 +22,19 @@ test "the table has a line for each demo, one for all, and the passes" {
     assert t.contains("all               200     133.3")
     assert t.contains("    3.00 ms  surfaces\n")
 }
+
+test "--measure plays a demo at each level and puts the levels side by side" {
+    let b: Bench = Bench.new([], true)
+    assert b.waiting.len() == 5 && b.waiting[0].level == 0 && b.waiting[4].level == 4 && b.waiting[4].demo == "demo1"
+    assert Bench.new(["demo2", "demo3"], true).waiting.len() == 10 && Bench.new([], false).waiting.len() == 3
+    let low: Run = Run { demo: "demo1", level: 0, level_name: "low", w: 1280, h: 720, frames: Vec.filled(100, 5.0) }
+    low.gpu.ms[4] = 100.0
+    low.gpu.frames = 100
+    let most: Run = Run { demo: "demo1", level: 4, level_name: "insane", w: 2560, h: 1440, frames: Vec.filled(100, 20.0) }
+    most.gpu.ms[4] = 1000.0
+    most.gpu.frames = 100
+    let t: str = levels([low, most])
+    assert t.contains("low       1280 x 720         100     200.0     200.0       5.00     1.00")
+    assert t.contains("insane    2560 x 1440        100      50.0      50.0      20.00    10.00")
+    assert t.contains("surfaces${" ".repeat(12)}     1.00    10.00\n")
+}

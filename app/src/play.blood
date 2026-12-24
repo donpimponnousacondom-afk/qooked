@@ -79,7 +79,7 @@ pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk,
     let args: Vec<str> = o.args.clone()
     let d: Desk = Desk { g: host.Game.new(move files, args), o: move o, setup: move setup, share: move share, mode, vsync, log }
     d.g.paced = true
-    if d.o.bench { d.bench = qooked.bench.Bench.new(d.o.demos) }
+    if d.o.bench { d.bench = qooked.bench.Bench.new(d.o.demos, d.o.measure) }
     d.g.mods = qooked.folders.games(base)
     if game != "id1" { plat.Host.set_title("Qooked: $game") ?? () }
     let failed: str = try {
@@ -165,7 +165,16 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
         d.speaker.after(mut d.g)
         if d.bench.on {
             if d.input.hidden { fail Broken { why: "The window was hidden, so there is nothing to measure. Leave it in view while --bench runs." } }
-            if d.bench.step(mut d.g, past, played) { return }
+            let done: u64 = d.bench.done.len()
+            let over: bool = d.bench.step(mut d.g, past, played)
+            if d.bench.done.len() > done {
+                let size: [u32; 2] = d.r.fr.d.size
+                d.bench.done[done].w = size[0]
+                d.bench.done[done].h = size[1]
+                // Now and not at the end: a card that gives up at a high level leaves the numbers of the lower ones.
+                if d.bench.all { qooked.gamedir.write(mut d.g, REPORT, std.bytes.of_str(d.report())) }
+            }
+            if over { return }
         } else {
             if d.g.cx.cv.on(.RSpeeds) { d.tell_speeds(now) }
             d.watch_quality(past, if d.auto.on { gpu_time() } else { 0.0 })
@@ -184,8 +193,9 @@ priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
     net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
     d.sock.close()
     if report.len() > 0 {
-        qooked.gamedir.write(mut d.g, "bench.txt", std.bytes.of_str(report))
-        std.sys.Stdio.write_out("\n$report\nThis report is also in ${d.g.cx.files.save_dir}/bench.txt\n") ?? ()
+        let file: str = if d.bench.all { REPORT } else { "bench.txt" }
+        qooked.gamedir.write(mut d.g, file, std.bytes.of_str(report))
+        std.sys.Stdio.write_out("\n$report\nThis report is also in ${d.g.cx.files.save_dir}/$file\n") ?? ()
     }
     qooked.gamedir.write(mut d.g, "history.txt", q.to_bytes(ui.history_text(d.g.ui)))
     let _ = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
@@ -216,6 +226,9 @@ priv fn Desk.tell_speeds(mut d: Desk, now: u64) needs { gpu.Vk } {
     d.speeds = qooked.bench.Speeds {}
 }
 
+/// What --measure writes; its pictures lie beside it.
+priv const REPORT: str = "measure/report.txt"
+
 /// What --bench writes. Empty if nothing was measured.
 priv fn Desk.report(d: Desk) -> str needs { plat.Host } {
     if d.bench.done.is_empty() { return "" }
@@ -224,9 +237,10 @@ priv fn Desk.report(d: Desk) -> str needs { plat.Host } {
     let out: str = "Qooked ${ui.VERSION} benchmark\n\n"
     out.push("Graphics card  ${text_of(d.r.info.name)}, ${d.r.info.memory_mb} MB\nDriver         ${text_of(d.r.info.driver)}\n")
     out.push("Picture        ${d.w} x ${d.h}${if i.fullscreen { " fullscreen" } else { " in a window" }}, drawn at ${size[0]} x ${size[1]}\n")
-    out.push("Settings       r_quality ${d.g.cx.cv.i(.RQuality)}, r_renderscale ${d.g.cx.cv.text(.RScale)}, ${if d.r.fr.rays { "ray tracing" } else { "no ray tracing" }}, vsync off, ${plat.Host.drivers()}\n")
+    let set: str = if d.bench.all { "the levels of the menu" } else { "r_quality ${d.g.cx.cv.i(.RQuality)}, r_renderscale ${d.g.cx.cv.text(.RScale)}" }
+    out.push("Settings       $set, ${if d.r.fr.rays { "ray tracing" } else { "no ray tracing" }}, vsync off, ${plat.Host.drivers()}\n")
     if d.o.validate { out.push("The validation layer was on: these numbers say nothing about speed.\n") }
-    out.push("\n${qooked.bench.table(d.bench.done)}")
+    out.push("\n${if d.bench.all { qooked.bench.levels(d.bench.done) } else { qooked.bench.table(d.bench.done) }}")
     out.push("\nThe first ${qooked.bench.WARM} pictures of each demo do not count. CPU is the time the main thread worked, without waiting for the card;\ngame is the part of it that is not the renderer.\n")
     for r in d.bench.done {
         let (mean, _): (f64, f64) = qooked.bench.rates(r.frames)
