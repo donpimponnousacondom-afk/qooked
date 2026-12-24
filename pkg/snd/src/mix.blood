@@ -98,7 +98,7 @@ pub struct Tail {
     /// Samples per side in the ring, a power of 2.
     priv size: u64
     /// Length of a fade.
-    priv fade: u64
+    pub fade: u64
     priv at: u64 = 0
     /// How many samples from `at` on may not be silent.
     priv left: u64 = 0
@@ -113,7 +113,7 @@ pub fn Tail.new(rate: u32) -> Tail {
 
 /// Adds one stereo sample `i` steps from now, faded.
 @inline
-priv fn Tail.put(mut t: Tail, i: u64, l: f32, r: f32) {
+pub fn Tail.put(mut t: Tail, i: u64, l: f32, r: f32) {
     let k: f32 = 1.0 - (i + 1).to_f32() / t.fade.to_f32()
     let j: u64 = ((t.at + i) & (t.size - 1)) * 2
     t.ring[j] += l * k
