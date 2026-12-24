@@ -120,6 +120,10 @@ def main():
     p.add_argument("--jobs", type=int, default=6)
     p.add_argument("--only", default="")
     o = p.parse_args()
+    with open(os.path.join(GOLD, "maps", "table.txt")) as f:
+        names = os.listdir(os.path.join(GOLD, "plays")) + [l for l in f if not l.startswith("#")]
+    if not any(o.only in n for n in names):
+        p.error(f"no play and no map has {o.only!r} in its name")
     o.program = os.path.abspath(o.program)
     root = os.path.dirname(os.path.dirname(HERE))
     o.basedir = o.basedir or os.path.join(os.path.dirname(os.path.realpath(os.path.join(root, "data"))), "full")

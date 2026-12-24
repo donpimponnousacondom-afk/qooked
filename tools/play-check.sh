@@ -22,6 +22,9 @@ out=$(mkdir -p "$1" && cd "$1" && pwd)
 shift
 parts=("$@")
 [ $# -gt 0 ] || parts=(play net bare)
+for part in "${parts[@]}"; do
+  case $part in play | net | bare | menus | restart | window | fresh) ;; *) echo "play-check: there is no part $part" >&2; exit 64 ;; esac
+done
 bin=$root/build/qooked
 export QOOKED_DATA=${QOOKED_DATA:-$(readlink -f "$root/data/../full" 2>/dev/null)}
 [ -d "$QOOKED_DATA/id1" ] || { echo "play-check: set QOOKED_DATA to the folder that holds id1" >&2; exit 2; }

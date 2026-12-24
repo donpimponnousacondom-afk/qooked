@@ -17,6 +17,13 @@ url=https://github.com/lavenderdotpet/LibreQuake/releases/download/$version/full
 zip_sum=623e463b35811216244f9ba15e0c45abc1765288650b5e3d36a899b35e4bcf3d
 pak0_sum=08018cb7fc66908881dbae75fbf691125d3f3524fcfddc5c579e8e8877d46382
 pak1_sum=0123a39fe034a93cc69ff033f1f707a49d1f64c91833368d38d9a0c70892fe54
+# Every other file of its id1, to see whether one is missing.
+others=(accessibility.txt dev.cfg zoom{90,120}.cfg style_{fte,ironwail}_{modern,retro}.cfg music/track{02..11}.ogg
+  maps/lqdm{1..13}.bsp maps/lqdm{{2..8},10}.lit
+  docs/{COPYING,CREDITS,README-IMPORTANT-LICENCE-INFO,README.md,deathmatch-setup-guide.txt}
+  docs/freedoom-docs/{COPYING.adoc,CREDITS,README.adoc} docs/misc-docs/{COPYING,LibreProgsDeluxe.md,pop.lmp.md}
+  docs/branding/{button.png,header.png,icon.ico,icon.pixel.ico,icon.svg}
+  docs/branding/steam/{capsule-tall,capsule-wide,hero,icon,icon.pixel,logo}.png)
 
 say() { printf '%s\n' "$*"; }
 stop() { printf 'get-data: %s\n' "$*" >&2; exit 1; }
@@ -41,7 +48,13 @@ fi
 mkdir -p "$game"
 base=$(cd "$base" && pwd) game=$(cd "$game" && pwd)
 
-if matches $pak0_sum "$game/pak0.pak" && matches $pak1_sum "$game/pak1.pak" && [ -s "$game/docs/COPYING" ]; then
+whole() { # nothing of it is missing
+  local f
+  for f in "${others[@]}"; do [ -s "$game/$f" ] || return 1; done
+  matches $pak0_sum "$game/pak0.pak" && matches $pak1_sum "$game/pak1.pak"
+}
+
+if whole; then
   say "LibreQuake $version is already in $game."
 else
   # Somebody's own copy of Quake has files with the same names.
@@ -67,8 +80,13 @@ else
   fi
   say "The SHA-256 is right. Unpacking."
   unzip -q "$zip" 'full/id1/*' -d "$new"
-  cp -R "$new/full/id1/." "$game/"
-  matches $pak0_sum "$game/pak0.pak" && matches $pak1_sum "$game/pak1.pak" || stop "$game was not written completely. Is the disk full?"
+  # Moved, not copied: whenever this is stopped, a file is there as a whole or not at all. What you have changed stays.
+  (cd "$new/full/id1" && find . -type f -print0) | while IFS= read -r -d '' f; do
+    case $f in ./pak[01].pak) ;; *) [ ! -s "$game/$f" ] || continue ;; esac
+    mkdir -p "$(dirname "$game/$f")"
+    mv -f "$new/full/id1/$f" "$game/$f"
+  done
+  whole || stop "$game was not written completely. Is the disk full?"
   say "LibreQuake $version is now in $game."
 fi
 

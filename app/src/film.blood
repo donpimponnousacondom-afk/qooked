@@ -195,6 +195,8 @@ priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clo
     if o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
     let cfg: render.Config = render.Config { width: o.w, height: o.h, validate: if o.validate { 1 } else { 0 } }
     let r: render.Renderer = if o.dry { render.Renderer {} } else { render.Renderer.new(mut g.cx, cfg)? }
+    // Silence proves nothing when nobody is listening.
+    if o.validate && !o.dry && r.info.validation == 0 { fail FilmError { why: "the validation layer is not there, tools/deps/vulkan.sh fetches it" } }
     let dt: f64 = 1.0 / o.fps.to_f64()
     let sound: Vec<f32> = []
     let part: Vec<f32> = Vec.filled((48000 / o.fps * 2).to_u64(), 0.0)

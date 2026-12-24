@@ -61,7 +61,7 @@ cmake -S "$work/src/x/SDL3-$ver" -B "$work/build/full" -G Ninja -DCMAKE_BUILD_TY
   { tail -40 "$work/build/configure.log"; exit 1; }
 # SDL leaves out what it does not find without a word, so say here what must be there.
 for want in SDL_VIDEO_DRIVER_X11 SDL_VIDEO_DRIVER_X11_XINPUT2 SDL_VIDEO_DRIVER_WAYLAND SDL_VIDEO_VULKAN \
-  SDL_AUDIO_DRIVER_ALSA SDL_AUDIO_DRIVER_PULSEAUDIO SDL_AUDIO_DRIVER_PIPEWIRE; do
+  HAVE_LIBDECOR_H SDL_AUDIO_DRIVER_ALSA SDL_AUDIO_DRIVER_PULSEAUDIO SDL_AUDIO_DRIVER_PIPEWIRE; do
   grep -rqE "^#define $want 1" "$work/build/full/include-config-release/" ||
     { echo "sdl3.sh: SDL was configured without $want" >&2; exit 1; }
 done
