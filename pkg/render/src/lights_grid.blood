@@ -85,8 +85,11 @@ pub fn LightGrid.add_rest(mut g: LightGrid, rest: [Rest]) {
         for r in rest {
             let c: q.Vec3 = r.pos.sub(g.min).scale(1.0 / size).max(q.Vec3 {})
             let i: u64 = std.num.min(c.x.to_u64(), d.0 - 1) + d.0 * (std.num.min(c.y.to_u64(), d.1 - 1) + d.1 * std.num.min(c.z.to_u64(), d.2 - 1))
-            sum[i] = sum[i].add(r.light)
-            count[i] = count[i] + 1.0
+            // A wall in the glare of a pool of slime says little about the walkway in the same cell. What is too bright counts less than what is too
+            // dark, for it shows more.
+            let w: f32 = 0.8 / (0.8 + std.f32.max(sky_lum(r.light), 0.0))
+            sum[i] = sum[i].ma(w, r.light)
+            count[i] = count[i] + w
         }
         levels.push(d)
         sums.push(sum)
