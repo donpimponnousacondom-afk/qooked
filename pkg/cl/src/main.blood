@@ -1,15 +1,9 @@
 // Follows what the server says (cl_main.c). Messages are read in parse.blood, demos are in demo.blood, beams in tent.blood.
 namespace cl
 
-/// What parse.blood, main.blood, demo.blood and tent.blood keep for themselves. view.blood reads `temps`, `sky` and `fog`.
+/// What parse.blood, update.blood, main.blood, demo.blood and tent.blood keep for themselves.
 pub struct ParseState {
-    /// Lightning of this frame, 30 units each (cl_temp_entities). Drawn like entities.
-    pub temps: Vec<Ent> = []
     pub beams: Vec<Beam> = []
-    /// svc_skybox: a new sky. The view takes it.
-    pub sky: Option<str> = .None
-    /// svc_fog: density, red, green, blue 0..1 and the seconds to get there. The view takes it.
-    pub fog: Option<[f32; 5]> = .None
     /// Centre texts for the console's log (Con_LogCenterPrint), see `take_center_log`.
     pub center_log: str = ""
     pub last_center: str = ""
@@ -62,10 +56,10 @@ pub fn clear_state(mut c: Client) {
     c.lights.clear()
     for i in 0..q.MAX_DLIGHTS { c.lights.push(Light {}) }
     for i in 0..q.MAX_LIGHTSTYLES { c.st.lightstyles.push("") }
-    c.p.temps.clear()
     c.p.beams.clear()
     for i in 0..q.MAX_BEAMS { c.p.beams.push(Beam {}) }
     c.p.last_center = ""
+    clear_temps(mut c)
     clear_particles(mut c)
 }
 
@@ -202,21 +196,18 @@ fn lerp_point(cx: q.Ctx, mut c: Client) -> f32 {
 @inline
 fn short_turn(d: f32) -> f32 { if d > 180.0 { d - 360.0 } else if d < 0.0 - 180.0 { d + 360.0 } else { d } }
 
-fn turn(from: q.Vec3, to: q.Vec3, f: f32) -> q.Vec3 {
+fn turn_angles(from: q.Vec3, to: q.Vec3, f: f32) -> q.Vec3 {
     q.v3(from.x + f * short_turn(to.x - from.x), from.y + f * short_turn(to.y - from.y), from.z + f * short_turn(to.z - from.z))
 }
-
-/// Whether R_SetupEntityTransform smooths the steps of monsters. There may be no such setting: then it does.
-pub fn lerp_move(cx: q.Ctx) -> bool { if cx.cv.find("r_lerpmove") is .Some(i) { cx.cv.list[i].value != 0.0 } else { true } }
 
 /// CL_RelinkEntities: everything moves to where it is at `st.time`.
 fn relink_entities(mut cx: q.Ctx, mut c: Client) {
     let frac: f32 = lerp_point(cx, mut c)
     let old: q.Vec3 = c.st.mvelocity[1]
     c.st.velocity = old.ma(frac, c.st.mvelocity[0].sub(old))
-    if c.cls.playing { c.st.viewangles = turn(c.st.mviewangles[1], c.st.mviewangles[0], frac) }
+    if c.cls.playing { c.st.viewangles = turn_angles(c.st.mviewangles[1], c.st.mviewangles[0], frac) }
     let rotate: f32 = q.anglemod((100.0 * c.st.time).to_f32())
-    let steps: bool = lerp_move(cx)
+    let steps: bool = cx.cv.on(.RLerpmove)
     for i in 1..c.ents.len() {
         let .Some(m) = c.ents[i].model else { continue }
         // It was not in the last message: it is gone.
@@ -251,7 +242,7 @@ fn move_entity(mut e: Ent, frac: f32, steps: bool) {
     // R_SetupEntityTransform smooths these.
     if steps && e.lerpflags & LERP_MOVESTEP != 0 { f = 1.0 }
     e.origin = e.msg_origins[1].ma(f, d)
-    e.angles = turn(e.msg_angles[1], e.msg_angles[0], f)
+    e.angles = turn_angles(e.msg_angles[1], e.msg_angles[0], f)
 }
 
 /// The lights and particles of an entity's EF_ flags.

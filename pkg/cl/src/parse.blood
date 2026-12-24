@@ -198,15 +198,15 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
         q.SVC_SELLSCREEN => cx.cmd.insert("help\n")
         q.SVC_SKYBOX => {
             let s: str = r.string()
-            c.p.sky = .Some(s)
+            set_sky(mut c, s)
         }
         q.SVC_BF => bonus_flash(mut c)
         q.SVC_FOG => {
             // Fog_ParseServerMessage
-            let v: [f32; 5] = [0.0; 5]
+            let v: [f32; 4] = [0.0; 4]
             for i in 0..4 { v[i] = (r.byte().to_f64() / 255.0).to_f32() }
-            v[4] = std.f32.max(0.0, (r.short().to_f64() / 100.0).to_f32())
-            c.p.fog = .Some(v)
+            let time: f32 = std.f32.max(0.0, (r.short().to_f64() / 100.0).to_f32())
+            if !r.bad { fog_update(mut c, v[0], v[1], v[2], v[3], time) }
         }
         q.SVC_ACHIEVEMENT => {
             let s: str = r.string()
@@ -349,6 +349,7 @@ fn parse_serverinfo(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader) fails { q.
     c.st.worldmodel = world
     c.ents[0].model = world
     c.p.warn_nehahra = true
+    new_map(mut cx, mut c)
 }
 
 /// COM_StripExtension of COM_SkipPath: "maps/start.bsp" is "start".
@@ -382,7 +383,7 @@ fn parse_sound(mut c: Client, mut r: q.MsgReader) fails { q.Stop } {
     c.sounds.push(.Start { ent, channel, name, org, volume: (volume.to_f64() / 255.0).to_f32(), atten })
 }
 
-/// CL_ParseStaticSound. Volume and attenuation leave in the units of `Start`.
+/// CL_ParseStaticSound. Volume and attenuation leave as the bytes that they are, as the mixer wants them for these.
 fn parse_static_sound(mut c: Client, mut r: q.MsgReader, version: i32) {
     let org: q.Vec3 = r.coord3()
     let n: i32 = if version == 2 { r.short() } else { r.byte() }
@@ -390,7 +391,7 @@ fn parse_static_sound(mut c: Client, mut r: q.MsgReader, version: i32) {
     let atten: i32 = r.byte()
     let name: str = sound_name(c, n)
     if name.is_empty() || r.bad { return }
-    c.sounds.push(.Static { name, org, volume: (volume.to_f64() / 255.0).to_f32(), atten: (atten.to_f64() / 64.0).to_f32() })
+    c.sounds.push(.Static { name, org, volume: volume.to_f32(), atten: atten.to_f32() })
 }
 
 /// R_ParseParticleEffect

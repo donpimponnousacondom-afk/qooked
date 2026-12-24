@@ -67,7 +67,7 @@ fn watch(mut g: Rig) -> Seen {
             assert !g.c.ents[i].forcelink
         }
         s.most = std.num.max(s.most, live)
-        s.beams = std.num.max(s.beams, g.c.p.temps.len())
+        s.beams = std.num.max(s.beams, g.c.v.temps.len())
         let shine: u64 = 0
         for l in g.c.lights { if l.die.to_f64() >= g.c.st.time && l.radius > 0.0 { shine += 1 } }
         s.lights = std.num.max(s.lights, shine)
