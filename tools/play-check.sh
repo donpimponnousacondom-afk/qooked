@@ -145,10 +145,10 @@ play() {
   xd mousedown 1; sleep 1.2; snap 04_shot; xd mouseup 1; sleep 0.5
   save
   [ "$from" != "$(saved origin)" ] && ok "walked from $from to $(saved origin)" || wrong "did not walk"
-  [ "$(saved ammo_shells)" -lt "$shells" ] && ok "shells $shells, now $(saved ammo_shells)" || wrong "did not shoot"
+  less "$(saved ammo_shells)" "$shells" && ok "shells $shells, now $(saved ammo_shells)" || wrong "did not shoot"
   xd key 1; sleep 1; xd mousedown 1; sleep 1; snap 05_chainsaw; xd mouseup 1; sleep 0.3
   save
-  [ "$(saved weapon)" = 128 ] && ok "the chainsaw is in the hands" || wrong "weapon $(saved weapon) instead of the chainsaw"
+  [ "$(saved weapon | cut -d. -f1)" = 128 ] && ok "the chainsaw is in the hands" || wrong "weapon $(saved weapon) instead of the chainsaw"
   local at=$(saved origin)
   xd keydown s; sleep 1; xd keyup s
   xd key F9; await 'Loading game' 20; await 'Using protocol' 20; sleep 2; snap 06_loaded
@@ -200,7 +200,7 @@ net() {
   mkdir -p "$(game)"; printf 'r_quality "0"\nname "Tester"\n' > "$(game)/config.cfg"
   start player -width 480 -height 300 --validate +connect 127.0.0.1:27555
   window
-  await 'entered the game' 120 && drawn 01_joined
+  await 'Using protocol' 60 && drawn 01_joined 150
   echo status >&8; sleep 1
   grep -q 'Tester' "$here/server.txt" && ok "the server lists the player" || wrong "the server does not know the player"
   echo 'say hello from the terminal' >&8
@@ -209,8 +209,9 @@ net() {
   for _ in $(seq 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.1; done
   wait "$server"; local code=$?
   [ $code = 0 ] && ok "SIGINT ends the server" || wrong "the server ended with $code"
-  sleep 3; snap 02_server_gone
-  line quit
+  await 'Server disconnected' 10 && ok "the player reads that the server ended"
+  sleep 1; snap 02_server_gone
+  timeout 10 xdotool type --delay 25 'quit'; xd key Return   # the console is open already
   finish 0
   quiet
 }
@@ -260,13 +261,17 @@ menus() { # what the first part leaves out, on a map from the command line
   grep -qi '^bind "k"' "$(game)/config.cfg" && ok "$(grep -i '^bind "k"' "$(game)/config.cfg")" || wrong "the key K is not bound"
 }
 
+less() { python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1] or 1e9) < float(sys.argv[2] or 0) else 1)' "$1" "$2"; }
 go() { # KEY AXIS TARGET: holds the key until the player has passed TARGET on that axis (1, 2 or 3)
   local n was now
   was=$(saved origin | cut -d' ' -f"$2")
-  for n in $(seq 30); do
-    xd keydown "$1"; sleep 0.5; xd keyup "$1"; save 10 || return 1
+  for n in $(seq 40); do
+    # Slower near the end, not to run past it.
+    xd keydown "$1"; sleep "$(python3 -I -c 'import sys; print(0.6 if abs(float(sys.argv[1]) - float(sys.argv[2])) > 120 else 0.15)' "$was" "$3")"; xd keyup "$1"
+    save 10 || return 1
     now=$(saved origin | cut -d' ' -f"$2")
-    python3 -I -c "import sys; a, b, t = map(float, sys.argv[1:]); sys.exit(0 if (a < t) != (b < t) else 1)" "$was" "$now" "$3" && return 0
+    python3 -I -c 'import sys; a, b, t = map(float, sys.argv[1:]); sys.exit(0 if (a < t) != (b < t) or abs(b - t) < 12 else 1)' "$was" "$now" "$3" && return 0
+    was=$now
   done
   wrong "did not get there: $(saved origin)"
   return 1
@@ -283,13 +288,13 @@ fresh() { # somebody who has never seen it: from the title to the first shot in 
   keys Escape; sleep 1; keys Return Return; await 'Using protocol 999' 40 || return
   save 60 || return; snap 02_start
   go w 1 -780 || return; snap 03_episodes            # through the gate of normal skill, which leads to the other hall
-  go a 1 290 || return                               # sideways to the gate of the first episode
+  go a 1 295 || return; saved origin; less 325 "$(saved origin | cut -d' ' -f1)" && go d 1 310   # sideways to the gate of the first episode
   snap 04_gate
   xd keydown w; await 'Using protocol' 90; xd keyup w
   save 60 || return; snap 05_first_level
   local shells=$(saved ammo_shells)
   xd mousedown 1; sleep 1.5; snap 06_shot; xd mouseup 1; save 20
-  [ "$(saved ammo_shells)" -lt "$shells" ] && ok "first shot in $(tail -n +1 "$(newest)" | sed -n 5p)" || wrong "no shot"
+  less "$(saved ammo_shells)" "$shells" && ok "the first shot in $(sed -n 5p "$(newest)" | tr -d '\r'), $(grep -m1 -oE '^(lq_)?e[0-9]m[0-9]' "$(newest)")" || wrong "no shot"
   keys Escape Up Return Left Return
   finish 0
 }
