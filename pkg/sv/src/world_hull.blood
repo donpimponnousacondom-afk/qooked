@@ -1,0 +1,142 @@
+// Lines and points against a tree of clip nodes (the hull functions of world.c). This is the hottest code of the server. Every
+// step keeps the float width of C, so the results are the same bits.
+namespace sv
+
+const DIST_EPSILON: f64 = 0.03125
+
+/// Distance of a point from a plane, as SV_HullPointContents and SV_RecursiveHullCheck compute it.
+@inline
+fn plane_dist(p: model.Plane, v: q.Vec3) -> f32 {
+    if p.kind == 0 { return v.x - p.dist }
+    if p.kind == 1 { return v.y - p.dist }
+    if p.kind == 2 { return v.z - p.dist }
+    let d: f64 = p.normal.x.to_f64() * v.x.to_f64() + p.normal.y.to_f64() * v.y.to_f64() + p.normal.z.to_f64() * v.z.to_f64()
+    (d - p.dist.to_f64()).to_f32()
+}
+
+/// SV_HullPointContents. A node outside of the hull counts as solid; C ends the program there.
+pub fn hull_contents(planes: [model.Plane], nodes: [model.ClipNode], first: i32, last: i32, start: i32, p: q.Vec3) -> i32 {
+    let num: i32 = start
+    while num >= 0 {
+        if num < first || num > last { return q.CONTENTS_SOLID }
+        let at = num.to_u32()
+        let d: f32 = plane_dist(planes[nodes[at].plane], p)
+        num = if d < 0.0 { nodes[at].children[1] } else { nodes[at].children[0] }
+    }
+    num
+}
+
+/// `a + frac * (b - a)`
+@inline
+fn along(a: q.Vec3, b: q.Vec3, frac: f32) -> q.Vec3 {
+    q.v3(a.x + frac * (b.x - a.x), a.y + frac * (b.y - a.y), a.z + frac * (b.z - a.z))
+}
+
+/// SV_RecursiveHullCheck: true if the line from `p1` to `p2` passes. Only the near side of a node needs a call; the far side goes
+/// round the loop, as the C compiler does it too.
+pub fn hull_check(
+    planes: [model.Plane], nodes: [model.ClipNode], first: i32, last: i32,
+    start: i32, start_f: f32, end_f: f32, from: q.Vec3, to: q.Vec3, mut tr: Trace
+) -> bool {
+    let num: i32 = start
+    let p1f: f32 = start_f
+    let p1: q.Vec3 = from
+    while num >= 0 {
+        if num < first || num > last {
+            tr.startsolid = true
+            return true
+        }
+        let at = num.to_u32()
+        let plane = planes[nodes[at].plane]
+        let t1: f32 = plane_dist(plane, p1)
+        let t2: f32 = plane_dist(plane, to)
+        if t1 >= 0.0 && t2 >= 0.0 {
+            num = nodes[at].children[0]
+            continue
+        }
+        if t1 < 0.0 && t2 < 0.0 {
+            num = nodes[at].children[1]
+            continue
+        }
+
+        // Put the crossing DIST_EPSILON on the near side.
+        let back = t1 < 0.0
+        let span: f64 = (t1 - t2).to_f64()
+        let frac: f32 = if back { ((t1.to_f64() + DIST_EPSILON) / span).to_f32() } else { ((t1.to_f64() - DIST_EPSILON) / span).to_f32() }
+        if frac < 0.0 { frac = 0.0 }
+        if frac > 1.0 { frac = 1.0 }
+        let midf: f32 = p1f + (end_f - p1f) * frac
+        let mid: q.Vec3 = along(p1, to, frac)
+        let near = if back { nodes[at].children[1] } else { nodes[at].children[0] }
+        let far = if back { nodes[at].children[0] } else { nodes[at].children[1] }
+
+        if near >= 0 {
+            if !hull_check(planes, nodes, first, last, near, p1f, midf, p1, mid, mut tr) { return false }
+        } else { enter_leaf(near, mut tr) }
+
+        if hull_contents(planes, nodes, first, last, far, mid) != q.CONTENTS_SOLID {
+            num = far
+            p1f = midf
+            p1 = mid
+            continue
+        }
+        // Never got out of the solid area.
+        if tr.allsolid { return false }
+
+        // The other side of the node is solid: this is where it hits.
+        if back {
+            tr.normal = plane.normal.neg()
+            tr.dist = -plane.dist
+        } else {
+            tr.normal = plane.normal
+            tr.dist = plane.dist
+        }
+        // Should not happen, but does now and then.
+        while hull_contents(planes, nodes, first, last, first, mid) == q.CONTENTS_SOLID {
+            frac = (frac.to_f64() - 0.1).to_f32()
+            if !(frac >= 0.0) { break }
+            midf = p1f + (end_f - p1f) * frac
+            mid = along(p1, to, frac)
+        }
+        tr.fraction = midf
+        tr.endpos = mid
+        return false
+    }
+    enter_leaf(num, mut tr)
+    true
+}
+
+/// The line has reached a leaf with these contents.
+@inline
+fn enter_leaf(contents: i32, mut tr: Trace) {
+    if contents == q.CONTENTS_SOLID {
+        tr.startsolid = true
+        return
+    }
+    tr.allsolid = false
+    if contents == q.CONTENTS_EMPTY { tr.inopen = true } else { tr.inwater = true }
+}
+
+const BOX_NODES: [model.ClipNode; 6] = [
+    model.ClipNode { plane: 0, children: [-1, 1] }
+    model.ClipNode { plane: 1, children: [2, -1] }
+    model.ClipNode { plane: 2, children: [-1, 3] }
+    model.ClipNode { plane: 3, children: [4, -1] }
+    model.ClipNode { plane: 4, children: [-1, 5] }
+    model.ClipNode { plane: 5, children: [-2, -1] }
+]
+
+@inline
+fn axis_plane(kind: u32, dist: f32) -> model.Plane {
+    let n = if kind == 0 { q.v3(1.0, 0.0, 0.0) } else if kind == 1 { q.v3(0.0, 1.0, 0.0) } else { q.v3(0.0, 0.0, 1.0) }
+    model.Plane { normal: n, dist, kind, signbits: 0 }
+}
+
+/// SV_HullForBox with the trace through it: a box is a small tree of six planes, so that everything clips the same way.
+pub fn box_check(mins: q.Vec3, maxs: q.Vec3, from: q.Vec3, to: q.Vec3, mut tr: Trace) {
+    let planes: [model.Plane; 6] = [
+        axis_plane(0, maxs.x), axis_plane(0, mins.x), axis_plane(1, maxs.y)
+        axis_plane(1, mins.y), axis_plane(2, maxs.z), axis_plane(2, mins.z)
+    ]
+    let _ = hull_check(planes, BOX_NODES, 0, 5, 0, 0.0, 1.0, from, to, mut tr)
+}
