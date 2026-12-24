@@ -25,7 +25,7 @@ priv fn Net.reject(mut n: Net, to: Addr, why: str) {
 }
 priv fn Net.welcome(mut n: Net, to: Addr) {
     let m: q.Msg = ctl(REP_ACCEPT)
-    m.long(n.port.to_i32())
+    m.long((if n.bound != 0 { n.bound } else { n.port }).to_i32())
     n.reply(VIA_SERVER, to, move m)
 }
 

@@ -58,9 +58,24 @@ test "two sockets on this machine" {
         }
         assert at_a == 2 && at_b == 2
 
+        // A new port has to wait until the players have gone.
+        let old: u16 = a.port()
+        a.set_port(old + 200)
+        pump(mut a, mut sa, now)
+        assert sa.port(VIA_SERVER) == old
+        let c2: u32 = b.connect(now, "127.0.0.1") ?? 0
+        for i in 0..50 { pump(mut b, mut sb, now); pump(mut a, mut sa, now) }
+        let s2: u32 = a.accept() ?? 0
+        assert b.status(c2) == .Open && s2 != 0
+        for i in 0..50 { pump(mut b, mut sb, now); pump(mut a, mut sa, now) }
+        a.send(now, s, [41])
+        for i in 0..50 { pump(mut b, mut sb, now); pump(mut a, mut sa, now) }
+        assert b.recv(c) is .Some && a.can_send(s)
+
         // Closing: the last message leaves first.
         a.send(now, s, [42])
         a.close(now, s)
+        a.close(now, s2)
         a.listen(false, 4, "")
         pump(mut a, mut sa, now)
         assert sa.port(VIA_SERVER) == 0

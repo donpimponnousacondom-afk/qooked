@@ -368,6 +368,14 @@ test "hostile datagrams do no harm" {
             if a.accept() is .Some(x) { s = x }
         }
     }
+    // The server still works.
+    a.listen(true, 100, "Test")
+    let _ = a.outgoing()
+    let other: Addr = Addr { ip: 0x0a00_0063, port: 5001 }
+    a.incoming(now, VIA_SERVER, other, connect_request())
+    let answer: Vec<Datagram> = a.outgoing()
+    assert answer.len() == 1 && answer[0].to == other && answer[0].data[4] == 0x81
+    assert a.stats.short > 0 && a.stats_text().contains("shortPacketCount")
 }
 
 test "a peer that never stops cannot fill the memory" {

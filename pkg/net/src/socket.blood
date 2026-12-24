@@ -65,7 +65,7 @@ priv fn Socket.open_wanted(mut s: Socket, mut n: Net, want: Vec<u32>) needs { st
         if have == n.port() || (have != 0 && n.has_guests()) { continue }
         if have != 0 { s.close_unwanted(want.filter { v => v != VIA_SERVER }) }
         if s.refused == n.port() { continue }
-        if s.open_port(via, n.port()) { s.refused = 0 }
+        if s.open_port(via, n.port()) { s.refused = 0; n.bound = s.port(via) }
         else {
             s.refused = n.port()
             n.text.push("Unable to open accept socket: port ${n.port()} is in use\n")

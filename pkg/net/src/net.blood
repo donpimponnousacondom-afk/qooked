@@ -97,6 +97,8 @@ pub struct Net {
     /// Whether `search` asks the local network. If not, only this machine.
     pub sweep: bool = true
     priv port: u16 = 26000
+    /// The port of the open server socket, which stays as long as players use it. Set by `pump`.
+    priv bound: u16 = 0
     priv listening: bool = false
     priv max_players: u32 = 1
     priv name: str = "UNNAMED"
@@ -139,6 +141,16 @@ pub fn Net.is_listening(n: Net) -> bool { n.listening }
 pub fn Net.ban(mut n: Net, ip: u32, mask: u32) { n.ban_ip = ip; n.ban_mask = mask }
 /// Text for the console. The host moves it there.
 pub fn Net.take_text(mut n: Net) -> str { std.mem.take(mut n.text) }
+/// NET_Stats_f: what `net_stats` prints.
+pub fn Net.stats_text(n: Net) -> str {
+    let t: Stats = n.stats
+    let out: str = "unreliable messages sent   = ${t.unreliable_sent}\nunreliable messages recv   = ${t.unreliable_received}\n"
+    out.push("reliable messages sent     = ${t.reliable_sent}\nreliable messages received = ${t.reliable_received}\n")
+    out.push("packetsSent                = ${t.packets_sent}\npacketsReSent              = ${t.packets_resent}\n")
+    out.push("packetsReceived            = ${t.packets_received}\nreceivedDuplicateCount     = ${t.duplicates}\n")
+    out.push("shortPacketCount           = ${t.short}\ndroppedDatagrams           = ${t.dropped}\n")
+    out
+}
 /// The datagrams to send, in order. Each is handed out once.
 pub fn Net.outgoing(mut n: Net) -> Vec<Datagram> { std.mem.take(mut n.out) }
 
