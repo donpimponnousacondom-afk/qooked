@@ -57,7 +57,6 @@ static uint32_t new_handle(void) {
     }
     return gk_fail("more than %d images", MAX_IMAGES - 1);
 }
-void gk_image_slot_free(uint32_t h) { taken[h] = false; if (h - 1 < first_free) first_free = h - 1; }
 
 static VkImageAspectFlags aspect(const Img *m) { return m->d.format == FMT_D32F ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT; }
 static uint32_t size_at(uint32_t x, uint32_t mip) { x >>= mip; return x ? x : 1; }
@@ -82,14 +81,22 @@ static bool make_views(Img *m, uint32_t mip, uint32_t mips) {
     return !(d->usage & USE_TARGET) || is3d || make_view(m, VK_IMAGE_VIEW_TYPE_2D, m->f, tu, mip, 1, 1, &m->target);
 }
 
-static void describe(uint32_t h) {
-    const Img *m = &imgs[h];
+/* What a shader finds at handle h: the picture of m. */
+static void point(uint32_t h, const Img *m) {
     VkDescriptorImageInfo a = { .imageView = m->sampled, .imageLayout = VK_IMAGE_LAYOUT_GENERAL }, b = { .imageView = m->storage, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
     VkWriteDescriptorSet w[2];
     uint32_t n = 0;
     if (m->sampled) w[n++] = (VkWriteDescriptorSet){ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g.set, .dstBinding = 0, .dstArrayElement = h, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &a };
     if (m->storage) w[n++] = (VkWriteDescriptorSet){ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g.set, .dstBinding = 1, .dstArrayElement = h, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &b };
     if (n) vk.UpdateDescriptorSets(g.dev, n, w, 0, NULL);
+}
+static void describe(uint32_t h) { point(h, &imgs[h]); }
+
+/* A handle that somebody kept by mistake leads to black, not to a view that is gone. */
+void gk_image_slot_free(uint32_t h) {
+    point(h, &imgs[0]);
+    taken[h] = false;
+    if (h - 1 < first_free) first_free = h - 1;
 }
 
 static void destroy(Img *m) {
@@ -186,9 +193,9 @@ void qvk_img_free(uint32_t h) {
     if (!m) return;
     for (uint32_t i = 0; i < nfresh; i++)
         if (fresh[i] == h) { fresh[i] = fresh[--nfresh]; break; }
+    gk_trash(G_IMG_SLOT, h, NULL);
     destroy(m);
     nlive--;
-    gk_trash(G_IMG_SLOT, h, NULL);
 }
 
 void gk_image_quit(void) {

@@ -145,6 +145,7 @@ struct Gpu {
 
     /* What was recorded since the last barrier. */
     bool dirty;       /* dispatches and passes */
+    bool drew;        /* passes, or nobody knows what */
     uint32_t nbuilds; /* acceleration structures */
     uint64_t batch;
     Xfer xfer[MAX_XFER];

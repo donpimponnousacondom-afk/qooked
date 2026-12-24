@@ -1,7 +1,7 @@
 #!/bin/bash
 # Plays Qooked the way a person does, with real keys on a private X display, and says what went wrong.
 #
-#   tools/shaders.sh; blood build --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|restart|fresh]...
+#   tools/shaders.sh; blood build --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|restart|window|fresh]...
 #
 # Side by side, by default the first three:
 #   play   the menu, a new game, walking, shooting, the chainsaw, saving, loading, the console, another map, window sizes,
@@ -11,6 +11,7 @@
 #   bare   without display, sound, Vulkan and game data, and the words for wrong options
 #   menus  key bindings, video settings, slots, the next level, a demo, quitting by menu
 #   restart  a new renderer in the middle of a game
+#   window a window that is dragged, hidden and brought back, rays off and on, and quitting in the middle of loading
 #   fresh  a player who never saw it, from the title on foot to the first shot in the first level
 # Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe. Pictures and logs stay in OUT_DIR: look at them.
 # It goes on after a failed step and counts what went wrong, so a value may well come from a command that failed.
@@ -85,9 +86,9 @@ window() {
   wrong "no window"
   return 1
 }
-finish() { # CODE: waits for the end of the game
+finish() { # CODE [SECONDS]: waits for the end of the game
   local n code
-  for ((n = 0; n < 200; n++)); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
+  for ((n = 0; n < ${2:-20} * 10; n++)); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
   kill -0 "$run" 2>/dev/null && { wrong "it does not end"; kill "$run"; }
   wait "$run"; code=$?
   [ $code = "$1" ] && ok "exit code $code" || wrong "exit code $code instead of $1"
@@ -287,6 +288,35 @@ restart() { # the renderer closes and starts again in the middle of a game, as a
   finish 0
   quiet
 }
+window_() { # what a window manager does to a swapchain, and ends at bad moments
+  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  rm -rf "$here/data"; mkdir -p "$(game)"
+  printf 'r_quality "0"\nvid_vsync "0"\nvid_width "320"\nvid_height "200"\n' > "$(game)/config.cfg"
+  desk 487
+  start window --validate +map "$map"
+  window || return
+  await 'Using protocol' 60 || return
+  save 240 || return; snap 01_before
+  local n
+  for n in $(seq 25); do timeout 5 xdotool windowsize "$win" $((300 + n * 13 % 170)) $((180 + n * 29 % 150)); sleep 0.04; done   # as if dragged
+  save 60; snap 02_dragged
+  for n in 1 2 3; do xd windowminimize "$win"; sleep 1.5; xd windowmap "$win"; xd windowactivate "$win"; sleep 0.5; done
+  save 60; snap 03_back
+  line 'r_rt 0'; save 120; snap 04_no_rays
+  line 'r_rt 1; r_renderscale 0.6'; save 120; snap 05_rays
+  enter 'map lq_e1m3'; sleep 0.3; kill -TERM "$run"   # in the middle of loading
+  finish 0 90
+  quiet
+  for n in 0.2 0.8 1.5 3; do                         # and of the start
+    start "early_$n" --validate +map "$map"
+    sleep "$n"; kill -TERM "$run"
+    finish 0 90
+    quiet
+  done
+  start at_once --validate +map "$map" +quit
+  finish 0 90
+  quiet
+}
 go() { # MORE LESS AXIS LOW HIGH: with the two keys, until the player stands between LOW and HIGH on that axis (1, 2 or 3)
   local at last='' way seconds
   for _ in $(seq 60); do
@@ -359,7 +389,7 @@ bare() {
 
 runs=() all=0
 for part in "${parts[@]}"; do
-  ( here=$out/$part; mkdir -p "$here"; rm -f "$here"/*.png "$here"/*.txt "$here"/sound.raw; pids=(); trap stop EXIT; "$part"; exit $bad ) > "$out/$part.log" 2>&1 & runs+=($!)
+  ( here=$out/$part; mkdir -p "$here"; rm -f "$here"/*.png "$here"/*.txt "$here"/sound.raw; pids=(); trap stop EXIT; [ "$part" = window ] && part=window_; "$part"; exit $bad ) > "$out/$part.log" 2>&1 & runs+=($!)
   pids+=($!)
 done
 for r in "${runs[@]}"; do wait "$r" || all=1; done
