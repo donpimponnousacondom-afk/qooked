@@ -191,3 +191,35 @@ test "pictures of the bar" {
         save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_ranking")?
     }
 }
+
+test "the chainsaw beside the bar" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        for i in 0..STATES.len() {
+            let name: str = "gfx/${STATES[i]}saw.lmp"
+            if std.sys.Fs.exists("assets/qooked/$name")? { cx.files.add_file(name, std.sys.Fs.read("assets/qooked/$name")?); continue }
+            // Without the real one a grey box, 24 x 16, whose shade says which it is.
+            let data: Vec<u8> = [24, 0, 0, 0, 16, 0, 0, 0]
+            for _ in 0u32..384 { data.push((2 + i).to_u8()) }
+            cx.files.add_file(name, data)
+        }
+        let u = Ui.new(mut cx)
+        let c = rich_client()
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "gfx/inv_saw.lmp") is .None
+        c.st.items |= IT_CHAINSAW
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "gfx/inv_saw.lmp") == .Some((-24.0, -16.0))
+        c.st.stats[q.STAT_ACTIVEWEAPON.to_u64()] = IT_CHAINSAW
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "gfx/inv2_saw.lmp") == .Some((-24.0, -16.0))
+        // Just picked up: one of the five glowing pictures.
+        c.st.item_gettime[7] = 99.75
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "gfx/inv2_saw.lmp") is .None
+        save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_saw_new")?
+        with_players(mut c)
+        c.st.item_gettime[7] = 0.0
+        assert placed(cx, u, c, bar(mut cx, mut u, c), "gfx/inv2_saw.lmp") == .Some((0.0, -40.0))
+        for style in ["1", "2"] {
+            cx.cv.set(.ScrHudstyle, style)
+            save_shot(render(cx, u, bar(mut cx, mut u, c)), "bar_saw_style$style")?
+        }
+    }
+}

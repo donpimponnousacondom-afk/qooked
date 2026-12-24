@@ -61,7 +61,6 @@ pub struct Menu {
     /// m_return_onerror: "connect" was sent from here.
     joining: bool = false
     search_start: f64 = 0.0
-    search_done: f64 = 0.0
     maxplayers: i32 = 0
     episodes: Vec<Episode> = []
     episode: i32 = 0
