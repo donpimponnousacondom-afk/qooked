@@ -79,7 +79,7 @@ static void find_kinds (void)
 		ddef_t *d = &GlobalDefs ()[i];
 		n = (d->type & ~DEF_SAVEGLOBAL) == ev_vector ? 3 : 1;
 		k = kind_of (d->type);
-		if ((d->type & ~DEF_SAVEGLOBAL) == ev_void || !*Parity_String (d->s_name)) continue;
+		if ((d->type & ~DEF_SAVEGLOBAL) == ev_void || (d->type & ~DEF_SAVEGLOBAL) >= ev_pointer || !*Parity_String (d->s_name)) continue;
 		for (j = d->ofs; j < d->ofs + n && j < progs->numglobals; j++)
 			global_kind[j] = global_kind[j] == 255 || global_kind[j] == k ? k : K_SKIP;
 	}
@@ -285,20 +285,21 @@ static void print_entity (const char *what, int n, entity_t *e)
 		bits (e->origin[2]), bits (e->angles[0]), bits (e->angles[1]), bits (e->angles[2]));
 }
 
-void __real_SCR_UpdateScreen (void);
-void __wrap_SCR_UpdateScreen (void)
+/* After the messages of the frame were read and the entities moved, before the view is drawn. */
+int __real_CL_ReadFromServer (void);
+int __wrap_CL_ReadFromServer (void)
 {
 	int i;
+	__real_CL_ReadFromServer ();
 	vis_n = cl_numvisedicts;
 	vis_h = FNV_START;
-	if (cls.state != ca_connected) vis_n = 0;
 	for (i = 0; i < vis_n; i++) vis_h = hash_entity (vis_h, cl_visedicts[i]);
-	if (vis_n && detailed ())
+	if (cls.state == ca_connected && detailed ())
 	{
 		fprintf (detail, "== client %d time %016llx visible %d\n", frame, bits64 (cl.time), vis_n);
 		for (i = 0; i < vis_n; i++) print_entity ("v", i, cl_visedicts[i]);
 	}
-	__real_SCR_UpdateScreen ();
+	return 0;
 }
 
 static qboolean light_on (dlight_t *l) { return l->die >= cl.time && l->radius; }
