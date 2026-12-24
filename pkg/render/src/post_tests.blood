@@ -2,9 +2,9 @@
 namespace render
 
 /// A stage without a renderer: the device, the shaders from assets/, a frame whose images the test fills itself.
-struct Stage { cx: q.Ctx, sh: Shaders, fr: Frame, buf: u32 }
+struct PostStage { cx: q.Ctx, sh: Shaders, fr: Frame, buf: u32 }
 
-fn stage_new(w: u32, h: u32, ow: u32, oh: u32) -> Stage needs { gpu.Vk, Pod, std.sys.Fs } {
+fn stage_new(w: u32, h: u32, ow: u32, oh: u32) -> PostStage needs { gpu.Vk, Pod, std.sys.Fs } {
     let info: gpu.Info = gpu.Info {}
     gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer")
     let bad: u32 = gpu.Vk.init(gpu.Config { width: ow, height: oh, validate: 1 }, mut info)
@@ -25,7 +25,7 @@ fn stage_new(w: u32, h: u32, ow: u32, oh: u32) -> Stage needs { gpu.Vk, Pod, std
     let buf: u32 = gpu.Vk.buf_new(std.mem.size_of<FrameData>(), gpu.GPU)
     fr.addr = gpu.Vk.buf_addr(buf)
     fr.d.img.hdr = gpu.Vk.img_new(gpu.ImageDesc { w, h, format: gpu.FMT_RGBA16F, usage: RW })
-    Stage { cx, sh: Shaders {}, fr, buf }
+    PostStage { cx, sh: Shaders {}, fr, buf }
 }
 
 /// Ends, and fails if the validation layer said anything.
@@ -222,7 +222,7 @@ test "the whole way with everything on" {
 
 test "light becomes a picture" {
     provide { gpu.Vk, Pod, std.sys.Host } {
-        let s: Stage = stage_new(320, 180, 320, 180)
+        let s: PostStage = stage_new(320, 180, 320, 180)
         let p: Post = Post.new(mut s.cx, mut s.sh)?
         p.resize(mut s.cx, mut s.fr)?
         let _ = put_frame(s.buf, 0, s.fr.d)

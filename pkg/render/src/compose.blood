@@ -1,9 +1,54 @@
-// Puts light and surfaces together, then water, glass and sky in front of them. Owner: the water job (with compose.comp, water.glsl).
+// Puts light and surfaces together, then water, glass and air in front of them. Owner: the water job (with compose_*.comp,
+// water_*.comp, water.glsl).
 namespace render
 
-pub struct Compose {}
+pub struct Compose {
+    /// Pipelines: solid surfaces with their light, then what lies in front of them.
+    priv solid: u32 = 0
+    priv prep: u32 = 0
+    priv front: u32 = 0
+    /// The lit picture without liquids and fog. Water looks through itself at it.
+    priv lit: u32 = 0
+    /// For every 8 x 8 pixels: light on the liquid and distance of the walls; its average colour and how wide it is; its place
+    /// and the heat above lava.
+    priv light: u32 = 0
+    priv body: u32 = 0
+    priv place: u32 = 0
+}
 
-pub fn Compose.new(mut cx: q.Ctx, mut sh: Shaders) -> Compose needs { gpu.Vk, Pod } fails { RenderError } { Compose {} }
-pub fn Compose.resize(mut c: Compose, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Compose.new(mut cx: q.Ctx, mut sh: Shaders) -> Compose needs { gpu.Vk, Pod } fails { RenderError } {
+    let solid: u32 = sh.compute(cx, "compose_solid.comp")?
+    let prep: u32 = sh.compute(cx, "water_prep.comp")?
+    let front: u32 = sh.compute(cx, "water_front.comp")?
+    Compose { solid, prep, front }
+}
+
+pub fn Compose.resize(mut c: Compose, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
+    for i in [c.lit, c.light, c.body, c.place, fr.d.img.hdr] {
+        if i != 0 { gpu.Vk.img_free(i) }
+    }
+    c.lit = 0
+    c.light = 0
+    c.body = 0
+    c.place = 0
+    fr.d.img.hdr = 0
+    let tw: u32 = (fr.d.size[0] + 7) / 8
+    let th: u32 = (fr.d.size[1] + 7) / 8
+    c.light = new_image(tw, th, gpu.FMT_RGBA16F, RW)?
+    c.body = new_image(tw, th, gpu.FMT_RGBA16F, RW)?
+    c.place = new_image(tw, th, gpu.FMT_RGBA32F, RW)?
+    c.lit = new_image(fr.d.size[0], fr.d.size[1], gpu.FMT_RGBA16F, RW)?
+    // The effects draw into it.
+    fr.d.img.hdr = new_image(fr.d.size[0], fr.d.size[1], gpu.FMT_RGBA16F, RW | gpu.USE_TARGET)?
+}
+
 /// Fills `hdr`.
-pub fn Compose.run(mut c: Compose, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {}
+pub fn Compose.run(mut c: Compose, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
+    // Without the images of the surfaces there is nothing to put together.
+    if fr.d.img.gb_viewz == 0 || fr.d.img.hdr == 0 { return }
+    let w: u32 = fr.d.size[0]
+    let h: u32 = fr.d.size[1]
+    over(fr, c.solid, w, h, [c.lit])
+    over(fr, c.prep, (w + 7) / 8, (h + 7) / 8, [c.light, c.body, c.place])
+    over(fr, c.front, w, h, [c.lit, c.light, c.body, c.place])
+}

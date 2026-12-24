@@ -1,0 +1,59 @@
+// The patterns of liquids, checked with numbers and drawn to look at:
+//   QK_OUT=out/water blood test pkg/render -k "liquids"     writes out/water_1.pfm (caustics), _2 (waves), _3 (lava), _4 (portal)
+namespace render
+
+const LIQ_N: u64 = 256
+
+fn liq_draw(pipe: u32, img: u32, mode: u32, time: f32, scale: f32) -> Vec<f32> needs { gpu.Vk } {
+    gpu.Vk.dispatch(pipe, 32, 32, 1, [0, 0, img, mode, time.to_bits(), scale.to_bits()])
+    let px: Vec<f32> = Vec.with_capacity(LIQ_N * LIQ_N * 4)
+    for _i in 0..LIQ_N * LIQ_N * 4 { px.push(0.0) }
+    assert gpu.Vk.img_get_f32(img, 0, 0, mut px) == 0
+    px
+}
+
+fn liq_mean(px: [f32], channel: u64) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..px.len() / 4 { sum += px[i * 4 + channel].to_f64() }
+    sum / (px.len() / 4).to_f64()
+}
+
+test "liquids move, but gain and lose no light" {
+    provide { std.sys.Host, gpu.Vk, Pod } {
+        let info: gpu.Info = gpu.Info {}
+        assert gpu.Vk.init(gpu.Config { validate: 1 }, mut info) == 0
+        assert info.validation == 1
+        let pipe: u32 = gpu.Vk.compute_new(gpu.spirv(std.sys.Fs.read("assets/qooked/shaders/water_check.comp.spv")?).view_of())
+        let n: u32 = LIQ_N.to_u32()
+        let img: u32 = gpu.Vk.img_new(gpu.ImageDesc { w: n, h: n, format: gpu.FMT_RGBA32F, usage: RW })
+        for time in [0.0f32, 7.3, 3599.0] {
+            // Waves: no slope on average, a gentle one everywhere, and what is too fine to draw is counted as roughness.
+            let near: Vec<f32> = liq_draw(pipe, img, 0, time, 1.0)
+            let far: Vec<f32> = liq_draw(pipe, img, 0, time, 24.0)
+            assert liq_mean(near, 0).abs() < 0.012 && liq_mean(near, 1).abs() < 0.012
+            let steep: f64 = 0.0
+            for i in 0..LIQ_N * LIQ_N { steep += (near[i * 4] * near[i * 4] + near[i * 4 + 1] * near[i * 4 + 1]).to_f64() }
+            steep = std.f64.sqrt(steep / (LIQ_N * LIQ_N).to_f64())
+            std.sys.Stdio.eprintln("time $time: slope $steep, lost near ${liq_mean(near, 2)} far ${liq_mean(far, 2)}")
+            assert steep > 0.02 && steep < 0.12
+            assert liq_mean(near, 2) < 0.0002 && liq_mean(far, 2) > 0.0005
+            // Caustics only move light about.
+            let c: f64 = liq_mean(liq_draw(pipe, img, 1, time, 1.0), 0)
+            std.sys.Stdio.eprintln("caustics $c")
+            assert c > 0.85 && c < 1.15
+        }
+        if std.sys.Env.var("QK_OUT") is .Some(out) {
+            let t: str = std.sys.Env.var("QK_TIME") ?? "2.0"
+            let time: f32 = (std.num.parse_f64(t) ?? 2.0).to_f32()
+            for mode in 1..5u32 {
+                let px: Vec<f32> = liq_draw(pipe, img, mode, time, if mode == 4 { 0.5 } else { 1.0 })
+                let b: std.bytes.Bytes = std.bytes.Bytes.new()
+                b.push_str("PF\n$n $n\n-1.0\n")
+                for i in 0..LIQ_N * LIQ_N * 4 { if i % 4 != 3 { b.push_u32_le(px[i].to_bits()) } }
+                std.sys.Fs.write("${out}_$mode.pfm", std.bytes.Bytes.into_vec(b))?
+            }
+        }
+        assert (gpu.Vk.validation().to_str() ?? "?") == ""
+        gpu.Vk.quit()
+    }
+}

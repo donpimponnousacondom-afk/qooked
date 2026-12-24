@@ -1,21 +1,28 @@
-// What a single light does to a surface. Formulas after Hexenlicht (GPL-2.0-or-later, RENDERER.md, R74 to R109), which took them
-// from Quake II RTX and fitted them to Quake's brightness. Include it after PUSH(...).
+// What a single light does to a surface. The lamps of a map follow id's and ericw's light tools and are fitted to the light maps
+// (lights_parse.blood, lights_fit.blood). Moving lights use Hexenlicht's formula (GPL-2.0-or-later, RENDERER.md, R81), which goes
+// back to Quake II RTX. Include it after PUSH(...).
 #ifndef LIGHTS_GLSL
 #define LIGHTS_GLSL
 // Fades a light out towards its range, so that lists may end there.
 float light_window(float d, float range) { float x = d / range; x *= x; x = clamp(1.0 - x * x, 0.0, 1.0); return x * x; }
 
+// Light.falloff: bits 0..14 the core in eighths of a unit, bit 15 steep, bits 16..31 the cosine where a spot is full.
+// The core rounds off the peak at the lamp: light is radius^2 / (d^2 + core^2) instead of radius^2 / d^2.
+float light_core2(Light l) { return sq(float(l.falloff & 0x7fffu) * 0.125); }
+
 // Irradiance / pi that light `l` gives a surface at p that faces it, without shadows. L: direction to it, d: distance.
 vec3 light_arrives(Light l, vec3 p, out vec3 L, out float d) {
   if (l.kind == LIGHT_SUN) { L = l.org; d = 1e5; return l.color; }
   vec3 to = l.org - p;
-  d = length(to);
+  float d2 = dot(to, to);
+  d = sqrt(d2);
   L = to / max(d, 1e-3);
   if (d >= l.range) return vec3(0);
-  float s = l.radius / max(d, l.radius);
-  float ball = 2.0 * (1.0 - sqrt(max(0.0, 1.0 - s * s)));      // solid angle / pi
-  float spot = l.cone > -1.0 ? smoothstep(l.cone, mix(l.cone, 1.0, 0.3), dot(-L, l.dir)) : 1.0;
-  return l.color * (1.0 / PI) * ball * light_window(d, l.range) * spot;
+  float c2 = light_core2(l);
+  float k = l.radius * l.radius / (d2 + c2);
+  if ((l.falloff & 0x8000u) != 0) k *= c2 / (d2 + c2);
+  if (l.cone > -1.0) k *= smoothstep(l.cone, float(l.falloff >> 16) / 32767.5 - 1.0, dot(-L, l.dir));
+  return l.color * ((1.0 / PI) * k * light_window(d, l.range));
 }
 
 // All moving lights on a surface, without shadows: for places that rays hit.
