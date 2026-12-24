@@ -30,6 +30,7 @@ tools/deps/vulkan.sh        # Vulkan headers, shader compiler, validation layer:
 tools/shaders.sh            # the shaders, into assets/qooked/shaders
 tools/get-data.sh           # LibreQuake for playing, into ~/.local/share/qooked
 tools/get-data.sh --dev     # LibreQuake for the tests, and the link `data`
+tools/get-skies.sh          # if you like: four photographed skies, 20 MB
 ```
 
 `workspace.blood` names the version of Blood, and `blood` fetches it if yours is another one. The scripts check every download against a SHA-256 and install nothing outside of the checkout, `~/.local/share/qooked` and `~/.cache/qooked`. `tools/deps/sdl3.sh` uses `apt` to fetch the headers of X11, Wayland, PipeWire and others; on a system without `apt` build SDL 3.4.22 as a static library yourself and put it into `pkg/plat/.deps/sdl3` in the same way.
@@ -162,6 +163,8 @@ blood build qooked.film.main --release -o build/film
 build/film --map start --frames 120 --size 640x360 --out out/film --wav out/film.wav
 ffmpeg -framerate 60 -i out/film/%05d.png -i out/film.wav -pix_fmt yuv420p film.mp4
 ```
+
+[film.md](film.md) shows how to stage a scene for it: a camera that flies, monsters that follow a script, and the trailer.
 
 Look at the pictures at full size before you call something good. `--validate` turns on the validation layer; a single message from it counts as a failure.
 
