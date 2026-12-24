@@ -1,0 +1,81 @@
+// Cases found by comparing the mixer with snd_dma.c line by line.
+namespace snd
+
+test "static sounds do not belong to the player while no player is known" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    // cl.viewentity is 0 until the server names it. S_StaticSound leaves the entity at 0 too.
+    m.frame(mut cx, [.Static { name: "loop.wav", org: q.v3(9000.0, 0.0, 0.0), volume: 255.0, atten: 64.0 }], Listener { ent: 0 }, 0.01)
+    assert m.total == 133
+    assert m.chans[132].left == 0 && m.chans[132].right == 0
+}
+
+test "a sound that is replaced before anybody heard it stays silent" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    let loud: Vec<f32> = Vec.filled(4410, 0.9)
+    cx.files.add_file("sound/loud.wav", make_wav(loud, 44100, 16, 0 - 1))
+    let out: Vec<f32> = Vec.filled(4800, 0.0)
+    assert start(mut m, mut cx, 1, 1, "loud.wav") == 4
+    m.run(mut cx, .Stop { ent: 1, channel: 1 })
+    m.mix(mut out)
+    for s in out { assert s == 0.0 }
+    // Once it was heard, it fades out.
+    assert start(mut m, mut cx, 1, 1, "loud.wav") == 4
+    m.mix(mut out[0..200])
+    m.run(mut cx, .Stop { ent: 1, channel: 1 })
+    m.mix(mut out)
+    assert out[0] > 0.3 && out[4798] == 0.0
+}
+
+test "music with a very low rate loses nothing" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    cx.cv.set(.Bgmvolume, "1")
+    cx.files.add_file("music/track05.wav", make_wav(sine(4000, 100.0, 4000, 0.5), 4000, 16, 0 - 1))
+    m.frame(mut cx, [.Music { track: 5, looping: true }], Listener {}, 0.016)
+    // Many frames without a sound card that takes anything: the store fills up.
+    for _ in 0..40 { m.frame(mut cx, [], Listener {}, 0.016) }
+    let out: Vec<f32> = Vec.filled(1600, 0.0)
+    let all: Vec<f32> = []
+    for _ in 0..240 {
+        m.mix(mut out)
+        m.frame(mut cx, [], Listener {}, 0.016)
+        for i in 0..800 { all.push(out[i * 2]) }
+    }
+    let calm: f32 = roughness(all, 2000, 6000, 1)
+    assert roughness(all, 2000, all.len(), 1) < calm * 1.1 + 0.0001
+}
+
+test "another game brings its own sounds" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    m.frame(mut cx, [], Listener {}, 0.01)
+    assert start(mut m, mut cx, 5, 1, "a.wav") == 4
+    assert start(mut m, mut cx, 5, 2, "new.wav") == 9999
+    let i: u64 = m.find("a.wav")
+    let before: u64 = m.sfx[i].data.len()
+    cx.files.game = "mod"
+    cx.files.add_file("sound/a.wav", make_wav(sine(1000, 441.0, 11025, 0.5), 11025, 16, 0 - 1))
+    cx.files.add_file("sound/new.wav", make_wav(sine(1000, 441.0, 11025, 0.5), 11025, 16, 0 - 1))
+    m.frame(mut cx, [], Listener {}, 0.01)
+    assert m.active() == 0
+    assert start(mut m, mut cx, 5, 1, "a.wav") == 4
+    assert start(mut m, mut cx, 5, 2, "new.wav") == 5
+    assert m.sfx[i].data.len() < before
+}
+
+test "S_StopAllSounds ends the echo as well" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    cx.cv.set(.SndReverb, "1")
+    cx.cv.set(.AmbientLevel, "0")
+    for _ in 0..100 { m.frame(mut cx, [], Listener { ent: 1 }, 0.01) }
+    m.frame(mut cx, [.Start { ent: 1, channel: 1, name: "b.wav", org: q.v3(0.0, 0.0, 0.0), volume: 1.0, atten: 1.0 }], Listener { ent: 1 }, 0.01)
+    let out: Vec<f32> = Vec.filled(50000, 0.0)
+    m.mix(mut out)
+    assert m.active() == 0 && out[49998] != 0.0
+    m.run(mut cx, .StopAll)
+    m.mix(mut out)
+    for s in out { assert s == 0.0 }
+}
