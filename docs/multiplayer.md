@@ -45,6 +45,8 @@ found": copy `assets/qooked` beside `id1` and start it with `-game qooked`. Qook
   `connect` alone takes the only server there is, both as in QuakeSpasm.
 - `changelevel` to a map that does not exist does not end a dedicated server. If the last exit leads there, the same map starts again.
 - Players of a coop game cannot use `ban`.
+- What a server on another machine, or a demo, types into the player's console runs only if nothing of it lasts ([SECURITY.md](../SECURITY.md)). A
+  server that wants to bind keys or save settings for its players cannot do it; `developer 1` shows what was left out.
 - A player far away may send 100 commands at once and 20 more a second; whoever sends more is thrown out. `spawn` counts once a map,
   `kill` once a moment, and talk is left out for those whose line is full.
 - Line breaks in names become blanks.
