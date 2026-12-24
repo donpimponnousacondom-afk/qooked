@@ -387,7 +387,10 @@ pub fn Mixer.frame(mut m: Mixer, mut cx: q.Ctx, cmds: [q.SndCmd], at: Listener, 
     m.at = at
     m.volume = std.f32.clamp(cx.cv.f(.Volume), 0.0, 2.0)
     if !m.ambients_known { m.find_ambients(mut cx) }
-    for c in cmds { m.run(mut cx, c) }
+    // Only the last tune is heard, and each is read from its file: a server that names thousands at once must not stop the picture.
+    let last: u64 = 0
+    for i in 0..cmds.len() { if cmds[i] is .Music { .. } { last = i } }
+    for i in 0..cmds.len() { if i >= last || !(cmds[i] is .Music { .. }) { m.run(mut cx, cmds[i]) } }
     m.update_ambients(mut cx, dt)
     m.respatialize()
     for i in 0..m.total {

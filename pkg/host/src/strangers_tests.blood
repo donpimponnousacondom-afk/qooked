@@ -131,6 +131,21 @@ test "a flood of commands from a stranger does not stop the picture" {
         let ms: u64 = (std.sys.Clock.now() - begun) / 1_000_000
         std.sys.Stdio.eprintln("$ms ms for five frames")
         assert g.cx.cmd.foreign.is_empty() && ms < 3000
+        // With sound on. A tune is read from its file each time.
+        g.audible = true
+        g.cx.files.add_file("music/long.ogg", Vec.filled(4_000_000, 7))
+        for word in ["music long;", "play weapons/r_exp3 misc/menu1;", "playvol misc/menu1 1;", "stopsound;", "echo x;", "sky x;", "bf;", "fog;", "color 1 2;", "cmd x;", "quit;"] {
+            g.cx.cmd.add_foreign(word.repeat(200000 / word.len()))
+            let most: u64 = 0
+            for _ in 0..12 {
+                let from: u64 = std.sys.Clock.now()
+                let _ = g.frame(1.0 / 72.0)
+                most = std.num.max(most, (std.sys.Clock.now() - from) / 1_000_000)
+            }
+            std.sys.Stdio.eprintln("$word at most $most ms for a frame")
+            assert most < 1000 && !g.quit && (word == "music long;" || g.cx.cmd.foreign.is_empty())
+            g.cx.cmd.forget_foreign()
+        }
     }
 }
 
