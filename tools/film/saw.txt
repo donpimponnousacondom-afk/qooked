@@ -4,6 +4,7 @@
 0 skill 1
 0 crosshair 0
 0 cl_forwardspeed 62
+0 gl_polyblend 0
 0 lookspring 0
 0 v_centerspeed 0
 20 god
@@ -43,4 +44,10 @@ At him, and on into the machine behind him.
 470 +left
 520 -lookup
 600 -left
-690 -forward
+636 -forward
+
+Enough. He steps back, flames from the pipes, and the cut glows in the metal.
+640 -attack
+640 cl_backspeed 45
+640 +back
+668 -back
