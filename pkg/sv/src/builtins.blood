@@ -1,0 +1,7 @@
+// The functions that programs call (pr_cmds.c).
+namespace sv
+
+pub struct Builtins {}
+
+/// pr_builtins[n]
+pub fn call_builtin(mut cx: q.Ctx, mut sv: Server, n: u32) fails { q.Stop } {}

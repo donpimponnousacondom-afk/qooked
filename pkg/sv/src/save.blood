@@ -1,0 +1,11 @@
+// Saved games (Host_Savegame_f, Host_Loadgame_f). The text is the one of QuakeSpasm, so games move between the two.
+namespace sv
+
+/// The whole text of a saved game, with the comment line that the menu shows (Host_SavegameComment). `.None` with a printed reason
+/// when saving is not possible: not a local game, intermission, dead, more than one player.
+pub fn save_game(mut cx: q.Ctx, mut sv: Server) -> Option<str> { .None }
+/// Starts the saved map and puts everything back. The host connects the local client afterwards. A broken file ends the game with
+/// a reason, never with a trap.
+pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {}
+/// The comment line of a saved game, for the menu.
+pub fn save_comment(text: str) -> Option<str> { .None }

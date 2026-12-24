@@ -152,3 +152,6 @@ pub enum SndCmd {
     Music { track: i32, looping: bool }
     MusicPause { on: bool }
 }
+
+/// A message between server and client, or to and from the network.
+pub struct Packet { pub reliable: bool, pub data: Vec<u8> }

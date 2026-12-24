@@ -1,0 +1,20 @@
+// What is where, and what is in the way (world.c).
+namespace sv
+
+pub struct Area {}
+
+/// SV_ClearWorld: after the map is loaded, before the first link.
+pub fn clear_world(mut sv: Server) {}
+/// SV_UnlinkEdict
+pub fn unlink_edict(mut sv: Server, e: u32) {}
+/// SV_LinkEdict: call it whenever an entity changes origin, mins, maxs or solid. With `touch` it runs the touch functions of the
+/// triggers it now stands in.
+pub fn link_edict(mut cx: q.Ctx, mut sv: Server, e: u32, touch: bool) fails { q.Stop } {}
+/// SV_PointContents, SV_TruePointContents: a CONTENTS_ value. The first one says water for currents.
+pub fn point_contents(sv: Server, p: q.Vec3) -> i32 { q.CONTENTS_EMPTY }
+pub fn true_point_contents(sv: Server, p: q.Vec3) -> i32 { q.CONTENTS_EMPTY }
+/// SV_TestEntityPosition: true if the entity is stuck in something solid.
+pub fn test_entity_position(sv: Server, e: u32) -> bool { false }
+/// SV_Move: moves a box from start to end and tells what it hits. `kind` is q.MOVE_NORMAL, MOVE_NOMONSTERS or MOVE_MISSILE.
+/// `pass` is the entity that is ignored with all it owns.
+pub fn move_box(sv: Server, start: q.Vec3, mins: q.Vec3, maxs: q.Vec3, end: q.Vec3, kind: i32, pass: u32) -> Trace { Trace { endpos: end } }

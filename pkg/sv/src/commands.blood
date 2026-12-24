@@ -1,0 +1,9 @@
+// Commands that a player sends to the server (the server half of host_cmd.c): god, noclip, fly, notarget, give, kill, pause, say,
+// tell, name, color, status, ping, kick, setpos, prespawn, spawn, begin.
+namespace sv
+
+/// Runs one line for client `c`, as SV_ReadClientMessage does with clc_stringcmd. False if the server has no such command or this
+/// client may not use it.
+pub fn client_command(mut cx: q.Ctx, mut sv: Server, c: u32, line: str) -> bool fails { q.Stop } { false }
+/// The same commands typed at the console of a dedicated server: status, kick, say and so on. Prints to `cx`.
+pub fn console_command(mut cx: q.Ctx, mut sv: Server, line: str) -> bool fails { q.Stop } { false }

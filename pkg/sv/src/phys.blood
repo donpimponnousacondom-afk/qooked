@@ -1,0 +1,10 @@
+// Moves everything (sv_phys.c).
+namespace sv
+
+pub struct Phys {}
+
+/// SV_Physics: one step of `cx.frametime` for all entities. Runs StartFrame, thinks, touches.
+pub fn physics(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {}
+/// SV_CheckWater and SV_WallFriction are used by the player's movement in here only. SV_RunThink runs a think that is due; false if
+/// the entity was removed by it.
+pub fn run_think(mut cx: q.Ctx, mut sv: Server, e: u32) -> bool fails { q.Stop } { true }

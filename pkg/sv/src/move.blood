@@ -1,0 +1,11 @@
+// Monsters walk (sv_move.c).
+namespace sv
+
+/// SV_CheckBottom: false if any part of the bottom is over an edge that is not a stair.
+pub fn check_bottom(sv: Server, e: u32) -> bool { true }
+/// SV_movestep
+pub fn movestep(mut cx: q.Ctx, mut sv: Server, e: u32, step: q.Vec3, relink: bool) -> bool fails { q.Stop } { false }
+/// SV_MoveToGoal: `self` of the program walks `dist` units towards its goal. The result goes to OFS_RETURN.
+pub fn move_to_goal(mut cx: q.Ctx, mut sv: Server, dist: f32) fails { q.Stop } {}
+/// PF_changeyaw for `self`
+pub fn change_yaw(mut sv: Server) {}

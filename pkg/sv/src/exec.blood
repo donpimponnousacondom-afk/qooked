@@ -1,0 +1,13 @@
+// Runs programs and spawns what the map text says (PR_ExecuteProgram, ED_LoadFromFile, ED_Free).
+namespace sv
+
+/// PR_ExecuteProgram: runs a function to its end, with every builtin it calls. Function 0 is an error, as in C.
+pub fn execute(mut cx: q.Ctx, mut sv: Server, func: u32) fails { q.Stop } {}
+/// ED_Alloc: a fresh entity. No room left ends the game.
+pub fn alloc_edict(mut cx: q.Ctx, mut sv: Server) -> u32 fails { q.Stop } { 0 }
+/// ED_Free: takes an entity out of the world.
+pub fn free_edict(mut sv: Server, e: u32) {}
+/// ED_LoadFromFile: spawns the entities of a map, or none that the skill or deathmatch leaves out.
+pub fn load_entities(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {}
+/// PR_LoadProgs with the engine's checks: puts a new machine into `sv.vm`.
+pub fn load_progs(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {}

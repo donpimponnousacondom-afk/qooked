@@ -1,0 +1,131 @@
+// The state of the server (server.h). It never touches the network: messages for and from a client wait in its `inbox` and `outbox`,
+// and the host carries them.
+namespace sv
+
+/// server_state_t: while a map loads, programs may set up the world and `droptofloor` and friends work at once.
+@derive(Copy, Eq, Show)
+pub enum State { Loading, Active }
+
+/// The engine's own part of an edict (edict_t). The fields of the program are in `Server.vm`, same number.
+@derive(Copy)
+pub struct Ent {
+    pub num_leafs: u32 = 0
+    pub leafnums: [u32; 32] = [0; 32]
+    pub baseline: q.EntityState = q.EntityState {}
+    /// q.ENTALPHA_... and q.ENTSCALE_... encoding.
+    pub alpha: i32 = 0
+    pub scale: i32 = 16
+    pub sendinterval: bool = false
+    pub oldframe: f32 = 0.0
+    pub oldthinktime: f32 = 0.0
+}
+
+/// sendsignon_e: how far a client is with receiving the state of the map.
+@derive(Copy, Eq, Show)
+pub enum Signon { None, Flush, Buffers, Prespawn, Msg }
+
+/// client_t. Client n plays entity n + 1.
+pub struct Client {
+    pub active: bool = false
+    pub spawned: bool = false
+    /// Drop it when it is safe to do so.
+    pub dropasap: bool = false
+    pub sendsignon: Signon = .None
+    pub signonidx: u32 = 0
+    /// Real time of its last message, for keepalives and timeouts.
+    pub last_message: f64 = 0.0
+    /// The host's number for the connection, 0 for none.
+    pub conn: u32 = 0
+    pub address: str = ""
+    pub local: bool = false
+    pub cmd: q.UserCmd = q.UserCmd {}
+    pub wishdir: q.Vec3 = q.Vec3 {}
+    /// Reliable messages collect here (up to 64000 bytes) and go to `outbox` when the connection is ready.
+    pub message: q.Msg = q.Msg.new(64000)
+    pub edict: u32 = 0
+    pub name: str = ""
+    pub colors: i32 = 0
+    pub ping_times: [f32; 16] = [0.0; 16]
+    pub num_pings: u32 = 0
+    pub spawn_parms: [f32; 16] = [0.0; 16]
+    pub old_frags: i32 = 0
+    /// Packets from this client, oldest first. The host fills it, `frame` empties it.
+    pub inbox: Vec<q.Packet> = []
+    /// Packets to this client. `frame` fills it, the host empties it.
+    pub outbox: Vec<q.Packet> = []
+    /// NET_CanSendMessage: the last reliable packet has arrived. The host sets it before every frame.
+    pub can_send: bool = true
+    /// The server is done with this client: the host sends what is in `outbox`, closes the connection and clears `conn`.
+    pub closing: bool = false
+}
+
+/// server_t and server_static_t.
+pub struct Server {
+    pub active: bool = false
+    pub paused: bool = false
+    /// The first frames of a loaded game: players keep their position and parms.
+    pub loadgame: bool = false
+    pub time: f64 = 0.0
+    pub lastcheck: u32 = 0
+    pub lastchecktime: f64 = 0.0
+    /// Map name without folder, and the full file name.
+    pub name: str = ""
+    pub modelname: str = ""
+    pub state: State = .Loading
+    pub protocol: i32 = q.PROTOCOL_RMQ
+    pub protocolflags: u32 = 0
+
+    pub maxclients: u32 = 1
+    pub clients: Vec<Client> = []
+    /// Episode completion, survives a change of map.
+    pub serverflags: i32 = 0
+    pub changelevel_issued: bool = false
+    pub skill: i32 = 1
+    /// The client whose message or movement runs now (host_client, sv_player), and the one whose command runs.
+    pub host_client: u32 = 0
+
+    /// Machine and fields of all entities.
+    pub vm: progs.Vm = progs.Vm {}
+    /// The engine's part of the entities, always `vm.max_edicts` long.
+    pub ents: Vec<Ent> = []
+    /// Every model this server has loaded, and the world among them.
+    pub models: model.Models = model.Models {}
+    pub worldmodel: u32 = 0
+    /// Index into `models.bsps` for the world.
+    pub world_bsp: u32 = 0
+    /// Names sent to clients. Index 0 is unused, 1 is the map. `model_at` gives the entry of `models` for each.
+    pub model_precache: Vec<str> = []
+    pub model_at: Vec<u32> = []
+    pub sound_precache: Vec<str> = []
+    pub lightstyles: Vec<str> = []
+
+    /// To every client this frame, unreliable. Copied to each client's datagram.
+    pub datagram: q.Msg = q.Msg.new(64000)
+    /// To every client, reliable.
+    pub reliable: q.Msg = q.Msg.new(64000)
+    /// What a client gets when it joins. Several buffers, because one message has a limit.
+    pub signon: Vec<q.Msg> = []
+
+    /// Private to world.blood: area nodes and links.
+    pub area: Area = Area {}
+    /// Private to phys.blood and move.blood.
+    pub phys: Phys = Phys {}
+    /// Private to builtins.blood.
+    pub bi: Builtins = Builtins {}
+    /// Private to main.blood, user.blood and commands.blood.
+    pub main: Main = Main {}
+}
+
+/// trace_t. `ent` is the entity that was hit; the world is entity 0.
+@derive(Copy)
+pub struct Trace {
+    pub allsolid: bool = false
+    pub startsolid: bool = false
+    pub inopen: bool = false
+    pub inwater: bool = false
+    pub fraction: f32 = 1.0
+    pub endpos: q.Vec3 = q.Vec3 {}
+    pub normal: q.Vec3 = q.Vec3 {}
+    pub dist: f32 = 0.0
+    pub ent: Option<u32> = .None
+}

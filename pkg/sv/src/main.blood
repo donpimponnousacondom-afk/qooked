@@ -1,0 +1,35 @@
+// Starts maps, talks to clients (sv_main.c).
+namespace sv
+
+pub struct Main {}
+
+/// SV_Init: call once.
+pub fn Server.new() -> Server { Server {} }
+
+/// SV_SpawnServer: loads a map by its name without folder ("start") and runs two frames so that everything settles. Clients stay
+/// connected and get their signon again. A missing map prints a line and leaves the server inactive. `cx.cv` holds skill, deathmatch,
+/// coop, teamplay, maxplayers.
+pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {}
+/// SV_SaveSpawnparms: before a change of map.
+pub fn save_spawnparms(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {}
+/// SV_ConnectClient: a new connection takes a free slot. `.None` when the server is full.
+pub fn connect_client(mut cx: q.Ctx, mut sv: Server, conn: u32, address: str, local: bool) -> Option<u32> fails { q.Stop } { .None }
+/// SV_DropClient. `crash`: the connection is already gone, or the program must not run.
+pub fn drop_client(mut cx: q.Ctx, mut sv: Server, c: u32, crash: bool) fails { q.Stop } {}
+/// Host_ServerFrame: reads what clients sent, moves the world by `cx.frametime`, writes to every client.
+pub fn frame(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {}
+/// Host_ShutdownServer: says goodbye to everybody and empties the server.
+pub fn shutdown(mut cx: q.Ctx, mut sv: Server, crash: bool) {}
+
+/// SV_ClientPrintf, SV_BroadcastPrintf
+pub fn client_print(mut sv: Server, c: u32, s: str) {}
+pub fn broadcast(mut sv: Server, s: str) {}
+/// Host_ClientCommands: text for the client's console (svc_stufftext).
+pub fn client_stuff(mut sv: Server, c: u32, s: str) {}
+/// SV_StartParticle, SV_StartSound. `volume` 0..255.
+pub fn start_particle(mut sv: Server, org: q.Vec3, dir: q.Vec3, color: i32, count: i32) {}
+pub fn start_sound(mut cx: q.Ctx, mut sv: Server, e: u32, channel: i32, sample: str, volume: i32, atten: f32) fails { q.Stop } {}
+/// SV_ModelIndex: number for a precached name, 0 for "". A name that is not precached ends the game.
+pub fn model_index(sv: Server, name: str) -> i32 fails { q.Stop } { 0 }
+/// The message buffer of the signon that is being written, with room for `n` bytes (SV_ReserveSignonSpace).
+pub fn signon_room(mut sv: Server, n: u64) -> u64 { 0 }

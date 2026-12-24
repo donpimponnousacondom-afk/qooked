@@ -1,0 +1,7 @@
+// Players walk, swim and send messages (sv_user.c).
+namespace sv
+
+/// SV_RunClients
+pub fn run_clients(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {}
+/// SV_SetIdealPitch
+pub fn set_ideal_pitch(mut sv: Server, e: u32) {}
