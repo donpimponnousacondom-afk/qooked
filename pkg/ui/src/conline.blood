@@ -263,7 +263,7 @@ priv fn find_matches(cx: q.Ctx, u: Ui, command: str, typed: str) -> Vec<Match> {
             let name: str = q.keynum_to_string(i.to_i32())
             if !name.starts_with("<") { add_match(mut out, partial, name, "") }
         }
-        "toggle" | "cycle" | "inc" | "reset" | "set" | "seta" => {
+        "toggle" | "cycle" | "cycleback" | "inc" | "reset" | "set" | "seta" => {
             for v in cx.cv.list { add_match(mut out, partial, v.name, "") }
         }
         "alias" | "unalias" => for a in cx.cmd.aliases { add_match(mut out, partial, a.name, "") }
