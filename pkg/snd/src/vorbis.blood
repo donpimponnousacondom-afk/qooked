@@ -105,7 +105,8 @@ pub fn Vorbis.new(ident: [u8]) -> Vorbis fails { BadOgg } {
 pub fn Vorbis.setup(mut d: Vorbis, p: [u8]) fails { BadOgg } {
     let b: Bits = header(p, 5)?
     let books: u32 = b.read(p, 8) + 1
-    for _ in 0..books { d.books.push(Codebook.read(p, mut b)?) }
+    let room: u64 = BOOK_ROOM
+    for _ in 0..books { d.books.push(Codebook.read(p, mut b, mut room)?) }
     let times: u32 = b.read(p, 6) + 1
     for _ in 0..times { if b.read(p, 16) != 0 { fail BadOgg { why: "a bad time domain transform" } } }
     let floors: u32 = b.read(p, 6) + 1

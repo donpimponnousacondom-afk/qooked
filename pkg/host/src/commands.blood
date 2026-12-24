@@ -320,7 +320,7 @@ priv fn Game.game(mut g: Game, a: q.Args) {
     // A demo that is being recorded belongs into the folder of this game.
     if g.cl.cls.recording { let _ = cl.demo_command(mut g.cx, mut g.cl, q.tokenize("stop")) ?? false }
     g.keep_recording()
-    g.write("config.cfg", g.config())
+    if g.settled { g.write("config.cfg", g.config()) }
     g.asked = true
     g.wants.push(Want.Game { name })
 }

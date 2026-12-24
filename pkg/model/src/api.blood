@@ -34,12 +34,13 @@ pub fn Models.load(mut m: Models, mut cx: q.Ctx, name: str) -> u32 {
         return m.put(entry)
     }
     let log: Vec<str> = []
-    // A setting that is not registered is on, as it is by default in C.
-    let use_ents: bool = cx.cv.find("external_ents").is_none() || cx.cv.value_of("external_ents") != 0.0
-    try { m.read(cx.files, name, use_ents, mut entry, mut log)? } catch { BadModel { why } => log.push("Warning: $why\n") }
+    try { m.read(cx.files, name, outside_wanted(cx), mut entry, mut log)? } catch { BadModel { why } => log.push("Warning: $why\n") }
     for line in log { cx.print(line) }
     m.put(entry)
 }
+
+/// The setting external_ents. One that is not registered is on, as it is by default in C.
+priv fn outside_wanted(cx: q.Ctx) -> bool { cx.cv.find("external_ents").is_none() || cx.cv.value_of("external_ents") != 0.0 }
 
 /// Mod_LoadModel: reads a file of any of the three kinds and describes it in `entry`.
 priv fn Models.read(mut m: Models, files: q.Files, name: str, use_ents: bool, mut entry: Model, mut log: Vec<str>) fails { BadModel } {
@@ -107,9 +108,11 @@ priv fn read_map(files: q.Files, name: str, at: q.FileAt, use_ents: bool, mut lo
 
 /// Loads "maps/<x>.bsp" as the world: entry for the map and one for each submodel. Drops the maps before.
 /// `.None` if the file is missing or broken; then no map is loaded.
-/// If that map is the world already, nothing happens: client and server can both call this.
+/// If that map is the world already, nothing happens: client and server can both call this. After a change of external_ents it is read again.
 pub fn Models.load_world(mut m: Models, mut cx: q.Ctx, name: str) -> Option<u32> {
-    if m.world is .Some(w) { if m.list[w].name == name { return .Some(w) } }
+    let outside: bool = outside_wanted(cx)
+    if m.world is .Some(w) { if m.list[w].name == name && m.outside == outside { return .Some(w) } }
+    m.outside = outside
     m.clear_maps()
     let at: u32 = m.load(mut cx, name)
     let .Some(bsp) = m.bsp_of(at) else {

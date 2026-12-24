@@ -69,6 +69,8 @@ void main() {
   // A quarter comes from all sides and does not know about relief.
   float lift = sum > 1e-6 ? (luminance(on_relief) + 0.25 * sum) / (1.25 * sum) : 1.0;
   lift = clamp(lift, 0.35, 1.8);
+  // Joints and corners of the relief lie in their own shadow. With rays the light finds that out itself.
+  lift *= mix(1.0, p.cavity, 0.7);
   if ((p.flags & GB_GLOWS) != 0) lift = 1.0;
 
   float way = best > 0.0 && confirmed > 0.02 ? open_way(p, best_L, best_d, dice) : 1.0;
