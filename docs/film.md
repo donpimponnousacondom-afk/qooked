@@ -12,6 +12,7 @@ computer makes a smooth film. `tools/film/make.py` makes the trailer with it.
 
 The same command always gives the same scene: chance starts from `--seed`. Pictures before `--from` are played but not drawn. Several
 programs can draw parts of one scene (`--from`, `--to`); marks on walls and blood that were made before the drawn part are missing then.
+Another number of pictures a second, or a change in the code of the game, can give a fight another course: look at it again.
 
 **The script** has one line per command: the number of the picture, then a command of the console.
 
@@ -41,8 +42,9 @@ Lines with `@` are for the director. It tells the monsters whom to hunt; how the
 
 It flies through all places on a smooth curve. `-` as picture leaves the time to the length of the way. `ease` says in how many pictures
 it gets going and comes to rest; `ease 0 0` is for cuts into a movement. The invisible player flies with it, so one hears what one
-sees. If the way leads through a wall, or closer than 5 units to one, the program stops and says where. In the game, `setpos` prints
-your place in the form that fits here. `--dry` tries a scene in a second, without drawing.
+sees. With `+attack` in the script he shoots from there, for example a rocket into the picture. If the way leads through a wall, or
+closer than 5 units to one, the program stops and says where. In the game, `setpos` prints your place in the form that fits here.
+`--dry` tries a scene in a second, without drawing.
 
 ## The trailer
 
@@ -53,7 +55,7 @@ scipy and Pillow, the font Cantarell (Debian: `fonts-cantarell`), and the game d
     tools/film/make.py --list             the parts of the work
     tools/film/make.py --draw --jobs 2    draws; stop it when you like, the same command goes on
     tools/film/make.py --join             cuts, letters and sound: out/trailer/.../qooked-trailer.mp4
-    tools/film/make.py --stills           the pictures for the README
+    tools/film/make.py --stills           the pictures for the README, 1920x1080
 
 Two computers share the work with `--part 1/2` and `--part 2/2`; `--part 1-3/5` gives the first one more. Then bring the files in `parts/`
 together and join. A shot whose camera, script or settings change is drawn again by itself. **After a change of the renderer delete the
