@@ -1,0 +1,405 @@
+// pr_exec.c: the interpreter.
+//
+// `interp` is the hot loop. It works on slices, so nothing else can touch the machine while it runs; it returns for
+// builtins, faults and the end of a program, and `Vm.run` decides. It does not count statements one by one: a program
+// can only loop through jumps, calls and returns, so those add the length of the straight piece before them. Close to
+// the limit, and while tracing, `Vm.run` sets a breakpoint instead, so that a runaway loop stops exactly where C stops it.
+namespace progs
+
+// Why `interp` came back.
+const X_DONE: u32 = 0
+const X_YIELD: u32 = 1
+const X_BUILTIN: u32 = 2
+const X_NULL_CALL: u32 = 3
+const X_STACK: u32 = 4
+const X_LOCALS: u32 = 5
+const X_BAD_OP: u32 = 6
+const X_BAD_PC: u32 = 7
+const X_BAD_FN: u32 = 8
+const X_BAD_EDICT: u32 = 9
+const X_WORLD: u32 = 10
+const X_BAD_TEXT: u32 = 11
+const X_NULL_ENTER: u32 = 12
+const X_BUILTIN_ENTER: u32 = 13
+
+/// What `interp` shares with `Vm.run`.
+struct Regs {
+    pc: u32
+    count: u32
+    start: u32
+    depth: u32
+    used: u32
+    xf: u32
+    argc: u32
+    /// Number of a builtin, a bad opcode, a bad text.
+    arg: u32 = 0
+}
+
+const ONE: u32 = 0x3f80_0000
+
+@inline(always)
+priv fn fl(x: u32) -> f32 { std.f32.from_bits(x) }
+@inline(always)
+priv fn bi(x: f32) -> u32 { std.f32.to_bits(x) }
+@inline(always)
+priv fn truth(x: bool) -> u32 { if x { ONE } else { 0 } }
+/// `(int)f` on x86: whatever does not fit becomes the smallest number.
+@inline(always)
+priv fn c_int(x: f32) -> i32 { if x >= -2147483648.0 && x < 2147483648.0 { x.to_i32() } else { std.i32.MIN } }
+
+/// strcmp of two texts, 2^31 or more if an offset is bad.
+@inline(never)
+priv fn compare_text(s: [u8], a: u32, b: u32) -> i64 {
+    let n: u64 = s.len()
+    let i: u64 = a.to_u64()
+    let j: u64 = b.to_u64()
+    if i >= n { return 0x1_0000_0000 + a.to_i64() }
+    if j >= n { return 0x1_0000_0000 + b.to_i64() }
+    if i == j { return 0 }
+    while i < n && j < n {
+        let x: u8 = s[i]
+        let y: u8 = s[j]
+        if x != y { return x.to_i64() - y.to_i64() }
+        if x == 0 { return 0 }
+        i += 1
+        j += 1
+    }
+    0
+}
+
+/// Runs from `r.pc` until the depth falls to `exit_depth`, or something needs `Vm.run`. `soft`: come back at the next jump
+/// once this many statements have run.
+@overflow(wrap) @inline(never)
+priv fn interp(
+    mut r: Regs, exit_depth: u32, soft: u32, st: [Stmt], fns: [FnRec], mut prof: [u32], mut frames: [Frame], mut locals: [u32],
+    mut g: [u32], mut cells: [u32], strings: [u8], stride: u64, loading: bool
+) -> u32 {
+    if g.len() < GLOBAL_CELLS || frames.len() < MAX_STACK_DEPTH.to_u64() { return X_BAD_PC }
+    let pc: u64 = r.pc.to_u64()
+    let base: u64 = pc
+    let count: u32 = r.count
+    let code: u32 = X_BAD_PC
+    while pc < st.len() {
+        let s: Stmt = st[pc]
+        let a: u64 = s.a.to_u64()
+        let b: u64 = s.b.to_u64()
+        let c: u64 = s.c.to_u64()
+        match s.op {
+            OP_ADD_F => { g[c] = bi(fl(g[a]) + fl(g[b])) }
+            OP_ADD_V => {
+                g[c] = bi(fl(g[a]) + fl(g[b]))
+                g[c + 1] = bi(fl(g[a + 1]) + fl(g[b + 1]))
+                g[c + 2] = bi(fl(g[a + 2]) + fl(g[b + 2]))
+            }
+            OP_SUB_F => { g[c] = bi(fl(g[a]) - fl(g[b])) }
+            OP_SUB_V => {
+                g[c] = bi(fl(g[a]) - fl(g[b]))
+                g[c + 1] = bi(fl(g[a + 1]) - fl(g[b + 1]))
+                g[c + 2] = bi(fl(g[a + 2]) - fl(g[b + 2]))
+            }
+            OP_MUL_F => { g[c] = bi(fl(g[a]) * fl(g[b])) }
+            OP_MUL_V => { g[c] = bi(fl(g[a]) * fl(g[b]) + fl(g[a + 1]) * fl(g[b + 1]) + fl(g[a + 2]) * fl(g[b + 2])) }
+            // One component after the other, reading the number again each time: it may be part of the result.
+            OP_MUL_FV => {
+                g[c] = bi(fl(g[a]) * fl(g[b]))
+                g[c + 1] = bi(fl(g[a]) * fl(g[b + 1]))
+                g[c + 2] = bi(fl(g[a]) * fl(g[b + 2]))
+            }
+            OP_MUL_VF => {
+                g[c] = bi(fl(g[b]) * fl(g[a]))
+                g[c + 1] = bi(fl(g[b]) * fl(g[a + 1]))
+                g[c + 2] = bi(fl(g[b]) * fl(g[a + 2]))
+            }
+            OP_DIV_F => { g[c] = bi(fl(g[a]) / fl(g[b])) }
+            OP_BITAND => { g[c] = bi((c_int(fl(g[a])) & c_int(fl(g[b]))).to_f32()) }
+            OP_BITOR => { g[c] = bi((c_int(fl(g[a])) | c_int(fl(g[b]))).to_f32()) }
+            OP_GE => { g[c] = truth(fl(g[a]) >= fl(g[b])) }
+            OP_LE => { g[c] = truth(fl(g[a]) <= fl(g[b])) }
+            OP_GT => { g[c] = truth(fl(g[a]) > fl(g[b])) }
+            OP_LT => { g[c] = truth(fl(g[a]) < fl(g[b])) }
+            OP_AND => { g[c] = truth(fl(g[a]) != 0.0 && fl(g[b]) != 0.0) }
+            OP_OR => { g[c] = truth(fl(g[a]) != 0.0 || fl(g[b]) != 0.0) }
+            OP_NOT_F => { g[c] = truth(fl(g[a]) == 0.0) }
+            OP_NOT_V => { g[c] = truth(fl(g[a]) == 0.0 && fl(g[a + 1]) == 0.0 && fl(g[a + 2]) == 0.0) }
+            OP_NOT_S => {
+                let t: u32 = g[a]
+                if t.to_u64() >= strings.len() { r.arg = t; code = X_BAD_TEXT; break }
+                g[c] = truth(t == 0 || strings[t] == 0)
+            }
+            OP_NOT_FNC | OP_NOT_ENT => { g[c] = truth(g[a] == 0) }
+            OP_EQ_F => { g[c] = truth(fl(g[a]) == fl(g[b])) }
+            OP_EQ_V => { g[c] = truth(fl(g[a]) == fl(g[b]) && fl(g[a + 1]) == fl(g[b + 1]) && fl(g[a + 2]) == fl(g[b + 2])) }
+            OP_EQ_E | OP_EQ_FNC => { g[c] = truth(g[a] == g[b]) }
+            OP_EQ_S => {
+                let d: i64 = compare_text(strings, g[a], g[b])
+                if d > 0xffff { r.arg = d.to_u32(); code = X_BAD_TEXT; break }
+                g[c] = truth(d == 0)
+            }
+            OP_NE_F => { g[c] = truth(fl(g[a]) != fl(g[b])) }
+            OP_NE_V => { g[c] = truth(fl(g[a]) != fl(g[b]) || fl(g[a + 1]) != fl(g[b + 1]) || fl(g[a + 2]) != fl(g[b + 2])) }
+            OP_NE_E | OP_NE_FNC => { g[c] = truth(g[a] != g[b]) }
+            OP_NE_S => {
+                let d: i64 = compare_text(strings, g[a], g[b])
+                if d > 0xffff { r.arg = d.to_u32(); code = X_BAD_TEXT; break }
+                g[c] = bi(d.to_i32().to_f32())
+            }
+            OP_STORE_F | OP_STORE_ENT | OP_STORE_FLD | OP_STORE_S | OP_STORE_FNC => { g[b] = g[a] }
+            OP_STORE_V => {
+                g[b] = g[a]
+                g[b + 1] = g[a + 1]
+                g[b + 2] = g[a + 2]
+            }
+            OP_STOREP_F | OP_STOREP_ENT | OP_STOREP_FLD | OP_STOREP_S | OP_STOREP_FNC => {
+                let at: u64 = g[b].to_u64()
+                if at >= cells.len() { code = X_BAD_EDICT; break }
+                cells[at] = g[a]
+            }
+            OP_STOREP_V => {
+                let at: u64 = g[b].to_u64()
+                if at + 2 >= cells.len() { code = X_BAD_EDICT; break }
+                cells[at] = g[a]
+                cells[at + 1] = g[a + 1]
+                cells[at + 2] = g[a + 2]
+            }
+            OP_ADDRESS => {
+                if g[a] == 0 && !loading { code = X_WORLD; break }
+                let at: u64 = g[a].to_u64() * stride + g[b].to_u64()
+                if at >= cells.len() { code = X_BAD_EDICT; break }
+                g[c] = at.to_u32()
+            }
+            OP_LOAD_F | OP_LOAD_FLD | OP_LOAD_ENT | OP_LOAD_S | OP_LOAD_FNC => {
+                let at: u64 = g[a].to_u64() * stride + g[b].to_u64()
+                if at >= cells.len() { code = X_BAD_EDICT; break }
+                g[c] = cells[at]
+            }
+            OP_LOAD_V => {
+                let at: u64 = g[a].to_u64() * stride + g[b].to_u64()
+                if at + 2 >= cells.len() { code = X_BAD_EDICT; break }
+                g[c] = cells[at]
+                g[c + 1] = cells[at + 1]
+                g[c + 2] = cells[at + 2]
+            }
+            OP_IFNOT => {
+                if g[a] == 0 {
+                    count += (pc - base).to_u32() + 1
+                    pc += s.b.to_i16().to_i64().to_u64()
+                    base = pc
+                    if count >= soft { code = X_YIELD; break }
+                    continue
+                }
+            }
+            OP_IF => {
+                if g[a] != 0 {
+                    count += (pc - base).to_u32() + 1
+                    pc += s.b.to_i16().to_i64().to_u64()
+                    base = pc
+                    if count >= soft { code = X_YIELD; break }
+                    continue
+                }
+            }
+            OP_GOTO => {
+                count += (pc - base).to_u32() + 1
+                pc += s.a.to_i16().to_i64().to_u64()
+                base = pc
+                if count >= soft { code = X_YIELD; break }
+                continue
+            }
+            OP_CALL0 | OP_CALL1 | OP_CALL2 | OP_CALL3 | OP_CALL4 | OP_CALL5 | OP_CALL6 | OP_CALL7 | OP_CALL8 => {
+                count += (pc - base).to_u32() + 1
+                base = pc
+                prof[r.xf] += count - r.start
+                r.start = count
+                r.argc = (s.op - OP_CALL0).to_u32()
+                let fnum: u32 = g[a]
+                if fnum == 0 { code = X_NULL_CALL; break }
+                if fnum.to_u64() >= fns.len() { r.arg = fnum; code = X_BAD_FN; break }
+                let f: FnRec = fns[fnum]
+                if f.first < 0 {
+                    r.arg = (0 - f.first).to_u32()
+                    code = X_BUILTIN
+                    break
+                }
+                let e: u32 = enter_function(mut r, f, fnum, pc.to_i32(), mut frames, mut locals, mut g)
+                if e != X_DONE { code = e; break }
+                pc = f.first.to_u64()
+                base = pc
+                if count >= soft { code = X_YIELD; break }
+                continue
+            }
+            OP_DONE | OP_RETURN => {
+                count += (pc - base).to_u32() + 1
+                prof[r.xf] += count - r.start
+                r.start = count
+                g[OFS_RETURN] = g[a]
+                g[OFS_RETURN + 1] = g[a + 1]
+                g[OFS_RETURN + 2] = g[a + 2]
+                pc = leave_function(mut r, fns, frames, locals, mut g).to_u64() + 1
+                base = pc
+                if r.depth == exit_depth { code = X_DONE; break }
+                if count >= soft { code = X_YIELD; break }
+                continue
+            }
+            OP_STATE => {
+                let at: u64 = g[G_SELF].to_u64() * stride
+                if at + ENTVARS_CELLS.to_u64() > cells.len() { code = X_BAD_EDICT; break }
+                cells[at + E_NEXTTHINK.to_u64()] = bi((fl(g[G_TIME]).to_f64() + 0.1).to_f32())
+                cells[at + E_FRAME.to_u64()] = g[a]
+                cells[at + E_THINK.to_u64()] = g[b]
+            }
+            OP_BREAK => { code = X_YIELD; break }
+            _ => { r.arg = a.to_u32(); code = X_BAD_OP; break }
+        }
+        pc += 1
+    }
+    // A statement that failed has been counted by C. Jumps and calls have already moved `base` past themselves.
+    r.count = count + (pc - base).to_u32()
+    r.pc = pc.to_u32()
+    code
+}
+
+/// PR_EnterFunction
+@overflow(wrap) @inline(always)
+priv fn enter_function(mut r: Regs, f: FnRec, fnum: u32, from: i32, mut frames: [Frame], mut locals: [u32], mut g: [u32]) -> u32 {
+    if f.first == BAD_FN { r.arg = fnum; return X_BAD_FN }
+    if r.depth >= MAX_STACK_DEPTH { return X_STACK }
+    frames[r.depth] = Frame { s: from, f: r.xf }
+    r.depth += 1
+    if r.depth >= MAX_STACK_DEPTH { return X_STACK }
+    if r.used + f.locals > LOCALSTACK_SIZE { return X_LOCALS }
+    let used: u64 = r.used.to_u64()
+    let from_cell: u64 = f.parm_start.to_u64()
+    // Save what the new function steps on.
+    for i in 0..f.locals.to_u64() { locals[used + i] = g[from_cell + i] }
+    r.used += f.locals
+    let o: u64 = from_cell
+    let sizes: u64 = f.sizes
+    for i in 0..f.numparms.to_u64() {
+        let parm: u64 = OFS_PARM0.to_u64() + i * 3
+        for j in 0..sizes & 255 {
+            g[o] = g[parm + j]
+            o += 1
+        }
+        sizes = sizes >> 8
+    }
+    r.xf = fnum
+    X_DONE
+}
+
+/// PR_LeaveFunction: gives the statement of the call.
+@overflow(wrap) @inline(always)
+priv fn leave_function(mut r: Regs, fns: [FnRec], frames: [Frame], locals: [u32], mut g: [u32]) -> i32 {
+    let f: FnRec = fns[r.xf]
+    r.used -= f.locals
+    let used: u64 = r.used.to_u64()
+    let to: u64 = f.parm_start.to_u64()
+    for i in 0..f.locals.to_u64() { g[to + i] = locals[used + i] }
+    r.depth -= 1
+    r.xf = frames[r.depth].f
+    frames[r.depth].s
+}
+
+/// Joins statements that often follow each other. The second one stays where it is, for jumps to it.
+priv fn fuse(raw: [Stmt]) -> Vec<Stmt> { std.slice.to_vec(raw) }
+
+/// PR_ExecuteProgram, first part: starts a function. Programs nest: a builtin may start another one while the first waits, up to
+/// the limits of C. The result is the depth to hand to `run`. If the function cannot start, `run` says why.
+pub fn Vm.enter(mut vm: Vm, func: u32) -> u32 {
+    let exit_depth: u32 = vm.code.depth
+    vm.trace = false
+    let p: Prog = Prog { exit_depth, pc: 0 }
+    if func == 0 || func.to_u64() >= vm.code.fns.len() || exit_depth >= MAX_STACK_DEPTH {
+        p.fault = if exit_depth >= MAX_STACK_DEPTH { X_STACK } else { X_NULL_ENTER }
+    } else if vm.code.fns[func].first < 0 {
+        p.fault = X_BUILTIN_ENTER
+    } else {
+        let f: FnRec = vm.code.fns[func]
+        let r: Regs = Regs { pc: 0, count: 0, start: 0, depth: exit_depth, used: vm.code.used, xf: vm.xfunction, argc: vm.argc }
+        p.fault = enter_function(mut r, f, func, vm.xstatement, mut vm.code.frames, mut vm.code.locals, mut vm.globals)
+        vm.code.depth = r.depth
+        vm.code.used = r.used
+        vm.xfunction = r.xf
+        if p.fault == X_DONE { p.pc = f.first.to_u32() }
+    }
+    vm.code.waiting.push(p)
+    exit_depth
+}
+
+/// Runs until the function that got `depth` from `enter` returns, or a builtin is called.
+pub fn Vm.run(mut vm: Vm, depth: u32) -> Step {
+    if vm.code.waiting.len() == 0 { return .Fault("PR_ExecuteProgram: nothing to run") }
+    let top: u64 = vm.code.waiting.len() - 1
+    let p: Prog = vm.code.waiting[top]
+    if p.exit_depth != depth { return .Fault("PR_ExecuteProgram: another program is running") }
+    if p.fault != X_DONE { return .Fault(vm.fault_text(p.fault, 0)) }
+    let n: u32 = vm.code.st.len().to_u32()
+    let soft: u32 = if n < RUNAWAY { RUNAWAY - n } else { 0 }
+    let stride: u64 = vm.stride.to_u64()
+    let loading: bool = vm.loading
+    let r: Regs = Regs { pc: p.pc, count: p.count, start: p.start, depth: vm.code.depth, used: vm.code.used, xf: vm.xfunction, argc: vm.argc }
+    let code: u32 = X_YIELD
+    while code == X_YIELD {
+        if !vm.trace && r.count < soft {
+            code = interp(mut r, depth, soft, vm.code.st, vm.code.fns, mut vm.code.prof, mut vm.code.frames, mut vm.code.locals,
+                mut vm.globals, mut vm.cells, vm.strings, stride, loading)
+            continue
+        }
+        let left: u32 = RUNAWAY - r.count
+        if left == 0 { break }
+        if vm.trace {
+            left = 1
+            trace_statement(mut vm, r.pc)
+        }
+        let stop: u64 = r.pc.to_u64() + left.to_u64()
+        let old: Stmt = Stmt { op: 0, a: 0, b: 0, c: 0 }
+        if stop < n.to_u64() {
+            old = vm.code.raw[stop]
+            vm.code.raw[stop] = Stmt { op: OP_BREAK, a: 0, b: 0, c: 0 }
+        }
+        code = interp(mut r, depth, 0, vm.code.raw, vm.code.fns, mut vm.code.prof, mut vm.code.frames, mut vm.code.locals,
+            mut vm.globals, mut vm.cells, vm.strings, stride, loading)
+        if stop < n.to_u64() { vm.code.raw[stop] = old }
+    }
+    vm.code.depth = r.depth
+    vm.code.used = r.used
+    vm.xfunction = r.xf
+    vm.argc = r.argc
+    vm.xstatement = r.pc.to_i32()
+    if code == X_DONE {
+        // `leave_function` gave back the statement that waits below this program.
+        vm.xstatement = r.pc.to_i32() - 1
+        vm.code.waiting.truncate(top)
+        return .Done
+    }
+    vm.code.waiting[top].pc = r.pc + 1
+    vm.code.waiting[top].count = r.count
+    vm.code.waiting[top].start = r.start
+    if code == X_BUILTIN { return .Builtin(r.arg) }
+    .Fault(vm.fault_text(code, r.arg))
+}
+
+/// The message of PR_RunError or Host_Error.
+priv fn Vm.fault_text(vm: Vm, code: u32, arg: u32) -> str {
+    match code {
+        X_YIELD => "runaway loop error"
+        X_NULL_CALL => "NULL function"
+        X_STACK => "stack overflow"
+        X_LOCALS => "PR_ExecuteProgram: locals stack overflow"
+        X_BAD_OP => "Bad opcode $arg"
+        X_BAD_PC => "Bad statement ${vm.xstatement}"
+        X_BAD_FN => "Bad function number $arg"
+        X_BAD_EDICT => "NUM_FOR_EDICT: bad pointer"
+        X_WORLD => "assignment to world entity"
+        X_BAD_TEXT => "PR_GetString: invalid string offset ${arg.to_i32()}"
+        X_BUILTIN_ENTER => "PR_ExecuteProgram: builtin function"
+        _ => "PR_ExecuteProgram: NULL function"
+    }
+}
+
+/// Drops every running program (after a fault, or when a builtin failed).
+pub fn Vm.unwind(mut vm: Vm) {
+    vm.code.depth = 0
+    vm.code.used = 0
+    vm.code.waiting.clear()
+    vm.xfunction = 0
+    vm.xstatement = 0
+}

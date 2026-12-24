@@ -1,0 +1,219 @@
+// pr_edict.c and pr_exec.c: everything that turns the state of the machine into text, for saved games and for people.
+namespace progs
+
+/// `%f` of printf, also for numbers that are none.
+priv fn fmt_c(bits: u32, width: u64, decimals: u64) -> str {
+    let x: f32 = std.f32.from_bits(bits)
+    let minus: str = if bits >> 31 != 0 { "-" } else { "" }
+    if x != x { return q.pad_left("${minus}nan", width) }
+    if bits & 0x7fff_ffff == 0x7f80_0000 { return q.pad_left("${minus}inf", width) }
+    if bits == 0x8000_0000 { return q.pad_left("-${q.fmt_f(0.0, 0, decimals)}", width) }
+    q.fmt_f(x.to_f64(), width, decimals)
+}
+
+/// The first `n` characters: C writes into a buffer of n + 1.
+priv fn cut(s: str, n: u64) -> str {
+    let b: Vec<u8> = q.to_bytes(s)
+    if b.len() <= n { s.clone() } else { q.from_bytes(b.view_of()[0..n]) }
+}
+
+priv fn func_name(vm: Vm, f: u32) -> str { if f.to_u64() < vm.funcs.len() { vm.funcs[f].name.clone() } else { "" } }
+
+/// ED_FieldAtOfs
+priv fn field_name(vm: Vm, ofs: u32) -> str {
+    for i in 1..vm.fields.len() {
+        if vm.fields[i].ofs == ofs { return vm.fields[i].name.clone() }
+    }
+    ""
+}
+
+/// ED_GlobalAtOfs
+priv fn global_at(vm: Vm, ofs: u32) -> Option<u64> {
+    for i in 0..vm.defs.len() {
+        if vm.defs[i].ofs == ofs { return .Some(i) }
+    }
+    .None
+}
+
+/// PR_UglyValueString: the form of saved games.
+priv fn ugly_value(vm: Vm, kind: u32, v: [u32; 3]) -> str {
+    match kind {
+        EV_STRING => cut(vm.text(v[0].to_i32()), 1023)
+        EV_ENTITY => "${v[0]}"
+        EV_FUNCTION => func_name(vm, v[0])
+        EV_FIELD => field_name(vm, v[0])
+        EV_VOID => "void"
+        EV_FLOAT => fmt_c(v[0], 0, 6)
+        EV_VECTOR => "${fmt_c(v[0], 0, 6)} ${fmt_c(v[1], 0, 6)} ${fmt_c(v[2], 0, 6)}"
+        _ => "bad type $kind"
+    }
+}
+
+/// PR_ValueString: the form for people.
+priv fn value_text(vm: Vm, kind: u32, v: [u32; 3]) -> str {
+    match kind {
+        EV_STRING => cut(vm.text(v[0].to_i32()), 511)
+        EV_ENTITY => "entity ${v[0]}"
+        EV_FUNCTION => "${func_name(vm, v[0])}()"
+        EV_FIELD => ".${field_name(vm, v[0])}"
+        EV_VOID => "void"
+        EV_FLOAT => fmt_c(v[0], 5, 1)
+        EV_VECTOR => "'${fmt_c(v[0], 5, 1)} ${fmt_c(v[1], 5, 1)} ${fmt_c(v[2], 5, 1)}'"
+        EV_POINTER => "pointer"
+        _ => "bad type $kind"
+    }
+}
+
+/// The value of a field if ED_Write and ED_Print show it: not zero, not one of the `_x`, `_y`, `_z` names, of a known type.
+priv fn shown(vm: Vm, e: u32, d: Def) -> Option<[u32; 3]> {
+    let n: u64 = d.name.len()
+    if n > 1 && d.name.byte(n - 2) == '_' { return .None }
+    if d.kind > EV_POINTER { return .None }
+    let size: u32 = if d.kind == EV_VECTOR { 3 } else { 1 }
+    if d.ofs + size > vm.stride { return .None }
+    let at: u64 = e.to_u64() * vm.stride.to_u64() + d.ofs.to_u64()
+    let v: [u32; 3] = [0, 0, 0]
+    for j in 0..size.to_u64() { v[j] = vm.cells[at + j] }
+    if v[0] == 0 && v[1] == 0 && v[2] == 0 { .None } else { .Some(v) }
+}
+
+/// ED_Write: one entity of a saved game, byte for byte as C writes it.
+pub fn Vm.write_edict(vm: Vm, e: u32) -> str {
+    let out: str = "{\n"
+    if vm.free[e] {
+        out.push("}\n")
+        return out
+    }
+    for i in 1..vm.fields.len() {
+        if shown(vm, e, vm.fields[i]) is .Some(v) {
+            let text: str = ugly_value(vm, vm.fields[i].kind, v)
+            out.push("\"${vm.fields[i].name}\" \"$text\"\n")
+        }
+    }
+    // Progs that do not know the field would lose the value.
+    if vm.opt.alpha.is_none() && vm.alpha[e] != 0 {
+        let a: f32 = q.alpha_to_save(vm.alpha[e].to_i32())
+        out.push("\"alpha\" \"${fmt_c(std.f32.to_bits(a), 0, 6)}\"\n")
+    }
+    out.push("}\n")
+    out
+}
+
+/// ED_WriteGlobals
+pub fn Vm.write_globals(vm: Vm) -> str {
+    let out: str = "{\n"
+    for d in vm.defs {
+        if !d.save || (d.kind != EV_STRING && d.kind != EV_FLOAT && d.kind != EV_ENTITY) { continue }
+        let text: str = ugly_value(vm, d.kind, [vm.globals[d.ofs], 0, 0])
+        out.push("\"${d.name}\" \"$text\"\n")
+    }
+    out.push("}\n")
+    out
+}
+
+/// ED_Print: all fields that are not zero, for the console.
+pub fn Vm.print_edict(vm: Vm, e: u32) -> str {
+    if vm.free[e] { return "FREE\n" }
+    let out: str = "\nEDICT $e:\n"
+    for i in 1..vm.fields.len() {
+        if shown(vm, e, vm.fields[i]) is .Some(v) {
+            out.push(q.pad_right(vm.fields[i].name, 15))
+            out.push(value_text(vm, vm.fields[i].kind, v))
+            out.push("\n")
+        }
+    }
+    out
+}
+
+/// PR_GlobalString, or PR_GlobalStringNoContents: always ends in a space.
+priv fn global_text(vm: Vm, ofs: u32, contents: bool) -> str {
+    let line: str = "$ofs(?)"
+    if global_at(vm, ofs) is .Some(i) {
+        line = "$ofs(${vm.defs[i].name})"
+        if contents { line.push(value_text(vm, vm.defs[i].kind, [vm.globals[ofs], vm.globals[ofs + 1], vm.globals[ofs + 2]])) }
+    }
+    "${q.pad_right(cut(line, 510), 20)} "
+}
+
+/// PR_PrintStatement
+priv fn statement_text(vm: Vm, at: u32) -> str {
+    if at.to_u64() >= vm.code.raw.len() { return "" }
+    let s: Stmt = vm.code.raw[at]
+    let out: str = if s.op < NUM_OPS { "${q.pad_right(OP_NAMES[s.op], 10)} " } else { "" }
+    if s.op == OP_IF || s.op == OP_IFNOT {
+        out.push("${global_text(vm, s.a.to_u32(), true)}branch ${s.b.to_i16()}")
+    } else if s.op == OP_GOTO {
+        out.push("branch ${s.a.to_i16()}")
+    } else if s.op >= OP_STORE_F && s.op <= OP_STORE_FNC {
+        out.push(global_text(vm, s.a.to_u32(), true))
+        out.push(global_text(vm, s.b.to_u32(), false))
+    } else if s.op < NUM_OPS {
+        if s.a != 0 { out.push(global_text(vm, s.a.to_u32(), true)) }
+        if s.b != 0 { out.push(global_text(vm, s.b.to_u32(), true)) }
+        if s.c != 0 { out.push(global_text(vm, s.c.to_u32(), false)) }
+    }
+    out.push("\n")
+    out
+}
+
+priv fn trace_statement(mut vm: Vm, at: u32) {
+    let line: str = statement_text(vm, at)
+    vm.trace_out.push(line)
+}
+
+/// PR_StackTrace: the running functions, one on each line.
+pub fn Vm.stack_trace(vm: Vm) -> str {
+    let depth: u32 = vm.code.depth
+    if depth == 0 { return "<NO STACK>\n" }
+    let out: str = ""
+    for k in 0..depth + 1 {
+        let i: u32 = depth - k
+        let f: u32 = if k == 0 { vm.xfunction } else { vm.code.frames[i].f }
+        if f == 0 {
+            out.push("<NO FUNCTION>\n")
+        } else {
+            out.push("${q.pad_left(vm.funcs[f].file, 12)} : ${vm.funcs[f].name}\n")
+        }
+    }
+    out
+}
+
+/// What PR_RunError prints before the game ends with "Program error": the statement, the stack, the message. Call it before
+/// `unwind`, with the text of a `Fault` or of a builtin that failed.
+pub fn Vm.run_error(vm: Vm, message: str) -> str {
+    "${statement_text(vm, if vm.xstatement < 0 { 0 } else { vm.xstatement.to_u32() })}${vm.stack_trace()}$message\n"
+}
+
+/// PR_Profile_f: the ten functions that ran most, then starts counting again.
+pub fn Vm.profile(mut vm: Vm) -> str {
+    let out: str = ""
+    for _ in 0u32..10 {
+        let best: u64 = 0
+        let max: u32 = 0
+        for i in 0..vm.code.prof.len() {
+            if vm.code.prof[i] > max { max = vm.code.prof[i]; best = i }
+        }
+        if max == 0 { break }
+        out.push("${q.pad_left("$max", 7)} ${vm.funcs[best].name}\n")
+        vm.code.prof[best] = 0
+    }
+    std.slice.fill(mut vm.code.prof.view_of_mut(), 0)
+    out
+}
+
+/// ED_Count: the command `edictcount`.
+pub fn Vm.count_edicts(vm: Vm) -> str {
+    let active: u32 = 0
+    let models: u32 = 0
+    let solid: u32 = 0
+    let step: u32 = 0
+    for e in 0..vm.num_edicts {
+        if vm.free[e] { continue }
+        active += 1
+        if vm.f(e, E_SOLID) != 0.0 { solid += 1 }
+        if vm.u(e, E_MODEL) != 0 { models += 1 }
+        if vm.f(e, E_MOVETYPE) == 4.0 { step += 1 }
+    }
+    let row = q.pad_left("${vm.num_edicts}", 3)
+    "num_edicts:$row\nactive    :${q.pad_left("$active", 3)}\nview      :${q.pad_left("$models", 3)}\ntouch     :${q.pad_left("$solid", 3)}\nstep      :${q.pad_left("$step", 3)}\n"
+}
