@@ -47,7 +47,7 @@ priv fn free_radius(b: model.Bsp, l: Lamp) -> f32 {
 pub fn lamps_of(b: model.Bsp, pal: [u8], colors: bool, mut m: MapLamps, mut fit: Fit) -> Vec<Lamp> {
     m = parse_lamps(b)
     fit = fit_lamps(b, mut m)
-    if colors { tint_by_textures(b, pal, mut m.list) } else { for i in 0..m.list.len() { m.list[i].tint = q.v3(1.0, 1.0, 1.0) } }
+    if colors { tint_by_textures(b, pal, mut m.list) } else { for x in mut m.list { x.tint = q.v3(1.0, 1.0, 1.0) } }
     let out: Vec<Lamp> = []
     for l in m.list {
         if l.hidden || std.f32.max(l.color.x, std.f32.max(l.color.y, l.color.z)) < 0.002 { continue }
@@ -82,7 +82,7 @@ pub fn Lights.load_map(mut l: Lights, mut cx: q.Ctx, mut fr: Frame, models: mode
     }
     l.grid.add_rest(l.fit.rest)
     l.fit.rest.clear()
-    for i in 0..l.lamps.len() { l.lamps[i].color = l.lamps[i].color.mul(l.lamps[i].tint) }
+    for x in mut l.lamps { x.color = x.color.mul(x.tint) }
     for b in [l.buf, l.cells, l.items] { if b != 0 { gpu.Vk.buf_free(b) } }
     l.buf = gpu.Vk.buf_new((l.lamps.len() + MAX_MOVING) * 64 * 3, gpu.UPLOAD)
     l.cells = gpu.Vk.buf_new(l.grid.cells.len() * 4, gpu.GPU)
