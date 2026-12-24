@@ -49,7 +49,7 @@ priv fn Rig.go_on(mut r: Rig, text: str, seconds: u64) -> u64 needs { std.sys.St
 }
 
 /// Several saves on one map.
-pub fn resume(mut r: Rig, map: str, rounds: u64) needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+pub fn resume(mut r: Rig, map: str, rounds: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
     r.step(1.0 / 72.0)
     if map.starts_with("lqdm") { r.say("deathmatch 1") }
     r.say("map $map")
