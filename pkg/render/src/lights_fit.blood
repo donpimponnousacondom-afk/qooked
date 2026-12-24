@@ -74,8 +74,9 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
     for s in spots { link_block(s, first_block, mut blocks, mut links) }
     out.links = links.len()
 
-    let start: Vec<q.Vec3> = Vec.with_capacity(first_block + blocks.len())
-    for l in all { start.push(l.color) }
+    // How bright a lamp is comes from its entity, its colour from the light map around it: some maps ask for blue lamps in `_color`, but
+    // their light maps, which is all that a player ever saw, are white.
+    let start: Vec<q.Vec3> = lit_colors(rows, links, all)
     start.push(m.dome)
     let level: Vec<q.Vec3> = block_levels(rows, links, first_block, blocks.len())
     for v in level { start.push(v) }
@@ -130,6 +131,17 @@ pub fn fit_lamps(b: model.Bsp, mut m: MapLamps) -> Fit {
     if blocks.len() > 0 {
         for i in first_block..x.len() { out.ambient = out.ambient.add(x[i]) }
         out.ambient = out.ambient.scale(1.0 / blocks.len().to_f32())
+    }
+    out
+}
+
+/// The strength of each lamp in the mean colour of the light at the places it reaches.
+priv fn lit_colors(rows: [Row], links: [Link], all: [Lamp]) -> Vec<q.Vec3> {
+    let out: Vec<q.Vec3> = Vec.filled(all.len(), q.Vec3 {})
+    for k in links { if k.row != NO_ROW && k.lamp.to_u64() < all.len() { out[k.lamp] = out[k.lamp].ma(k.part, rows[k.row].want) } }
+    for i in 0..all.len() {
+        let l: f32 = lum(out[i])
+        out[i] = if l > 0.0001 { out[i].scale(lum(all[i].color) / l) } else { all[i].color }
     }
     out
 }
