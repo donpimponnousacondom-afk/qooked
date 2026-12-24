@@ -49,7 +49,11 @@ pub fn load(base: str, list: Vec<str>, save: str, music: bool) -> q.Files needs 
     let f: q.Files = q.Files.new()
     add(mut f, "$base/id1", music)?
     for name in list { if name != "id1" { add(mut f, "$base/$name", music)? } }
-    if save.len() > 0 { f.save_dir = save.clone() }
+    if save.len() > 0 {
+        // What earlier runs wrote there counts as part of the game: settings and demos.
+        if exists(save) { add_loose(mut f, save, "", false)? }
+        f.save_dir = save.clone()
+    }
     f
 }
 

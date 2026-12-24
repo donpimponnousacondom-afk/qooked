@@ -8,6 +8,8 @@ const NAME_ROOM: u64 = 32
 const DEFAULT_MAX_EDICTS: i32 = 8192
 
 pub struct Main {
+    /// Entities right after spawn_server, before a saved game adds its own.
+    pub born: u32 = 0
     /// The host sets it while the console or a menu covers a single player game: the world stands still (key_dest != key_game).
     pub frozen: bool = false
     /// How protocol 999 sends places and angles. QuakeSpasm uses PRFL_INT32COORD, sixteenths of a unit; floats (16) with short angles (2) keep slow movement smooth.
@@ -188,6 +190,7 @@ pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {
     physics(mut cx, mut sv)?
     physics(mut cx, mut sv)?
 
+    sv.main.born = sv.vm.num_edicts
     create_baselines(mut sv)?
     let size: u64 = 0
     for m in sv.signon { size += m.len() }
