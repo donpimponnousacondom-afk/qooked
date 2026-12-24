@@ -42,6 +42,10 @@ test "liquids move, but gain and lose no light" {
             std.sys.Stdio.eprintln("caustics $c")
             assert c > 0.85 && c < 1.15
         }
+        // 2 % mirrored where one looks straight at water, everything at a flat angle from below; the warp swings in 6.4 seconds.
+        let f: Vec<f32> = liq_draw(pipe, img, 5, 3.0, 1.0)
+        assert (f[0] - 0.02006).abs() < 0.0002 && f[1] == 1.0 && (f[2] - 0.02006).abs() < 0.0002
+        for i in 0..LIQ_N * LIQ_N { assert f[i * 4 + 3] < 0.01 }
         if std.sys.Env.var("QK_OUT") is .Some(out) {
             let t: str = std.sys.Env.var("QK_TIME") ?? "2.0"
             let time: f32 = (std.num.parse_f64(t) ?? 2.0).to_f32()
