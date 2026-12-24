@@ -1,0 +1,74 @@
+// The detail of one server frame as text: every named value that is not zero.
+namespace parity
+
+priv fn quoted(mut out: str, s: str) {
+    out.push("\"")
+    for c in q.to_bytes(s) {
+        if c == '\n' { out.push("\\n") }
+        else if c == '"' { out.push("\\\"") }
+        else if c == '\\' { out.push("\\\\") }
+        else if c < 32 || c > 126 {
+            out.push("\\x")
+            std.text.push_hex_u64(mut out, c.to_u64(), 2)
+        } else { let _ = out.push_scalar(c.to_u32()) }
+    }
+    out.push("\"")
+}
+
+priv fn part_of_vector(name: str) -> bool {
+    name.len() > 2 && (name.ends_with("_x") || name.ends_with("_y") || name.ends_with("_z"))
+}
+
+priv fn put_def(mut out: str, vm: progs.Vm, owner: str, d: progs.Def, cells: [u32]) {
+    let at = d.ofs.to_u64()
+    if d.name.is_empty() || d.kind == progs.EV_VOID || d.kind > progs.EV_POINTER || (d.kind == progs.EV_FLOAT && part_of_vector(d.name)) { return }
+    let vector = d.kind == progs.EV_VECTOR
+    if at + (if vector { 3u64 } else { 1u64 }) > cells.len() { return }
+    let v = cells[at]
+    if v == 0 && !(vector && (cells[at + 1] != 0 || cells[at + 2] != 0)) { return }
+    let text: str = if d.kind == progs.EV_STRING { vm.text(v.to_i32()) } else { "" }
+    if d.kind == progs.EV_STRING && text.is_empty() { return }
+    out.push("$owner.${d.name} = ")
+    if d.kind == progs.EV_STRING { quoted(mut out, text) }
+    else if d.kind == progs.EV_ENTITY { out.push("entity ${v.to_i32()}") }
+    else if d.kind == progs.EV_FUNCTION {
+        out.push("function ")
+        if v.to_u64() < vm.funcs.len() { out.push(vm.funcs[v].name) } else { out.push("?") }
+    } else if d.kind == progs.EV_FLOAT { hex32(mut out, v) }
+    else if vector {
+        hex32(mut out, v)
+        out.push(" ")
+        hex32(mut out, cells[at + 1])
+        out.push(" ")
+        hex32(mut out, cells[at + 2])
+    } else { out.push("int ${v.to_i32()}") }
+    out.push("\n")
+}
+
+/// Take it where `server_state` is taken. The lines `datagram <hex>` and `reliable <hex>` follow after sending: `detail_sent`.
+pub fn detail_server(frame: u64, vm: progs.Vm, k: Kinds, time: f64) -> str {
+    let out: str = "== server $frame time ${hex64(std.f64.to_bits(time))} edicts ${vm.num_edicts}\n"
+    for i in 1..vm.defs.len() {
+        if vm.defs[i].ofs >= progs.RESERVED_OFS && k.has_global(vm.defs[i].ofs) {
+            // with the cell, because functions have locals of the same name
+            put_def(mut out, vm, "g${vm.defs[i].ofs}", vm.defs[i], vm.globals)
+        }
+    }
+    let stride = vm.stride.to_u64()
+    for e in 0..vm.num_edicts {
+        if vm.free[e] { continue }
+        let owner: str = "e$e"
+        let at = e.to_u64() * stride
+        for i in 1..vm.fields.len() { put_def(mut out, vm, owner, vm.fields[i], vm.cells.view_of()[at..at + stride]) }
+    }
+    out
+}
+
+pub fn detail_sent(datagram: [u8], reliable: [u8]) -> str {
+    let out: str = "datagram "
+    for b in datagram { std.text.push_hex_u64(mut out, b.to_u64(), 2) }
+    out.push("\nreliable ")
+    for b in reliable { std.text.push_hex_u64(mut out, b.to_u64(), 2) }
+    out.push("\n")
+    out
+}

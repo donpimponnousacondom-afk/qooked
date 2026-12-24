@@ -1,0 +1,8 @@
+// The Blood side of tools/parity: writes the same traces as the C reference build and compares with its golden files. Used by tests
+// and by the host's trace mode. The format is defined in docs/parity.md.
+Package {
+    name: "parity"
+    src: "src"
+    deps: [Dep { name: "q" }, Dep { name: "progs" }]
+    test_caps: [.Fs]
+}
