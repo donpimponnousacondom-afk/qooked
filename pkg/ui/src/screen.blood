@@ -104,15 +104,19 @@ pub fn view_of(cx: q.Ctx, u: Ui, c: cl.Client) -> q.View {
         fov_x, fov_y: calc_fovy(fov_x, w, h)
     }
 }
-const HALF_RAD: f64 = 3.14159265358979323846 / 360.0
+const PI: f64 = 3.14159265358979323846
 /// AdaptFovx: `fov_x` is meant for a 4:3 screen; a wider one shows more at the sides.
 pub fn adapt_fovx(fov_x: f32, w: f32, h: f32) -> f32 {
-    if h / w == 0.75 { return fov_x }
-    (std.f64.atan(0.75 / (h / w).to_f64() * std.f64.tan(fov_x.to_f64() * HALF_RAD)) / HALF_RAD).to_f32()
+    let x: f32 = h / w
+    if x == 0.75 { return fov_x }
+    let a: f32 = std.f64.atan(0.75 / x.to_f64() * std.f64.tan((fov_x / 360.0).to_f64() * PI)).to_f32()
+    ((a * 360.0).to_f64() / PI).to_f32()
 }
 /// CalcFovy
 pub fn calc_fovy(fov_x: f32, w: f32, h: f32) -> f32 {
-    (std.f64.atan(h.to_f64() / (w.to_f64() / std.f64.tan(fov_x.to_f64() * HALF_RAD))) / HALF_RAD).to_f32()
+    let x: f32 = (w.to_f64() / std.f64.tan((fov_x / 360.0).to_f64() * PI)).to_f32()
+    let a: f32 = std.f64.atan((h / x).to_f64()).to_f32()
+    ((a * 360.0).to_f64() / PI).to_f32()
 }
 
 /// SCR_ModalMessage: asks yes or no; the answer runs `yes` from the command buffer.
