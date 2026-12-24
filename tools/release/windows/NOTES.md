@@ -19,7 +19,7 @@ WASD and the mouse, Escape for the menu, the key left of 1 for the console, key 
 
 ### How fast is your card?
 
-`measure.bat` measures your card (about three minutes). Leave the window in front meanwhile, and send us the folder that it opens.
+Update the graphics driver, double click `measure.bat` and wait about five minutes with the window in front: the game plays a demo at all five levels of quality. Then send us the folder that it opens. It holds a report, pictures and the log.
 
 ### Something is wrong?
 

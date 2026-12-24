@@ -37,9 +37,9 @@ Keys
 
 How fast is your card?
 
-  Double click measure.bat. It measures your card (about three minutes): the game plays a demo at all five levels of quality.
-  Leave the window in front meanwhile. Send us the folder that it opens. Options may follow in a terminal, for example
-  measure.bat -width 1920 -height 1080
+  Update the graphics driver, double click measure.bat and wait about five minutes with the window in front: the game plays a
+  demo at all five levels of quality. Then send us the folder that it opens. It holds a report, pictures and the log.
+  In a terminal options may follow, for example  measure.bat -width 1920 -height 1080
 
 
 Your files
