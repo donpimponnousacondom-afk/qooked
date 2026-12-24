@@ -99,7 +99,11 @@ pub fn Net.incoming(mut n: Net, now: f64, via: u32, from: Addr, data: [u8]) {
     for i in 0..n.conns.len() {
         if n.conns[i].local || n.conns[i].via != via || n.conns[i].addr != from { continue }
         if n.conns[i].status != .Open { continue }
+        // One that is closed only wants to know whether its last messages have arrived.
+        let leaving: bool = n.conns[i].leaving
+        if leaving && std.bytes.load_u32_be(data, 0) & FLAG_ACK == 0 { return }
         n.conns[i].receive(mut n.out, mut n.stats, now, data)
+        if leaving && n.conns[i].can_send { let _ = n.conns.try_remove(i) }
         return
     }
 }
@@ -107,6 +111,10 @@ pub fn Net.incoming(mut n: Net, now: f64, via: u32, from: Addr, data: [u8]) {
 /// What has to happen as time passes: sending again, giving up, searching. `pump` calls it; without
 /// a socket call it every frame.
 pub fn Net.tick(mut n: Net, now: f64) {
+    let at: u64 = 0
+    while at < n.conns.len() {
+        if n.conns[at].leaving && now > n.conns[at].leave_by { let _ = n.conns.try_remove(at) } else { at += 1 }
+    }
     for i in 0..n.conns.len() {
         if n.conns[i].local { continue }
         if n.conns[i].status == .Connecting { n.tick_connect(now, i); continue }

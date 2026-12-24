@@ -58,10 +58,10 @@ const SLOW: u64 = 33_333_333
 /// The window opens with the size that config.cfg says; the game reads that file only in its first frame.
 pub fn window_config(r: qooked.Ready) -> plat.HostConfig {
     let m: Mode = first_mode(r)
-    plat.HostConfig { win_w: m.w, win_h: m.h, fullscreen: m.full, vsync: stored(r.files).i(.VidVsync), audio: r.o.sound && !r.o.bench }
+    plat.HostConfig { win_w: m.w, win_h: m.h, fullscreen: m.full, vsync: stored(r.files, r.o.args).i(.VidVsync), audio: r.o.sound && !r.o.bench }
 }
 priv fn first_mode(r: qooked.Ready) -> Mode {
-    let m: Mode = mode_of(stored(r.files))
+    let m: Mode = mode_of(stored(r.files, r.o.args))
     if r.o.width > 0 { m.w = r.o.width }
     if r.o.height > 0 { m.h = r.o.height }
     if r.o.full >= 0 { m.full = r.o.full == 1 }
@@ -72,7 +72,7 @@ priv fn first_mode(r: qooked.Ready) -> Mode {
 pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } {
     let game: str = r.files.game.clone()
     let mode: Mode = first_mode(r)
-    let vsync: i32 = if r.o.bench { 0 } else { stored(r.files).i(.VidVsync) }
+    let vsync: i32 = if r.o.bench { 0 } else { stored(r.files, r.o.args).i(.VidVsync) }
     let base: str = r.setup.base.clone()
     let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
     let qooked.Ready { o, setup, share, files } = move r
@@ -102,12 +102,16 @@ pub fn no_window(why: str) -> str {
     out
 }
 
-/// The settings that config.cfg will set, for those that are needed before the game runs.
-priv fn stored(f: q.Files) -> q.Cvars {
+/// The settings that config.cfg and "+vid_width 800" on the command line will set, for those that are needed before the game runs
+/// (CFG_ReadCvars, CFG_ReadCvarOverrides).
+fn stored(f: q.Files, args: Vec<str>) -> q.Cvars {
     let cv: q.Cvars = q.Cvars.new()
     for line in (f.load_text("config.cfg") ?? "").lines() {
         let a: q.Args = q.tokenize(line)
         if a.len() == 2 && a.argv[0].starts_with("vid_") { let _ = cv.set_name(a.argv[0], a.argv[1]) }
+    }
+    for i in 0..args.len() {
+        if args[i].starts_with("+vid_") && i + 1 < args.len() { let _ = cv.set_name(args[i][1..], args[i + 1]) }
     }
     cv
 }
@@ -188,8 +192,7 @@ fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
     d.g.shutdown()
     // A measurement leaves the settings of the player alone.
     if d.bench.on { d.g.wants.clear() }
-    net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
-    d.sock.close()
+    qooked.dedicated.last_words(mut d.g, mut d.sock)
     if report.len() > 0 {
         let kept: bool = qooked.gamedir.write(mut d.g, "bench.txt", std.bytes.of_str(report))
         std.sys.Stdio.write_out("\n$report\n") ?? ()

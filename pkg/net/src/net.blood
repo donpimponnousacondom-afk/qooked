@@ -86,6 +86,10 @@ struct Conn {
     partial: Vec<u8> = []
     inbox: Vec<Packet> = []
     inbox_bytes: u64 = 0
+    /// `close` was called while a reliable message was on its way. Until all have arrived, or this time, it goes on repeating them.
+    /// For everybody else the connection is gone.
+    leaving: bool = false
+    leave_by: f64 = 0.0
 }
 
 pub struct Net {
@@ -175,7 +179,7 @@ pub fn Net.stats_text(n: Net) -> str {
 pub fn Net.outgoing(mut n: Net) -> Vec<Datagram> { std.mem.take(mut n.out) }
 
 fn Net.slot(n: Net, c: u32) -> Option<u64> {
-    for i in 0..n.conns.len() { if n.conns[i].id == c { return .Some(i) } }
+    for i in 0..n.conns.len() { if n.conns[i].id == c && !n.conns[i].leaving { return .Some(i) } }
     .None
 }
 fn Net.new_id(mut n: Net) -> u32 {
@@ -328,15 +332,28 @@ pub fn Net.can_send(n: Net, c: u32) -> bool {
     n.conns[i].status == .Open && n.conns[i].can_send
 }
 
-/// NET_Close, for both ends and for every status. The number means nothing afterwards. What was
-/// sent before still leaves with the next `pump`: a farewell sent while `can_send` was true has one
-/// chance to arrive, one that had to wait has none.
+/// How long a closed connection still tries to get its last messages through (NET_SendToAll waits 5 seconds).
+const LEAVE_TIME: f64 = 3.0
+/// Closed connections whose last messages have not arrived yet. Before the program ends it goes on calling `pump` for a moment.
+pub fn Net.leaving(n: Net) -> bool {
+    for k in n.conns { if k.leaving { return true } }
+    false
+}
+
+/// NET_Close, for both ends and for every status. The number means nothing afterwards. What was sent before still arrives if
+/// `pump` goes on being called.
 pub fn Net.close(mut n: Net, now: f64, c: u32) {
-    let _ = now
     let .Some(i) = n.slot(c) else { return }
     let peer: u32 = n.conns[i].peer
     if n.conns[i].local && peer != 0 {
         if n.slot(peer) is .Some(j) { n.conns[j].peer = 0; n.conns[j].why = "Disconnected" }
+    }
+    // The server says goodbye. A player who leaves does not wait for anything.
+    if n.conns[i].server && !n.conns[i].local && n.conns[i].status == .Open && !n.conns[i].can_send {
+        n.conns[i].leaving = true
+        n.conns[i].leave_by = now + LEAVE_TIME
+        n.conns[i].inbox.clear()
+        return
     }
     let _ = n.conns.try_remove(i)
 }

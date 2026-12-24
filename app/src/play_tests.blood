@@ -75,6 +75,13 @@ test "a gamepad: the sticks come to the client as they are, and joy_enable 0 let
     assert !d.input.is_down(plat.pad_key(0))
 }
 
+test "the size of the window: config.cfg, and settings on the command line win" {
+    let f: q.Files = q.Files.new()
+    f.add_file("config.cfg", q.to_bytes("vid_width \"800\"\nvid_height \"600\"\nvid_vsync \"0\"\n"))
+    let cv: q.Cvars = stored(f, ["-condebug", "+map", "start", "+vid_width", "1000", "+vid_fullscreen", "1", "+vid_height"])
+    assert cv.i(.VidWidth) == 1000 && cv.i(.VidHeight) == 600 && cv.on(.VidFullscreen) && cv.i(.VidVsync) == 0
+}
+
 test "without focus no key stays down" {
     let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, share: "" }
     d.g.ui.dest = .Game

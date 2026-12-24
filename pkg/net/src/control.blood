@@ -76,9 +76,14 @@ priv fn Net.serve_connect(mut n: Net, now: f64, from: Addr, version: i32) {
     if version != PROTOCOL { n.reject(from, "Incompatible version.\n"); return }
     if n.ban_ip != 0 && from.ip & n.ban_mask == n.ban_ip { n.reject(from, "You have been banned.\n"); return }
 
+    // He is back before the goodbye of his last game had arrived.
+    let at: u64 = 0
+    while at < n.conns.len() {
+        if n.conns[at].leaving && n.conns[at].server && n.conns[at].addr == from { let _ = n.conns.try_remove(at) } else { at += 1 }
+    }
     let open: u32 = 0
     for i in 0..n.conns.len() {
-        if !n.conns[i].server || n.conns[i].status != .Open { continue }
+        if !n.conns[i].server || n.conns[i].status != .Open || n.conns[i].leaving { continue }
         if n.conns[i].local || n.conns[i].addr.ip != from.ip { open += 1; continue }
         let silent: f64 = now - n.conns[i].last_message
         if n.conns[i].addr.port == from.port {
@@ -109,7 +114,7 @@ priv fn Net.serve_connect(mut n: Net, now: f64, from: Addr, version: i32) {
 /// A connection that has not said a word in five seconds. Clients acknowledge the first message of the server at once.
 priv fn Net.no_show(n: Net, now: f64) -> Option<u64> {
     for i in 0..n.conns.len() {
-        if n.conns[i].server && !n.conns[i].local && n.conns[i].status == .Open && !n.conns[i].heard && now - n.conns[i].last_message > 5.0 { return .Some(i) }
+        if n.conns[i].server && !n.conns[i].local && !n.conns[i].leaving && n.conns[i].status == .Open && !n.conns[i].heard && now - n.conns[i].last_message > 5.0 { return .Some(i) }
     }
     .None
 }

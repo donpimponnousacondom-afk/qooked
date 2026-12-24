@@ -19,7 +19,9 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
     g.mods = qooked.folders.games(base, share)
     g.paced = true
     // Without this a signal would end the program in the middle of a frame, and nobody would say goodbye to the players.
-    let watch: std.sys.SignalWatcher = std.sys.Signals.open([.Int, .Term, .Hup]) catch {
+    let signals: Vec<std.sys.Signal> = [.Int, .Term]
+    if !ignores_hangup(q.from_bytes(std.sys.Fs.read("/proc/self/status") ?? [])) { signals.push(.Hup) }
+    let watch: std.sys.SignalWatcher = std.sys.Signals.open(signals) catch {
         _ => { std.sys.Stdio.eprintln("qooked: signals cannot be watched"); return qooked.EXIT_FAILED }
     }
     let sock: net.Socket = net.Socket.new()
@@ -34,6 +36,8 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
     typed.polls = (try std.sys.Poll.register(mut input, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))).is_ok()
     let last: u64 = std.sys.Clock.now()
     let pace: qooked.pace.Pace = qooked.pace.Pace {}
+    let failed: bool = false
+    let first: bool = true
     while !g.quit {
         let each: f32 = 1.0 / std.f32.clamp(g.cx.cv.f(.SysTicrate), 0.001, 0.1)
         let rest: u64 = pace.wait(std.sys.Clock.now(), qooked.pace.interval(each))
@@ -46,6 +50,13 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
         let now: u64 = std.sys.Clock.now()
         for line in typed.lines(mut input) { g.cx.cmd.add("$line\n") }
         net.pump(mut g.net, mut sock, g.cx.realtime)
+        if first && sock.port(net.VIA_SERVER) == 0 {
+            // Sys_Error in C: a server that nobody can reach is no use, and whoever started it has to know.
+            std.sys.Stdio.eprintln("qooked: port ${g.net.port()} is in use, perhaps by another server. -port N takes another one.")
+            failed = true
+            break
+        }
+        first = false
         let _ = g.frame(qooked.pace.step(now - last))
         last = now
         net.pump(mut g.net, mut sock, g.cx.realtime)
@@ -54,13 +65,36 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
     }
     let errors: u64 = g.errors
     g.shutdown()
-    net.pump(mut g.net, mut sock, g.cx.realtime)
-    sock.close()
+    last_words(mut g, mut sock)
     let _ = qooked.gamedir.serve(mut g, mut setup, share)
     say(g.cx.take_out(), log)
     std.sys.Poll.close(mut input) ?? ()
     std.sys.Signals.close(move watch) ?? ()
-    if errors > 0 { qooked.EXIT_FAILED } else { qooked.EXIT_OK }
+    if failed || errors > 0 { qooked.EXIT_FAILED } else { qooked.EXIT_OK }
+}
+
+/// The end of the network. As in Host_ShutdownServer the program waits a moment until everybody has heard what was said last.
+pub fn last_words(mut g: host.Game, mut s: net.Socket) needs { std.sys.Host } {
+    let from: u64 = std.sys.Clock.now()
+    let start: f64 = g.cx.realtime
+    net.pump(mut g.net, mut s, start)
+    while g.net.leaving() && std.sys.Clock.now() - from < 4_000_000_000 {
+        std.sys.Clock.sleep(std.time.millis(10))
+        net.pump(mut g.net, mut s, start + (std.sys.Clock.now() - from).to_f64() / 1.0e9)
+    }
+    s.close()
+}
+
+/// Whether this program was started with nohup, by what the system says about it (/proc/self/status). The server goes on then when
+/// its terminal is closed; a signal that is watched arrives although it is ignored.
+fn ignores_hangup(status: str) -> bool {
+    for line in status.lines() {
+        if !line.starts_with("SigIgn:") { continue }
+        let last: str = std.text.trim(line)
+        // SIGHUP is number 1, the lowest bit of a number in hexadecimal digits.
+        return "13579bdf".contains(last[last.len() - 1..])
+    }
+    false
 }
 
 priv fn say(text: str, log: qooked.logfile.Log) needs { std.sys.Stdio, std.sys.Fs } {

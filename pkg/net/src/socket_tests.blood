@@ -72,19 +72,19 @@ test "two sockets on this machine" {
         for i in 0..50 { pump(mut b, mut sb, now); pump(mut a, mut sa, now) }
         assert b.recv(c) is .Some && a.can_send(s)
 
-        // Closing: the last message leaves first.
+        // Closing: the last messages arrive, and then the socket goes.
         a.send(now, s, [42])
+        a.send(now, s, [43])
         a.close(now, s)
         a.close(now, s2)
         a.listen(false, 4, "")
-        pump(mut a, mut sa, now)
-        assert sa.port(VIA_SERVER) == 0
-        let last: bool = false
+        let last: Vec<u8> = []
         for i in 0..50 {
+            pump(mut a, mut sa, now)
             pump(mut b, mut sb, now)
-            if b.recv(c) is .Some(p) { last = p.data[0] == 42 }
+            if b.recv(c) is .Some(p) { last.push(p.data[0]) }
         }
-        assert last
+        assert last == [42, 43] && sa.port(VIA_SERVER) == 0
         b.close(now, c)
         pump(mut b, mut sb, now + 5.0)
         assert sb.port(c) == 0
