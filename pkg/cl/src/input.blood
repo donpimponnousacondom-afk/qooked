@@ -124,6 +124,9 @@ pub fn input_command(mut cx: q.Ctx, mut c: Client, a: q.Args) -> bool {
         }
         let .Some(b) = button_named(what) else { return false }
         let key: str = a.at(1)
+        // Without a key, as at the end of default.cfg, it means "for good". That is what `freelook` says, and the menu can take it back.
+        if b == B_MLOOK && key.is_empty() { cx.cv.set(.Freelook, if down { "1" } else { "0" }) }
+        if down && b == B_MLOOK && key.is_empty() { return true }
         if down {
             let ok: bool = c.v.inp.buttons[b].press(key)
             if !ok { cx.print("Three keys down for a button!\n") }
