@@ -17,7 +17,9 @@ pub fn Geometry.add_bsp(mut g: Geometry, b: model.Bsp, tex: u32, lit: bool) -> B
     let face0: u64 = g.faces.take(nfaces)?
     let vert0: u64 = g.verts.take(b.face_verts.len())?
     let has_light: bool = lit && b.light_rgb.len() >= 3
-    let light0: u64 = if has_light { g.lightmaps.take(b.light_rgb.len() / 3)? } else { 0 }
+    // A map that no light tool has seen is as bright as can be everywhere (R_BuildLightMap): one white sample for all of its walls.
+    let bare: bool = lit && !has_light
+    let light0: u64 = if has_light { g.lightmaps.take(b.light_rgb.len() / 3)? } else if bare { g.lightmaps.take(1)? } else { 0 }
     for i in 0..nfaces {
         let f: model.Face = b.faces[i]
         let info: model.TexInfo = b.texinfo[f.texinfo]
@@ -43,11 +45,18 @@ pub fn Geometry.add_bsp(mut g: Geometry, b: model.Bsp, tex: u32, lit: bool) -> B
         }
         let light: u32 = if has_light && f.lightofs >= 0 { (light0 + f.lightofs.to_u64()).to_u32() } else { NONE }
         let st: [u8; 4] = f.styles
-        faces.push(Face {
+        let face: Face = Face {
             s: info.s, t: info.t, normal: n, tex: tex + info.tex, kind: f.kind.tag().to_u32()
             styles: st[0].to_u32() | st[1].to_u32() << 8 | st[2].to_u32() << 16 | st[3].to_u32() << 24
             light, light_w: f.light_w, light_h: f.light_h, light_s: f.light_s, light_t: f.light_t
-        })
+        }
+        if bare && f.kind is .Solid | .Fence | .NoTexture {
+            face.light = light0.to_u32()
+            face.light_w = 1
+            face.light_h = 1
+            face.styles = 0xffff_ff00
+        }
+        faces.push(face)
     }
     let _ = put_verts(g.verts.buf, vert0, verts)
     let _ = put_faces(g.faces.buf, face0, faces)
@@ -58,6 +67,7 @@ pub fn Geometry.add_bsp(mut g: Geometry, b: model.Bsp, tex: u32, lit: bool) -> B
         for i in 0..n { out.push(rgb[i * 3].to_u32() | rgb[i * 3 + 1].to_u32() << 8 | rgb[i * 3 + 2].to_u32() << 16) }
         let _ = gpu.Vk.buf_put_u32(g.lightmaps.buf, light0 * 4, out)
     }
+    if bare { let _ = gpu.Vk.buf_put_u32(g.lightmaps.buf, light0 * 4, [0x00ff_ffff]) }
     let mesh: BspMesh = BspMesh {}
     let index: Vec<u32> = Vec.with_capacity(b.face_verts.len() * 3)
     for m in b.submodels {
@@ -154,17 +164,22 @@ priv fn push_fan(mut index: Vec<u32>, v: u32, corners: u32) {
     }
 }
 
-/// Marks the clusters that can be seen from the leaf the eye is in. Costs a walk over the leafs, but only when the eye enters another one.
+/// Marks the clusters that can be seen from the leaf the eye is in. Costs a walk over the leafs, but only when the eye enters another one,
+/// or moves in one that touches a liquid: near its surface the eye sees both sides, farther away the map may say that it does not.
 pub fn Geometry.mark_seen(mut g: Geometry, b: model.Bsp, at: u32, novis: bool) {
     let leaf: u32 = if novis { NONE } else { b.leaf_at(g.cam.eye) }
-    if leaf == g.seen_from { return }
+    if leaf == g.seen_from && !(g.seen_wet && g.cam.eye.sub(g.seen_at).length() > 4.0) { return }
     g.seen_from = leaf
+    g.seen_at = g.cam.eye
+    g.seen_wet = false
     let all: bool = novis || leaf == 0 || b.leafs[leaf].visofs < 0 || b.vis.len() == 0
     let n: u64 = g.bsps[at].clusters.len()
     for i in 0..n { g.bsps[at].clusters[i].open = all }
     if all { return }
     // Everything seen from within 8 units: the eye may be half in the water.
     b.fat_pvs(g.cam.eye, mut g.pvs)
+    let own: model.Leaf = b.leafs[leaf]
+    for k in own.firstmark..own.firstmark + own.nummarks { if b.faces[b.marks[k]].kind is .Water | .Slime | .Lava | .Teleport { g.seen_wet = true } }
     for l in 1..b.leafs.len() {
         if !model.sees(g.pvs, l.to_u32()) { continue }
         let f: model.Leaf = b.leafs[l]
