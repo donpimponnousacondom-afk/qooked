@@ -1,0 +1,5 @@
+# Compiler cache, downloaded libraries, build output
+.blood/
+.deps/
+/build/
+/dist/
