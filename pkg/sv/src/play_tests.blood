@@ -67,7 +67,7 @@ priv fn enter_player(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
 }
 
 /// What the player does in frame `i`.
-priv fn steer(mut sv: Server, i: i32) {
+priv fn steer_player(mut sv: Server, i: i32) {
     let yaw: f32 = ((i * 5) % 360).to_f32()
     sv.vm.set_f(1, progs.E_V_ANGLE, ((i / 7) % 21 - 10).to_f32())
     sv.vm.set_f(1, progs.E_V_ANGLE + 1, yaw)
@@ -83,9 +83,9 @@ priv fn steer(mut sv: Server, i: i32) {
 }
 
 /// The last of the lines that the reference program prints, one a second.
-priv fn play(map: str, steps: i32) -> str needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
+priv fn scripted_play(map: str, steps: i32) -> str needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
     let cx: q.Ctx = q.Ctx.new()
-    let sv: Server = boot(mut cx, map, 1, q.PROTOCOL_FITZQUAKE)?
+    let sv: Server = boot_map(mut cx, map, 1, q.PROTOCOL_FITZQUAKE)?
     let text: str = sv.models.bsps[sv.world_bsp].entities.clone()
     load_entities(mut cx, mut sv, text)?
     enter_player(mut cx, mut sv)?
@@ -93,7 +93,7 @@ priv fn play(map: str, steps: i32) -> str needs { std.sys.Fs } fails { q.Stop, s
     let sent: u64 = 0xcbf29ce484222325
     let count: u64 = 0
     for i in 0..steps {
-        steer(mut sv, i)
+        steer_player(mut sv, i)
         physics(mut cx, mut sv)?
         sent = hash_more(sent, sv.datagram.data)
         sent = hash_more(sent, sv.reliable.data)
@@ -104,10 +104,10 @@ priv fn play(map: str, steps: i32) -> str needs { std.sys.Fs } fails { q.Stop, s
         sv.clients[0].message.clear()
     }
     let h: u64 = hash_cells(sv, texts)
-    "step ${steps - 1} edicts ${sv.vm.num_edicts} cells ${hex64(h)} sent $count ${hex64(sent)} seed ${hex(cx.rng.seed)}"
+    "step ${steps - 1} edicts ${sv.vm.num_edicts} cells ${hex_u64(h)} sent $count ${hex_u64(sent)} seed ${hex_u32(cx.rng.seed)}"
 }
 
-priv fn hex64(x: u64) -> str { "${hex((x >> 32).to_u32())}${hex((x & 0xffff_ffff).to_u32())}" }
+priv fn hex_u64(x: u64) -> str { "${hex_u32((x >> 32).to_u32())}${hex_u32((x & 0xffff_ffff).to_u32())}" }
 
 struct Played { map: str, last: str }
 const PLAYED: [Played; 10] = [
@@ -127,7 +127,7 @@ test "twenty seconds of play as in QuakeSpasm" {
     provide { std.sys.Host } {
         let wrong: Vec<str> = []
         for p in PLAYED {
-            let last: str = try { play(p.map, 1440)? } catch { q.Stop.Error(why) => why, _ => "stopped" }
+            let last: str = try { scripted_play(p.map, 1440)? } catch { q.Stop.Error(why) => why, _ => "stopped" }
             if last != p.last { wrong.push("${p.map}: $last") }
         }
         assert(std.text.join(wrong, "\n") == "")
@@ -138,7 +138,7 @@ test "twenty seconds of play as in QuakeSpasm" {
 test "random parameters never trap" {
     provide { std.sys.Host } {
         let cx: q.Ctx = q.Ctx.new()
-        let sv: Server = boot(mut cx, "start", 1, q.PROTOCOL_FITZQUAKE)?
+        let sv: Server = boot_map(mut cx, "start", 1, q.PROTOCOL_FITZQUAKE)?
         let text: str = sv.models.bsps[sv.world_bsp].entities.clone()
         load_entities(mut cx, mut sv, text)?
         enter_player(mut cx, mut sv)?
@@ -158,7 +158,7 @@ test "random parameters never trap" {
                 }
                 sv.vm.set_gu(progs.G_SELF, bits_ent(mut r, sv))
                 sv.state = if round % 2 == 0 { .Loading } else { .Active }
-                if call(mut cx, mut sv, n, (r.next() % 9).to_u32()) != "ok" { failed += 1 }
+                if call_number(mut cx, mut sv, n, (r.next() % 9).to_u32()) != "ok" { failed += 1 }
                 let _ = cx.take_out()
                 sv.datagram.clear()
                 sv.reliable.clear()
