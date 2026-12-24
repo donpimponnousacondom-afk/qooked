@@ -48,6 +48,9 @@ pub struct Game {
     pub ticks: u64 = 0
     pub errors: u64 = 0
 
+    /// For comparing with the C reference.
+    pub trace: Trace = Trace {}
+
     oldrealtime: f64 = 0.0
     /// Time that the server has not simulated yet (host_netinterval of vkQuake).
     accum: f64 = 0.0

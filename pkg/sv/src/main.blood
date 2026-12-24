@@ -350,6 +350,11 @@ fn announce_cvars(mut cx: q.Ctx, mut sv: Server) {
 
 /// Host_ServerFrame: reads what clients sent, moves the world by `cx.frametime`, writes to every client.
 pub fn frame(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
+    frame_world(mut cx, mut sv)?
+    if sv.active { send_client_messages(mut cx, mut sv)? }
+}
+/// The part of `frame` before the messages to the clients. pkg/host looks at the state in between, to compare it with C.
+pub fn frame_world(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     if !sv.active {
         cx.cv.notices.clear()
         return
@@ -359,7 +364,6 @@ pub fn frame(mut cx: q.Ctx, mut sv: Server) fails { q.Stop } {
     announce_cvars(mut cx, mut sv)
     run_clients(mut cx, mut sv)?
     if !sv.paused && !stands_still(sv) { physics(mut cx, mut sv)? }
-    send_client_messages(mut cx, mut sv)?
 }
 
 /// Host_ShutdownServer: says goodbye to everybody and empties the server. What waits in the outboxes still has to be carried; the

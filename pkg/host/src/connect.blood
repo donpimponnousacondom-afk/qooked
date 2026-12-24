@@ -71,7 +71,11 @@ fn Game.connect(mut g: Game, host: str) fails { q.Stop } {
 
 /// SV_SpawnServer, and the client gets the models that the server has loaded.
 priv fn Game.spawn(mut g: Game, map: str) fails { q.Stop } {
+    let before: u32 = g.cx.rng.seed
     sv.spawn_server(mut g.cx, mut g.sv, map)?
+    // A goodbye or "reconnect" for the clients
+    g.flush_server()
+    g.trace_spawn(before)
     g.after_spawn()
 }
 priv fn Game.after_spawn(mut g: Game) {

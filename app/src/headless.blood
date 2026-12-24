@@ -71,6 +71,11 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     if o.has("--demo") { g.cx.cmd.add("playdemo ${o.get("--demo", "")}\n") }
     g.cx.rng.seed = q.atoi(o.get("--seed", "1")).to_u32()
     let quiet: bool = o.has("--quiet")
+    let trace: str = ""
+    let detail: str = ""
+    let clc: str = ""
+    let wanted: str = o.get("--detail", "")
+    g.trace.on = o.has("--trace")
     let next: u64 = 0
     let frame: u64 = 0
     let played: bool = false
@@ -81,7 +86,11 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
             g.cx.cmd.add("${script[next].text}\n")
             next += 1
         }
+        g.trace.detailed = in_ranges(wanted, frame)
         let _ = g.frame(dt)
+        trace.push(std.mem.take(mut g.trace.text))
+        detail.push(std.mem.take(mut g.trace.detail))
+        clc.push(std.mem.take(mut g.trace.clc))
         if g.audible { g.mixer.mix(mut mix) }
         if !quiet && g.log.len() > 0 { std.sys.Stdio.write_out(plain(g.log))? }
         let _ = qooked.gamedir.serve(mut g, base, g.audible)
@@ -92,9 +101,24 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let ms: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e6
     let where: q.Vec3 = g.cl.eye
     std.sys.Stdio.write_out("frames $frame ticks ${g.ticks} map ${g.sv.name} time ${g.sv.time} edicts ${g.sv.vm.num_edicts} signon ${g.cl.cls.signon} entities ${g.scene.ents.len()} eye ${where.x} ${where.y} ${where.z} errors ${g.errors} ms ${ms.to_i64()}\n")?
+    if o.has("--trace") { std.sys.write_text(o.get("--trace", ""), trace)? }
+    if o.has("--detailout") { std.sys.write_text(o.get("--detailout", ""), detail)? }
+    if o.has("--clc") { std.sys.write_text(o.get("--clc", ""), clc)? }
     g.shutdown()
     let _ = qooked.gamedir.serve(mut g, base, g.audible)
     if g.errors > 0 { 1 } else { 0 }
+}
+
+/// Whether `frame` is in a list like "3,10-12".
+priv fn in_ranges(list: str, frame: u64) -> bool {
+    for part in list.split(",") {
+        if part.is_empty() { continue }
+        let at: u64 = part.find("-") ?? part.len()
+        let from: u64 = q.atoi(part[..at]).to_u64()
+        let to: u64 = if at < part.len() { q.atoi(part[at + 1..]).to_u64() } else { from }
+        if frame >= from && frame <= to { return true }
+    }
+    false
 }
 
 /// Console text for a terminal: the bronze letters become plain ones.

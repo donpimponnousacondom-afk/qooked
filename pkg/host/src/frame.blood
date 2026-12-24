@@ -95,6 +95,7 @@ fn Game.flush_client(mut g: Game) {
     let conn: u32 = g.cl.cls.conn
     if conn == 0 { return }
     for p in out {
+        g.trace_client(p)
         if p.reliable { g.net.send(g.cx.realtime, conn, p.data) } else { g.net.send_unreliable(g.cx.realtime, conn, p.data) }
     }
 }
@@ -121,8 +122,13 @@ priv fn Game.server_frame(mut g: Game) fails { q.Stop } {
     }
     // In single player the world stands still behind a menu or the console.
     g.sv.main.frozen = g.ui.dest != .Game
-    sv.frame(mut g.cx, mut g.sv)?
+    g.trace.seed_in = g.cx.rng.seed
+    sv.frame_world(mut g.cx, mut g.sv)?
+    if !g.sv.active { return }
+    g.trace_state()
+    sv.send_client_messages(mut g.cx, mut g.sv)?
     g.flush_server()
+    g.trace_sent()
     g.net.set_info(g.sv.name, g.guests.len().to_u32())
 }
 
@@ -134,6 +140,7 @@ fn Game.flush_server(mut g: Game) {
         let conn: u32 = g.sv.clients[i].conn
         if conn != 0 {
             for p in out {
+                if i == 0 { g.trace_packet(p) }
                 if p.reliable { g.net.send(g.cx.realtime, conn, p.data) } else { g.net.send_unreliable(g.cx.realtime, conn, p.data) }
             }
             if g.sv.clients[i].closing {
@@ -209,6 +216,7 @@ priv fn Game.show(mut g: Game) {
         g.scene.parts.clear()
         g.scene.gun = .None
     }
+    g.trace_view()
     ui.draw(mut g.cx, mut g.ui, g.cl, mut g.quads)
     let cmds: Vec<q.SndCmd> = std.mem.take(mut g.cl.sounds)
     let more: Vec<q.SndCmd> = std.mem.take(mut g.ui.con.sounds)
