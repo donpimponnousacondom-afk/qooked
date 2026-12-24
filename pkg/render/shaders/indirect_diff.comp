@@ -33,14 +33,12 @@ void main() {
       vec3 dir = sample_cosine(g.ng, blue(lo, 8u + i).xy);
       if (dot(dir, g.ng) < 0.01) dir = normalize(dir + 0.02 * g.ng);
       Seen s = see(org, dir, MASK_BOUNCE, 1.0, 0.3);
-      s.light *= pc.scale;
-      s.before *= pc.scale;
       float l = luminance(s.light);
-      A += vec4(s.light, 1.0 - exp(-s.t / 48.0));
-      B += vec4(dir * l, s.sky ? 1.0 : 0.0);
+      A += vec4(s.light * pc.scale, 1.0 - exp(-s.t / 48.0));   // r_gi 0 darkens the bounces, not what is mirrored
+      B += vec4(dir * (l * pc.scale), s.sky ? 1.0 : 0.0);
       vec3 h = normalize(dir + s0.v);
       float nol = max(dot(g.ng, dir), 1e-3);
-      C += s.light * min(f_schlick(f0, dot(dir, h)) * (PI * d_ggx(max(dot(g.ng, h), 0.0), a) * v_smith(nov, nol, a)) / share, vec3(16.0));
+      C += s.plain * min(f_schlick(f0, dot(dir, h)) * (PI * d_ggx(max(dot(g.ng, h), 0.0), a) * v_smith(nov, nol, a)) / share, vec3(16.0));
       change += vec2(l, luminance(s.before));
     }
     float k = 1.0 / float(pc.rays);

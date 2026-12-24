@@ -100,6 +100,9 @@ priv fn Net.serve_connect(mut n: Net, now: f64, from: Addr, version: i32) {
         return
     }
 
+    // Somebody who was sent away and is back at once must not get the rest of the old connection.
+    let k: u64 = 0
+    while k < n.leaving.len() { if n.leaving[k].server && n.leaving[k].addr == from { let _ = n.leaving.try_remove(k) } else { k += 1 } }
     let id: u32 = n.new_id()
     n.conns.push(Conn { id, server: true, via: VIA_SERVER, addr: from, address: from.text(), connect_time: now, last_message: now })
     n.fresh.push(id)
@@ -207,8 +210,11 @@ pub fn Net.resolved(mut n: Net, now: f64, c: u32, ip: Option<u32>) {
 }
 
 /// NET_Slist_f: looks for servers in the local network for a second and a half.
-pub fn Net.search(mut n: Net, now: f64) {
-    if n.searching(now) { return }
+pub fn Net.search(mut n: Net, now: f64) { n.search_at(now, n.port) }
+/// The same on another port than our own, as the page Join Game allows.
+pub fn Net.search_at(mut n: Net, now: f64, port: u16) {
+    if n.searching(now) && port == n.search_port { return }
+    n.search_port = port
     n.found.clear()
     if !n.map.is_empty() {
         // Loop_SearchForHosts
@@ -258,7 +264,7 @@ priv fn Net.shout(mut n: Net) {
     let m: q.Msg = ctl(REQ_SERVER_INFO)
     m.string("QUAKE")
     m.byte(PROTOCOL)
-    let to: Addr = Addr { ip: BROADCAST, port: n.port }
+    let to: Addr = Addr { ip: BROADCAST, port: n.search_port }
     n.reply(VIA_CONTROL, to, move m)
 }
 fn Net.tick_search(mut n: Net, now: f64) {

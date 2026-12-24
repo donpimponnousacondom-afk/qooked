@@ -1,0 +1,23 @@
+name: How it runs on your computer
+description: Good or bad. So far two graphics cards have drawn the picture, both made for servers and without a screen, so every report counts.
+body:
+  - type: textarea
+    id: bench
+    attributes:
+      label: The report of `./qooked --measure -fullscreen`
+      description: It plays a demo at every level of quality, some minutes in all, and leaves `report.txt` and pictures in `~/.local/share/qooked/id1/measure`. On Windows start `measure.bat`, it opens the folder.
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      description: Linux distribution and desktop, or Windows; screen (size, rate, HDR or not)
+    validations:
+      required: true
+  - type: textarea
+    id: looks
+    attributes:
+      label: How does it look, sound and feel?
+      description: Noise, trails, flicker, wrong colours, stutter? Gamepad, HDR, headphones? A picture helps.
+    validations:
+      required: true

@@ -21,9 +21,10 @@ void main() {
     n = M.w;
     bool lost = n < 4.0;
     int taps = lost && pc.round == 0u ? 24 : 8;
-    // Light from small bright things comes in few rays and needs more of them.
-    float spread = sqrt(max(M.y - M.z * M.z, 0.0)) / max(M.z, 1e-4);
-    float r = pc.radius * (0.12 + 0.88 * A.a) * mix(1.0, 0.35, min(1.0, n / 20.0)) * clamp(spread, 0.5, 2.5);
+    // Light from small bright things comes in few rays and needs more of them. But only when many frames agree on it: a young pixel whose ray
+    // just met a lamp must not look farther than its neighbours do, or it thins out what they never collect, and half the light is lost.
+    float spread = mix(1.4, clamp(sqrt(max(M.y - M.z * M.z, 0.0)) / max(M.z, 1e-4), 0.8, 1.8), smoothstep(12.0, 28.0, n));
+    float r = pc.radius * (0.12 + 0.88 * A.a) * mix(1.0, 0.35, min(1.0, n / 20.0)) * spread;
     if (lost) r *= pc.round == 0u ? 2.2 : 1.4;
     r = max(r, 1.0);
     vec3 p = geo_pos(g), T, Bt;
@@ -63,6 +64,6 @@ void main() {
     float old = smoothstep(4.0, 16.0, n);
     imageStore(img2d[pc.past_a], lo, to_half(mix(A, FETCH(pc.kept_a, lo), old)));
     imageStore(img2d[pc.past_b], lo, to_half(mix(B, FETCH(pc.kept_b, lo), old)));
-    imageStore(img2d[pc.past_c], lo, to_half(mix(C, FETCH(pc.kept_c, lo), old)));
+    imageStore(img2d[pc.past_c], lo, to_half(mix(C, FETCH(pc.kept_c, lo), old * 0.7)));
   }
 }

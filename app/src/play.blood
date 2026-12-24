@@ -11,7 +11,6 @@ pub struct Desk {
     pub g: host.Game
     o: qooked.Options
     setup: qooked.gamedir.Setup
-    share: str
     input: plat.Input = plat.Input.new()
     sock: net.Socket = net.Socket.new()
     pub r: render.Renderer = render.Renderer {}
@@ -58,10 +57,10 @@ const SLOW: u64 = 33_333_333
 /// The window opens with the size that config.cfg says; the game reads that file only in its first frame.
 pub fn window_config(r: qooked.Ready) -> plat.HostConfig {
     let m: Mode = first_mode(r)
-    plat.HostConfig { win_w: m.w, win_h: m.h, fullscreen: m.full, vsync: stored(r.files).i(.VidVsync), audio: r.o.sound && !r.o.bench }
+    plat.HostConfig { win_w: m.w, win_h: m.h, fullscreen: m.full, vsync: stored(r.files, r.o.args).i(.VidVsync), audio: r.o.sound && !r.o.bench }
 }
 priv fn first_mode(r: qooked.Ready) -> Mode {
-    let m: Mode = mode_of(stored(r.files))
+    let m: Mode = mode_of(stored(r.files, r.o.args))
     if r.o.width > 0 { m.w = r.o.width }
     if r.o.height > 0 { m.h = r.o.height }
     if r.o.full >= 0 { m.full = r.o.full == 1 }
@@ -72,16 +71,17 @@ priv fn first_mode(r: qooked.Ready) -> Mode {
 pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } {
     let game: str = r.files.game.clone()
     let mode: Mode = first_mode(r)
-    let vsync: i32 = if r.o.bench { 0 } else { stored(r.files).i(.VidVsync) }
+    let vsync: i32 = if r.o.bench { 0 } else { stored(r.files, r.o.args).i(.VidVsync) }
     let base: str = r.setup.base.clone()
     let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
-    let qooked.Ready { o, setup, share, files } = move r
+    let qooked.Ready { o, setup, files } = move r
     let args: Vec<str> = o.args.clone()
-    let d: Desk = Desk { g: host.Game.new(move files, args), o: move o, setup: move setup, share: move share, mode, vsync, log }
+    let d: Desk = Desk { g: host.Game.new(move files, args), o: move o, setup: move setup, mode, vsync, log }
     d.g.paced = true
     if d.o.bench { d.bench = qooked.bench.Bench.new(d.o.demos, d.o.measure) }
-    d.g.mods = qooked.folders.games(base)
+    d.g.mods = qooked.folders.games(base, d.setup.share)
     if game != "id1" { plat.Host.set_title("Qooked: $game") ?? () }
+    d.recall()
     let failed: str = try {
         d.play()?
         ""
@@ -105,12 +105,16 @@ pub fn no_window(why: str) -> str {
     out
 }
 
-/// The settings that config.cfg will set, for those that are needed before the game runs.
-priv fn stored(f: q.Files) -> q.Cvars {
+/// The settings that config.cfg and "+vid_width 800" on the command line will set, for those that are needed before the game runs
+/// (CFG_ReadCvars, CFG_ReadCvarOverrides).
+fn stored(f: q.Files, args: Vec<str>) -> q.Cvars {
     let cv: q.Cvars = q.Cvars.new()
     for line in (f.load_text("config.cfg") ?? "").lines() {
         let a: q.Args = q.tokenize(line)
         if a.len() == 2 && a.argv[0].starts_with("vid_") { let _ = cv.set_name(a.argv[0], a.argv[1]) }
+    }
+    for i in 0..args.len() {
+        if args[i].starts_with("+vid_") && i + 1 < args.len() { let _ = cv.set_name(args[i][1..], args[i + 1]) }
     }
     cv
 }
@@ -161,7 +165,7 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
             d.guess_quality()
         }
         d.say()
-        let left: qooked.gamedir.Left = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
+        let left: qooked.gamedir.Left = qooked.gamedir.serve(mut d.g, mut d.setup)
         if left.changed { d.new_game(); first = true; d.restart_renderer()? }
         if d.g.quit { return }
         if d.g.halted { continue }
@@ -187,27 +191,34 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
     }
 }
 
-/// Where the lines of the console are kept: one file for all games, as in C.
-priv fn Desk.history(d: Desk) -> str { "${if d.share.is_empty() { d.setup.save } else { d.share }}/history.txt" }
+/// The lines that were typed at the console: one file for all games, above their folders (History_Init of keys.c).
+priv fn Desk.history(d: Desk) -> str { "${if d.setup.share.is_empty() { d.setup.save } else { d.setup.share }}/history.txt" }
+/// Before anything can fail, or the end of the program would write an empty history over the old one.
+fn Desk.recall(mut d: Desk) needs { std.sys.Fs } {
+    let old: str = q.from_bytes(std.sys.Fs.read(d.history()) ?? [])
+    ui.load_history(mut d.g.ui, old)
+}
 
 /// Saves the settings and closes everything, whatever happened before.
-priv fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
+fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
     let report: str = if d.bench.on { d.report() } else { "" }
     if d.alive { d.r.close() }
     d.alive = false
     d.g.shutdown()
     // A measurement leaves the settings of the player alone.
     if d.bench.on { d.g.wants.clear() }
-    net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
+    net.farewell(mut d.g.net, mut d.sock, d.g.cx.realtime)
     d.sock.close()
     if report.len() > 0 {
         let file: str = if d.bench.all { REPORT } else { "bench.txt" }
-        qooked.gamedir.write(mut d.g, file, std.bytes.of_str(report))
-        std.sys.Stdio.write_out("\n$report\nThis report is also in ${d.g.cx.files.save_dir}/$file\n") ?? ()
+        let kept: bool = qooked.gamedir.write(mut d.g, file, std.bytes.of_str(report))
+        std.sys.Stdio.write_out("\n$report\n") ?? ()
+        if kept { std.sys.Stdio.write_out("This report is also in ${d.g.cx.files.save_dir}/$file\n") ?? () }
     }
+    let typed: str = ui.history_text(d.g.ui)
     let to: str = d.history()
-    qooked.gamedir.write_to(mut d.g, to, q.to_bytes(ui.history_text(d.g.ui)))
-    let _ = qooked.gamedir.serve(mut d.g, mut d.setup, d.share)
+    if typed.len() > 0 { let _ = qooked.gamedir.write_to(mut d.g, to, q.to_bytes(typed)) }
+    let _ = qooked.gamedir.serve(mut d.g, mut d.setup)
     d.g.log = d.g.cx.take_out()
     d.say()
 }
@@ -280,7 +291,7 @@ fn Desk.take_input(mut d: Desk) needs { plat.Host } {
     let had: bool = d.input.focused
     let playing: bool = ui.wants_mouse(d.g.ui)
     let (x, y): (f32, f32) = (d.input.mouse_x, d.input.mouse_y)
-    d.input.pump(playing, 0.2)
+    d.input.pump(playing, d.g.cx.cv.on(.JoyEnable), d.g.cx.cv.f(.JoyDeadzoneTrigger))
     if d.input.mouse_x != x || d.input.mouse_y != y { d.moved = plat.Host.now_ns() }
     let held: bool = d.input.is_down(q.K_MOUSE1)
     // First the place, then the click that means it.
@@ -299,9 +310,8 @@ fn Desk.take_input(mut d: Desk) needs { plat.Host } {
     }
     if ui.take_paste(mut d.g.ui) { ui.paste(mut d.g.ui, latin(plat.Host.clipboard())) }
     d.g.mouse(d.input.dx, d.input.dy)
-    let walk: plat.Stick = plat.walk_stick(d.input.pad, d.g.cx.cv)
-    let look: plat.Stick = plat.look_stick(d.input.pad, d.g.cx.cv)
-    d.g.sticks(walk.x, walk.y, look.x, look.y)
+    // As they are: the client knows the settings (IN_JoyMove).
+    d.g.sticks(d.input.pad.lx, d.input.pad.ly, d.input.pad.rx, d.input.pad.ry)
 }
 
 /// Text of the desktop in the characters of Quake's font.
@@ -387,6 +397,8 @@ priv fn Desk.start_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod }
     let i: plat.HostInfo = plat.Host.info()
     d.hdr = wants_hdr(d.g.cx.cv, i)
     if d.o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
+    // The shaders as this driver translated them: the first start takes seconds, the next ones do not.
+    gpu.Vk.cache_file(if d.setup.share.is_empty() { "" } else { "${d.setup.share}/shaders.bin" })
     let cfg: render.Config = render.Config {
         hooks: plat.Host.vk_hooks(), width: d.w, height: d.h, vsync: vsync_of(d.vsync), hdr: if d.hdr { 1 } else { 0 }, validate: if d.o.validate { 1 } else { 0 }
         device: d.o.gpu.to_i32() - 1
@@ -453,12 +465,12 @@ priv fn Desk.shot(mut d: Desk, name: str) needs { std.sys.Fs, gpu.Vk } {
         if !(std.sys.Fs.exists("${d.g.cx.files.save_dir}/$next") ?? false) || n > 8999 { file = next }
         n += 1
     }
-    let done: bool = try {
+    try {
         let (w, h, px) = d.r.picture()?
-        qooked.gamedir.write(mut d.g, file, render.png(w, h, px))
-        true
-    } catch { render.RenderError { .. } => false }
-    if done { d.g.cx.print("Wrote ${d.g.cx.files.save_dir}/$file\n") } else { d.g.cx.print("Couldn't take a picture\n") }
+        // If it fails the console says why.
+        let done: bool = qooked.gamedir.write(mut d.g, file, render.png(w, h, px))
+        if done { d.g.cx.print("Wrote ${d.g.cx.files.save_dir}/$file\n") }
+    } catch { render.RenderError { .. } => d.g.cx.print("Couldn't take a picture\n") }
 }
 
 // Sound -----------------------------------------------------------------------------------------------------------------------------

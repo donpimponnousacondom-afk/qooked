@@ -35,10 +35,11 @@ priv fn global_at(vm: Vm, ofs: u32) -> Option<u64> {
     .None
 }
 
-/// PR_UglyValueString: the form of saved games.
+/// PR_UglyValueString: the form of saved games. They have no way to write a quotation mark: it would end the text, and nothing behind
+/// it could be read. C writes it.
 priv fn ugly_value(vm: Vm, kind: u32, v: [u32; 3]) -> str {
     match kind {
-        EV_STRING => cut(vm.text(v[0].to_i32()), 1023)
+        EV_STRING => cut(vm.text(v[0].to_i32()), 1023).replace("\"", "'")
         EV_ENTITY => "${v[0]}"
         EV_FUNCTION => func_name(vm, v[0])
         EV_FIELD => field_name(vm, v[0])

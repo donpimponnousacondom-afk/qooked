@@ -70,7 +70,24 @@ cmake --install "$work/build/full" --prefix "$work/out" > /dev/null
 
 rm -rf "$deps/include" "$deps/linux-x64"
 mkdir -p "$deps/include" "$deps/linux-x64" "$deps/licenses"
-cp -r "$work/out/include/SDL3" "$deps/include/"
+cp -R "$work/out/include/SDL3" "$deps/include/"
 cp "$work/out/lib/libSDL3.a" "$deps/linux-x64/"
 cp "$work/out/share/licenses/SDL3/LICENSE.txt" "$deps/licenses/SDL3-LICENSE.txt"
+# Parts by others whose terms ask for their notice beside a program. (HIDAPI, miniz and stb_image ask for nothing, the rest has SDL's terms.)
+cd "$work/src/x/SDL3-$ver"
+{
+  echo "SDL $ver holds parts by others. These are their notices."
+  for f in src/video/yuv2rgb/LICENSE src/events/imKStoUCS.c src/video/x11/edid-parse.c src/video/x11/xsettings-client.c src/libm/e_pow.c \
+    wayland-protocols/*.xml; do
+    case $f in
+      *.c) notice=$(awk '/\/\*/ { on = 1 } on { print } on && /\*\// { exit }' "$f") ;;
+      *.xml) notice=$(sed -n '/<copyright>/,/<\/copyright>/{/copyright>/!p}' "$f") ;;
+      *) notice=$(cat "$f") ;;
+    esac
+    case $notice in
+      *[Cc]opyright*) printf '\n\n%s\n\n%s\n' "$f" "$notice" ;;
+      *) [ "$f" = wayland-protocols/pointer-gestures-unstable-v1.xml ] || { echo "sdl3.sh: found no notice in $f" >&2; exit 1; } ;;   # that one has none
+    esac
+  done
+} > "$deps/licenses/SDL3-PARTS.txt"
 echo "SDL $ver is in $deps"

@@ -28,6 +28,8 @@ pub struct Main {
     overflow_at: f64 = -1000.0
     /// Leafs that the client can see whose datagram is being written.
     fat: Vec<u8> = []
+    /// Private to exec.blood: builtins that the engine called and that have not returned.
+    deep: u32 = 0
 }
 
 /// Sys_Printf: for the terminal of a dedicated server. A player at this machine sees it only with `developer 1`.

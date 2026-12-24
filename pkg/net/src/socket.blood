@@ -41,6 +41,17 @@ pub fn pump(mut n: Net, mut s: Socket, now: f64) needs { std.sys.Net, std.sys.Dn
     s.flush(mut n)
 }
 
+/// Before the program ends: gives players of our server the time to hear that it is over, three seconds at most. `now` is the time
+/// that the last `pump` was given.
+pub fn farewell(mut n: Net, mut s: Socket, now: f64) needs { std.sys.Net, std.sys.Dns, std.sys.Clock } {
+    let began: u64 = std.sys.Clock.now()
+    pump(mut n, mut s, now)
+    while n.is_leaving() {
+        std.sys.Clock.sleep(std.time.nanos(5_000_000))
+        pump(mut n, mut s, now + (std.sys.Clock.now() - began).to_f64() / 1.0e9)
+    }
+}
+
 /// Closes all sockets. The Socket can be used again.
 pub fn Socket.close(mut s: Socket) needs { std.sys.Net } { s.close_unwanted([]) }
 
@@ -90,7 +101,7 @@ priv fn Socket.open_wanted(mut s: Socket, mut n: Net, now: f64) needs { std.sys.
 /// Players that are connected through the server socket.
 fn Net.has_guests(n: Net) -> bool {
     for k in n.conns { if k.server && !k.local && k.status == .Open { return true } }
-    false
+    n.is_leaving()
 }
 
 /// UDP_OpenSocket.

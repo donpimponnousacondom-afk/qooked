@@ -59,7 +59,7 @@ fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, st
     let next: u64 = start
     let running: bool = true
     while running {
-        input.pump(true, 0.2)
+        input.pump(true, true, 0.2)
         if input.dx != 0.0 || input.dy != 0.0 { std.sys.Stdio.write_out("mouse ${input.dx} ${input.dy}\n")? }
         for a in input.acts.clone() {
             match a {

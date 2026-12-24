@@ -10,7 +10,7 @@
 
 It needs build/film (tools/heavy blood build qooked.film.main --release -o build/film), ffmpeg, numpy, scipy and Pillow.
 """
-import argparse, hashlib, json, os, pathlib, shutil, subprocess, sys, threading, time
+import argparse, concurrent.futures, hashlib, json, os, pathlib, shutil, subprocess, sys, threading, time
 import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -87,6 +87,9 @@ class Shot:
             cmd += ["--seed", self.d["seed"]]
         for s in self.d.get("sets", []):
             cmd += ["--set", s]
+            sky = ROOT / "assets/qooked/gfx/env" / (s.split()[1] + ".hdr")
+            if s.startswith("r_skyhdr") and not sky.exists():
+                raise SystemExit(f"{self.name} wants the sky {sky.stem}: run tools/get-skies.sh {sky.stem}")
         return cmd
 
 
@@ -173,6 +176,11 @@ class Film:
         have = sorted(folder.glob("*.png"))
         if have:
             have.pop().unlink()                     # it may be cut off
+        if have and "script" in s.d:
+            # Blood and marks on walls come from pictures that are drawn, so a fight begins again.
+            for f in have:
+                f.unlink()
+            have = []
         step = self.step(s)
         first = a + len(have) * step
         t = time.time()
@@ -278,6 +286,7 @@ class Film:
         cmd += ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-threads", "8", str(silent)]
         enc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
         look = letters.Letters(self)
+        pool, waiting = concurrent.futures.ThreadPoolExecutor(4), []
         t = time.time()
         k = 0
         readers = [self.frames(s) for s in self.shots]
@@ -293,8 +302,13 @@ class Film:
                     x = (over + 1) / (nxt.lead + 1)
                     x = x * x * (3 - 2 * x)
                     pic = letters.mix(pic, next(readers[i + 1]), x)
-                enc.stdin.write(look.picture(s, k, j, pic).tobytes())
+                waiting.append(pool.submit(look.finish, k, pic, look.prepare(k)))
+                if len(waiting) == 12:
+                    enc.stdin.write(waiting.pop(0).result().tobytes())
                 k += 1
+        for w in waiting:
+            enc.stdin.write(w.result().tobytes())
+        pool.shutdown()
         enc.stdin.close()
         if enc.wait() != 0:
             raise SystemExit("ffmpeg could not write the film")
@@ -345,14 +359,17 @@ class Film:
                 d["script"] = next(s for s in self.shots if s.name == d["script"][6:]).lines("script")
             s = Shot({"from": d["picture"], **d}, self.fps, self.d.get("settings", []))
             cmd = s.files(out / "scripts")
-            for x in self.d.get("settings", []) + ["r_quality 4", "r_renderscale 1", "r_autoquality 0", "r_motionblur 0"] + self.o.set:
+            # The camera stands still, so what the renderer leaves out in one picture it draws in the next.
+            scale = max(self.o.scale, 0.67)
+            for x in self.d.get("settings", []) + [f"r_quality {self.o.quality}", f"r_renderscale {scale:g}", "r_autoquality 0", "r_motionblur 0"] + self.o.set:
                 cmd += ["--set", x]
             size = self.o.size if self.o.size != "1280x720" else "1920x1080"
-            cmd += ["--fps", self.fps, "--size", size, "--from", d["picture"], "--to", d["picture"] + 1, "--warm", 32, "--quiet", "--out", out / d["name"]]
+            cmd += ["--fps", self.fps, "--size", size, "--from", d["picture"], "--to", d["picture"] + 1, "--warm", self.o.warm, "--quiet", "--out", out / d["name"]]
+            t = time.time()
             run(CALM + cmd + ([] if d.get("ui") else ["--no-ui"]))
             (out / d["name"] / "00000.png").rename(out / f"{d['name']}.png")
             (out / d["name"]).rmdir()
-            print(out / f"{d['name']}.png", flush=True)
+            print(out / f"{d['name']}.png", f"{time.time() - t:.0f} s", flush=True)
 
 
 def main():

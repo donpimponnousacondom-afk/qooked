@@ -107,6 +107,7 @@ fn Rig.serve(mut r: Rig) {
     for w in wants {
         match w {
             .Write { path, data } => r.saved.insert(path.clone(), data.clone())
+            .Append { .. } => { if r.once_in(20) { r.g.pieces_failed() } }
             .Load { path } => {
                 let data: Option<Vec<u8>> = r.saved.lookup(path)
                 r.g.loaded(path, data)
@@ -120,7 +121,7 @@ fn Rig.serve(mut r: Rig) {
             }
             .Shot { path } => { let _ = path.len() }
             .Video => {}
-            .Game { name } => {
+            .Game { name, .. } => {
                 if r.once_in(2) { r.g.game_failed() } else {
                     let files: q.Files = std.mem.replace(mut r.g.cx.files, q.Files.new())
                     files.game = name.clone()

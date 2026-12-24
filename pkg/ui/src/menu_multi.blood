@@ -407,7 +407,7 @@ priv fn new_game_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
         let map: str = chosen_map(u)
         if c.cls.state == .Connected { cx.cmd.add("disconnect\n") }
         cx.cmd.add("listen 0\nmaxplayers ${u.menu.maxplayers}\n")
-        cx.cmd.add("map $map\n")
+        cx.cmd.add("map \"$map\"\n")
         u.loading = true
         menu_close(mut u)
         return
