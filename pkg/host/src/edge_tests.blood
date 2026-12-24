@@ -165,3 +165,33 @@ test "a random map may have a space in its name" {
         assert g.cx.cmd.text.starts_with("map \"my map\"")
     }
 }
+
+test "every command that Tab offers exists, and cmdlist and apropos say what it does" {
+    provide { std.sys.Host } {
+        let unknown: Vec<str> = []
+        for c in q.cmd_names() {
+            let g: Game = at_console()?
+            let _ = g.cx.take_out()
+            let _ = try g.execute(c.name)
+            if g.cx.take_out().contains("Unknown command") { unknown.push(c.name.clone()) }
+        }
+        assert std.text.join(unknown, " ") == ""
+        let g: Game = at_console()?
+        assert said(mut g, "cmdlist unalias", 1) == "   unalias: unalias <name>: remove an alias   unaliasall: remove all aliases2 commands|"
+        assert said(mut g, "apropos skybox; apropos cutscene_", 1).contains("0 found")
+        assert said(mut g, "apropos startdemo", 1).contains("command startdemos: ")
+        let _ = said(mut g, "alias a echo a; alias b echo b; unaliasall", 1)
+        assert g.cx.cmd.aliases.is_empty()
+    }
+}
+
+test "a menu over the picture is known to the renderer" {
+    provide { std.sys.Host } {
+        let g: Game = play("start")?
+        settle(mut g, 5)
+        assert !g.scene.covered
+        g.ui.dest = .Menu
+        settle(mut g, 1)
+        assert g.scene.covered && !g.scene.paused
+    }
+}

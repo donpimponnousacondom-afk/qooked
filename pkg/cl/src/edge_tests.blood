@@ -117,3 +117,18 @@ test "places and angles that are no numbers end nothing" {
         }
     }
 }
+
+test "a trail with many particles ends where the rocket is" {
+    let cx: q.Ctx = q.Ctx.new()
+    let c: Client = Client.new()
+    for (scale, far) in [("1", 30.0f32), ("3", 90.0), ("6", 90.0), ("16", 90.0)] {
+        born(mut c)
+        cx.cv.set(.RParticleScale, scale)
+        rocket_trail(mut cx, mut c, q.Vec3 {}, q.v3(90.0, 0.0, 0.0), 0)
+        let out: Vec<q.Particle> = []
+        run_particles(cx, mut c, mut out)
+        let most: f32 = 0.0
+        for p in out { most = std.f32.max(most, p.org.x) }
+        assert most > far - 5.0 && most < far + 5.0
+    }
+}

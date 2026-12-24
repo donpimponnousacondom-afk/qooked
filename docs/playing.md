@@ -356,7 +356,7 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 | File | |
 |---|---|
 | `config.cfg`, `autoexec.cfg` | settings and keys, and your own additions |
-| `NAME.sav`, `NAME.dem` | saved games and demos |
+| `NAME.sav`, `NAME.dem` | saved games, and demos, which grow while they are recorded |
 | `qooked0000.png` and so on | pictures of the screen |
 | `qconsole.log` | the text of the console, if you started with `-condebug` |
 | `bench.txt`, `measure/` | the last report of `--bench`, and what `--measure` found |
@@ -377,7 +377,10 @@ A mod is a folder beside `id1` with files that replace or add to it. Start with 
 mods              // which folders are there
 game mymod
 game id1          // back
+game mymod -hipnotic   // a mod that needs a mission pack; also -rogue, -quoth
 ```
+
+From the command line that is `-game hipnotic -game mymod`.
 
 A mod begins with your settings of `id1` and keeps its own from then on. Qooked reads the files of a game when it starts, or when `game` changes to it. What you put into the folder later is there the next time.
 

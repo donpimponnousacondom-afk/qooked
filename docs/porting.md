@@ -38,7 +38,9 @@ the whole game without a window.
    edges, with `q.from_bytes` and `q.to_bytes`.
 5. **Port behaviour, not code.** Keep the order of side effects, the constants and the float widths of C (`f32` where C has `float`,
    `f64` where it has `double`), because demos, monsters and saved games depend on them. Leave out what only served old graphics, DOS,
-   Windows or 1996.
+   Windows or 1996. These commands of QuakeSpasm do not exist for that reason: `cd`, `flush`, `gl_describetexturemodes`, `gl_info`,
+   `hunk_print`, `imagedump`, `imagelist`, `mcache`, `music_jump`, `pointfile`, `timerefresh` (`--bench` measures better), `vid_test`,
+   `vid_unlock`, `vid_describemodes`, `vid_describecurrentmode`, `viewframe`, `viewmodel`, `viewnext`, `viewprev`.
 6. **Random numbers** come from `cx.rng`, called exactly where C calls `rand()`. The C reference build uses the same generator.
 7. **Never trust a file or a packet.** Check lengths first; a bad index ends the program in Blood.
 8. **Comments** say why, or name the C function. A file starts with one line that says what it is and which C file it comes from.

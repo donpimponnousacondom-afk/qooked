@@ -76,14 +76,14 @@ fn Game.unalias(mut g: Game, a: q.Args) {
 
 fn Game.cmdlist(mut g: Game, a: q.Args) {
     let n: u64 = 0
-    for c in q.cmd_names() { if c.name.starts_with(a.at(1)) { g.cx.print("   ${c.name}\n"); n += 1 } }
+    for c in q.cmd_names() { if c.name.starts_with(a.at(1)) { g.cx.print("   ${c.name}: ${c.help}\n"); n += 1 } }
     g.cx.print("$n commands\n")
 }
 fn Game.find(mut g: Game, a: q.Args) {
     if a.len() != 2 { g.cx.print("find <text> : commands, aliases and cvars with this text in their name\n"); return }
     let what: str = std.text.ascii_lower_str(a.at(1))
     let n: u64 = 0
-    for c in q.cmd_names() { if c.name.contains(what) { g.cx.print("command ${c.name}\n"); n += 1 } }
+    for c in q.cmd_names() { if c.name.contains(what) { g.cx.print("command ${c.name}: ${c.help}\n"); n += 1 } }
     for x in g.cx.cmd.aliases { if std.text.ascii_lower_str(x.name).contains(what) { g.cx.out.push("alias ${x.name}: ${x.text}"); n += 1 } }
     for v in g.cx.cv.list { if std.text.ascii_lower_str(v.name).contains(what) { g.cx.out.push("cvar ${v.name} \"${v.text}\"\n"); n += 1 } }
     g.cx.print("$n found\n")

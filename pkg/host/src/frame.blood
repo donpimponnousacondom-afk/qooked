@@ -263,6 +263,7 @@ priv fn Game.show(mut g: Game) {
     if g.cl.cls.signon >= 4 && g.cl.st.worldmodel.is_some() {
         let view: q.View = ui.view_of(g.cx, g.ui, g.cl)
         cl.build_scene(mut g.cx, mut g.cl, view, mut g.scene)
+        g.scene.covered = g.ui.dest != .Game || ui.asking(g.ui)
     } else {
         g.scene.world = .None
         g.scene.ents.clear()

@@ -174,7 +174,6 @@ pub enum Cv {
     RTargetfps
     RMeasured
     RRt
-    RSoftrt
     RReference
     RShadows
     RContact
@@ -186,7 +185,6 @@ pub enum Cv {
     RIbl
     RSkyhdr
     RPom
-    RDetail
     RClassic
     RFog
     RFogDensity
@@ -208,21 +206,17 @@ pub enum Cv {
     RHdrPeak
     RLightScale
     RLampcolor
-    REmissiveScale
     RWateralpha
     RWaterwarp
     RDrawentities
     RDrawviewmodel
     RDrawparticles
     RDecals
-    RFullbright
-    RLightmap
     RNovis
     RLerpmodels
     RDynamic
     RSpeeds
     RDebug
-    RFreeze
 }
 
 pub struct CvarDef { pub id: Cv, pub name: str, pub text: str, pub save: bool, pub notify: bool }
@@ -406,7 +400,6 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         // The card, window size and version that r_autoquality has measured.
         cvar_def(.RMeasured, "r_measured", "", true, false)
         cvar_def(.RRt, "r_rt", "1", true, false)
-        cvar_def(.RSoftrt, "r_softrt", "0", false, false)
         cvar_def(.RReference, "r_reference", "0", false, false)
         cvar_def(.RShadows, "r_shadows", "1", true, false)
         cvar_def(.RContact, "r_contact", "1", true, false)
@@ -418,7 +411,6 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RIbl, "r_ibl", "1", true, false)
         cvar_def(.RSkyhdr, "r_skyhdr", "0", true, false)
         cvar_def(.RPom, "r_pom", "1", true, false)
-        cvar_def(.RDetail, "r_detail", "1", true, false)
         cvar_def(.RClassic, "r_classic", "0", true, false)
         cvar_def(.RFog, "r_fog", "1", true, false)
         cvar_def(.RFogDensity, "r_fog_density", "1", true, false)
@@ -440,21 +432,17 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.RHdrPeak, "r_hdr_peak", "1000", true, false)
         cvar_def(.RLightScale, "r_light_scale", "1", true, false)
         cvar_def(.RLampcolor, "r_lampcolor", "1", true, false)
-        cvar_def(.REmissiveScale, "r_emissive_scale", "1", true, false)
         cvar_def(.RWateralpha, "r_wateralpha", "1", true, false)
         cvar_def(.RWaterwarp, "r_waterwarp", "1", true, false)
         cvar_def(.RDrawentities, "r_drawentities", "1", false, false)
         cvar_def(.RDrawviewmodel, "r_drawviewmodel", "1", true, false)
         cvar_def(.RDrawparticles, "r_particles", "1", true, false)
         cvar_def(.RDecals, "r_decals", "1", true, false)
-        cvar_def(.RFullbright, "r_fullbright", "0", false, false)
-        cvar_def(.RLightmap, "r_lightmap", "0", false, false)
         cvar_def(.RNovis, "r_novis", "0", false, false)
         cvar_def(.RLerpmodels, "r_lerpmodels", "1", false, false)
         cvar_def(.RDynamic, "r_dynamic", "1", false, false)
         cvar_def(.RSpeeds, "r_speeds", "0", false, false)
         cvar_def(.RDebug, "r_debug", "0", false, false)
-        cvar_def(.RFreeze, "r_freeze", "0", false, false)
     ]
 }
 

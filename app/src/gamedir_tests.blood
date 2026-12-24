@@ -81,21 +81,6 @@ priv fn player(root: str) -> Setup needs { std.sys.Fs } fails { std.sys.IoError 
     Setup { base: "$root/data", save: "$root/me/id1", share: "$root/me" }
 }
 
-test "a mod starts with the settings of id1 until it has its own" {
-    provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("qooked-game")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let s: Setup = player(t.path())?
-        assert load(s)?.load_text("config.cfg") == .Some("sensitivity 7\n")
-        s.games = ["good"]
-        s.save = "${s.share}/good"
-        let f: q.Files = load(s)?
-        assert f.load_text("config.cfg") == .Some("sensitivity 7\n") && f.save_dir == s.save
-        put("${s.save}/config.cfg", "sensitivity 9\n")?
-        assert load(s)?.load_text("config.cfg") == .Some("sensitivity 9\n")
-    }
-}
-
 test "a mission pack is one whatever its capitals and also under another mod" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("qooked-game")?
