@@ -6,6 +6,7 @@
 struct Seen {
   vec3 light;      // radiance that comes back
   vec3 before;     // the same with the light styles of the last frame
+  vec3 plain;      // the same as a mirror shows it, without bounce_lift
   float t;         // distance, 1e4 for the sky
   bool sky;
 };
@@ -73,10 +74,7 @@ bool land(vec3 org, vec3 dir, uint mask, float rough, inout vec3 left, inout flo
     m = material_sample_lod(F.materials.at[at.material], at.uv, mirror_lod(rough, t + h.t));
     t += h.t;
     bool clear = (at.kind == KIND_WATER || at.kind == KIND_SLIME) && at.face != NONE && F.faces.at[at.face].light == NONE;
-    if (!clear || i == 2) {
-      m.albedo = bounce_albedo(m.albedo, at.material, at.uv);
-      return true;
-    }
+    if (!clear || i == 2) return true;
     left *= mix(vec3(0.75), m.albedo, 0.3);
     org += dir * (h.t + 0.1);
   }
@@ -93,15 +91,18 @@ Seen see(vec3 org, vec3 dir, uint mask, float rough, float sky_rough) {
   s.t = 0.0;
   s.sky = !land(org, dir, mask, rough, left, s.t, at, inst, m);
   if (s.sky) {
-    s.light = s.before = left * sky_light(dir, sky_rough);
+    s.light = s.before = s.plain = left * sky_light(dir, sky_rough);
     s.t = 1e4;
     return s;
   }
   if (at.face == NONE || F.faces.at[at.face].light == NONE) e = old = inst.light;
   else e = lightmap_change(at.face, at.local, old);
   vec3 was, moving = moving_change(at.pos, at.n, was);
-  s.light = left * (m.glow + m.albedo * (e + moving + inst.glow));
-  s.before = left * (m.glow + m.albedo * (old + was + inst.glow));
+  vec3 back = bounce_albedo(m.albedo, at.material, at.uv);
+  e += moving + inst.glow;
+  s.light = left * (m.glow + back * e);
+  s.before = left * (m.glow + back * (old + was + inst.glow));
+  s.plain = left * (m.glow + m.albedo * e);
   return s;
 }
 

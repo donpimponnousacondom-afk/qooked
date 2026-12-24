@@ -92,6 +92,7 @@ vec3 path(vec3 org, vec3 dir, float rough, uint mask, out float t) {
     bool hit = land(org, dir, mask, bounce == 0 ? rough : 1.0, left, far, at, inst, m);
     if (bounce == 0) t = hit ? far : 1e4;
     if (!hit) return light + left * sky_light(dir, 0.0);
+    m.albedo = bounce_albedo(m.albedo, at.material, at.uv);
     vec3 from = ray_start(at.pos, at.n, F.eye);
     Lamp a = pick_lamp(at.pos, from, at.n, at.n), s = pick_sun(from, at.n, at.n);
     light += left * (m.glow + m.albedo * (inst.glow + a.light * a.face + s.light * s.face + light_rest(at.pos, at.n)));
