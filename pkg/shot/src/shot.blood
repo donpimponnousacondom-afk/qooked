@@ -14,13 +14,13 @@ struct ShotOptions {
     dt: f32 = 0.016666667
     out: str = "out/shot.png"
     dump: str = ""
+    light: str = ""
     /// A running game: --play, --demo.
     play: bool = false
     demo: str = ""
     script: str = ""
     pics: Vec<u64> = []
     warm: u64 = 12
-    light: str = ""
     data: str = "data"
     gun: str = ""
     move_by: q.Vec3 = q.Vec3 {}
