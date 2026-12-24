@@ -31,8 +31,8 @@ pub struct Fit {
 priv const SPOTS: u64 = 14_000
 priv const ROUNDS: u64 = 10
 /// How far a lamp's strength may move away from its entity.
-priv const LEAST: f32 = 0.12
-priv const MOST: f32 = 6.0
+priv const LEAST: f32 = 0.06
+priv const MOST: f32 = 4.0
 
 @inline
 priv fn lum(c: q.Vec3) -> f32 { 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z }

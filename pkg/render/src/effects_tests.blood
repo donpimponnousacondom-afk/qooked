@@ -125,7 +125,7 @@ fn moment(mut s: Studio, name: str, time: f32, ground: bool) -> Vec<f32> needs {
     out
 }
 
-fn silent() needs { gpu.Vk } {
+fn fx_silent() needs { gpu.Vk } {
     gpu.Vk.quit()
     let st: gpu.Stats = gpu.Stats {}
     gpu.Vk.stats(mut st)
@@ -149,7 +149,7 @@ test "particles of every demo give light, and are numbers" {
             }
             assert most > 0.05
         }
-        silent()
+        fx_silent()
     }
 }
 
@@ -171,6 +171,6 @@ test "film strips" {
                 std.sys.Fs.write("out/fx/${w[0]}_$i.f32", std.bytes.Bytes.into_vec(b))?
             }
         }
-        silent()
+        fx_silent()
     }
 }

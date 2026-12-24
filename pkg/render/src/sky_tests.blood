@@ -53,7 +53,7 @@ pub fn cube_average(cube: u32, mip: u32, size: u32) -> q.Vec3 needs { gpu.Vk } {
                 let w: f32 = std.f32.pow(1.0 + u * u + v * v, -1.5)
                 let i: u64 = (y * n + x) * 4
                 let c: q.Vec3 = q.v3(px[i], px[i + 1], px[i + 2])
-                assert std.f32.is_finite(lum(c)) && c.x >= 0.0 && c.y >= 0.0 && c.z >= 0.0
+                assert std.f32.is_finite(sky_lum(c)) && c.x >= 0.0 && c.y >= 0.0 && c.z >= 0.0
                 sum = sum.ma(w, c)
                 all += w
             }
@@ -63,7 +63,7 @@ pub fn cube_average(cube: u32, mip: u32, size: u32) -> q.Vec3 needs { gpu.Vk } {
 }
 
 priv fn near(a: q.Vec3, b: q.Vec3, share: f32) -> bool {
-    std.f32.abs(lum(a) - lum(b)) <= share * std.f32.max(lum(a), lum(b)) + 0.00001
+    std.f32.abs(sky_lum(a) - sky_lum(b)) <= share * std.f32.max(sky_lum(a), sky_lum(b)) + 0.00001
 }
 
 /// Writes an image of floats for a picture: its size, then the pixels.
@@ -122,20 +122,32 @@ fn check_skies(names: [str]) needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys
     test_end()
 }
 
-test "skies are lights without holes, and mips keep their average: start, dev, lq_e0m1" {
-    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["start", "dev", "lq_e0m1"])? }
+test "skies are lights without holes, and mips keep their average: start, lq_e3m2" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["start", "lq_e3m2"])? }
 }
 
-test "skies are lights without holes, and mips keep their average: lq_e0m7, lq_e1m1, lq_e1m2" {
-    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e0m7", "lq_e1m1", "lq_e1m2"])? }
+test "skies are lights without holes, and mips keep their average: dev, lq_e3m3" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["dev", "lq_e3m3"])? }
 }
 
-test "skies are lights without holes, and mips keep their average: lq_e1m5, lq_e1m8, lq_e2m1, lq_e2m3" {
-    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e1m5", "lq_e1m8", "lq_e2m1", "lq_e2m3"])? }
+test "skies are lights without holes, and mips keep their average: lq_e0m1, lq_e4m4" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e0m1", "lq_e4m4"])? }
 }
 
-test "skies are lights without holes, and mips keep their average: lq_e3m2, lq_e3m3, lq_e4m4" {
-    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e3m2", "lq_e3m3", "lq_e4m4"])? }
+test "skies are lights without holes, and mips keep their average: lq_e0m7, lq_e1m5" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e0m7", "lq_e1m5"])? }
+}
+
+test "skies are lights without holes, and mips keep their average: lq_e1m1, lq_e1m8" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e1m1", "lq_e1m8"])? }
+}
+
+test "skies are lights without holes, and mips keep their average: lq_e1m2, lq_e2m1" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e1m2", "lq_e2m1"])? }
+}
+
+test "skies are lights without holes, and mips keep their average: lq_e2m3" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e2m3"])? }
 }
 
 test "a sky of one colour stays that colour in every mip" {

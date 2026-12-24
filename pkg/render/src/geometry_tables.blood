@@ -40,8 +40,27 @@ pub struct SubMesh {
     pub maxs: q.Vec3 = q.Vec3 {}
 }
 
+/// Faces of the map that lie close together and are drawn together. `bucket` tells their kind, see geometry_map.blood.
+@derive(Copy)
+pub struct Cluster {
+    pub first: u32 = 0
+    pub count: u32 = 0
+    pub bucket: u32 = 0
+    pub mins: q.Vec3 = q.Vec3 { x: 1.0e9, y: 1.0e9, z: 1.0e9 }
+    pub maxs: q.Vec3 = q.Vec3 { x: -1.0e9, y: -1.0e9, z: -1.0e9 }
+    /// The visibility data of the map say that it can be seen from where the eye is.
+    pub open: bool = true
+    /// Distance to the eye, while the clusters of a frame are sorted.
+    pub far: f32 = 0.0
+}
+
 /// A file with faces. `subs` is empty until it is on the GPU.
-pub struct BspMesh { pub subs: Vec<SubMesh> = [] }
+pub struct BspMesh {
+    pub subs: Vec<SubMesh> = []
+    /// Of submodel 0 of a map, and for each face of the file its cluster, NONE for those of doors.
+    pub clusters: Vec<Cluster> = []
+    pub cluster_of: Vec<u32> = []
+}
 
 /// An alias model on the GPU: its corners, triangles and poses never change.
 @derive(Copy)
@@ -58,6 +77,9 @@ pub struct AliasMesh {
     pub poses: u32 = 0
     pub mins: q.Vec3 = q.Vec3 {}
     pub maxs: q.Vec3 = q.Vec3 {}
+    /// Packed corner to model space.
+    pub scale: q.Vec3 = q.Vec3 {}
+    pub org: q.Vec3 = q.Vec3 {}
     /// It holds a light: a torch, a flame, a globe.
     pub lamp: bool = false
     pub holey: bool = false
@@ -65,8 +87,8 @@ pub struct AliasMesh {
 
 /// What the last frame knows of a thing: where it was and where its corners were.
 @derive(Copy)
-pub struct Past { pub xform: [f32; 12], pub first_vert: u32 = 0, pub model: u32 = 0 }
+pub struct Past { pub xform: [f32; 12], pub first_vert: u32 = 0, pub model: u32 = 0, pub slot: u32 = NONE }
 
 /// One call of draw: a part of a thing.
 @derive(Copy)
-pub struct DrawCall { pub inst: u32, pub first: u32, pub count: u32 }
+pub struct DrawCall { pub inst: u32, pub first: u32, pub count: u32, pub holes: bool = false }

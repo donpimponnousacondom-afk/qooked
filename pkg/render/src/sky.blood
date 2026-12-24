@@ -62,7 +62,7 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
     for i in 0..models.bsps[at].textures.len() { if models.bsps[at].textures[i].kind == .Sky && tex.is_none() { tex = .Some(i) } }
     s.keys = sky_keys(models.bsps[at].entities)
     let ground: q.Vec3 = map_light(models.bsps[at]).scale(0.35)
-    let pal: Vec<q.Vec3> = if cx.files.find("gfx/palette.lmp") is .Some(p) { linear_palette(cx.files.view(p)) } else { linear_palette([]) }
+    let pal: Vec<q.Vec3> = if cx.files.find("gfx/palette.lmp") is .Some(p) { sky_palette(cx.files.view(p)) } else { sky_palette([]) }
     let b: SkyLayer = SkyLayer {}
     let f: SkyLayer = SkyLayer {}
     let name: str = sc.sky.clone()
@@ -90,7 +90,7 @@ pub fn Sky.load_map(mut s: Sky, mut cx: q.Ctx, mut fr: Frame, models: model.Mode
     let average: q.Vec3 = s.average()?
     // Too dark or too bright for what the mapper set: now that the average is known, set the cube right.
     if s.keys.dome > 0.0 && s.seen && s.pano == 0 {
-        let is: f32 = lum(average)
+        let is: f32 = sky_lum(average)
         if is > 0.0001 {
             look.gain = std.f32.clamp(s.keys.dome / is, 0.2, 60.0)
             look.show = std.f32.clamp(std.f32.pow(look.gain, 0.35), 0.8, 2.5)
