@@ -32,6 +32,7 @@ grep -q 'FLAGS_1.*NOW' <<< "$dynamic" || fail "its calls are not bound at the st
 segments=$(readelf -lW "$file")
 grep -q 'GNU_STACK.* RW ' <<< "$segments" || fail "its stack is executable"
 if [ -n "${NO_AVX:-}" ] && [ "$avx" -gt 0 ]; then fail "it holds $avx AVX instructions"; fi
-paths=$(LC_ALL=C grep -aoE '/(home|root|Users|__w|github)/[A-Za-z0-9_.-]+' "$file" | sort -u | sed -n 1,5p | xargs || true)
+# ~/.steam/root/steamapps is a place where the game looks for Quake.
+paths=$(LC_ALL=C grep -aoE '/(home|root|Users|__w|github)/[A-Za-z0-9_.-]+' "$file" | grep -vx /root/steamapps | sort -u | sed -n 1,5p | xargs || true)
 [ -z "$paths" ] || fail "it names folders of the computer that built it: $paths"
 [ "$bad" = 0 ]

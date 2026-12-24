@@ -12,6 +12,8 @@
 #   menus  key bindings, video settings, slots, the next level, a demo, quitting by menu
 #   fresh  a player who never saw it, from the title on foot to the first shot in the first level
 # Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe. Pictures and logs stay in OUT_DIR: look at them.
+# It goes on after a failed step and counts what went wrong, so a value may well come from a command that failed.
+# shellcheck disable=SC2155,SC2164,SC2206
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(mkdir -p "$1" && cd "$1" && pwd)
