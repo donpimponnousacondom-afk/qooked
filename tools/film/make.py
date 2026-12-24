@@ -247,16 +247,19 @@ class Film:
                     raise SystemExit(f"{f.name} is not drawn yet")
                 p = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(f), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
                 size = self.w * self.high * 3
-                for i in range(a, b, step):
-                    raw = p.stdout.read(size)
-                    if len(raw) != size:
-                        raise SystemExit(f"{f.name} is too short")
-                    pic = np.zeros((self.h, self.w, 3), np.uint8)
-                    top = (self.h - self.high) // 2
-                    pic[top:top + self.high] = np.frombuffer(raw, np.uint8).reshape(self.high, self.w, 3)
-                    yield pic
-                p.stdout.close()
-                p.wait()
+                try:
+                    for i in range(a, b, step):
+                        raw = p.stdout.read(size)
+                        if len(raw) != size:
+                            raise SystemExit(f"{f.name} is too short")
+                        pic = np.zeros((self.h, self.w, 3), np.uint8)
+                        top = (self.h - self.high) // 2
+                        pic[top:top + self.high] = np.frombuffer(raw, np.uint8).reshape(self.high, self.w, 3)
+                        yield pic
+                finally:  # Who fills letters with pictures stops when it has enough: end the reader, or it complains.
+                    p.kill()
+                    p.stdout.close()
+                    p.wait()
 
         import letters
         given, last = 0, None
