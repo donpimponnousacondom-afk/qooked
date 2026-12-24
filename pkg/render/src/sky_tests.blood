@@ -1,0 +1,170 @@
+// The sky on a real device (lavapipe without a card), with numbers. Needs assets/qooked/shaders (tools/shaders.sh) and data/.
+// With QOOKED_PICTURES=1 the panoramas go to out/sky/ as raw floats; tools of the air job turn them into PNG files.
+namespace render
+
+/// A context with the shaders and what the sky reads.
+pub fn test_cx() -> q.Ctx needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cx: q.Ctx = q.Ctx.new()
+    for e in std.sys.Fs.list("assets/qooked/shaders")? {
+        if e.name.ends_with(".spv") { cx.files.add_file("shaders/${e.name}", std.sys.Fs.read("assets/qooked/shaders/${e.name}")?) }
+    }
+    cx.files.add_file("gfx/palette.lmp", std.sys.Fs.read("data/gfx/palette.lmp")?)
+    cx
+}
+
+pub fn test_start(mut sh: Shaders) needs { gpu.Vk } {
+    let info: gpu.Info = gpu.Info {}
+    let bad: u32 = gpu.Vk.init(gpu.Config { width: 64, height: 64, validate: 1 }, mut info)
+    if bad != 0 { dbg(gpu.error_text()) }
+    assert bad == 0 && info.validation == 1
+    sh.rays = info.ray_query != 0
+}
+
+/// Ends, and fails if the validation layer said anything.
+pub fn test_end() needs { gpu.Vk } {
+    gpu.Vk.quit()
+    let s: gpu.Stats = gpu.Stats {}
+    gpu.Vk.stats(mut s)
+    if s.errors != 0 { dbg(gpu.error_text()) }
+    let said: str = gpu.Vk.validation().to_str() ?? "?"
+    if said != "" { dbg(said) }
+    assert s.validation == 0 && s.errors == 0
+}
+
+pub fn test_map(mut cx: q.Ctx, mut m: model.Models, name: str) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    cx.files.add_file("maps/$name.bsp", std.sys.Fs.read("data/maps/$name.bsp")?)
+    if std.sys.Fs.exists("data/maps/$name.lit")? { cx.files.add_file("maps/$name.lit", std.sys.Fs.read("data/maps/$name.lit")?) }
+    m.load_world(mut cx, "maps/$name.bsp") ?? 0
+}
+
+/// Average of a mip of a cube, weighted by area.
+pub fn cube_average(cube: u32, mip: u32, size: u32) -> q.Vec3 needs { gpu.Vk } {
+    let n: u64 = (size >> mip).to_u64()
+    let px: Vec<f32> = []
+    for _ in 0..n * n * 4 { px.push(0.0) }
+    let sum: q.Vec3 = q.Vec3 {}
+    let all: f32 = 0.0
+    for side in 0u32..6 {
+        assert gpu.Vk.img_get_f32(cube, mip, side, mut px.items.slice_mut(0, n * n * 4)) == 0
+        for y in 0..n {
+            for x in 0..n {
+                let u: f32 = (x.to_f32() + 0.5) * 2.0 / n.to_f32() - 1.0
+                let v: f32 = (y.to_f32() + 0.5) * 2.0 / n.to_f32() - 1.0
+                let w: f32 = std.f32.pow(1.0 + u * u + v * v, -1.5)
+                let i: u64 = (y * n + x) * 4
+                let c: q.Vec3 = q.v3(px[i], px[i + 1], px[i + 2])
+                assert std.f32.is_finite(lum(c)) && c.x >= 0.0 && c.y >= 0.0 && c.z >= 0.0
+                sum = sum.ma(w, c)
+                all += w
+            }
+        }
+    }
+    sum.scale(1.0 / all)
+}
+
+priv fn near(a: q.Vec3, b: q.Vec3, share: f32) -> bool {
+    std.f32.abs(lum(a) - lum(b)) <= share * std.f32.max(lum(a), lum(b)) + 0.00001
+}
+
+/// Writes an image of floats for a picture: its size, then the pixels.
+pub fn test_dump(img: u32, w: u32, h: u32, name: str) needs { gpu.Vk, std.sys.Fs } fails { std.sys.IoError } {
+    let n: u64 = w.to_u64() * h.to_u64() * 4
+    let px: Vec<f32> = Vec.with_capacity(n)
+    for _ in 0..n { px.push(0.0) }
+    assert gpu.Vk.img_get_f32(img, 0, 0, mut px.items.slice_mut(0, n)) == 0
+    let out: Vec<u8> = Vec.with_capacity(n * 4 + 8)
+    out.push_u32_le(w)
+    out.push_u32_le(h)
+    for v in px { out.push_u32_le(v.to_bits()) }
+    std.sys.Fs.make_dir_all("out/raw")?
+    std.sys.Fs.write("out/raw/$name.f32", out)?
+}
+
+/// Loads the maps one after the other and checks the cube of each: finite, never below 0, the same average in every mip.
+fn check_skies(names: [str]) needs { gpu.Vk, Pod, std.sys.Host } fails { std.sys.IoError, RenderError } {
+    let cx: q.Ctx = test_cx()?
+    let sh: Shaders = Shaders {}
+    test_start(mut sh)
+    let s: Sky = Sky.new(mut cx, mut sh)?
+    let show: u32 = sh.compute(cx, "sky_test.comp")?
+    let pictures: bool = std.sys.Env.var("QOOKED_PICTURES").is_some()
+    let dst: u32 = new_image(512, 256, gpu.FMT_RGBA16F, RW)?
+    let cam: u32 = new_image(640, 360, gpu.FMT_RGBA16F, RW)?
+    for name in names {
+        let m: model.Models = model.Models {}
+        let fr: Frame = Frame {}
+        let world: u32 = test_map(mut cx, mut m, name)?
+        s.load_map(mut cx, mut fr, m, world, q.Scene { time: 1.0 })?
+        let whole: q.Vec3 = cube_average(fr.d.img.env, 0, ENV_SIZE)
+        std.sys.Stdio.eprintln("$name: average ${whole.x} ${whole.y} ${whole.z}, sky ${fr.d.sky_average.x} ${fr.d.sky_average.y} ${fr.d.sky_average.z}, dome ${s.keys.dome}, sun ${s.keys.sun_color.x}")
+        for mip in 1..ENV_MIPS {
+            let a: q.Vec3 = cube_average(fr.d.img.env, mip, ENV_SIZE)
+            if !near(a, whole, 0.03) { std.sys.Stdio.eprintln("  mip $mip: ${a.x} ${a.y} ${a.z}") }
+            assert near(a, whole, 0.03)
+        }
+        if pictures {
+            let a: u64 = fr.d.spare[3]
+            let lo: u32 = (a & 0xffff_ffff).to_u32()
+            let hi: u32 = (a >> 32).to_u32()
+            gpu.Vk.barrier()
+            gpu.Vk.dispatch(show, 64, 32, 1, [0, 0, lo, hi, dst, 0, 0, 0, 512, 256, 0, 0, 0, 0])
+            test_dump(dst, 512, 256, "sky_$name")?
+            gpu.Vk.barrier()
+            gpu.Vk.dispatch(show, 80, 45, 1, [0, 0, lo, hi, cam, 2, 0, 0, 640, 360, bits(0.9), bits(0.45), bits(1.0), 0])
+            test_dump(cam, 640, 360, "cam_$name")?
+            for mip in 0u32..6 {
+                gpu.Vk.barrier()
+                gpu.Vk.dispatch(show, 32, 16, 1, [0, 0, lo, hi, dst, 1, fr.d.img.env, bits(mip.to_f32()), 256, 128, 0, 0, 0, 0])
+                test_dump(dst, 512, 256, "env${mip}_$name")?
+            }
+        }
+    }
+    test_end()
+}
+
+test "skies are lights without holes, and mips keep their average: start, dev, lq_e0m1" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["start", "dev", "lq_e0m1"])? }
+}
+
+test "skies are lights without holes, and mips keep their average: lq_e0m7, lq_e1m1, lq_e1m2" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e0m7", "lq_e1m1", "lq_e1m2"])? }
+}
+
+test "skies are lights without holes, and mips keep their average: lq_e1m5, lq_e1m8, lq_e2m1, lq_e2m3" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e1m5", "lq_e1m8", "lq_e2m1", "lq_e2m3"])? }
+}
+
+test "skies are lights without holes, and mips keep their average: lq_e3m2, lq_e3m3, lq_e4m4" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_skies(["lq_e3m2", "lq_e3m3", "lq_e4m4"])? }
+}
+
+test "a sky of one colour stays that colour in every mip" {
+    provide { gpu.Vk, Pod, std.sys.Host } {
+        let cx: q.Ctx = test_cx()?
+        let sh: Shaders = Shaders {}
+        test_start(mut sh)
+        let s: Sky = Sky.new(mut cx, mut sh)?
+        let tex: model.Texture = model.Texture { name: "sky", w: 256, h: 128, pixels: [], kind: .Sky, anim_total: 0, anim_min: 0, anim_max: 0, anim_next: 0, anim_alt: .None }
+        for _ in 0u64..32768 { tex.pixels.push(1) }
+        let pal: Vec<q.Vec3> = [q.Vec3 {}, q.v3(0.25, 0.5, 0.125)]
+        let b: SkyLayer = sky_layer(tex, pal, false)
+        let f: SkyLayer = sky_layer(tex, pal, true)
+        assert b.stars == 0 && std.f32.abs(b.average.y - 0.5) < 0.0001 && b.contrast < 0.001 && f.cover > 0.999
+        let look: SkyLook = look_of(mut b, f, SkyKeys {}, q.v3(0.25, 0.5, 0.125))
+        s.enlarge(b, s.back)?
+        s.enlarge(f, s.front)?
+        s.put_look(look)
+        s.put_shift(5.0)
+        s.draw_all(Frame {})
+        for mip in 0..ENV_MIPS {
+            let n: u64 = (ENV_SIZE >> mip).to_u64()
+            let px: Vec<f32> = []
+            for _ in 0..n * n * 4 { px.push(0.0) }
+            for side in 0u32..6 {
+                assert gpu.Vk.img_get_f32(s.env, mip, side, mut px.items.slice_mut(0, n * n * 4)) == 0
+                for i in 0..n * n { assert std.f32.abs(px[i * 4 + 1] - 0.5) < 0.005 && std.f32.abs(px[i * 4] - 0.25) < 0.0025 }
+            }
+        }
+        test_end()
+    }
+}

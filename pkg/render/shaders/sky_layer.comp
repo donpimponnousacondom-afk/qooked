@@ -1,0 +1,19 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Makes a small tiling picture larger with a smooth curve (cubic B-spline) instead of straight lines, once per map.
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+PUSH(uint src; uint dst; uvec2 size;)
+void main() {
+  uvec2 px = gl_GlobalInvocationID.xy;
+  if (any(greaterThanEqual(px, pc.size))) return;
+  ivec2 n = textureSize(tex2d[pc.src], 0);
+  vec2 p = (vec2(px) + 0.5) / vec2(pc.size) * vec2(n) - 0.5;
+  ivec2 at = ivec2(floor(p));
+  vec2 f = p - vec2(at), g = 1.0 - f;
+  vec2 w[4] = vec2[4](g * g * g / 6.0, (4.0 - 3.0 * f * f * (2.0 - f)) / 6.0, (4.0 - 3.0 * g * g * (2.0 - g)) / 6.0, f * f * f / 6.0);
+  vec4 sum = vec4(0);
+  for (int y = 0; y < 4; y++)
+    for (int x = 0; x < 4; x++) sum += w[x].x * w[y].y * FETCH(pc.src, (at + ivec2(x, y) - 1 + n) % n);
+  imageStore(img2d[pc.dst], ivec2(px), sum);
+}
