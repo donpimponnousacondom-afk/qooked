@@ -17,7 +17,7 @@ Start
 Keys
 
   W A S D and mouse   walk and look around        Escape             menu
-  left mouse button   shoot                       F1                 manual, with all your keys
+  left mouse button   shoot                       F1                 manual, with your keys
   Space               jump                        key left of 1      console
   1 to 8              weapons                     Alt+Enter          window or whole screen
   chainsaw            key 1, again for the axe    F12                picture

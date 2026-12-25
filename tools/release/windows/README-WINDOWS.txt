@@ -29,7 +29,7 @@ Start
 Keys
 
   W A S D and mouse   walk and look around        Escape             menu
-  left mouse button   shoot                       F1                 manual, with all your keys
+  left mouse button   shoot                       F1                 manual, with your keys
   Space               jump                        key left of 1      console
   1 to 8              weapons                     Alt+Enter          window or whole screen
   chainsaw            key 1, again for the axe    F12                picture
@@ -47,11 +47,12 @@ Playing together
   another computer. After "Cancel" it does not ask again: open Windows Security, Firewall & network protection, "Allow an
   app through firewall", and tick qooked.
 
-  The others in your network:  Online, Join Game, "Search for local games...". They are not asked anything.
+  The others in your network:  Online, Join Game, "Search for local games...". They are not asked anything. If the search
+  finds nothing, they type your address under "Join game at:". Your page Start Game shows it.
 
-  Friends elsewhere need the address that your house has on the Internet, and type it under "Join game at:". In the menu of
-  your router, send UDP port 26000 on to the computer with the game first; most call that "port forwarding". We have not
-  tried that yet.
+  Friends elsewhere need the address that your house has on the Internet, not the one on that page. In the menu of your
+  router, send UDP port 26000 on to the computer with the game first; most call that "port forwarding". We have not tried
+  that yet.
 
   A server that shows no picture and needs no player: put this line into a file server.bat in this folder and double click it.
 

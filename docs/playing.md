@@ -59,14 +59,14 @@ In the lists of saved games these games have a `UQ` in front of the level. A sav
 
 You run at 480 units a second instead of 320. That is only where it starts:
 
-- **Hold jump.** You leave the floor again in the moment you touch it, and no landing costs speed. Every hop makes you a little faster, up to about 950.
+- **Hold jump.** You leave the floor again the moment you touch it, and no landing costs speed. Every hop makes you a little faster, up to about 950.
 - **Strafe for more.** Let go of forward, hold left, and turn the view slowly to the left while you fly; then the same to the right. This is the bunny hopping of Quake and of Counter-Strike 1.6, with twice as much room for the angle. On a long way it takes you past 1000 units a second, and further with a rocket under your feet.
 - **Steer in the air.** Forward alone bends the flight to where you look, without making you slower.
 - **Stairs do not stop you.** You glide over whatever is no higher than 24 units, on the ground and in the air, and it costs no speed. Slopes do not brake you either, not even when you land on them, and lift you a little.
 - **Doors do not stop you.** A door that opens by itself sees you coming and is open when you get there. Where your eyes get through at full speed, your shoulders do too: you slip round the frame of a door or a pillar. In a hop you also duck under a beam. Doors, lifts and trains keep up with you: they move half as fast again as well, and close as much sooner. Only those that carry a gun keep their old pace. Only a door that wants a key, a button or a shot still makes you wait.
 - **A late jump counts.** For a tenth of a second after a landing the floor does not brake.
 
-The view is 105 degrees wide and opens by up to 8 more when you are fast. It leans into the curves, and follows steps, edges and beams softly. If that is too much for your stomach, set `ultra_fov_speed` and `cl_rollangle` to 0.
+The view is 105 degrees wide and opens by up to 8 more when you are fast. It leans into the curves, and follows steps, edges and beams softly. If that is too much for your stomach, turn "Speed opens view" and "View roll" down to 0 under Options, ULTRAQOOKED.
 
 You also hear how fast you are. Wind sets in above 400 units a second and roars at 1400, every hop and every landing has its own sound, and walls and pillars rush past your left or right ear. The first time you pass 700, 1000 and 1300, you hear that too; get slower than 400, and you can earn it again. In a network game you hear the others hop as well, from where they are.
 
@@ -80,6 +80,7 @@ You can change these under Options, ULTRAQOOKED:
 |---|---|---|
 | `ultra_fov` | 105 | field of view in the mode, unless your own `fov` is wider |
 | `ultra_fov_speed` | 8 | how many degrees speed adds, 0 keeps the view still |
+| `cl_rollangle` | 2 | how far you lean into the curves, in the normal game too |
 | `ultra_rush` | 1 | how loud your own speed is, from 0 to 1 |
 | `ultra_speed` | 1 | shows your speed while you hop, 0 does not |
 
@@ -188,7 +189,7 @@ The key left of 1 opens it. Type a command or the name of a setting. Tab complet
 | `wait` | in an alias: go on in the next frame |
 | `exec my.cfg` | runs a file of commands |
 | `writeconfig` | saves keys and settings now; it also happens when you quit |
-| `condump` | writes the text of the console into a file |
+| `condump` | writes the text of the console into a file, and says where it lies |
 | `viewpos`, `setpos 0 0 100` | where you are, go somewhere |
 | `net_stats`, `soundinfo` | numbers about network and sound |
 
@@ -384,11 +385,13 @@ maxplayers 8        // this also sets deathmatch to 1; for coop: deathmatch 0, t
 map lqdm1
 ```
 
-**Join:** Online, Join Game. "Search for local games" finds games in your network. For others type the address, or `connect 192.0.2.7` in the console. `slist` searches there, `status` shows who plays.
+The page Start Game shows the address that others in your network can type. `status` in the console says it too, and who plays.
+
+**Join:** Online, Join Game. "Search for local games" finds games in your network. If it finds none, or the game is elsewhere, type the address under "Join game at", or `connect 192.0.2.7` in the console. `slist` searches there.
 
 **In the game:** `say hello` or the key T talks to all, `say_team` to your team. The one who runs the server can `kick NAME`, or `ban 192.0.2.7` to keep an address out.
 
-The game uses UDP port 26000; `port 27000` in the console or `-port 27000` at the start changes it. If others can't reach you from the internet, open that port in your router. Only IPv4 works.
+The game uses UDP port 26000; `port 27000` in the console or `-port 27000` at the start changes it. Friends on the internet need the address that your router has there, and the router has to forward that port to your computer. Only IPv4 works.
 
 On Windows the firewall asks when you start a game for others, or a server, for the first time: click "Allow". Until then nobody on another computer finds you. After "Cancel" it does not ask again. Then open Windows Security, Firewall & network protection, "Allow an app through firewall", and tick `qooked`. Who only joins is not asked.
 
