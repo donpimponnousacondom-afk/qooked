@@ -276,6 +276,9 @@ bool plat_set_clipboard(const uint8_t *s, size_t n) {
 /* A window with a message, for errors that end the program. Works before plat_open and after plat_close. */
 bool plat_alert(const uint8_t *title, size_t title_len, const uint8_t *text, size_t text_len) {
     char t[256], m[4096];
+#ifdef _WIN32
+    if (!plat_attended()) return false;
+#endif
     return SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, zstr(t, sizeof t, title, title_len),
                                     zstr(m, sizeof m, text, text_len), g.win);
 }
@@ -457,6 +460,9 @@ uint64_t plat_poll(HostEvent *out, size_t cap) {
     size_t n = 0;
     SDL_Event e;
     Uint64 began = SDL_GetTicksNS();
+#ifdef _WIN32
+    if (n < cap && plat_told_to_end()) out[n++] = (HostEvent){.t_ns = stamp(began), .kind = Ev_Quit};
+#endif
     while (n < cap) {
         if (g.text_at < g.text_len) { /* typed text becomes one event for each character */
             const char *at = g.text + g.text_at;

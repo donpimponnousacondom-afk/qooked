@@ -53,4 +53,8 @@ typedef struct QvkHooks {
 
 uint64_t plat_vk_hooks(void);
 const char *plat_error(void);
+#ifdef _WIN32 /* windows.c */
+bool plat_attended(void);
+bool plat_told_to_end(void);
+#endif
 #endif
