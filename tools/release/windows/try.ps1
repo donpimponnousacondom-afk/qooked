@@ -432,13 +432,10 @@ public static class Con {
     Enter-Line $s "changelevel start"; $null = Await $a "Using protocol 999" 30; $null = Await $b "Using protocol 999" 30
     Enter-Line $s "net_messagetimeout 5"; Start-Sleep 3; $b.P.Kill(); Answers "start 1/8" 60
     if (Front $s.P) { Key 0x11, 0x43 }; Ends $s.P 30 0 "Ctrl+C"; Ends $a.P 30 0 "Stays"; $null = Await $a "^Server disconnected" 5; Sees $a 2
-    # By its own clock it has 20 turns in a second and sends as many messages. A busy computer makes many of them late, so what counts is the
-    # most even second. If the server waits as Windows likes to, in steps of 16 ms, at most 3 of 20 come in time even then. Else it is all
-    # of them, and 8 on a computer with more to do than it can.
-    $gaps = @(Gaps $a); $best = 0
-    for ($i = 0; $i + 20 -le $gaps.Count; $i++) { $best = [Math]::Max($best, @($gaps[$i..($i + 19)] | Where-Object { [Math]::Abs($_ - 50) -lt 2 }).Count) }
-    $text = "$($gaps.Count) messages, in the most even second $best of 20 came 50 ms after the one before"
-    if ($best -ge 6) { "ok  $text" } else { Wrong "the pace of the server: $text" }
+    # By its own clock it has 20 turns in a second and sends as many messages. If it waits as Windows likes to, in steps of 16 ms, one in a
+    # hundred comes in time. Else it is nearly every one, and still one in ten on a computer that has more to do than it can.
+    $gaps = @(Gaps $a); $good = @($gaps | Where-Object { [Math]::Abs($_ - 50) -lt 1 }).Count; $text = "$good of $($gaps.Count) messages came 50 ms after the one before"
+    if ($gaps.Count -gt 100 -and $good -gt $gaps.Count / 20) { "ok  $text" } else { Wrong "the pace of the server: $text" }
 
     # A slip in the name of the map: the server says so and takes the map `start`. Commands come from a file, and after that from the window.
     Set-Content "$game\commands.txt" "echo This was in the file"; $s = Start-Bat "qooked.exe -dedicated 8 +map nowhere < commands.txt"
