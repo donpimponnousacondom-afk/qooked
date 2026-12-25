@@ -27,6 +27,9 @@ pub struct Desk {
     /// What the window should be, and how far it is from that: play_window.blood.
     mode: Mode = Mode {}
     wish: Wish = Wish {}
+    /// The sizes that the desktop was asked for and has not given yet, the oldest first, and until when they are expected.
+    asked: Vec<[u32; 2]> = []
+    patience: u64 = 0
     /// Until then the window moves under the mouse and not the mouse over the window.
     settle: u64 = 0
     vsync: i32 = 1

@@ -36,10 +36,13 @@ struct Wish {
     held: bool = false
     /// It has had the size since it was asked for it.
     granted: bool = false
-    /// The desktop was asked for the whole screen and has not answered. It may still do so when the player has long changed his mind.
-    late: bool = false
-    /// It still has the size that it had in the whole screen.
+    /// Until then the desktop may still answer a question for the whole screen, when the player has long changed his mind.
+    late: u64 = 0
+    /// It was full screen when it was last looked at.
     full: bool = false
+    /// It has come back from the whole screen, and until the first answer is due every change is the desktop's doing: it may put a title bar
+    /// around the window, and take the height for that from the size that it has just given.
+    back: bool = false
     /// So many changes the last question for a size may still bring about: the answer, and before that the way back out of the whole screen
     /// or from maximized. One more, and it was the player.
     changes: u32 = 0
@@ -53,13 +56,16 @@ priv const MODE_QUESTIONS: u32 = 3
 priv const SIZE_QUESTIONS: u32 = 6
 /// Some desktops lay out their tiles only when they have seen the first picture, and a slow computer takes its time for that.
 priv const FIRST_PICTURES: u32 = 3
+/// So long, in nanoseconds, an answer about the whole screen or about a size may take at most.
+priv const LATEST: u64 = 120_000_000_000
+priv const PATIENCE: u64 = 3_000_000_000
 
 priv fn Wish.wait(mut w: Wish, waits: Waits, due: u64) {
     w.waits = waits
     w.due = due
     w.left = match waits { .Mode => MODE_QUESTIONS, .Size => SIZE_QUESTIONS, .Nothing | .Rest => 0 }
     w.granted = false
-    if waits == .Nothing { w.full = false }
+    if waits == .Nothing { w.back = false }
 }
 
 fn mode_of(cv: q.Cvars) -> Mode {
@@ -89,17 +95,40 @@ fn Desk.opened(mut d: Desk) needs { plat.Host } {
     d.settle = plat.Host.now_ns() + HALF_SECOND
     let soon: u64 = d.settle
     d.wish.wait(if d.mode.full { .Mode } else { .Rest }, soon)
-    if !d.mode.full { d.wish.left = FIRST_PICTURES }
+    if d.mode.full { d.wish.late = soon + LATEST } else { d.wish.left = FIRST_PICTURES }
 }
 
 /// After every frame: what the player pulled goes into the settings, and what the settings say goes to the window. `restart`: the player
 /// applied them.
 fn Desk.arrange(mut d: Desk, restart: bool) needs { plat.Host } {
+    d.answers()
     if !restart { d.pulled() }
     let m: Mode = mode_of(d.g.cx.cv)
     // Alt+Enter changes the setting and says no more, and so may the player at the console.
     if restart || m.full != d.mode.full { d.want(m, restart) }
     while d.look() {}
+}
+
+/// The desktop answers in the order of the questions. A size that it was asked for and has not given yet was not pulled by hand, even if the
+/// player wants another one by now.
+priv fn Desk.answers(mut d: Desk) needs { plat.Host } {
+    let i: plat.HostInfo = plat.Host.info()
+    let now: u64 = plat.Host.now_ns()
+    let has: [u32; 2] = [i.win_w, i.win_h]
+    if now >= d.patience { d.asked.clear() }
+    if i.fullscreen || has == d.wish.size { return }
+    let n: u64 = 0
+    while n < d.asked.len() && !near(has, d.asked[n]) { n += 1 }
+    if n == d.asked.len() { return }
+    for _ in 0..=n { let _ = d.asked.remove(0) ?? has }
+    d.wish.size = has
+    d.wish.big = i.maximized
+    d.wish.granted = false
+    if d.asked.is_empty() { d.wish.changes = 0 }
+    // The questions were half a second apart, and so are the answers.
+    d.patience = std.num.min(d.patience, now + (d.asked.len() + 1) * HALF_SECOND)
+    // An old one, and the window seemed to be ready.
+    if !d.mode.full && (d.wish.waits == .Nothing || d.wish.waits == .Rest) { d.wish.owed = true; d.wish.wait(.Size, now) }
 }
 
 /// Drawn larger by hand: that is the size to start with next time.
@@ -122,7 +151,6 @@ priv fn Desk.want(mut d: Desk, m: Mode, restart: bool) needs { plat.Host } {
     let i: plat.HostInfo = plat.Host.info()
     let now: u64 = plat.Host.now_ns()
     let turns: bool = m.full != d.mode.full
-    if d.mode.full && d.wish.waits == .Mode { d.wish.late = true }
     if (restart && !m.full) || m.w != d.mode.w || m.h != d.mode.h { d.wish.owed = true }
     d.mode = m
     d.settle = now + HALF_SECOND
@@ -134,6 +162,7 @@ priv fn Desk.want(mut d: Desk, m: Mode, restart: bool) needs { plat.Host } {
 /// Asks for the whole screen, or for the window.
 priv fn Desk.turn(mut d: Desk) needs { plat.Host } {
     let on: bool = d.mode.full
+    if on { d.wish.late = plat.Host.now_ns() + LATEST }
     plat.Host.set_fullscreen(on) catch { plat.HostError { why } => {
         d.g.cx.print("The window cannot change its mode: $why\n")
         d.mode.full = !on
@@ -143,14 +172,18 @@ priv fn Desk.turn(mut d: Desk) needs { plat.Host } {
 
 /// Looks how far the window is, and asks for what is missing. True if it is worth another look at once.
 priv fn Desk.look(mut d: Desk) -> bool needs { plat.Host } {
+    d.answers()
     let i: plat.HostInfo = plat.Host.info()
     let now: u64 = plat.Host.now_ns()
     let has: [u32; 2] = [i.win_w, i.win_h]
-    if i.fullscreen { d.wish.full = true; d.wish.size = has } else if has != d.wish.size { d.wish.full = false }
-    if i.fullscreen && d.wish.late {
-        d.wish.late = false
-        // SDL kept the request to leave to itself, for the window was not full screen yet.
-        if !d.mode.full { d.wish.wait(.Mode, now) }
+    let came: bool = i.fullscreen && !d.wish.full
+    if d.wish.full && !i.fullscreen { d.wish.back = true }
+    d.wish.full = i.fullscreen
+    if i.fullscreen { d.wish.size = has }
+    if came && now < d.wish.late {
+        d.wish.late = 0
+        // SDL kept the request to leave to itself, for the window was not full screen yet, and dropped every size.
+        if !d.mode.full { d.wish.owed = true; d.wish.wait(.Mode, now) }
     }
     match d.wish.waits {
         .Nothing => {
@@ -190,24 +223,25 @@ priv fn Desk.look_at_size(mut d: Desk, i: plat.HostInfo, now: u64) -> bool needs
     let want: [u32; 2] = [std.f32.round(d.mode.w.to_f32() * unit).to_u32(), std.f32.round(d.mode.h.to_f32() * unit).to_u32()]
     let has: [u32; 2] = [i.win_w, i.win_h]
     let asked: bool = d.wish.left < SIZE_QUESTIONS
+    let done: bool = asked && plat.Host.drivers().starts_with("windows/")
+    let stirs: bool = d.wish.back && now < d.wish.due && !done
     if asked && (has != d.wish.size || i.maximized != d.wish.big) {
         // No desktop maximizes a window because it was asked for a size.
-        if d.wish.changes == 0 || (d.wish.changes == 1 && i.maximized) {
+        if !stirs && (d.wish.changes == 0 || (d.wish.changes == 1 && i.maximized)) {
             d.wish.wait(.Nothing, now)
             d.wish.owed = false
             return false
         }
-        d.wish.changes -= 1
+        if d.wish.changes > 0 { d.wish.changes -= 1 }
         d.wish.size = has
         d.wish.big = i.maximized
     }
     // Without a question it has the size by chance, and the desktop may still be at work on another one. So it is right after the whole
     // screen, whose size may be the same. A maximized window need not become small for the size that it has.
-    let fits: bool = near(has, want) && (if i.maximized { !d.wish.held } else { asked && (!d.wish.full || now >= d.wish.due) })
+    let fits: bool = near(has, want) && (if i.maximized { !d.wish.held } else { asked && !stirs })
     if fits { d.wish.granted = true }
     let freed: bool = d.wish.held && !i.maximized
     if freed { d.wish.held = false }
-    let done: bool = asked && plat.Host.drivers().starts_with("windows/")
     if now < d.wish.due && !done && (!freed || fits) { return false }
     if d.wish.granted && (fits || !i.maximized) {
         // If it has another size by now, that was pulled by hand.
@@ -216,23 +250,33 @@ priv fn Desk.look_at_size(mut d: Desk, i: plat.HostInfo, now: u64) -> bool needs
         d.wish.size = if fits { has } else { want }
         return false
     }
-    if d.wish.left == 0 || (asked && d.wish.changes == 0) || done {
+    if d.wish.left == 0 || (asked && d.wish.changes == 0 && !d.wish.back) || done {
         // Refused for good, unless the desktop has not even answered about the whole screen: then it has not heard of the size either. The
         // settings keep what the player wants: the next start, another desktop or a larger screen may grant it.
         let (w, h): (u32, u32) = (std.f32.round(i.win_w.to_f32() / unit).to_u32(), std.f32.round(i.win_h.to_f32() / unit).to_u32())
-        if !near(has, want) && !d.wish.late { d.g.cx.print("The desktop keeps the window at $w x $h instead of ${d.mode.w} x ${d.mode.h}.\n") }
+        let late: bool = now < d.wish.late
+        if !near(has, want) && !late { d.g.cx.print("The desktop keeps the window at $w x $h instead of ${d.mode.w} x ${d.mode.h}.\n") }
         d.wish.wait(.Nothing, now)
-        d.wish.owed = d.wish.late
+        d.wish.owed = late
         d.wish.size = has
+        d.asked.clear()
         return false
+    }
+    if asked && d.wish.back {
+        // It has answered while it still arranged the window: once more, and no more than that.
+        d.wish.back = false
+        if d.wish.changes == 0 { d.wish.left = 1 }
     }
     d.wish.left -= 1
     d.wish.due = now + HALF_SECOND
     d.wish.granted = false
     d.wish.held = i.maximized
-    d.wish.changes = if i.maximized || d.wish.full { 2 } else { 1 }
+    d.wish.changes = if i.maximized || d.wish.back { 2 } else { 1 }
     d.wish.size = has
     d.wish.big = i.maximized
+    // Nobody sees the answer if the window has that size and will not get another one first.
+    if !near(has, want) || !d.asked.is_empty() { d.asked.push(want) }
+    d.patience = now + PATIENCE
     plat.Host.set_size(want[0], want[1]) ?? ()
     true
 }
