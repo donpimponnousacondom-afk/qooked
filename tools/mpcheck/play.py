@@ -372,18 +372,39 @@ def judge(name, g, folder, problems):
     return not problems
 
 
+def lasts(g):
+    """About how many seconds a game takes, with the start of its programs and the end."""
+    if isinstance(g, stranger.Stranger):
+        return 12
+    return min([t for t, c in g.script if c == "quit"], default=g.seconds) / g.speed + 10
+
+
+def part(chosen, k, n):
+    """Part k of n, for as many computers. The longest games come first, each into the part that has the least to do so far, so all parts take
+    about the same time, and every game is in one of them. The longest also begin first, so that none runs alone in the end."""
+    parts = [[] for _ in range(n)]
+    for name in sorted(chosen, key=lambda x: -lasts(chosen[x])):
+        min(parts, key=lambda p: sum(lasts(chosen[x]) for x in p)).append(name)
+    return {name: chosen[name] for name in parts[k - 1]}
+
+
 def main():
     import games
     a = argparse.ArgumentParser()
     a.add_argument("names", nargs="*", help="groups or games (default: all)")
     a.add_argument("--list", action="store_true")
+    a.add_argument("--part", metavar="K/N", default="1/1", help="only part K of N")
     a.add_argument("--keep", help="folder for reports and logs")
     a.add_argument("--jobs", type=int, default=3)
     o = a.parse_args()
     # A name that is also the beginning of others means only the game that is called so.
     chosen = {n: g for n, g in games.GAMES.items() if not o.names or any(n == x or x not in games.GAMES and n.startswith(x + "-") for x in o.names)}
+    k, n = map(int, o.part.split("/"))
+    if not 1 <= k <= n:
+        a.error(f"there is no part {o.part}")
+    chosen = part(chosen, k, n)
     if o.list:
-        print("\n".join(games.GAMES))
+        print("\n".join(chosen))
         return 0
     if not chosen:
         print("no such game")
