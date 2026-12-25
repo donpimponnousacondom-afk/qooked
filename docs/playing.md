@@ -30,17 +30,20 @@ Then choose Solo and New Game. The first map is a hall: three gates set the skil
 
 The words of the big menus are pictures of the game data. With the original it says Single Player instead of Solo, Multiplayer instead of Online, and Help instead of Manual.
 
+**Manual**, or F1, shows this page in short: your keys as you have set them, the mode ULTRAQOOKED, playing together, and what to do if something is not right. The help pages of the game data follow, as far as they show something.
+
 ### The alpha for Windows
 
 It is for trying, and only for Windows 11. Take the newest file among the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases) that ends in `-windows-x64.zip`; LibreQuake is inside. Unpack all of it into one folder and start `qooked.exe`. Windows warns you, because the program is not signed: click "More info", then "Run anyway".
 
 This page is written for Linux, but most of it holds for Windows too. What differs:
 
-- Settings, saved games and pictures lie in `%APPDATA%\qooked`. The file `qooked.log` beside them has the text of the console, also without `-condebug`.
+- Settings, saved games and pictures lie in `%APPDATA%\qooked`. The file `qooked.log` beside them has the text of the console, also without `-condebug`, and `server.log` that of a [server](#a-server-without-a-picture).
 - `measure.bat` does what `--measure` does, and opens the folder with the report.
 - The processor needs AVX2.
 - Of Steam it finds only the usual folders on drive C. For any other copy of Quake use `-basedir`.
-- Nobody has tried servers and network games there yet. The [roadmap](roadmap.md) says what else is missing.
+- When you let others join your game, the firewall of Windows [has a question](#multiplayer).
+- The [roadmap](roadmap.md) says what is missing.
 
 ## ULTRAQOOKED
 
@@ -56,16 +59,16 @@ In the lists of saved games these games have a `UQ` in front of the level. A sav
 
 You run at 480 units a second instead of 320. That is only where it starts:
 
-- **Hold jump.** You leave the floor again in the moment you touch it, and no landing costs speed. Every hop makes you a little faster, up to about 950.
+- **Hold jump.** You leave the floor again the moment you touch it, and no landing costs speed. Every hop makes you a little faster, up to about 950.
 - **Strafe for more.** Let go of forward, hold left, and turn the view slowly to the left while you fly; then the same to the right. This is the bunny hopping of Quake and of Counter-Strike 1.6, with twice as much room for the angle. On a long way it takes you past 1000 units a second, and further with a rocket under your feet.
 - **Steer in the air.** Forward alone bends the flight to where you look, without making you slower.
 - **Stairs do not stop you.** You glide over whatever is no higher than 24 units, on the ground and in the air, and it costs no speed. Slopes do not brake you either, not even when you land on them, and lift you a little.
-- **Doors do not stop you.** A door that opens by itself sees you coming and is open when you get there. Where your eyes get through at full speed, your shoulders do too: you slip round the frame of a door or a pillar. In a hop you also duck under a beam. Doors, lifts and trains keep up with you: they move half as fast again as well, and close as much sooner. Only a door that wants a key, a button or a shot still makes you wait.
+- **Doors do not stop you.** A door that opens by itself sees you coming and is open when you get there. Where your eyes get through at full speed, your shoulders do too: you slip round the frame of a door or a pillar. In a hop you also duck under a beam. Doors, lifts and trains keep up with you: they move half as fast again as well, and close as much sooner. Only those that carry a gun keep their old pace. Only a door that wants a key, a button or a shot still makes you wait.
 - **A late jump counts.** For a tenth of a second after a landing the floor does not brake.
 
-The view is 105 degrees wide and opens by up to 8 more when you are fast. It leans into the curves, and follows steps, edges and beams softly. If that is too much for your stomach, set `ultra_fov_speed` and `cl_rollangle` to 0.
+The view is 105 degrees wide and opens by up to 8 more when you are fast. It leans into the curves, and follows steps, edges and beams softly. If that is too much for your stomach, turn "Speed opens view" and "View roll" down to 0 under Options, ULTRAQOOKED.
 
-You also hear how fast you are. Wind sets in above 400 units a second and roars at 1400, every hop and every landing has its own sound, and walls and pillars rush past your left or right ear. The first time you pass 700, 1000 and 1300, you hear that too; get slower than 400, and you can earn it again.
+You also hear how fast you are. Wind sets in above 400 units a second and roars at 1400, every hop and every landing has its own sound, and walls and pillars rush past your left or right ear. The first time you pass 700, 1000 and 1300, you hear that too; get slower than 400, and you can earn it again. In a network game you hear the others hop as well, from where they are.
 
 And you see it. As soon as a hop is faster than running, your speed stands at the bottom right: white at first, orange from 700, red from 1000. The number jumps at every new hundred, and the bar under it is full at 1500. When you stop hopping, it goes away. At the exit of a level it comes back once more, with your highest speed.
 
@@ -77,6 +80,7 @@ You can change these under Options, ULTRAQOOKED:
 |---|---|---|
 | `ultra_fov` | 105 | field of view in the mode, unless your own `fov` is wider |
 | `ultra_fov_speed` | 8 | how many degrees speed adds, 0 keeps the view still |
+| `cl_rollangle` | 2 | how far you lean into the curves, in the normal game too |
 | `ultra_rush` | 1 | how loud your own speed is, from 0 to 1 |
 | `ultra_speed` | 1 | shows your speed while you hop, 0 does not |
 
@@ -139,7 +143,7 @@ LibreQuake's keys, which you can change under Options, Controls:
 | Tab | scores |
 | T | talk to other players |
 | F6, F9 | quick save, quick load |
-| F2, F3, F4, F5, F1 | save, load, options, multiplayer, help |
+| F2, F3, F4, F5, F1 | save, load, options, multiplayer, manual |
 | F12 | picture of the screen |
 | + and - | size of the view |
 | Pause, Esc | pause, menu |
@@ -185,7 +189,7 @@ The key left of 1 opens it. Type a command or the name of a setting. Tab complet
 | `wait` | in an alias: go on in the next frame |
 | `exec my.cfg` | runs a file of commands |
 | `writeconfig` | saves keys and settings now; it also happens when you quit |
-| `condump` | writes the text of the console into a file |
+| `condump` | writes the text of the console into a file, and says where it lies |
 | `viewpos`, `setpos 0 0 100` | where you are, go somewhere |
 | `net_stats`, `soundinfo` | numbers about network and sound |
 
@@ -270,7 +274,7 @@ These have a name, but they change nothing yet:
 
 Resolution and mode change with Options, Video, Apply, or with `vid_restart` in the console. A window that you make larger or smaller by hand keeps its size for the next start. The whole screen always has the resolution of the screen; if that is too much for your card, lower `r_renderscale`. The resolution in the settings is that of the window, and Alt+Enter brings it back.
 
-If your desktop does not grant the size that you apply, for example because the window with its title bar would be larger than the screen, the console says so, and the settings keep your choice. A desktop that lays its windows out as tiles decides itself how large they are: when a tile changes, its size becomes the resolution in the settings.
+If your desktop does not grant what you apply, for example because the window with its title bar would be larger than the screen, the console says so, and the settings keep your choice. A desktop that lays its windows out as tiles decides itself how large they are: when a tile changes, its size becomes the resolution in the settings.
 
 While you work in another window, Qooked draws 30 frames a second and is silent. A server that others play on keeps its full speed.
 
@@ -381,21 +385,29 @@ maxplayers 8        // this also sets deathmatch to 1; for coop: deathmatch 0, t
 map lqdm1
 ```
 
-**Join:** Online, Join Game. "Search for local games" finds games in your network. For others type the address, or `connect 192.0.2.7` in the console. `slist` searches there, `status` shows who plays.
+The page Start Game shows the address that others in your network can type. `status` in the console says it too, and who plays.
+
+**Join:** Online, Join Game. "Search for local games" finds games in your network. If it finds none, or the game is elsewhere, type the address under "Join game at", or `connect 192.0.2.7` in the console. `slist` searches there.
 
 **In the game:** `say hello` or the key T talks to all, `say_team` to your team. The one who runs the server can `kick NAME`, or `ban 192.0.2.7` to keep an address out.
 
-The game uses UDP port 26000; `port 27000` in the console or `-port 27000` at the start changes it. If others can't reach you from the internet, open that port in your router. Only IPv4 works.
+The game uses UDP port 26000; `port 27000` in the console or `-port 27000` at the start changes it. Friends on the internet need the address that your router has there, and the router has to forward that port to your computer. Only IPv4 works.
+
+On Windows the firewall asks when you start a game for others, or a server, for the first time: click "Allow". Until then nobody on another computer finds you. After "Cancel" it does not ask again. Then open Windows Security, Firewall & network protection, "Allow an app through firewall", and tick `qooked`. Who only joins is not asked.
 
 QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's (666) or that of the remaster (999) can join, and you can join them. To join you, they need the files of the chainsaw: copy `assets/qooked` beside `id1` there and start the other program with `-game qooked`. In our [tests](multiplayer.md) whole games ran between Qooked and QuakeSpasm's code, both ways and with all three protocols, up to 16 players, also over lines that lose packets. Nobody has tried it over the internet yet. `sv_protocol 666` helps with older programs, the default is 999. Qooked does not speak to QuakeWorld servers.
 
-### A server without a window
+### A server without a picture
 
 ```sh
 ./qooked -dedicated 8 +map lqdm1
 ```
 
-It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. If you start it with `nohup`, it goes on when its terminal is closed. If the port is in use, it says so and ends. Without `+map` it takes the map `start`. For a game against the monsters:
+It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. If you start it with `nohup`, it goes on when its terminal is closed. If the port is in use, it says so and ends.
+
+On Windows it opens a window for its text and your commands, whether a terminal, a `.bat` file or a shortcut starts it. Close that window and the server ends, as with `quit`. What it said stays in `%APPDATA%\qooked\server.log`, and what the server before said in `server.previous.log`. Text that you lead into a file or a pipe goes only there, and no window opens. Such a server ends with a `quit` through a pipe, or from the Task Manager.
+
+Without `+map` it takes the map `start`. For a game against the monsters:
 
 ```sh
 ./qooked -dedicated 4 +deathmatch 0 +coop 1 +skill 2 +map start
@@ -462,7 +474,7 @@ Mods for QuakeSpasm that need its extensions should work: more entities, big map
 | `-nosound` | no sound |
 | `-condebug` | write the text of the console into `qconsole.log` |
 | `-listen N` | play, and let up to N players join |
-| `-dedicated N` | a server for N players without a window; 8 if you leave out the number |
+| `-dedicated N` | a server for N players without a picture; 8 if you leave out the number |
 | `-port N` | the network port, 26000 |
 | `-skill N` | 0 easy to 3 nightmare |
 | `+command` | what follows is a line for the console, up to the next `+` or `-`: `+map lq_e1m1 +fov 100` |

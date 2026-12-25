@@ -26,6 +26,7 @@ combat.qc
 items.qc
 weapons.qc
 world.qc
+coop.qc                 // QOOKED: room for a party
 client.qc
 
 #ifdef __QW__

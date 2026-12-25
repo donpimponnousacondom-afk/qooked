@@ -165,6 +165,8 @@ fn ref_moves(map: str) -> u64 needs { std.sys.Fs } fails { q.Stop, std.sys.IoErr
 
 fn ref_physics(map: str) -> u64 needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
     let cx = q.Ctx.new()
+    // The C program has no such help for riders.
+    cx.cv.set(.SvGameplayfixElevators, "0")
     let sv = ref_world(mut cx, map, 200)?
     let h = Hash {}
     let nothing = sv.vm.gu(progs.G_STARTFRAME)

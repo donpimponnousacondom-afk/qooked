@@ -14,9 +14,9 @@ for game in sys.argv[2:] or sorted(x for x in os.listdir(folder) if x.startswith
         path = f"{folder}/{game}/client{i}.report"
         if not os.path.exists(path):
             break
-        maps, frames = check.read(path)
-        if not frames or not maps or not maps[-1].own:
+        maps, _ = check.read(path)
+        if not maps or not maps[-1].own:
             continue
         kind = "q" if "Qooked Initialized" in open(f"{folder}/{game}/client{i}.log", encoding="latin-1").read() else "c"
-        shown = check.smoothness(frames, maps[-1].own[-1][1][0])
+        shown = check.smoothness(maps[-1])
         print(f"{game:14} client{i} {kind}  " + "  ".join(f"{e}: {n} {100 * s:.1f}% {a:.2f} {w:.0f}" for e, (n, s, a, w) in sorted(shown.items(), key=str)))

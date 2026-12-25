@@ -48,6 +48,7 @@ pub enum Cv {
     SvAltnoclip
     SvProtocol
     SvFreezenonclients
+    SvGameplayfixElevators
     NetMessagetimeout
     // Client
     ClName
@@ -277,6 +278,8 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.SvAltnoclip, "sv_altnoclip", "1", true, false)
         cvar_def(.SvProtocol, "sv_protocol", "999", false, false)
         cvar_def(.SvFreezenonclients, "sv_freezenonclients", "0", false, false)
+        // From Ironwail: 0 nobody, as in the original, 1 players, 2 everything that stands on a lift (push_move).
+        cvar_def(.SvGameplayfixElevators, "sv_gameplayfix_elevators", "2", false, false)
         cvar_def(.NetMessagetimeout, "net_messagetimeout", "300", false, false)
         // Client
         cvar_def(.ClName, "_cl_name", "player", true, false)

@@ -17,10 +17,10 @@ Start
 Keys
 
   W A S D and mouse   walk and look around        Escape             menu
-  left mouse button   shoot                       key left of 1      console
-  Space               jump                        Alt+Enter          window or whole screen
-  1 to 8              weapons                     F12                picture
-  chainsaw            key 1, and again for the axe
+  left mouse button   shoot                       F1                 manual, with your keys
+  Space               jump                        key left of 1      console
+  1 to 8              weapons                     Alt+Enter          window or whole screen
+  chainsaw            key 1, again for the axe    F12                picture
 
   The guide for players:  https://github.com/donpimponnousacondom-afk/qooked/blob/v@VERSION@/docs/playing.md
 

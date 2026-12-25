@@ -24,6 +24,7 @@ layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo, p: plat.PadStat
     fn set_title(_title: str) {}
     fn set_icon(_argb: [u32], _side: u32) {}
     fn set_fullscreen(_on: bool) {}
+    fn restore() {}
     fn set_size(_w: u32, _h: u32) {}
     fn set_vsync(_vsync: i32) {}
     fn clipboard() -> str { "pasted é" }
@@ -180,8 +181,8 @@ enum Mood {
     Fair
     /// Everything has happened when the call returns, as on Windows.
     AtOnce
-    /// SDL as it is on Wayland: it keeps no size for a maximized window until that is small again, and it counts in units, whatever the scale of
-    /// the screen. How many pixels go into one it measures, in whole pixels.
+    /// SDL as it is on Wayland: it counts in units, whatever the scale of the screen. How many pixels go into one it measures, in whole pixels.
+    /// The desktop is Weston, and makes no window small that has not shown a picture since it came out of the whole screen.
     Wayland
     /// It gives only even numbers.
     Rounds
@@ -189,21 +190,25 @@ enum Mood {
     Tiles
     /// It has no whole screen for anybody.
     Small
+    /// A maximized window stays so, whatever the game asks for.
+    Stuck
     /// SDL itself says no to another mode.
     Broken
 }
 /// What the desktop still has to do to the window.
 @derive(Copy)
-enum Order { Fill, Leave, Shrink, Restore, Size([u32; 2]) }
+enum Order { Fill, Leave, Shrink, Restore, Settle, Size([u32; 2]) }
 
 /// The window, its desktop, and SDL between them as it is on X11: it says nothing when it drops what does not fit the state of the window,
-/// and it waits a tenth of a second for the rest.
+/// it waits a tenth of a second for the rest, and it hears of a new state a moment before the size that goes with it.
 struct Invented {
     i: plat.HostInfo = plat.HostInfo {}
     screen: [u32; 2] = [1920, 1080]
     /// The size without whole screen and maximizing.
     size: [u32; 2] = [0, 0]
     maximized: bool = false
+    /// It has shown a picture since it came out of the whole screen.
+    shown: bool = true
     now: u64 = 5_000_000_000
     awake: u64 = 0
     slow: u64 = 0
@@ -229,18 +234,20 @@ fn Invented.show(mut s: Invented, to: [u32; 2]) {
     s.i.px_h = std.f32.round(to[1].to_f32() * s.dots).to_u32()
     s.i.density = s.i.px_w.to_f32() / to[0].to_f32()
 }
-/// The size that the window comes back with.
+/// The size that belongs to its state.
 fn Invented.back(mut s: Invented) {
-    s.i.maximized = s.maximized
-    let to: [u32; 2] = if s.maximized { [s.screen[0], s.screen[1] - 30] } else { s.size }
+    let to: [u32; 2] = if s.i.fullscreen { s.screen } else if s.maximized { [s.screen[0], s.screen[1] - 30] } else { s.size }
+    if !s.i.fullscreen { s.i.maximized = s.maximized }
     s.show(to)
 }
 fn Invented.order(mut s: Invented, o: Order) { s.orders.push((std.num.max(s.now + s.slow, s.awake), o)) }
+/// The state of the window is new, and it still has its old size for a moment.
+fn Invented.then(mut s: Invented, at: u64, o: Order) { s.orders.insert(0, (if s.mood == .AtOnce { at } else { at + 30_000_000 }, o)) ?? () }
 /// The title bar comes now, and takes its height away from the window whatever that is by now.
 fn Invented.decorate(mut s: Invented) {
     s.bar = 0
     s.size[1] -= 39
-    if !s.i.fullscreen { s.back() }
+    s.back()
 }
 fn Invented.work(mut s: Invented) {
     while s.orders.len() > 0 && s.orders[0].0 <= s.now {
@@ -251,19 +258,24 @@ fn Invented.work(mut s: Invented) {
                 if s.bar > 0 { s.decorate() }
                 s.i.fullscreen = true
                 s.i.maximized = false
-                let all: [u32; 2] = s.screen
-                s.show(all)
+                s.then(at, .Settle)
             }
             .Leave => if s.i.fullscreen {
                 s.i.fullscreen = false
-                // The window still has the size of the screen for a moment.
-                if s.mood == .AtOnce { s.back() } else { s.orders.insert(0, (at + 30_000_000, .Shrink)) ?? () }
+                s.shown = false
+                // On X11 it may say only later that it is maximized as well.
+                if s.mood != .Fair { s.i.maximized = s.maximized }
+                s.then(at, .Shrink)
             }
             .Shrink => {
-                if s.bars > 0 && !s.maximized { s.size[1] += 39; s.bar = at + s.bars }
+                if s.bars > 0 && !s.maximized && s.mood != .AtOnce { s.size[1] += 39; s.bar = at + s.bars }
                 s.back()
             }
-            .Restore => { s.maximized = false; s.back() }
+            .Restore => if s.mood != .Stuck {
+                s.maximized = false
+                if !s.i.fullscreen { s.i.maximized = false; s.then(at, .Settle) }
+            }
+            .Settle => s.back()
             .Size(to) => if s.mood != .Tiles && !s.i.fullscreen && !s.i.maximized {
                 s.size = if s.mood == .Rounds { [to[0] / 2 * 2, to[1] / 2 * 2] } else { [to[0], std.num.min(to[1], s.most)] }
                 s.back()
@@ -286,7 +298,7 @@ layer Moody: plat.Host, Desktop {
     let state: std.sync.Shared<std.sync.Mutex<Invented>> = std.sync.Shared.new_mutex<Invented>(nothing_yet())
 
     fn begin(m: Mode, scale: f32, mood: Mood) { std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| { s = desktop(m, scale, mood) }) }
-    fn pass(ms: u64) { std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| { s.now += ms * 1_000_000 }) }
+    fn pass(ms: u64) { std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| { s.now += ms * 1_000_000; s.shown = true }) }
     fn doze(ms: u64) {
         std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| {
             s.awake = s.now + ms * 1_000_000
@@ -295,9 +307,27 @@ layer Moody: plat.Host, Desktop {
     }
     fn bars(ms: u64) { std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| { s.bars = ms * 1_000_000 }) }
     fn lag(ms: u64) { std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| { s.slow = ms * 1_000_000 }) }
-    fn pull(w: u32, h: u32) { std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| { if s.bar > 0 { s.decorate() }; s.maximized = false; s.size = [w, h]; s.back() }) }
+    fn pull(w: u32, h: u32) {
+        std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| {
+            if s.bar > 0 { s.decorate() }
+            s.size = [w, h]
+            if !s.maximized { s.back(); return }
+            s.maximized = false
+            s.i.maximized = false
+            let now: u64 = s.now
+            s.then(now, .Settle)
+        })
+    }
     fn fill(on: bool) { std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| { s.order(if on { .Fill } else { .Leave }) }) }
-    fn maximize() { std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| { if s.bar > 0 { s.decorate() }; s.maximized = true; s.back() }) }
+    fn maximize() {
+        std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| {
+            if s.bar > 0 { s.decorate() }
+            s.maximized = true
+            s.i.maximized = true
+            let now: u64 = s.now
+            s.then(now, .Settle)
+        })
+    }
     fn hide(on: bool) {
         std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| {
             s.i.hidden = on
@@ -336,13 +366,19 @@ layer Moody: plat.Host, Desktop {
         })
         if !ok { fail plat.HostError { why: "no such mode" } }
     }
+    fn restore() {
+        std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| {
+            s.asked.push("small ")
+            s.work()
+            if s.i.maximized && (s.shown || s.mood != .Wayland) { s.order(.Restore) }
+            s.wait()
+        })
+    }
     fn set_size(w: u32, h: u32) {
         std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| {
             s.asked.push("${w}x$h ")
             s.work()
-            let big: bool = s.i.maximized
-            if big { s.order(.Restore) }
-            if !s.i.fullscreen && (!big || s.mood != .Wayland) { s.order(.Size([w, h])) }
+            if !s.i.fullscreen && !s.i.maximized { s.order(.Size([w, h])) }
             if s.now > s.sized + 1_000_000_000 { s.wait() }
             s.sized = s.now
         })
@@ -368,7 +404,7 @@ layer Moody: plat.Host, Desktop {
     fn set_clipboard(_text: str) {}
     fn save_dir(_org: str, _app: str) -> str { "" }
     fn program_dir() -> str { "" }
-    fn drivers() -> str { std.sync.Shared.with_mutex<Invented, str>(state, |mut s: Invented| -> str { if s.mood == .AtOnce { "windows/none" } else { "x11/none" } }) }
+    fn drivers() -> str { std.sync.Shared.with_mutex<Invented, str>(state, |mut s: Invented| -> str { match s.mood { .AtOnce => "windows/none", .Wayland => "wayland/none", _ => "x11/none" } }) }
 }
 
 fn nothing_yet() -> Invented { Invented {} }
@@ -383,6 +419,10 @@ fn desktop(m: Mode, scale: f32, mood: Mood) -> Invented {
 /// The game on such a desktop, before its first picture.
 fn opens(m: Mode, scale: f32, mood: Mood) -> Desk needs { plat.Host, Desktop } {
     Desktop.begin(m, scale, mood)
+    begins(m)
+}
+/// The same on one that is there already.
+fn begins(m: Mode) -> Desk needs { plat.Host } {
     let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {}, mode: m }
     d.vsync = d.g.cx.cv.i(.VidVsync)
     put_mode(mut d.g.cx.cv, m)
@@ -397,6 +437,16 @@ fn Desk.draws(mut d: Desk, ms: u64) needs { std.sys.Host, plat.Host, gpu.Vk, ren
     let _ = d.g.frame(0.01)
     let left: qooked.gamedir.Left = qooked.gamedir.serve(mut d.g, mut d.setup)
     d.window(left.video)?
+}
+/// The player clicks twice on the title of the window, and after three pictures it has the size that goes with that.
+fn Desk.maximizes(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod, Desktop } fails { Broken } {
+    Desktop.maximize()
+    for _ in 0..3 { d.draws(16)? }
+}
+/// He makes a maximized window small again, by pulling it or with a key.
+fn Desk.shrinks_to(mut d: Desk, w: u32, h: u32) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod, Desktop } fails { Broken } {
+    Desktop.pull(w, h)
+    for _ in 0..3 { d.draws(16)? }
 }
 /// So many milliseconds of pictures. False if the settings were ever anything else than `want`.
 fn Desk.stays(mut d: Desk, want: str, ms: u64) -> bool needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod, Desktop } fails { Broken } {
@@ -418,6 +468,8 @@ fn Desk.blames(mut d: Desk, why: str, ms: u64) -> u64 needs { std.sys.Host, plat
     told
 }
 fn Desk.settings(d: Desk) -> str { "${d.g.cx.cv.i(.VidWidth)} ${d.g.cx.cv.i(.VidHeight)} ${d.g.cx.cv.i(.VidFullscreen)}" }
+/// The mouse has to rest for a while, because the window moves.
+fn Desk.settles(d: Desk) -> bool needs { plat.Host } { d.settle > plat.Host.now_ns() + 450_000_000 }
 /// What Apply in the menu does.
 fn Desk.applies(mut d: Desk, w: u32, h: u32, full: i32) { d.g.cx.cmd.add("vid_width $w; vid_height $h; vid_fullscreen $full; vid_restart\n") }
 fn Desk.alt_enter(mut d: Desk) {
@@ -425,6 +477,8 @@ fn Desk.alt_enter(mut d: Desk) {
 }
 
 const SMALL: Mode = Mode { w: 640, h: 480 }
+/// The size that the invented desktop gives a maximized window.
+const MAXIMIZED: Mode = Mode { w: 1920, h: 1050 }
 
 test "whoever leaves the whole screen for another size gets it, however long the desktop takes, and the settings keep it all the time" {
     provide { std.sys.Host, gpu.Vk, render.Pod } {
@@ -452,19 +506,25 @@ test "whoever leaves the whole screen for another size gets it, however long the
 test "a maximized window gets the size that was applied, however long the desktop takes to make it small" {
     provide { std.sys.Host, gpu.Vk, render.Pod } {
         for mood in [Mood.Fair, .Wayland] {
-            for ms in [0u64, 60, 300, 2000] {
+            for ms in [0u64, 60, 300, 2000, 6000] {
                 provide { Moody } {
                     let d: Desk = opens(SMALL, 1.0, mood)
                     assert d.keeps("640 480 0", 1000)?
-                    Desktop.maximize()
+                    d.maximizes()?
                     assert d.keeps("1920 1050 0", 1000)?
                     Desktop.doze(ms)
                     d.applies(480, 270, 0)
                     // As soon as it is small it is asked again, without a rest.
                     if ms == 0 { assert d.keeps("480 270 0", 200)? && Desktop.window() == "480x270" }
                     assert d.keeps("480 270 0", ms + 1000)? && Desktop.window() == "480x270"
+                    // That was one question. Whoever maximizes it later and makes it small again does that himself.
+                    d.maximizes()?
+                    assert d.stays("1920 1050 0", 1000)?
+                    d.shrinks_to(480, 270)?
+                    let _ = Desktop.asked()
+                    assert d.stays("480 270 0", 1000)? && Desktop.window() == "480x270" && Desktop.asked() == ""
                     // Out of the whole screen it comes back maximized, and that is no wish for another size.
-                    Desktop.maximize()
+                    d.maximizes()?
                     assert d.keeps("1920 1050 0", 1000)?
                     d.alt_enter()
                     assert d.keeps("1920 1050 1", 1000)? && Desktop.window() == "1920x1080 full"
@@ -484,9 +544,54 @@ test "a maximized window gets the size that was applied, however long the deskto
                     assert d.keeps("1920 1050 1", 1000)?
                     Desktop.doze(ms)
                     d.applies(800, 600, 0)
+                    if ms == 0 { assert d.keeps("800 600 0", if mood == .Fair { 200u64 } else { 600 })? && Desktop.window() == "800x600" }
                     assert d.keeps("800 600 0", ms + 1000)? && Desktop.window() == "800x600"
+                    // The same if the whole screen came before the desktop had made it small.
+                    d.maximizes()?
+                    assert d.stays("1920 1050 0", 1000)?
+                    Desktop.doze(ms)
+                    d.applies(700, 400, 0)
+                    d.draws(16)?
+                    d.applies(700, 400, 1)
+                    assert d.keeps("700 400 1", ms + 1000)?
+                    d.alt_enter()
+                    assert d.keeps("700 400 0", 1500)? && Desktop.window() == "700x400"
+                    d.maximizes()?
+                    assert d.stays("1920 1050 0", 1000)?
+                    d.shrinks_to(700, 400)?
+                    assert d.stays("700 400 0", 1000)? && Desktop.window() == "700x400"
                 }
             }
+        }
+        // This one was as large before, so it does not change its size when it is no longer maximized. By then the desktop has long said no.
+        provide { Moody } {
+            let d: Desk = opens(MAXIMIZED, 1.0, .Fair)
+            d.maximizes()?
+            assert d.stays("1920 1050 0", 1000)?
+            Desktop.doze(6000)
+            d.applies(640, 480, 0)
+            assert d.keeps("640 480 0", 7000)? && Desktop.window() == "640x480"
+        }
+        // This one was maximized by the desktop itself when it opened, and gets a size of the desktop's choice when that ends.
+        provide { Moody } {
+            Desktop.begin(MAXIMIZED, 1.0, .Fair)
+            Desktop.pull(1536, 840)
+            Desktop.maximize()
+            let d: Desk = begins(MAXIMIZED)
+            assert d.keeps("1920 1050 0", 1500)? && Desktop.window() == "1920x1050 maximized"
+            d.applies(800, 500, 0)
+            assert d.keeps("800 500 0", 1000)? && Desktop.window() == "800x500"
+        }
+        // Nobody is blamed for the size that it gets first, not even if SDL does not wait for the next one.
+        provide { Moody } {
+            let d: Desk = opens(SMALL, 1.0, .Fair)
+            assert d.keeps("640 480 0", 1000)?
+            Desktop.lag(300)
+            d.applies(800, 500, 0)
+            assert d.keeps("800 500 0", 300)? && Desktop.window() == "800x500"
+            d.maximizes()?
+            d.applies(700, 400, 0)
+            assert d.blames("The desktop keeps", 5000)? == 0 && d.settings() == "700 400 0" && Desktop.window() == "700x400"
         }
     }
 }
@@ -528,14 +633,15 @@ test "a quick desktop is asked once for each wish, and never without one" {
                 let d: Desk = opens(SMALL, 1.0, mood)
                 assert d.keeps("640 480 0", 5000)? && Desktop.asked() == ""
                 for step in [
-                    ("apply 800 600 0", "800x600", "800x600"), ("apply 800 600 0", "800x600", "800x600"), ("apply 800 600 1", "full", "1920x1080 full")
+                    ("apply 800 600 0", "800x600", "800x600"), ("apply 800 600 0", "", "800x600"), ("apply 800 600 1", "full", "1920x1080 full")
                     ("apply 800 600 1", "", "1920x1080 full"), ("apply 640 480 0", "window 640x480", "640x480"), ("alt", "full", "1920x1080 full")
-                    ("alt", "window", "640x480"), ("maximize", "", "1920x1050 maximized"), ("apply 640 480 0", "640x480", "640x480")
+                    ("alt", "window", "640x480"), ("maximize", "", "1920x1050 maximized"), ("apply 800 600 0", "small 800x600", "800x600")
+                    ("maximize", "", "1920x1050 maximized"), ("apply 800 600 0", "small", "800x600"), ("apply 640 480 0", "640x480", "640x480")
                 ] {
                     let (does, asked, window): (str, str, str) = step
                     let words: Vec<str> = does.split(" ")
                     if words[0] == "apply" { d.g.cx.cmd.add("vid_width ${words[1]}; vid_height ${words[2]}; vid_fullscreen ${words[3]}; vid_restart\n") }
-                    else if words[0] == "alt" { d.alt_enter() } else { Desktop.maximize() }
+                    else if words[0] == "alt" { d.alt_enter() } else { d.maximizes()? }
                     for _ in 0..300 { d.draws(16)? }
                     let (got, is): (str, str) = (Desktop.asked(), Desktop.window())
                     if got != asked || is != window { dbg("$does: asked for $got, the window is $is") }
@@ -547,20 +653,37 @@ test "a quick desktop is asked once for each wish, and never without one" {
                 assert d.keeps("1920 1080 1", 1000)?
                 let _ = Desktop.asked()
                 d.applies(1920, 1080, 0)
-                assert d.keeps("1920 1080 0", 5000)? && Desktop.asked() == "window 1920x1080" && Desktop.window() == "1920x1080"
+                assert d.keeps("1920 1080 0", 5000)? && Desktop.asked() == "window" && Desktop.window() == "1920x1080"
                 d.applies(640, 480, 0)
                 assert d.keeps("640 480 0", 1000)? && Desktop.asked() == "640x480"
                 if mood == .AtOnce { continue }
-                // Nor does one that needs a moment hear it twice. When the window changes under the pointer, the menu does not take that for a move.
+                // Nor does one that needs a moment hear it twice.
                 Desktop.doze(400)
                 d.applies(1024, 768, 0)
-                assert d.keeps("1024 768 0", 100)? && Desktop.window() == "640x480"
-                while Desktop.window() == "640x480" { d.draws(16)? }
-                d.draws(16)?
-                assert d.settle > plat.Host.now_ns() + 450_000_000
                 assert d.keeps("1024 768 0", 5000)? && Desktop.asked() == "1024x768" && Desktop.window() == "1024x768"
             }
         }
+    }
+}
+
+test "the menu does not take it for a move of the mouse when the window moves under it" {
+    provide { std.sys.Host, gpu.Vk, render.Pod, Moody } {
+        // When it opens.
+        let d: Desk = opens(SMALL, 1.0, .Fair)
+        assert d.settles()
+        assert d.keeps("640 480 0", 1000)? && !d.settles()
+        // When it gets another size, however late.
+        Desktop.doze(2000)
+        d.applies(1920, 1080, 0)
+        assert d.keeps("1920 1080 0", 1000)? && Desktop.window() == "640x480" && !d.settles()
+        while Desktop.window() == "640x480" { d.draws(16)? }
+        d.draws(16)?
+        assert d.settles()
+        // A window as large as the screen has that size there too.
+        assert d.keeps("1920 1080 0", 1000)? && !d.settles()
+        d.applies(1920, 1080, 1)
+        d.draws(16)?
+        assert d.settles()
     }
 }
 
@@ -622,16 +745,81 @@ test "a pull by hand is remembered, also right after a wish came true" {
                 assert d.keeps("700 400 1", 1000)?
                 d.alt_enter()
                 assert d.keeps("700 400 0", 1000)? && Desktop.window() == "700x400"
-                // A computer that needs almost a second for each picture is no reason to forget it.
+                // A computer that needs almost a second for each picture is no reason to forget it, once the second after the whole screen is over.
                 for (w, h) in [(800u32, 450u32), (900, 500)] {
                     d.alt_enter()
                     for _ in 0..3 { d.draws(800)? }
-                    d.alt_enter()
-                    for _ in 0..2 { d.draws(800)? }
+                    // The second time he applies the size that it comes back with.
+                    if w == 800 { d.alt_enter() } else { d.applies(800, 450, 0) }
+                    for _ in 0..3 { d.draws(800)? }
                     Desktop.pull(w, h)
                     d.draws(800)?
                     assert d.settings() == "$w $h 0" && Desktop.window() == "${w}x$h"
                 }
+            }
+        }
+    }
+}
+
+test "a pull by hand counts as soon as the window is back from the whole screen, from the taskbar or from being maximized" {
+    provide { std.sys.Host, gpu.Vk, render.Pod } {
+        for lag in [0u64, 150] {
+            for ms in [200u64, 480, 800] {
+                provide { Moody } {
+                    let d: Desk = opens(SMALL, 1.0, .Fair)
+                    assert d.keeps("640 480 0", 1000)?
+                    Desktop.lag(lag)
+                    // It comes back with its old size, and with a new one.
+                    for (w, h) in [(640u32, 480u32), (800, 500)] {
+                        d.alt_enter()
+                        assert d.keeps("640 480 1", 1000)?
+                        d.applies(w, h, 0)
+                        assert d.keeps("$w $h 0", 2 * lag + ms)? && Desktop.window() == "${w}x$h"
+                        Desktop.pull(700, h)
+                        assert d.keeps("700 $h 0", 3000)? && Desktop.window() == "700x$h"
+                        // He may also maximize it, and make it small again.
+                        for max in [true, false] {
+                            let old: str = if max { "700 $h" } else { "1920 1050" }
+                            d.alt_enter()
+                            assert d.keeps("$old 1", 1000)?
+                            d.alt_enter()
+                            assert d.keeps("$old 0", 2 * lag + ms)?
+                            if max { d.maximizes()? } else { d.shrinks_to(700, 400)? }
+                            assert d.stays(if max { "1920 1050 0" } else { "700 400 0" }, 3000)?
+                            assert Desktop.window() == (if max { "1920x1050 maximized" } else { "700x400" })
+                        }
+                        d.applies(640, 480, 0)
+                        assert d.keeps("640 480 0", 3000)? && Desktop.window() == "640x480"
+                    }
+                    Desktop.hide(true)
+                    assert d.stays("640 480 0", 1000)?
+                    Desktop.hide(false)
+                    assert d.stays("640 480 0", ms)?
+                    Desktop.pull(700, 480)
+                    assert d.keeps("700 480 0", 3000)? && Desktop.window() == "700x480"
+                    // With the size that it had before it was maximized.
+                    d.maximizes()?
+                    d.applies(700, 480, 0)
+                    assert d.keeps("700 480 0", 2 * lag + ms)? && Desktop.window() == "700x480"
+                    Desktop.pull(800, 480)
+                    assert d.keeps("800 480 0", 3000)? && Desktop.window() == "800x480"
+                }
+            }
+        }
+        // If he only makes it lower, that may be a title bar that comes late, and the game asks for its size again. After a second it is his size.
+        // No picture in between leaves the window and the settings with different ones.
+        for n in 60u64..68 {
+            provide { Moody } {
+                let d: Desk = opens(SMALL, 1.0, .Fair)
+                assert d.keeps("640 480 0", 1000)?
+                d.alt_enter()
+                assert d.keeps("640 480 1", 1000)?
+                d.applies(640, 480, 0)
+                assert d.keeps("640 480 0", 16 * n)?
+                Desktop.pull(640, 400)
+                for _ in 0..60 { d.draws(16)? }
+                let ends: str = "${Desktop.window()}, ${d.settings()}"
+                assert ends == "640x400, 640 400 0" || (n < 64 && ends == "640x480, 640 480 0")
             }
         }
     }
@@ -650,6 +838,12 @@ test "numbers that were just chosen survive a pull by hand while their vid_resta
         assert d.keeps("1000 700 0", 1000)? && Desktop.window() == "800x500"
         Desktop.pull(700, 400)
         assert d.keeps("700 400 0", 1000)?
+        // Other commands may stand behind them, and then the pull counts a little later.
+        d.g.cx.cmd.add("vid_width 1000; vid_height 700; wait; wait; wait; echo\n")
+        d.draws(16)?
+        Desktop.pull(900, 500)
+        for _ in 0..5 { d.draws(16)? }
+        assert d.stays("900 500 0", 1000)? && Desktop.window() == "900x500"
     }
 }
 
@@ -662,6 +856,10 @@ test "a desktop that gives no window a size is asked for a few seconds, and the 
         d.draws(2000)?
         d.draws(2000)?
         assert d.keeps("640 480 0", 5000)?
+        let quick: Desk = opens(SMALL, 1.0, .Tiles)
+        assert quick.keeps("640 480 0", 300)?
+        Desktop.pull(958, 1050)
+        assert quick.keeps("640 480 0", 3000)?
         d.applies(800, 600, 0)
         assert d.blames("The desktop keeps the window at 958 x 1050 instead of 800 x 600.\n", 5000)? == 1
         assert Desktop.asked() == "800x600 800x600 800x600 800x600 800x600 800x600"
@@ -671,9 +869,22 @@ test "a desktop that gives no window a size is asked for a few seconds, and the 
         assert d.keeps("800 600 1", 1000)?
         d.alt_enter()
         assert d.keeps("800 600 0", 5000)? && Desktop.asked() == "full window" && Desktop.window() == "958x1050"
-        // A tile that changes later counts like a pull.
+        // Nor if he applied the whole screen, as long as the numbers beside it are the old ones.
+        d.g.cx.out.clear()
+        d.applies(800, 600, 1)
+        assert d.keeps("800 600 1", 1000)?
+        d.alt_enter()
+        assert d.blames("The desktop keeps", 5000)? == 0 && d.settings() == "800 600 0"
+        assert Desktop.asked() == "full window" && Desktop.window() == "958x1050"
+        // A tile that changes later counts like a pull, from the moment on in which the desktop has said no.
         Desktop.pull(958, 520)
         assert d.keeps("958 520 0", 1000)?
+        d.applies(800, 600, 0)
+        d.g.cx.out.clear()
+        while !d.g.cx.out.contains("The desktop keeps") { d.draws(16)?; assert d.settings() == "800 600 0" }
+        Desktop.pull(958, 700)
+        d.draws(16)?
+        assert d.settings() == "958 700 0"
     }
 }
 
@@ -692,7 +903,7 @@ test "a desktop that cuts a size is asked once, and what the player does to the 
                     assert d.keeps("1200 700 0", 5000)? && Desktop.window() == "1200x700" && Desktop.asked() == ""
                     d.applies(1920, 1080, 0)
                     assert d.keeps("1920 1080 0", ms)? && Desktop.asked() == "1920x1080"
-                    Desktop.maximize()
+                    d.maximizes()?
                     assert d.keeps("1920 1050 0", 5000)? && Desktop.window() == "1920x1050 maximized" && Desktop.asked() == ""
                     // From maximized, and out of the whole screen.
                     d.applies(1920, 1080, 0)
@@ -704,13 +915,25 @@ test "a desktop that cuts a size is asked once, and what the player does to the 
                     let _ = Desktop.asked()
                     d.applies(1920, 1080, 0)
                     assert d.keeps("1920 1080 0", 5000)? && Desktop.window() == "1920x1075"
-                    // Right after the whole screen a desktop may only have been putting its title bar around the window, so it is asked again.
-                    assert Desktop.asked().starts_with("window 1920x1080 1920x1080") == (mood != .AtOnce)
+                    // Right after the whole screen a desktop may only have been putting its title bar around the window, so it is asked once more.
+                    assert Desktop.asked() == (if mood == .AtOnce { "window 1920x1080" } else { "window 1920x1080 1920x1080" })
+                    d.applies(640, 480, 0)
+                    assert d.keeps("640 480 0", 1000)? && Desktop.window() == "640x480"
+                    d.alt_enter()
+                    assert d.keeps("640 480 1", 1000)?
+                    d.applies(1920, 1080, 0)
+                    // For a second every change is its own doing.
+                    assert d.keeps("1920 1080 0", std.num.max(ms, 1100))?
+                    Desktop.pull(1200, 700)
+                    assert d.keeps("1200 700 0", 5000)? && Desktop.window() == "1200x700"
+                    d.applies(1920, 1080, 0)
+                    assert d.keeps("1920 1080 0", 1000)? && Desktop.window() == "1920x1075"
                     d.applies(640, 480, 1)
                     assert d.keeps("640 480 1", 1000)?
                     d.applies(1920, 1080, 0)
-                    // For half a second every change is its own doing.
-                    assert d.keeps("1920 1080 0", std.num.max(ms, 600))?
+                    // This time it changes nothing, for the window had that size before the whole screen. So the next change passes for the
+                    // answer; a window that is pulled by hand changes many times.
+                    assert d.keeps("1920 1080 0", std.num.max(ms, 1100))?
                     Desktop.pull(1300, 800)
                     d.draws(16)?
                     Desktop.pull(1200, 700)
@@ -758,6 +981,85 @@ test "a desktop that cuts a size is asked once, and what the player does to the 
             d.applies(1920, 1080, 0)
             assert d.blames("The desktop keeps the window at 1920 x 1075 instead of 1920 x 1080.\n", 5000)? == 1
             assert Desktop.window() == "1920x1075" && Desktop.asked() == "window 1920x1080 1920x1080"
+            // Its answer about one size says nothing about the next one.
+            Desktop.lag(400)
+            d.applies(1920, 1070, 0)
+            assert d.keeps("1920 1070 0", 1000)? && Desktop.window() == "1920x1070"
+            d.g.cx.out.clear()
+            d.applies(1920, 1080, 0)
+            assert d.keeps("1920 1080 0", 200)?
+            d.applies(800, 600, 0)
+            assert d.blames("The desktop keeps", 5000)? == 0 && d.settings() == "800 600 0" && Desktop.window() == "800x600"
+        }
+    }
+}
+
+/// The desktop cuts the next size, and right after that the player pulls the window to another one. True if he is believed.
+fn Desk.believes_the_player(mut d: Desk) -> bool needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod, Desktop } fails { Broken } {
+    Desktop.cut(1075)
+    Desktop.lag(0)
+    d.applies(1920, 1080, 0)
+    if !d.keeps("1920 1080 0", 300)? || Desktop.window() != "1920x1075" { return false }
+    Desktop.pull(1200, 700)
+    d.keeps("1200 700 0", 1000)?
+}
+
+test "what the desktop was asked for before says nothing about the next size" {
+    provide { std.sys.Host, gpu.Vk, render.Pod } {
+        // A size, and the whole screen right behind it. The way back takes one picture or several.
+        for ms in [0u64, 300] {
+            provide { Moody } {
+                let d: Desk = opens(SMALL, 1.0, .Fair)
+                assert d.keeps("640 480 0", 1000)?
+                Desktop.lag(300)
+                d.applies(800, 600, 0)
+                assert d.keeps("800 600 0", 100)?
+                d.alt_enter()
+                assert d.keeps("800 600 1", 1000)? && Desktop.window() == "1920x1080 full"
+                Desktop.lag(ms)
+                d.applies(800, 600, 0)
+                assert d.keeps("800 600 0", 2000)? && Desktop.window() == "800x600" && d.believes_the_player()?
+            }
+        }
+        // Two sizes, and a slow computer sees only the second one. Here that is also the size from the beginning.
+        provide { Moody } {
+            let d: Desk = opens(SMALL, 1.0, .Fair)
+            assert d.keeps("640 480 0", 1000)?
+            Desktop.pull(900, 500)
+            assert d.keeps("900 500 0", 100)?
+            Desktop.doze(300)
+            d.applies(800, 600, 0)
+            d.draws(16)?
+            d.applies(640, 480, 0)
+            d.draws(16)?
+            d.draws(400)?
+            assert d.keeps("640 480 0", 1000)? && Desktop.window() == "640x480" && d.believes_the_player()?
+        }
+        // The same right after the whole screen.
+        provide { Moody } {
+            let d: Desk = opens(Mode { full: true, ..SMALL }, 1.0, .Fair)
+            assert d.keeps("640 480 1", 1000)?
+            Desktop.lag(150)
+            d.applies(700, 400, 0)
+            d.draws(16)?
+            d.draws(60)?
+            assert Desktop.window() == "640x480"
+            d.applies(800, 600, 0)
+            d.draws(16)?
+            d.draws(400)?
+            assert d.keeps("800 600 0", 2000)? && Desktop.window() == "800x600" && d.believes_the_player()?
+        }
+        // A title bar between two answers is none, and the second answer is not the player.
+        provide { Moody } {
+            let d: Desk = opens(Mode { full: true, ..SMALL }, 1.0, .Fair)
+            Desktop.cut(1075)
+            assert d.keeps("640 480 1", 1000)?
+            Desktop.lag(900)
+            Desktop.bars(930)
+            d.applies(700, 400, 0)
+            assert d.keeps("700 400 0", 1100)?
+            d.applies(1920, 1080, 0)
+            assert d.keeps("1920 1080 0", 5000)? && Desktop.window() == "1920x1075"
         }
     }
 }
@@ -771,25 +1073,40 @@ test "a window that is maximized by hand right after a wish came true stays so" 
                     assert d.keeps("640 480 0", 1000)?
                     d.applies(800, 500, 0)
                     assert d.keeps("800 500 0", ms)? && Desktop.window() == "800x500" && Desktop.asked() == "800x500"
-                    Desktop.maximize()
+                    d.maximizes()?
                     assert d.keeps("1920 1050 0", 5000)? && Desktop.window() == "1920x1050 maximized" && Desktop.asked() == ""
                     // The same if the wish changed nothing, for the window had that size.
-                    Desktop.pull(800, 500)
-                    assert d.keeps("800 500 0", 1000)?
+                    d.shrinks_to(800, 500)?
+                    assert d.stays("800 500 0", 1000)?
                     d.applies(800, 500, 0)
                     assert d.keeps("800 500 0", ms)?
                     Desktop.pull(700, 400)
                     for _ in 0..40 { d.draws(16)? }
-                    assert d.stays("700 400 0", 1000)? && Desktop.window() == "700x400" && Desktop.asked() == "800x500"
+                    assert d.stays("700 400 0", 1000)? && Desktop.window() == "700x400"
                     Desktop.pull(800, 500)
                     assert d.keeps("800 500 0", 1000)?
                     d.applies(800, 500, 0)
-                    assert d.keeps("800 500 0", ms)? && Desktop.asked() == "800x500"
-                    Desktop.maximize()
+                    assert d.keeps("800 500 0", ms)? && Desktop.asked() == ""
+                    d.maximizes()?
                     assert d.keeps("1920 1050 0", 5000)? && Desktop.window() == "1920x1050 maximized" && Desktop.asked() == ""
                 }
             }
         }
+    }
+}
+
+test "a slow computer that sees the answer of the desktop and what the player did after it at once believes the player" {
+    provide { std.sys.Host, gpu.Vk, render.Pod, Moody } {
+        let d: Desk = opens(SMALL, 1.0, .Fair)
+        assert d.keeps("640 480 0", 1000)?
+        Desktop.doze(300)
+        d.applies(800, 500, 0)
+        d.draws(16)?
+        assert Desktop.window() == "640x480"
+        Desktop.pass(400)
+        Desktop.maximize()
+        assert d.blames("The desktop keeps", 700)? == 0
+        assert d.stays("1920 1050 0", 3000)? && Desktop.window() == "1920x1050 maximized"
     }
 }
 
@@ -810,6 +1127,15 @@ test "a window that was put away is asked nothing, and its size is nobody's wish
                 assert d.keeps("800 500 1", 5000)? && Desktop.asked() == ""
                 Desktop.hide(false)
                 assert d.stays("800 500 1", 1000)? && Desktop.asked() == "full" && Desktop.window() == "1920x1080 full"
+                if mood == .AtOnce { continue }
+                // Its title bar came in the meantime.
+                Desktop.bars(200)
+                d.applies(640, 480, 0)
+                assert d.keeps("640 480 0", 50)?
+                Desktop.hide(true)
+                assert d.stays("640 480 0", 5000)?
+                Desktop.hide(false)
+                assert d.stays("640 480 0", 2000)? && Desktop.window() == "640x480"
             }
         }
     }
@@ -820,9 +1146,29 @@ test "a desktop without a whole screen is asked a few times, and the way back is
         let d: Desk = opens(SMALL, 1.0, .Small)
         assert d.keeps("640 480 0", 1000)?
         d.alt_enter()
-        assert d.keeps("640 480 1", 10_000)? && Desktop.asked() == "full full full"
+        assert d.blames("The desktop has not given the window the whole screen.\n", 10_000)? == 1
+        assert d.settings() == "640 480 1" && Desktop.asked() == "full full full"
+        // It is still a window, and what the player does to that counts.
+        Desktop.pull(700, 400)
+        assert d.keeps("700 400 1", 1000)?
         d.alt_enter()
-        assert d.keeps("640 480 0", 1000)? && Desktop.window() == "640x480"
+        assert d.keeps("700 400 0", 1000)? && Desktop.window() == "700x400" && Desktop.asked() == ""
+        // The same if the game starts in the whole screen.
+        let first: Desk = opens(Mode { full: true, ..SMALL }, 1.0, .Small)
+        assert first.blames("The desktop has not given the window the whole screen.\n", 10_000)? == 1
+        assert first.settings() == "640 480 1" && Desktop.asked() == "full full full"
+        // One that answers after three seconds and a half gets that line too, and both wishes come true.
+        let late: Desk = opens(SMALL, 1.0, .Fair)
+        assert late.keeps("640 480 0", 1000)?
+        for (full, why) in [(true, "The desktop has not given the window the whole screen.\n"), (false, "The desktop has not taken the whole screen from the window.\n")] {
+            let want: str = "640 480 ${if full { "1" } else { "0" }}"
+            Desktop.doze(3500)
+            late.alt_enter()
+            // SDL waits a tenth of a second at each question, and that comes on top.
+            assert late.blames(why, 2600)? == 0 && late.settings() == want
+            assert late.blames(why, 5000)? == 1 && late.settings() == want
+            assert Desktop.window() == (if full { "1920x1080 full" } else { "640x480" })
+        }
         // SDL itself refuses, with a reason: then the setting goes back.
         let e: Desk = opens(SMALL, 1.0, .Broken)
         assert e.keeps("640 480 0", 1000)?
@@ -831,6 +1177,99 @@ test "a desktop without a whole screen is asked a few times, and the way back is
         e.draws(16)?
         assert e.g.cx.out.contains("The window cannot change its mode: no such mode\n")
         assert e.keeps("640 480 0", 5000)? && Desktop.asked() == "full"
+        // That was no question that is still under way.
+        Desktop.fill(true)
+        assert e.stays("640 480 0", 2000)? && Desktop.window() == "1920x1080 full" && Desktop.asked() == ""
+    }
+}
+
+test "a desktop that keeps the window maximized is asked once to make it small, and the size waits until the player does it" {
+    provide { std.sys.Host, gpu.Vk, render.Pod, Moody } {
+        let d: Desk = opens(SMALL, 1.0, .Stuck)
+        assert d.keeps("640 480 0", 1000)?
+        d.maximizes()?
+        assert d.keeps("1920 1050 0", 1000)?
+        d.applies(800, 500, 0)
+        assert d.blames("The desktop keeps the window at 1920 x 1050 instead of 800 x 500.\n", 5000)? == 1
+        assert d.settings() == "800 500 0" && Desktop.asked() == "small" && Desktop.window() == "1920x1050 maximized"
+        // A size that he pulls it to counts.
+        d.shrinks_to(700, 400)?
+        assert d.stays("700 400 0", 2000)? && Desktop.asked() == "" && Desktop.window() == "700x400"
+        // If it comes back with its old size, that is not the one that was chosen last. Another wish was another question.
+        d.maximizes()?
+        assert d.keeps("1920 1050 0", 1000)?
+        for (w, h) in [(800u32, 500u32), (800, 600)] {
+            d.applies(w, h, 0)
+            assert d.keeps("$w $h 0", 5000)? && Desktop.asked() == "small" && Desktop.window() == "1920x1050 maximized"
+        }
+        Desktop.pull(700, 400)
+        assert d.keeps("800 600 0", 2000)? && Desktop.asked() == "800x600" && Desktop.window() == "800x600"
+    }
+}
+
+test "whoever maximizes a window again that was just made small means it" {
+    provide { std.sys.Host, gpu.Vk, render.Pod } {
+        // At once, in the same second, or later.
+        for ms in [0u64, 32, 320, 1200] {
+            provide { Moody } {
+                let d: Desk = opens(SMALL, 1.0, .Fair)
+                assert d.keeps("640 480 0", 1000)?
+                d.maximizes()?
+                assert d.keeps("1920 1050 0", 1000)? && Desktop.asked() == ""
+                d.applies(800, 500, 0)
+                assert d.keeps("800 500 0", ms)? && Desktop.window() == "800x500"
+                d.maximizes()?
+                assert d.keeps("1920 1050 0", 5000)? && Desktop.window() == "1920x1050 maximized" && Desktop.asked() == "small 800x500"
+            }
+        }
+    }
+}
+
+test "a title bar that comes late takes nothing away from the size in the settings" {
+    provide { std.sys.Host, gpu.Vk, render.Pod } {
+        for ms in [10u64, 100, 430, 900] {
+            provide { Moody } {
+                let d: Desk = opens(Mode { w: 480, h: 270, full: true }, 1.0, .Fair)
+                Desktop.bars(ms)
+                assert d.keeps("480 270 1", 1000)?
+                d.applies(800, 500, 0)
+                // It gets the size back at once.
+                if ms == 100 { assert d.keeps("800 500 0", 300)? && Desktop.window() == "800x500" }
+                assert d.keeps("800 500 0", 2000)? && Desktop.window() == "800x500" && Desktop.asked() == "window 800x500 800x500"
+                // Nobody has to ask for the size that the window had before.
+                d.alt_enter()
+                assert d.keeps("800 500 1", 1000)?
+                d.alt_enter()
+                assert d.keeps("800 500 0", 2000)? && Desktop.window() == "800x500" && Desktop.asked() == "full window"
+                // It may even lose the title bar once more for a moment.
+                d.alt_enter()
+                assert d.keeps("800 500 1", 1000)?
+                d.alt_enter()
+                assert d.keeps("800 500 0", 300)?
+                for h in [539u32, 500] { Desktop.pull(800, h); assert d.keeps("800 500 0", 200)? }
+                assert d.keeps("800 500 0", 1000)?
+                Desktop.pull(700, 400)
+                assert d.keeps("700 400 0", 1000)?
+            }
+        }
+        // A slow computer sees it only with the first picture after that second.
+        provide { Moody } {
+            let d: Desk = opens(Mode { full: true, ..SMALL }, 1.0, .Fair)
+            Desktop.bars(900)
+            for _ in 0..4 { d.draws(700)? }
+            d.applies(800, 500, 0)
+            for _ in 0..10 { d.draws(700)?; assert d.settings() == "800 500 0" }
+            assert Desktop.window() == "800x500"
+            // The same if the player chooses twice, and the title bar takes its height away from his second size.
+            d.alt_enter()
+            for _ in 0..4 { d.draws(700)? }
+            Desktop.lag(150)
+            d.applies(640, 480, 0)
+            d.draws(700)?
+            d.applies(800, 600, 0)
+            for _ in 0..10 { d.draws(700)?; assert d.settings() == "800 600 0" }
+            assert Desktop.window() == "800x600"
+        }
     }
 }
 
@@ -877,6 +1316,36 @@ test "two quick changes of the mind end with the last one, although the desktop 
         assert d.keeps("800 600 0", 200)?
         d.applies(640, 480, 0)
         assert d.keeps("640 480 0", 4000)? && Desktop.window() == "640x480"
+        // Both are done with, also if nobody saw the first one: by hand every size counts.
+        Desktop.pull(480, 270)
+        assert d.keeps("480 270 0", 1000)?
+        Desktop.doze(1000)
+        d.applies(800, 600, 0)
+        d.draws(16)?
+        d.applies(640, 480, 0)
+        assert d.keeps("640 480 0", 3000)? && Desktop.window() == "640x480"
+        Desktop.pull(800, 600)
+        assert d.keeps("800 600 0", 1000)?
+        // A maximized window: another size, and then the one that it still has.
+        d.maximizes()?
+        assert d.keeps("1920 1050 0", 1000)?
+        Desktop.doze(2000)
+        d.applies(800, 600, 0)
+        assert d.keeps("800 600 0", 200)?
+        d.applies(1920, 1050, 0)
+        assert d.keeps("1920 1050 0", 5000)? && Desktop.window() == "1920x1050"
+        // Out of the whole screen for one size and then for another. That is by chance the one from before, which the window has as soon as its
+        // title bar is there, but the first one is still to come.
+        Desktop.pull(700, 400)
+        assert d.keeps("700 400 0", 1000)?
+        d.alt_enter()
+        assert d.keeps("700 400 1", 1000)?
+        Desktop.lag(1100)
+        Desktop.bars(500)
+        d.applies(800, 600, 0)
+        assert d.keeps("800 600 0", 1120)?
+        d.applies(700, 400, 0)
+        assert d.keeps("700 400 0", 5000)? && Desktop.window() == "700x400"
     }
 }
 
@@ -901,11 +1370,12 @@ fn Desk.after_pull(mut d: Desk, w: u32, h: u32, ms: u64) -> str needs { plat.Hos
 /// Wishes one after the other on such a desktop. Empty if the settings are the last wish all the time and the window is it in the end, and if
 /// every wish and every pull after that comes true.
 /// a, b: a window of 640x480 or 800x600. e: the whole screen. f: 800x600 and the whole screen. t: Alt+Enter.
-fn story(full: bool, words: str, pace: (u64, u64, u64, u64), bars: u64) -> str {
+fn story(from: Mode, words: str, pace: (u64, u64, u64, u64), bars: u64) -> str {
     let (gap, lag, nap, hand): (u64, u64, u64, u64) = pace
     provide { Moody } {
-        let want: Mode = Mode { w: 640, h: 480, full }
+        let want: Mode = from
         let d: Desk = opens(want, 1.0, .Fair)
+        if from == MAXIMIZED { Desktop.maximize() }
         Desktop.bars(bars)
         d.glances_for(1000)
         Desktop.lag(lag)
@@ -933,12 +1403,15 @@ fn story(full: bool, words: str, pace: (u64, u64, u64, u64), bars: u64) -> str {
             return if ends == "${d.mode.w}x${d.mode.h}, ${d.mode.w} ${d.mode.h} 0" { "" } else { "pulled in between $ends" }
         }
         if !d.wants(want, 5000 + 2 * lag + nap) { return "in the end the settings are ${d.settings()}" }
+        // It has three seconds.
+        if lag + nap < 2900 && d.g.cx.out.contains("The desktop") { return d.g.cx.out.clone() }
         let ends: str = "${Desktop.window()}, ${d.settings()}"
-        if ends != (if want.full { "1920x1080 full, ${want.w} ${want.h} 1" } else { "${want.w}x${want.h}, ${want.w} ${want.h} 0" }) { return ends }
+        // A maximized window has its size too, if nobody wanted another one.
+        if ends.replace(" maximized", "") != (if want.full { "1920x1080 full, ${want.w} ${want.h} 1" } else { "${want.w}x${want.h}, ${want.w} ${want.h} 0" }) { return ends }
         if want.full {
             d.alt_enter()
             d.glances_for(3000 + 3 * lag)
-            if Desktop.window() != "${want.w}x${want.h}" { return "back from the whole screen ${Desktop.window()}" }
+            if !Desktop.window().starts_with("${want.w}x${want.h}") { return "back from the whole screen ${Desktop.window()}" }
         }
         // By now the size that was asked for is one like any other.
         for (w, h) in [(700u32, 400u32), (want.w, want.h), (700, 400)] {
@@ -953,13 +1426,13 @@ test "every short order of wishes ends with the last one, on desktops of every s
     let letters: str = "abeft"
     for n in 0u64..125 {
         let words: str = "${letters[n / 25..n / 25 + 1]}${letters[n / 5 % 5..n / 5 % 5 + 1]}${letters[n % 5..n % 5 + 1]}"
-        for full in [false, true] {
+        for from in [SMALL, Mode { w: 640, h: 480, full: true }, MAXIMIZED] {
             // Milliseconds between the wishes, for each answer, of sleep at the beginning, and until a pull while the desktop is still at work.
-            for pace in [(200u64, 0u64, 0u64, 0u64), (200, 400, 0, 0), (200, 900, 0, 0), (700, 1500, 0, 0), (200, 0, 2000, 0), (200, 900, 0, 1200), (700, 1500, 0, 1200)] {
+            for pace in [(200u64, 0u64, 0u64, 0u64), (200, 400, 0, 0), (200, 900, 0, 0), (700, 1500, 0, 0), (1000, 2500, 0, 0), (200, 0, 2000, 0), (200, 900, 0, 1200), (700, 1500, 0, 300), (700, 1500, 0, 1200)] {
                 // Some desktops put the title bar around a window only a moment after it has come back from the whole screen.
-                for bars in [0u64, 90] {
-                    let ends: str = story(full, words, pace, bars)
-                    if !ends.is_empty() { dbg("$words, full $full, wishes every ${pace.0} ms, answers after ${pace.1} ms, asleep for ${pace.2} ms, pulled after ${pace.3} ms, bars $bars: $ends") }
+                for bars in [0u64, 430] {
+                    let ends: str = story(from, words, pace, bars)
+                    if !ends.is_empty() { dbg("$words from ${from.w} ${from.h} ${from.full}, wishes every ${pace.0} ms, answers after ${pace.1} ms, asleep for ${pace.2} ms, pulled after ${pace.3} ms, bars $bars: $ends") }
                     assert ends.is_empty()
                 }
             }
@@ -984,13 +1457,42 @@ test "a game that starts in the whole screen leaves it for the size in the setti
                 assert d.keeps("600 400 0", 1000)?
             }
         }
-        // He leaves it before the desktop has even filled it.
-        provide { Moody } {
-            let d: Desk = opens(Mode { w: 1024, h: 768, full: true }, 1.0, .Fair)
-            Desktop.doze(3000)
-            assert d.keeps("1024 768 1", 200)?
-            d.alt_enter()
-            assert d.keeps("1024 768 0", 5000)? && Desktop.window() == "1024x768"
+        // If the desktop makes it a window of another size, that is nobody's wish.
+        for (ms, slow) in [(0u64, 16u64), (300, 150)] {
+            provide { Moody } {
+                let d: Desk = opens(Mode { w: 1920, h: 1080, full: true }, 1.0, .Fair)
+                assert d.keeps("1920 1080 1", 1000)?
+                Desktop.pull(1022, 576)
+                Desktop.bars(ms)
+                d.alt_enter()
+                assert d.keeps("1920 1080 0", 5000)? && Desktop.window() == "1022x576"
+                // The size may come long after the state, and in several steps with a picture after each. Then the player may have his turn.
+                d.alt_enter()
+                assert d.keeps("1920 1080 1", 1000)?
+                Desktop.lag(80)
+                d.alt_enter()
+                d.draws(16)?
+                assert Desktop.window() == "1920x1080"
+                Desktop.doze(300)
+                while !Desktop.window().starts_with("1022x") { d.draws(16)? }
+                d.draws(16)?
+                for w in [900u32, 800, 682] { Desktop.pull(w, 576); d.draws(slow)? }
+                assert d.keeps("1920 1080 0", 200)? && Desktop.window() == "682x576"
+                Desktop.pull(900, 500)
+                assert d.keeps("900 500 0", 1000)? && Desktop.window() == "900x500"
+            }
+        }
+        // He leaves it before the desktop has even filled it, or before the first picture.
+        for ms in [200u64, 0] {
+            provide { Moody } {
+                let m: Mode = Mode { w: 1024, h: 768, full: true }
+                Desktop.begin(m, 1.0, .Fair)
+                Desktop.doze(3000)
+                let d: Desk = begins(m)
+                if ms > 0 { assert d.keeps("1024 768 1", ms)? && Desktop.window() == "1024x768" }
+                d.alt_enter()
+                assert d.keeps("1024 768 0", 5000)? && Desktop.window() == "1024x768"
+            }
         }
     }
 }
@@ -1012,6 +1514,44 @@ test "somebody else may fill the screen with the window and take it back, and th
         assert d.keeps("640 480 0", 1000)? && Desktop.window() == "640x480"
         Desktop.fill(true)
         assert d.stays("640 480 0", 1000)? && Desktop.window() == "1920x1080 full"
+        Desktop.fill(false)
+        assert d.stays("640 480 0", 1000)?
+        // Some desktops change the size first and then say that this is the whole screen.
+        Desktop.lag(300)
+        d.alt_enter()
+        assert d.keeps("640 480 1", 100)?
+        Desktop.pull(1920, 1080)
+        assert d.stays("640 480 1", 1000)? && Desktop.window() == "1920x1080 full"
+        Desktop.lag(0)
+        d.alt_enter()
+        assert d.keeps("640 480 0", 200)?
+        Desktop.fill(true)
+        assert d.stays("640 480 0", 1000)?
+        // What the player applies in that moment is still missing when the window comes back.
+        Desktop.fill(false)
+        assert d.stays("640 480 0", 1000)?
+        Desktop.lag(300)
+        Desktop.fill(true)
+        d.applies(800, 500, 0)
+        assert d.keeps("800 500 0", 1000)? && Desktop.window() == "1920x1080 full"
+        Desktop.fill(false)
+        assert d.stays("800 500 0", 2000)? && Desktop.window() == "800x500"
+        Desktop.lag(0)
+        Desktop.fill(true)
+        assert d.stays("800 500 0", 1000)?
+        // So is the size that he took back in that moment, for the desktop has heard of the other one.
+        Desktop.fill(false)
+        assert d.stays("800 500 0", 1000)? && Desktop.window() == "800x500"
+        Desktop.doze(500)
+        d.applies(640, 480, 0)
+        d.draws(16)?
+        Desktop.fill(true)
+        d.applies(800, 500, 0)
+        assert d.keeps("800 500 0", 1500)? && Desktop.window() == "1920x1080 full"
+        Desktop.fill(false)
+        assert d.stays("800 500 0", 2000)? && Desktop.window() == "800x500"
+        Desktop.fill(true)
+        assert d.stays("800 500 0", 1000)?
         // Whenever he does it, also in the middle of a wish, that comes true and nothing else.
         for n in 0u64..40 {
             Desktop.fill(false)

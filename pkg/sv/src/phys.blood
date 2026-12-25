@@ -11,7 +11,12 @@ pub struct Phys {
     moved: Vec<Moved> = []
     /// Somebody only tries a way (ultra.blood): nothing is touched on it, and no game code runs.
     quiet: bool = false
+    /// The movers of this map that carry a trap (ultra.blood).
+    traps: Vec<u32> = []
 }
+
+/// What a trace keeps between a player and the floor (DIST_EPSILON).
+const HAIR: f32 = 0.03125
 
 @derive(Copy)
 struct Moved { ent: u32, from: q.Vec3 }
@@ -128,7 +133,10 @@ fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -
     let primal = original
     let planes: [q.Vec3; 5] = [q.Vec3 {}; 5]
     let numplanes: u32 = 0
+    let last = q.Vec3 {}
     let time_left: f32 = time
+    let from = sv.vm.v(e, progs.E_ORIGIN)
+    let pushed: bool = false
 
     for _ in 0..4 {
         let vel = sv.vm.v(e, progs.E_VELOCITY)
@@ -164,6 +172,14 @@ fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -
         impact(mut cx, mut sv, e, hit)?
         if sv.vm.free[e] { break }
         time_left -= time_left * tr.fraction
+
+        // He moves along this wall already, but floats are not exact at one that stands at an angle. A little away from it, as in Quake 3.
+        if sv.ultraqooked && tr.normal == last {
+            sv.vm.set_v(e, progs.E_VELOCITY, sv.vm.v(e, progs.E_VELOCITY).add(tr.normal))
+            pushed = true
+            continue
+        }
+        last = tr.normal
 
         if numplanes >= MAX_CLIP_PLANES {
             sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {})
@@ -209,6 +225,8 @@ fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -
             return blocked
         }
     }
+    // Between two rocks not even that helps. With the speed that he does not have he would hang there for ever, instead of turning away.
+    if pushed && !sv.vm.free[e] && sv.vm.v(e, progs.E_ORIGIN) == from { sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {}) }
     blocked
 }
 
@@ -282,6 +300,18 @@ fn push_move(mut cx: q.Ctx, mut sv: Server, pusher: u32, movetime: f32) fails { 
         }
 
         if !test_entity_position(sv, check) { continue }
+        // The feet of a rider may be in the deck by a rounding error: where gravity is low, a step can take away exactly the hair that he
+        // stands above it, and in the original the ferry then hurts him. If he is free as much higher, he goes along, as in Ironwail.
+        let help: i32 = cx.cv.i(.SvGameplayfixElevators)
+        if riding && (help >= 2 || (help == 1 && check <= sv.maxclients)) {
+            let at = sv.vm.v(check, progs.E_ORIGIN)
+            sv.vm.set_v(check, progs.E_ORIGIN, q.v3(at.x, at.y, at.z + HAIR))
+            if !test_entity_position(sv, check) {
+                link_edict(mut cx, mut sv, check, false)?
+                continue
+            }
+            sv.vm.set_v(check, progs.E_ORIGIN, at)
+        }
         // Still inside of the pusher.
         let cmins = sv.vm.v(check, progs.E_MINS)
         if cmins.x == sv.vm.v(check, progs.E_MAXS).x { continue }
@@ -325,7 +355,7 @@ fn pushable(sv: Server, e: u32) -> bool {
 fn physics_pusher(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
     let oldltime: f32 = sv.vm.f(e, progs.E_LTIME)
     let thinktime: f32 = sv.vm.f(e, progs.E_NEXTTHINK)
-    let dt: f64 = door_time(cx, sv)
+    let dt: f64 = door_time(cx, sv, e)
     let movetime: f32 = dt.to_f32()
     if thinktime.to_f64() < oldltime.to_f64() + dt {
         movetime = thinktime - oldltime

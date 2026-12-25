@@ -205,6 +205,7 @@ pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {
 
     let text: str = sv.models.bsps[sv.world_bsp].entities.clone()
     load_entities(mut cx, mut sv, text)?
+    ultra_traps(mut sv)
     sv.active = true
     // From here on a precache is an error.
     sv.state = .Active

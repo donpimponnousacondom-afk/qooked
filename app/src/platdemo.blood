@@ -56,6 +56,7 @@ fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, st
     let at: u64 = 0
     let frame: u64 = 0
     let typing: bool = false
+    let sizes: bool = false
     let focused: bool = true
     let start: u64 = plat.Host.now_ns()
     let next: u64 = start
@@ -71,7 +72,7 @@ fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, st
                     if down {
                         if key == q.K_ESCAPE { running = false }
                         if key == q.K_F11 { plat.Host.set_fullscreen(!plat.Host.info().fullscreen)? }
-                        if key == 's' && !typing { plat.Host.set_size(800, 500)? }
+                        if key == 's' && !typing { sizes = true; plat.Host.restore()? }
                         if key == 'm' && !typing { plat.Host.grab_mouse(!plat.Host.info().grabbed)? }
                         if key == 'v' && !typing { std.sys.Stdio.write_out("clipboard ${plat.Host.clipboard()}\n")? }
                         if key == 't' {
@@ -82,6 +83,8 @@ fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, st
                 },
             }
         }
+        // A maximized window takes a size as soon as it is no longer that, and the desktop decides when.
+        if sizes && !plat.Host.info().maximized { sizes = false; plat.Host.set_size(800, 500)? }
         if input.focused != focused {
             focused = input.focused
             std.sys.Stdio.write_out("focus $focused, grabbed ${plat.Host.info().grabbed}\n")?

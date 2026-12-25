@@ -135,6 +135,7 @@ pub extern service Sdl {
     fn set_title(title: [u8]) -> bool = "plat_set_title"
     fn set_icon(argb: [u32], side: u32) -> bool = "plat_set_icon"
     fn set_fullscreen(on: bool) -> bool = "plat_set_fullscreen"
+    fn restore() -> bool = "plat_restore"
     fn set_size(w: u32, h: u32) -> bool = "plat_set_size"
     fn set_vsync(vsync: i32) = "plat_set_vsync"
     fn grab_mouse(on: bool) -> bool = "plat_grab_mouse"
@@ -157,6 +158,12 @@ pub extern service Sdl {
     fn mute_unfocused(on: bool) = "plat_mute_unfocused"
     fn save_dir(org: [u8], app: [u8]) -> Option<std.ffi.CStr> = "plat_save_dir"
     fn program_dir() -> Option<std.ffi.CStr> = "plat_program_dir"
+}
+
+/// src/windows.c: what only Windows needs. Elsewhere there is no such function, so a call stands behind `std.os.target() is .Windows`.
+@target(os: "windows")
+pub extern service Windows {
+    fn typed(mut out: [u8]) -> i64 = "plat_typed"
 }
 
 /// src/testkit.c: input made by software, for tests and for platdemo.

@@ -12,7 +12,8 @@
 //   --noise      --rounds n of random commands, settings, keys; --without NAME leaves a file or a folder ("sound/") out
 //   --loops      aliases and files that call themselves
 //   --saves, --demos   damaged saved games and demos
-// --ultra plays all of it as ULTRAQOOKED, where the random player hops through the rooms as fast as he can.
+// --ultra plays all of it as ULTRAQOOKED, where the random player hops through the rooms as fast as he can. It also counts what stopped him
+// although it should not (stops, trips, bumps, edges), when he ran on the spot (hangs), and when he left a teleporter with his old speed (strays).
 // --loud shows the console, --keep DIR writes the saved games of a fault. The exit status is 1 if anything was wrong.
 namespace qooked.soak
 

@@ -2,6 +2,48 @@
 
 What changed, for people who play Qooked and for those who build on it. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the numbers follow [Semantic Versioning](https://semver.org).
 
+## [0.3.0-alpha.9] - 2026-12-25
+
+A trial version, for Linux and Windows 11: playing together, lifts and ferries that do no harm, and a manual in the menu. Settings and saved games of 0.2.1 and of the other trial versions go on working.
+
+### Added
+
+- "Manual" in the menu, or F1, shows your keys as you have set them, how ULTRAQOOKED is played, how to play together, and what to do if something is not right. Before, five of its six pages were empty.
+- Online, Start Game shows the address that others in your network can type to join you. In the console `status` says it, also on a server without a picture.
+- ULTRAQOOKED: in a network game you hear the others hop, from where they are.
+- Windows: a server without a picture, `qooked.exe -dedicated 8 +ultraqooked 1 +map lqdm1`, opens a window for its text and your commands. `quit`, Ctrl+C or the X of the window end it, and the players are told. What it said stays in `%APPDATA%\qooked\server.log`.
+
+### Changed
+
+- Join Game: after a search that finds nothing, the cursor stands on the line for the address. The list no longer shows the game that you run yourself.
+- Options, ULTRAQOOKED has a row for "View roll", and Controls has one for the chainsaw and one for the console.
+- Windows: playing together is now tried with every version before it comes out. One of you starts a game under Online, Start Game; the others find it under Join Game, or type the address. The first time, the firewall of Windows asks the one who starts it: click "Allow", or nobody gets in from another computer.
+
+### Fixed
+
+- Coop: in a map with a single starting place, as lq_e0m1 is, everybody died on arrival, and again when two came back in the same moment. Whoever finds his place taken now stands beside it. Eight players have room in every map.
+- A thunderbolt fired under water with quad damage, beside a secret door that was still shut, ended the game with "Program error". Now it opens the door, also in games that you saved before.
+- The ferry of lq_e1m8 stopped under its passenger now and then, and cost him up to a quarter of his health. Quake itself does that too, at 60 pictures a second for example.
+- The frame rate and the clock lay on the rows of an open menu. They also lay on the ammunition of the status bar with the largest menu size, and in the styles "corners" and "minimal" on the bar that comes with the scores.
+- Options, Graphics: one step to the left of "auto" was "ultra", the slowest quality. Now "auto" is the end of the row.
+- The signs that a page of the menu goes on lay on the values of its rows.
+- After playing with the mouse, the menu opened with its cursor on any row. Now it stays where you left it.
+- `condump` did not say where it had put the text of the console.
+- A screenshot of a very large picture, or a save on a slow disk, could make a short hole in the music.
+- When somebody left a network game, the others read half a sentence too many, and whoever his last rocket still hit was killed by nobody. Now it was someone.
+- ULTRAQOOKED: a jump through a window ended at its edge if it was deep behind it. You also slip round an edge now when the wall beside you is near, or when a bevelled step begins behind it.
+- ULTRAQOOKED: slipping round an edge no longer puts you off the walkway that you hop along.
+- ULTRAQOOKED: steep rocks are steep again. You glided up along them while you fell.
+- ULTRAQOOKED: the view goes down in time before a beam that you reach while you still rise.
+- ULTRAQOOKED: whoever held jump on a lift that goes down lost health with every hop.
+- ULTRAQOOKED: whoever held jump under a leaning wall grunted up to 22 times a second.
+- ULTRAQOOKED: the shots of the moving laser guns in lq_e4m1 came out of the wall beside them.
+- ULTRAQOOKED: the speed counter can be read over lava too.
+- ULTRAQOOKED: Online, Start Game begins with the mode and the number of players of the game that you are in.
+- Network games: what a server says right before two quick changes of map still arrives.
+- "Apply" in the video menu asks a desktop that keeps the window maximized only once, and your next pull at the window counts. When the desktop does not give the whole screen, or does not take it back, the console says so.
+- Windows: a server that another program had started, with its commands through a pipe, stood still until a command came. And a server sent its messages to the players at uneven intervals.
+
 ## [0.3.0-alpha.8] - 2026-12-25
 
 A trial version, for Linux and Windows 11: what testers found in alpha 7. Settings and saved games of 0.2.1 go on working.
@@ -92,6 +134,7 @@ The first version: all of Quake, for Linux.
 - You have no body of your own yet: you cast no shadow, and mirrors do not show you.
 - No replacement textures, no music as `.mp3`, `.flac` or `.opus`, no QuakeWorld.
 
+[0.3.0-alpha.9]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.9
 [0.3.0-alpha.8]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.8
 [0.3.0-alpha.7]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.7
 [0.2.1]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.2.1

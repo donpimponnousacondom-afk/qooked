@@ -222,8 +222,8 @@ priv fn scroll(mut u: Ui, n: i32, count: i32, shown: i32) -> i32 {
 }
 /// Signs that there is more above or below.
 priv fn more_marks(mut out: Vec<q.Quad>, k: Canvas, top: i32, end: i32, count: i32, y0: f32, y1: f32) {
-    if top > 0 { m_white(mut out, k, 312.0, y0, "^") }
-    if end < count { m_white(mut out, k, 312.0, y1, "v") }
+    if top > 0 { m_white(mut out, k, 2.0, y0, "^") }
+    if end < count { m_white(mut out, k, 2.0, y1, "v") }
 }
 
 /// The sentence at the bottom, on two lines if it does not fit on one.
@@ -275,6 +275,7 @@ priv fn bind_rows() -> Vec<(str, str)> {
         ("+moveup", "swim up")
         ("+movedown", "swim down")
         ("impulse 1", "axe / chainsaw")
+        ("+melee", "chainsaw at once")
         ("impulse 2", "shotgun")
         ("impulse 3", "super shotgun")
         ("impulse 4", "nailgun")
@@ -287,11 +288,25 @@ priv fn bind_rows() -> Vec<(str, str)> {
         ("messagemode", "talk")
         ("pause", "pause")
         ("screenshot", "screenshot")
+        ("toggleconsole", "console")
         ("save quick", "quick save")
         ("load quick", "quick load")
     ]
 }
 const KEYS_SHOWN: i32 = 18
+
+/// What the key for `+speed` does. It turns the setting "Always run" around.
+priv fn speed_word(cx: q.Ctx) -> str { if cx.cv.on(.ClAlwaysrun) { "walk slowly" } else { "run" } }
+
+/// The name of a key for people. Some signs are hardly seen in the letters of the game, and "`" is another one on many keyboards.
+priv fn key_name(key: i32) -> str {
+    match key {
+        '`' => "left of 1"
+        ',' => "comma"
+        '.' => "dot"
+        _ => q.keynum_to_string(key)
+    }
+}
 
 /// M_FindKeysForCommand. The whole command must match, so "impulse 1" does not find "impulse 10".
 priv fn keys_for(u: Ui, command: str) -> Vec<i32> {
@@ -365,10 +380,11 @@ priv fn keys_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
     let end: i32 = std.num.min(top + KEYS_SHOWN, count)
     for i in top..end {
         let y: f32 = 48.0 + 8.0 * (i - top).to_f32()
-        let (command, label) = rows[i.to_u64()]
+        let command: str = rows[i.to_u64()].0.clone()
+        let label: str = if command == "+speed" { speed_word(cx) } else { rows[i.to_u64()].1.clone() }
         let names: str = ""
         for key in keys_for(u, command) {
-            let more: str = q.keynum_to_string(key)
+            let more: str = key_name(key)
             // What does not fit on the page is left out, C writes past its edge.
             if !names.is_empty() && letters(names) + letters(more) + 4 > 21 { break }
             if !names.is_empty() { names.push(" or ") }

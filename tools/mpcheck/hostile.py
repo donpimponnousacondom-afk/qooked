@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Somebody who wants to break a Quake server on 127.0.0.1.
    hostile.py PORT SECONDS KIND...
-garbage: random datagrams, and control messages with nonsense in them. crowd: connections that never say anything.
+garbage: random datagrams, and control messages with nonsense in them.
+crowd: as soon as the server has a player, connections that never say anything take all other places. One of them asks again and again. When
+the server has given it the place of another one, which was silent for five seconds, this says "now somebody may come": he will get one in the
+same way. After ten seconds of silence they all lose their places.
 player: connects properly, comes into the game and then sends commands that he may not use, broken messages and floods of talk, up to
-one message with thousands of the same command, before he is in the game or later.
+one message with thousands of the same command, before he is in the game or later. kicks: he also tries to throw others out.
 Prints what the server answered; ends with 0 unless the server stopped answering."""
 import random
 import socket
@@ -32,12 +35,14 @@ def noise(n):
     return bytes(r.randrange(256) for _ in range(n))
 
 
-LINES = [b"quit", b"map e1m1", b"changelevel lqdm2", b"restart", b"kick bot0", b"kick # 1", b"ban 127.0.0.1", b"ban", b"god", b"noclip", b"fly",
+LINES = [b"quit", b"map e1m1", b"changelevel lqdm2", b"restart", b"ban 127.0.0.1", b"ban", b"god", b"noclip", b"fly",
          b"notarget", b"give h 99999", b"give 9", b"give", b"setpos 0 0 0", b"setpos nan inf 1e39", b"sv_gravity 0", b"exec config.cfg", b"save x", b"load x",
          b"stuffcmds", b"name", b"name \"\"", b"name \"\n\x1b[31m\x07red\"", b"name " + b"x" * 900, b"name \"\xff\xfe\x80\x01\"", b"name ;quit", b"color", b"color 99999 -7",
          b"color nan", b"say", b"say \"", b"say \x1b]0;title\x07 \xff\xfe", b"say " + b"y" * 1900, b"say_team " + b"z" * 1900, b"tell", b"tell bot0", b"tell x " + b"w" * 1900,
          b"spawn", b"spawn 5", b"begin", b"prespawn", b"prespawn 77", b"status", b"ping", b"kill", b"pause", b"pause", b"%s%n%d", b"saysay", b"kickx", b"", b" ", b"\"",
          b"//", b";", b"kill;quit", b"rcon x", b"download maps/start.bsp"]
+if "kicks" in kinds:
+    LINES += [b"kick bot0", b"kick # 1"]
 
 
 class Player:
@@ -83,6 +88,25 @@ def join():
         print("refused:", d[5:60])
         time.sleep(0.3)
     return None
+
+
+def accepted(s):
+    """Asks for a place. There is no answer if the server has just taken one away from somebody who is silent."""
+    s.sendto(control(b"\x01QUAKE\0\x03"), server)
+    try:
+        return s.recv(2000)[4] == 0x81
+    except OSError:
+        return False
+
+
+def players():
+    """How many the server has. It tells its address, its name and the map first."""
+    s = udp()
+    s.sendto(control(b"\x02QUAKE\0\x03"), server)
+    try:
+        return s.recv(2000)[5:].split(b"\0", 3)[3][0]
+    except OSError:
+        return 0
 
 
 def player():
@@ -138,16 +162,20 @@ def garbage(s):
         s.sendto(d, server)
 
 
-silent = []
+silent, full = [], False
 manner = -1
 g = udp()
 while time.monotonic() < end:
     if "garbage" in kinds:
         garbage(g)
-    if "crowd" in kinds and len(silent) < 40 and time.monotonic() > begun + 2:
-        s = udp()
-        s.sendto(control(b"\x01QUAKE\0\x03"), server)
-        silent.append(s)
+    if "crowd" in kinds and not full:
+        if silent and accepted(silent[-1]):
+            print("now somebody may come", flush=True)
+            full = True
+        elif not silent and players():
+            silent = [udp() for _ in range(40)]
+            for s in silent:
+                s.sendto(control(b"\x01QUAKE\0\x03"), server)
     if "player" in kinds:
         player()
     else:

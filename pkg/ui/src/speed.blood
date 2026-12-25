@@ -82,9 +82,14 @@ priv fn speed_place(cx: q.Ctx, u: Ui, c: cl.Client, v: q.View, finished: bool) -
         at = Spot { x: std.f32.min(v.x + v.w - 8.0 * s, corner.x), y: std.f32.min(v.y + v.h - 8.0 * s, corner.y) }
         // Beside the classic bar, or above it in a narrow window, with the same air to it as to the edge of the view.
         let bar: Spot = bar_corner(cx, u, c)
-        if at.x - (SPEED_WIDE + 8.0) * s < bar.x { at.y = std.f32.min(at.y, bar.y - 8.0 * s) }
+        if at.x - (SPEED_WIDE + 8.0) * s < bar.x { at.y = std.f32.min(at.y, bar.y - (u.h - corner.y)) }
     }
     let left: f32 = at.x - SPEED_WIDE * s
+    // Frame rate and clock can have letters that are much larger than the bar. They stand above it then, and the counter above them.
+    let big: f32 = 8.0 * con_scale(cx, u)
+    for (line, _) in corner_lines(cx, u, c) {
+        if line.x < at.x && line.y < at.y && line.y + big > at.y - SPEED_TALL * s { at.y = line.y - 4.0 * s }
+    }
     let top: f32 = at.y - SPEED_TALL * s
     // A tiny view has its crosshair there, a long text comes down that far, and the console may hang over it.
     let mark: f32 = 4.0 * crosshair_scale(cx, u)
@@ -104,7 +109,7 @@ priv fn speed_set(mut u: Ui, high: f32) -> u64 {
         let (cover, w) = letter_cover(i, tall.to_u64(), pad.to_u64())
         // Wider and darker than in the trailer: here a white number has to be read on a white wall, too.
         let shade: Vec<f32> = letter_blur(cover, w, if i >= UNIT { 5.2 * k } else { 6.5 * k })
-        for v in mut shade { v = std.f32.min(v * 2.4, 1.0) * 0.65 }
+        for v in mut shade { v = std.f32.min(v * (if i >= UNIT { 6.0 } else { 2.4 }), 1.0) * 0.9 }
         set.letters.push(add_mask(mut u, "speed", w, cover))
         set.shades.push(add_mask(mut u, "speed", w, shade))
     }

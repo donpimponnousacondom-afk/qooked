@@ -51,12 +51,13 @@ priv fn sudden(way: f32, dt: f32) -> f32 {
     way * std.f32.clamp((std.f32.abs(way) / least - 1.0) * 0.5, 0.0, 1.0)
 }
 
-/// How much lower he has to be to pass below the beam that he will reach within a tenth of a second: at most a step.
+/// How much lower he has to be to pass below the beam that he will reach within a tenth of a second.
 priv fn beam_ahead(c: Client, org: q.Vec3) -> f32 {
     let v: q.Vec3 = c.st.velocity
     // One unit behind the face of a beam, its lower side is above him. In a wall there is no such side.
     let there: q.Vec3 = trace(c, .Clip, org, org.ma(0.1, v)).add(q.v3(v.x, v.y, 0.0).unit())
-    there.z - trace(c, .Clip, there.sub(q.v3(0.0, 0.0, 24.0)), there).z
+    // He ducks by a step of 24 at most, but may rise a little before he does.
+    there.z - trace(c, .Clip, there.sub(q.v3(0.0, 0.0, 28.0)), there).z
 }
 
 /// What moves the player at once, the eye does within a tenth of a second: a step lifts him, the beam of a door lets him duck, and at the edge

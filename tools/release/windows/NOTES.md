@@ -4,17 +4,20 @@ Qooked is Quake (1996), ported to the programming language [Blood](https://blood
 
 | You have | Your file (under "Assets") |
 |---|---|
-| Windows 11 | `qooked-v0.3.0-alpha.8-windows-x64.zip` |
-| Linux | `qooked-0.3.0-alpha.8-linux-x86_64-librequake.tar.gz` |
-| Linux, and your own data of Quake | `qooked-0.3.0-alpha.8-linux-x86_64.tar.gz` |
+| Windows 11 | `qooked-v0.3.0-alpha.9-windows-x64.zip` |
+| Linux | `qooked-0.3.0-alpha.9-linux-x86_64-librequake.tar.gz` |
+| Linux, and your own data of Quake | `qooked-0.3.0-alpha.9-linux-x86_64.tar.gz` |
 
 The first two hold everything: the game and the free game data of [LibreQuake](https://github.com/lavenderdotpet/LibreQuake).
 
-### New in alpha 8
+### New in alpha 9
 
-- **Doors are open when you come.** In ULTRAQOOKED, a door that opens by itself sees you coming. In alpha 7, most of them stopped every hop.
-- At the end of a level the scores stay, also when you still hold jump. Let go of the key and press it again to go on.
-- The music has no holes any more on a computer that draws only a few pictures a second, and the wind does not crackle.
+- **Playing together.** The page Start Game shows the address that your friends can type, if their search does not find you. In coop, eight of them can come into any map in the same moment. Before, some died on arrival. In ULTRAQOOKED you hear the others hop. A server without a picture has a window on Windows now, for its text and your commands.
+- **Lifts, ferries, beams.** They no longer cost health by accident, also when you hold jump on them. You come through deep windows and round close corners without a stop, and steep rocks are steep again.
+- **A manual**: press F1. It shows your keys as you have set them, how ULTRAQOOKED is played, how to play together, and what to do if something is not right.
+- The frame rate, the clock and the speed counter no longer lie on other things. All changes are in the [changelog](https://github.com/donpimponnousacondom-afk/qooked/blob/v0.3.0-alpha.9/CHANGELOG.md).
+
+New since alpha 8: a door that opens by itself sees you coming in ULTRAQOOKED, and the scores at the end of a level wait until you let go of the jump key.
 
 ### ULTRAQOOKED, the second mode
 
@@ -65,6 +68,8 @@ Please [report it](https://github.com/donpimponnousacondom-afk/qooked/issues) wi
 
 **Linux:** all tests, the comparison with the C program of 1996 for the normal game, network games of both modes, also with players who use QuakeSpasm, and the archives on two bare systems.
 
-**Windows:** the game was built on a Windows computer of GitHub and started there with a software driver for Vulkan, which draws on the processor: the title and its demos, a map, ULTRAQOOKED from the menu with hops and its music, screenshots, saved games, settings kept for the next start, other sizes of the window and the whole screen with real keys, the messages when something is missing, and the first level of `measure.bat` in a small window. The test suites were not run on Windows. Servers without a window and games over the network were not tried there.
+**Windows:** the game was built on a Windows computer of GitHub and started there with a software driver for Vulkan, which draws on the processor: the title and its demos, a map, ULTRAQOOKED from the menu with hops and its music, screenshots, saved games, settings kept for the next start, other sizes of the window and the whole screen with real keys, the messages when something is missing, and the first level of `measure.bat` in a small window.
+
+New is playing together. Two programs played ULTRAQOOKED on one computer, in a game from the menu and on a server without a picture: they found it, saw each other run, went along to the next map, left and came back, and one was killed. Another Windows, in a container with an address of its own, came in through the Windows firewall after a click on "Allow". The tests of the source code ran on Windows too, all but those that need a graphics driver. Nobody has played between two real computers with Windows yet, or over the internet.
 
 The renderer also ran on two rented server cards under Linux, an NVIDIA L4 and an RTX PRO 6000 (the same generation as the GeForce RTX 50 series). **We did not start it on a player's graphics card ourselves,** and nobody has listened to the sound from start to end.

@@ -29,15 +29,37 @@ Start
 Keys
 
   W A S D and mouse   walk and look around        Escape             menu
-  left mouse button   shoot                       key left of 1      console
-  Space               jump                        Alt+Enter          window or whole screen
-  1 to 8              weapons                     F12                picture
-  chainsaw            key 1, and again for the axe
+  left mouse button   shoot                       F1                 manual, with your keys
+  Space               jump                        key left of 1      console
+  1 to 8              weapons                     Alt+Enter          window or whole screen
+  chainsaw            key 1, again for the axe    F12                picture
 
   Picture quality is in the menu under Options, Graphics, Quality. "Auto" finds out in the first seconds of play what
   your card can do.
 
   The guide for players:  https://github.com/donpimponnousacondom-afk/qooked/blob/v@VERSION@/docs/playing.md
+
+
+Playing together
+
+  One of you starts the game:  Online, Start Game. The row "Mode" there chooses between the normal game and ULTRAQOOKED.
+  The first time, the firewall of Windows asks whether networks may reach qooked. Click "Allow", or nobody gets in from
+  another computer. After "Cancel" it does not ask again: open Windows Security, Firewall & network protection, "Allow an
+  app through firewall", and tick qooked.
+
+  The others in your network:  Online, Join Game, "Search for local games...". They are not asked anything. If the search
+  finds nothing, they type your address under "Join game at:". Your page Start Game shows it.
+
+  Friends elsewhere need the address that your house has on the Internet, not the one on that page. In the menu of your
+  router, send UDP port 26000 on to the computer with the game first; most call that "port forwarding". We have not tried
+  that yet.
+
+  A server that shows no picture and needs no player: put this line into a file server.bat in this folder and double click it.
+
+    start qooked.exe -dedicated 8 +ultraqooked 1 +map lqdm1
+
+  Its window takes commands: status, say hello, changelevel lqdm2, kick NAME. With quit, or with the X of the window, it says
+  goodbye to the players and ends.
 
 
 How fast is your card?
@@ -53,6 +75,7 @@ Your files
 
     qooked.log            what the program said at the last start, with the name of your graphics card
     qooked.previous.log   the same for the start before
+    server.log            what the last server without a picture said
     id1                   settings (config.cfg), saved games and pictures
 
   To remove Qooked, delete that folder and this one.
@@ -71,9 +94,11 @@ What was checked
 
   This version was built on a Windows computer of GitHub and started there with a software driver for Vulkan, which draws on
   the processor: the title and its demos, a map, screenshots, a saved game, settings kept for the next start, the messages
-  when something is missing, and the first level of measure.bat in a small window. Nobody listened to the sound. We did not
-  start it on a real graphics card under Windows ourselves. The test suites were not run on Windows.
-  Servers without a window (-dedicated) and games over the network were not tried on Windows.
+  when something is missing, and the first level of measure.bat in a small window. Two programs played together, in a game from
+  the menu and on a server, and a second, virtual computer came in through the firewall. The tests of the source code ran there
+  too, except those that need a graphics card.
+  Nobody listened to the sound. We did not start it on a real graphics card under Windows ourselves, and nobody has played
+  between two real computers with Windows yet, or over the Internet.
 
 
 Licences

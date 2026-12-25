@@ -76,7 +76,7 @@
 
 #define LOC_CLIENT_JOIN				" joined the server"
 #define LOC_CLIENT_EXIT_LEVEL		" exited the level"
-#define LOC_CLIENT_DISCON_A			" left the server the game with "
+#define LOC_CLIENT_DISCON_A			" left the server with "	// QOOKED: was " left the server the game with "
 #define LOC_CLIENT_DISCON_B			" frags"
 
 #else
@@ -113,7 +113,7 @@
 ==============================================================================*/
 
 #define LOC_ITEM_PICKUP_NORMAL			"You got "
-#define LOC_ITEM_PICKUP_HEALTH			"You receieve "
+#define LOC_ITEM_PICKUP_HEALTH			"You receive "	// QOOKED: was "You receieve "
 #define LOC_ITEM_PICKUP_ADD_HEALTH  	" additional health"
 
 #define LOC_ITEM_FROM_BACKPACK			" from a backpack"  // Unused..

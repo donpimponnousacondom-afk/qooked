@@ -1,0 +1,149 @@
+// What our game program does better than the one of LibreQuake that it comes from (qc/).
+namespace host
+
+test "a secret door that a discharge under water kills opens, and the game goes on" {
+    provide { std.sys.Host } {
+        // The second game was saved when such a door did not know yet what it has to do when it dies.
+        for old in [false, true] {
+            // In the water below a secret door that nobody has opened yet, with quad damage. It has 10,000 points; this takes 14,000.
+            let g: Game = saw_game(["lq_e1m4"], [], "skill 1; map lq_e1m4")?
+            g.cx.cmd.add("god; notarget; impulse 9\n")
+            let _ = frames(mut g, 20, false)
+            let hidden: Vec<(u32, q.Vec3)> = []
+            for e in alive(g, "door") { if g.sv.vm.f(e, progs.E_HEALTH) == 10000.0 { hidden.push((e, g.sv.vm.v(e, progs.E_ORIGIN))) } }
+            let dies: u32 = g.sv.vm.field("th_die") ?? 0
+            for (e, _) in hidden {
+                assert g.sv.vm.u(e, dies) != 0
+                if old { g.sv.vm.set_u(e, dies, 0) }
+            }
+            g.sv.vm.set_v(1, progs.E_ORIGIN, q.v3(-144.9, -1531.4, -306.8))
+            g.cx.cmd.add("impulse 255\n")
+            let _ = frames(mut g, 20, false)
+            g.cx.cmd.add("impulse 8\n")
+            let _ = frames(mut g, 60, false)
+            assert g.sv.vm.f(1, progs.E_WATERLEVEL) == 3.0 && g.sv.vm.f(1, progs.E_WEAPON) == 64.0
+            g.sv.vm.set_f(1, progs.E_AMMO_CELLS, 100.0)
+            g.sv.vm.set_f(1, progs.E_CURRENTAMMO, 100.0)
+            g.cx.cmd.add("+attack\n")
+            let _ = frames(mut g, 10, false)
+            g.cx.cmd.add("-attack\n")
+            let _ = frames(mut g, 60, false)
+            assert g.errors == 0 && g.sv.active && g.sv.vm.f(1, progs.E_AMMO_CELLS) == 0.0
+            let moved: u32 = 0
+            for (e, from) in hidden { if g.sv.vm.v(e, progs.E_ORIGIN) != from { moved += 1 } }
+            std.test.assert_msg(moved == 1 && hidden.len() == 1, "$moved of ${hidden.len()} secret doors move, old: $old")
+        }
+    }
+}
+
+/// Runs a function of the game program. Whether it came to its end.
+priv fn runs(mut g: Game, self_: u32, f: u32) -> bool {
+    g.sv.vm.set_gu(progs.G_SELF, self_)
+    match try sv.execute(mut g.cx, mut g.sv, f) { .Ok(_) => true, _ => false }
+}
+/// Player `e` comes in, as somebody who has just arrived or who comes back.
+priv fn come_in(mut g: Game, e: u32) -> bool {
+    let first: u32 = g.sv.vm.gu(progs.G_SETNEWPARMS)
+    let then: u32 = g.sv.vm.gu(progs.G_PUTCLIENTINSERVER)
+    runs(mut g, e, first) && runs(mut g, e, then)
+}
+
+/// What is wrong with players 1 to `n`: dead, stuck, or two in one place.
+priv fn trouble(g: Game, n: u32) -> str {
+    let out: str = ""
+    for a in 1..=n {
+        if g.sv.vm.f(a, progs.E_HEALTH) <= 0.0 { out.push(" $a is dead") }
+        if sv.test_entity_position(g.sv, a) { out.push(" $a is stuck") }
+        for b in a + 1..=n {
+            let d: q.Vec3 = g.sv.vm.v(a, progs.E_ORIGIN).sub(g.sv.vm.v(b, progs.E_ORIGIN))
+            if std.f32.abs(d.x) < 32.0 && std.f32.abs(d.y) < 32.0 && std.f32.abs(d.z) < 56.0 { out.push(" $a stands in $b") }
+        }
+    }
+    out
+}
+
+test "a party of eight has room in a map with few places, and nobody dies on arrival" {
+    provide { std.sys.Host } {
+        // One place high up in the air, one in a corridor, two on top of each other, and five close together on stairs.
+        for map in ["lq_e0m1", "lq_e2m5", "lq_e1m6", "lq_e3m3"] {
+            let g: Game = saw_game([map.clone()], ["-listen", "8"], "deathmatch 0; coop 1; skill 1; map $map")?
+            assert g.sv.active && g.sv.maxclients == 8
+            // Once more when all of them have died together, and once more while everybody is still there.
+            for time in ["at first", "after death", "on top of each other"] {
+                if time == "after death" { for e in 1u32..=8 { g.sv.vm.set_f(e, progs.E_HEALTH, 0.0) } }
+                for e in 1u32..=8 { assert come_in(mut g, e) }
+                // Those who come in kill at once, but the dead of a telefrag are counted a moment later.
+                let _ = frames(mut g, 30, false)
+                let bad: str = trouble(g, 8)
+                std.test.assert_msg(bad == "" && g.errors == 0, "$map, $time:$bad")
+            }
+        }
+    }
+}
+
+test "a party that travels together arrives together, and two who die in the same moment come back" {
+    provide { std.sys.Host } {
+        let files: q.Files = game_files("lq_e0m1")?
+        for (name, from) in [("maps/start.bsp", "data/maps/start.bsp"), ("progs.dat", "assets/qooked/progs.dat")] { files.add_file(name, std.sys.Fs.read(from)?) }
+        for n in ["v_saw.mdl", "g_saw.mdl"] { files.add_file("progs/$n", std.sys.Fs.read("assets/qooked/progs/$n")?) }
+        let lan: Lan = Lan {}
+        lan.games.push(Game.new(files.clone(), ["-dedicated", "4", "+deathmatch", "0", "+coop", "1", "+map", "start"]))
+        lan.said.push("")
+        for _ in 0..4u32 { lan.join(files) }
+        lan.run(120)
+        assert lan.playing() == 4
+        lan.say(0, "changelevel lq_e0m1")
+        lan.run(200)
+        assert lan.playing() == 4 && lan.games[0].sv.name == "lq_e0m1"
+        let bad: str = trouble(lan.games[0], 4)
+        std.test.assert_msg(bad == "", "after the journey:$bad")
+        // Who takes this way out is back at once.
+        for i in 0..5u64 { lan.said[i] = "" }
+        for i in [2u64, 3] { lan.say(i, "kill") }
+        lan.run(80)
+        assert lan.said[1].contains("bot2 committed suicide") && lan.said[1].contains("bot3 committed suicide")
+        bad = trouble(lan.games[0], 4)
+        std.test.assert_msg(bad == "", "after death:$bad")
+    }
+}
+
+test "a rocket whose owner has left is someone's" {
+    provide { std.sys.Host } {
+        let g: Game = saw_game(["lq_e1m4"], ["-listen", "8"], "deathmatch 1; map lq_e1m4")?
+        assert come_in(mut g, 2)
+        let what: u32 = g.sv.vm.field("deathtype") ?? 0
+        let rocket: i32 = g.sv.vm.new_text("rocket")
+        g.sv.vm.set_i(1, what, rocket)
+        for (name, want) in [("Ranger", " by Ranger's rocket"), ("", " by someone's rocket")] {
+            let text_at: i32 = g.sv.vm.new_text(name)
+            g.sv.vm.set_i(2, progs.E_NETNAME, text_at)
+            g.sv.vm.set_gu(progs.OFS_PARM0, 1)
+            g.sv.vm.set_gu(progs.OFS_PARM1, 2)
+            let f: u32 = g.sv.vm.function("ClientObituary") ?? 0
+            assert runs(mut g, 1, f)
+            let text: str = frames(mut g, 5, false)
+            std.test.assert_msg(text.contains(want), text)
+        }
+    }
+}
+
+/// Whether the program has this text, from its first letter to its last.
+priv fn says(program: Vec<u8>, text: str) -> bool {
+    let want: Vec<u8> = q.to_bytes(text)
+    for i in 1..program.len() - want.len() {
+        if program[i - 1] != 0 || program[i + want.len()] != 0 { continue }
+        let same: bool = true
+        for j in 0..want.len() { if program[i + j] != want[j] { same = false; break } }
+        if same { return true }
+    }
+    false
+}
+
+test "who leaves a server leaves the server, or the game, but not both" {
+    provide { std.sys.Host } {
+        let ours: Vec<u8> = std.sys.Fs.read("assets/qooked/progs.dat")?
+        assert says(ours, " left the server with ") && !says(ours, " left the server the game with ")
+        // The slip is still in theirs. When it is not, the change in qc/localized_text.qc can go.
+        assert says(std.sys.Fs.read("data/progs.dat")?, " left the server the game with ")
+    }
+}

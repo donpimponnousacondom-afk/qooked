@@ -27,9 +27,6 @@ pub struct Desk {
     /// What the window should be, and how far it is from that: play_window.blood.
     mode: Mode = Mode {}
     wish: Wish = Wish {}
-    /// The sizes that the desktop was asked for and has not given yet, the oldest first, and until when they are expected.
-    asked: Vec<[u32; 2]> = []
-    patience: u64 = 0
     /// Until then the window moves under the mouse and not the mouse over the window.
     settle: u64 = 0
     vsync: i32 = 1
@@ -300,7 +297,7 @@ fn Desk.take_input(mut d: Desk) needs { plat.Host } {
     let held: bool = d.input.is_down(q.K_MOUSE1)
     // First the place, then the click that means it.
     if d.input.resized || plat.Host.now_ns() < d.settle { ui.mouse_rests(mut d.g.ui, d.input.mouse_x, d.input.mouse_y) }
-    if !d.grab { ui.menu_mouse(mut d.g.cx, mut d.g.ui, d.input.mouse_x, d.input.mouse_y, held) }
+    if d.grab { ui.mouse_rests(mut d.g.ui, d.input.mouse_x, d.input.mouse_y) } else { ui.menu_mouse(mut d.g.cx, mut d.g.ui, d.input.mouse_x, d.input.mouse_y, held) }
     let acts: Vec<plat.Action> = std.mem.take(mut d.input.acts)
     for a in acts {
         match a {
@@ -332,8 +329,7 @@ fn Desk.fit(mut d: Desk) needs { plat.Host } {
     if i.px_w == 0 || i.px_h == 0 || (i.px_w == d.w && i.px_h == d.h) { return }
     d.w = i.px_w
     d.h = i.px_h
-    // The desktop answers late.
-    if d.wish.waits != .Nothing { d.settle = plat.Host.now_ns() + HALF_SECOND }
+    d.settle = plat.Host.now_ns() + HALF_SECOND
     d.g.resize(d.w.to_f32(), d.h.to_f32())
     d.g.cx.dprint("Window ${d.w} x ${d.h}\n")
 }

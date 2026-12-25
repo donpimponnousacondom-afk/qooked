@@ -55,6 +55,7 @@ The [guide for players](docs/playing.md) explains the settings, network games, s
 | 1 | chainsaw, and again for the axe |
 | 2 to 8, mouse wheel | the other weapons |
 | F6, F9 | quick save, quick load |
+| F1 | the manual: your keys as you have set them, the mode ULTRAQOOKED, playing together |
 | F12 | picture of the screen |
 | ` (left of 1) | console |
 | Alt+Enter | whole screen or window |

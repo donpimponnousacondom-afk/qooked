@@ -654,6 +654,7 @@ void() PutClientInServer =
 	modelindex_player = self.modelindex;
 
 	setsize (self, VEC_HULL_MIN, VEC_HULL_MAX);
+	Coop_MakeRoom ();	// QOOKED
 
 	self.view_ofs = '0 0 22';
 
@@ -1510,6 +1511,7 @@ void(entity targ, entity attacker) ClientObituary =
 	local	float	attacker_weapon;
 
 	local	string	deathstring, deathstring2;
+	local	string	killer;		// QOOKED
 
 	local	float	on_team;
 
@@ -1531,6 +1533,9 @@ void(entity targ, entity attacker) ClientObituary =
 #endif
 
 	deathstring = deathstring2 = string_null;
+	killer = attacker.netname;	// QOOKED: whoever has left while his rocket still flew has no name any more
+	if (killer == "")
+		killer = "someone";
 
 	rnum = random();
 
@@ -1642,7 +1647,7 @@ void(entity targ, entity attacker) ClientObituary =
 			{
 				logfrag (attacker, attacker);
 				attacker.frags = attacker.frags - 1; 
-				bprint (PRINT_MEDIUM, attacker.netname);
+				bprint (PRINT_MEDIUM, killer);	// QOOKED
 				bprint (PRINT_MEDIUM, LOC_TEAMKILL_SQUISH);
 				bprint (PRINT_MEDIUM, "\n");
 				return;
@@ -1651,7 +1656,7 @@ void(entity targ, entity attacker) ClientObituary =
 			{
 				bprint (PRINT_MEDIUM, targ.netname);
 				bprint (PRINT_MEDIUM, LOC_DEATH_SQUISH2);
-				bprint (PRINT_MEDIUM, attacker.netname);
+				bprint (PRINT_MEDIUM, killer);	// QOOKED
 				bprint (PRINT_MEDIUM, "\n");
 				logfrag (attacker, targ);
 				attacker.frags = attacker.frags + 1;
@@ -1720,7 +1725,7 @@ void(entity targ, entity attacker) ClientObituary =
 				else
 					deathstring = LOC_TEAMKILL_4;
 
-				bprint (PRINT_MEDIUM, attacker.netname);
+				bprint (PRINT_MEDIUM, killer);	// QOOKED
 				bprint (PRINT_MEDIUM, deathstring);
 				bprint (PRINT_MEDIUM, "\n");
 				attacker.frags = attacker.frags - 1;
@@ -1911,7 +1916,7 @@ void(entity targ, entity attacker) ClientObituary =
 							}
 							else {
 								// This one flips the order of attacker and target
-								bprint (PRINT_MEDIUM, attacker.netname);
+								bprint (PRINT_MEDIUM, killer);	// QOOKED
 								bprint (PRINT_MEDIUM, LOC_DEATH_ROCKET_LAUNCHER_Q3A);
 								bprint (PRINT_MEDIUM, targ.netname);
 								bprint (PRINT_MEDIUM, LOC_DEATH_ROCKET_LAUNCHER_Q3B);
@@ -1959,7 +1964,7 @@ void(entity targ, entity attacker) ClientObituary =
 
 				bprint (PRINT_MEDIUM, targ.netname);
 				bprint (PRINT_MEDIUM, deathstring);
-				bprint (PRINT_MEDIUM, attacker.netname);
+				bprint (PRINT_MEDIUM, killer);	// QOOKED
 				bprint (PRINT_MEDIUM, deathstring2);
 				bprint (PRINT_MEDIUM, "\n");
 			}

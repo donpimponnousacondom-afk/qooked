@@ -309,9 +309,12 @@ priv fn Game.show(mut g: Game) {
     }
     if g.searching {
         g.ui.servers.clear()
-        for s in g.net.found() { g.ui.servers.push([s.name.clone(), s.map.clone(), "${s.users}/${s.max_users}", s.address.clone()]) }
+        // The game that runs here stays out of the list: nobody can join himself, and to try it would end the game.
+        for s in g.net.found() { if s.address != "local" { g.ui.servers.push([s.name.clone(), s.map.clone(), "${s.users}/${s.max_users}", s.address.clone()]) } }
         g.searching = g.net.searching(g.cx.realtime)
     }
+    if g.ui.wants_addresses { g.ui.wants_addresses = false; g.net.look_again() }
+    if g.ui.dest == .Menu && g.ui.menu.page == .NewGame { g.ui.addresses = g.net.reached_at() }
 }
 
 /// The engine of a chainsaw goes with the player who holds it, and ends when he has left. C leaves a sound where it began, which

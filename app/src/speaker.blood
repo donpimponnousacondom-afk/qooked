@@ -19,24 +19,30 @@ priv const SLOW: [str; 14] = [
     "map", "changelevel", "load", "restart", "playdemo", "timedemo", "demos", "startdemos", "game", "connect", "reconnect", "randmap", "vid_restart", "record"
 ]
 
-/// Whether one of the commands that wait is a slow one. The same words may stand in a chat or in a name.
-fn waits_for_slow(text: str) -> bool {
+/// Commands that hold the picture up for a moment: a file has to reach the disk, or a picture of the whole screen to be packed.
+priv const BRIEF: [str; 3] = ["save", "screenshot", "stop"]
+/// Seconds of sound that wait for the card, and before such a command. As much later comes the sound of whatever happens right after it.
+priv const USUAL: f64 = 0.05
+priv const MORE: f64 = 0.2
+
+/// Whether one of the commands that wait is one of `words`. The same words may stand in a chat or in a name.
+fn waits_for(text: str, words: [str]) -> bool {
     // Nearly always the text is empty, but it can also be a long file.
     let small: str = std.text.ascii_lower_str(text)
     let any: bool = false
-    for word in SLOW { if small.contains(word) { any = true } }
+    for word in words { if small.contains(word) { any = true } }
     if !any { return false }
     let b: q.CmdBuf = q.CmdBuf { text: text.clone() }
     while b.next_line() is .Some(line) {
         let a: q.Args = q.tokenize(line)
-        for word in SLOW { if a.len() > (if word == "record" { 2 } else { 0 }) && q.same_nocase(a.argv[0], word) { return true } }
+        for word in words { if a.len() > (if word == "record" { 2 } else { 0 }) && q.same_nocase(a.argv[0], word) { return true } }
     }
     false
 }
 
 /// The next frame may take long: a map is being loaded.
 priv fn loads(g: host.Game) -> bool {
-    g.ui.loading || (g.cl.cls.state == .Connected && g.cl.cls.signon < 4) || waits_for_slow(g.cx.cmd.text)
+    g.ui.loading || (g.cl.cls.state == .Connected && g.cl.cls.signon < 4) || waits_for(g.cx.cmd.text, SLOW)
 }
 
 /// Before the game's frame. `past` is the length of the last one in seconds.
@@ -59,7 +65,8 @@ fn Speaker.look_ahead(mut s: Speaker, mut g: host.Game) {
 }
 
 priv fn Speaker.fill(mut s: Speaker, mut g: host.Game, past: f64) needs { plat.Host } {
-    let n: u64 = s.stock.missing(plat.Host.queued(), past)
+    let least: f64 = if waits_for(g.cx.cmd.text, BRIEF) { MORE } else { USUAL }
+    let n: u64 = s.stock.missing(plat.Host.queued(), past, least)
     if n == 0 { return }
     s.pcm = Vec.filled(n * 2, 0.0)
     g.mixer.mix(mut s.pcm)

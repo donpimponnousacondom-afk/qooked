@@ -65,7 +65,7 @@ test "a game by menu: new, save, load, multiplayer, setup, controls, quit" {
         assert g.cl.st.scores[0].name == "ranger"
 
         // A key for the zoom.
-        open_at(mut g, "menu_keys", 27)
+        open_at(mut g, "menu_keys", 28)
         tap(mut g, [q.K_ENTER, 'z'])
         settle(mut g, 1)
         assert ui.binding(g.ui, 'z') == "+zoom"

@@ -23,6 +23,10 @@ const ULTRA_STEP: f32 = 24.0
 /// The edge of a door frame or of a pillar that covers no more of a player than this does not stop him: he slips round it. It is half of his
 /// box, so whoever flies at a door gets through if his eyes do.
 const ULTRA_EDGE: f32 = 16.0
+/// A floor so little below him is the one that he runs on or hops over (no hop is higher than 46), and so much lower it may be beside an edge.
+const ULTRA_NEAR: f32 = 64.0
+/// Where there is no floor in this depth, there is none.
+const ULTRA_DEEP: f32 = 1000.0
 /// A fast player moves in parts of at most this length, so that every step of a stair is a step of its own. But never in more than eight: on
 /// a slow server, a very fast one takes longer parts.
 const ULTRA_PART: f32 = 8.0
@@ -35,13 +39,31 @@ const ULTRA_TOUCH: f32 = 30.0
 const ULTRA_SIGHT: f32 = 1.0
 /// A door that would not be open in time goes up to this many times as fast as it usually does in the mode.
 const ULTRA_HURRY: f32 = 3.0
+/// The hardest landing that costs no health.
+const HARMLESS: f32 = -650.0
 /// Doors that started open, and doors that each touch turns round: they would close in front of him. Both are bits of `spawnflags`.
 const ODD_DOORS: i32 = 1 | 32
 
-/// The time that passes in this frame for doors, lifts and trains. They keep up with the players: half as fast again, and as much sooner back,
-/// so that whoever had to hurry through a door has to hurry as much as in the normal game.
-fn door_time(cx: q.Ctx, sv: Server) -> f64 {
-    if sv.ultraqooked { cx.frametime * ULTRA_SPEED.to_f64() } else { cx.frametime }
+/// The time that passes in this frame for the door, lift or train `e`. They keep up with the players: half as fast again, and as much sooner
+/// back, so that whoever had to hurry through a door has to hurry as much as in the normal game.
+fn door_time(cx: q.Ctx, sv: Server, e: u32) -> f64 {
+    if sv.ultraqooked && !sv.phys.traps.contains(e) { cx.frametime * ULTRA_SPEED.to_f64() } else { cx.frametime }
+}
+
+/// Finds the movers that carry a trap: they have its name. The game program fires it at places and times that fit the pace of 1996, so they keep
+/// that pace. Otherwise the shots of the sweeping laser guns in lq_e4m1 would come out of the wall beside them.
+fn ultra_traps(mut sv: Server) {
+    sv.phys.traps = []
+    if !sv.ultraqooked { return }
+    let names: Vec<str> = []
+    for e in 1..sv.vm.num_edicts {
+        if sv.vm.free[e] || !sv.vm.s(e, progs.E_CLASSNAME).starts_with("trap_") { continue }
+        let name: str = sv.vm.s(e, progs.E_TARGETNAME)
+        if name != "" { names.push(name) }
+    }
+    for e in 1..sv.vm.num_edicts {
+        if !sv.vm.free[e] && is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_PUSH) && names.contains(sv.vm.s(e, progs.E_TARGETNAME)) { sv.phys.traps.push(e) }
+    }
 }
 
 /// Opens the door that he will be at in a moment. One that opens by itself does so for whoever comes within 60 units, and for who hops that is an
@@ -209,8 +231,23 @@ fn ultra_walk(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
         check_velocity(mut cx, mut sv, e)
     }
     if sv.vm.free[e] { return }
-    let on_ground = ent_flags(sv, e) & q.FL_ONGROUND != 0
-    if on_ground && !was_on_ground && c < sv.clients.len() { sv.clients[c].landed_at = sv.time }
+    if ent_flags(sv, e) & q.FL_ONGROUND == 0 || c >= sv.clients.len() { return }
+    let floor: u32 = ent_in(sv, e, progs.E_GROUNDENTITY)
+    let height: f32 = sv.vm.v(floor, progs.E_ORIGIN).z
+    if !was_on_ground {
+        sv.clients[c].landed_at = sv.time
+        // The game program measures a fall by the speed of the player alone. On a lift that sinks, every hop ends deeper than it began, and the
+        // last one perhaps when the lift already stands: a hop there is no fall that hurts. Whoever comes from elsewhere meets a floor that
+        // gives way by its own speed. For a lift that is a lot, for a button that sinks under his feet almost nothing.
+        let sinks: f32 = std.f32.min(sv.vm.v(floor, progs.E_VELOCITY).z, 0.0)
+        let hop: bool = floor == sv.clients[c].floor && height < sv.clients[c].floor_at
+        if sv.vm.field("jump_flag") is .Some(fall) {
+            let speed: f32 = sv.vm.f(e, fall)
+            sv.vm.set_f(e, fall, if hop { std.f32.max(speed, HARMLESS) } else { speed - sinks })
+        }
+    }
+    sv.clients[c].floor = floor
+    sv.clients[c].floor_at = height
 }
 
 /// Where a player is, how he moves and what he stands on: all that a try changes.
@@ -233,12 +270,6 @@ fn set_stance(mut sv: Server, e: u32, s: Stance) {
     sv.vm.set_u(e, progs.E_GROUNDENTITY, s.floor)
 }
 
-/// Whether nothing stands between `from` and `to` for his box.
-fn ultra_free(sv: Server, e: u32, from: q.Vec3, to: q.Vec3) -> bool {
-    let t = move_ent(sv, e, from, to, q.MOVE_NORMAL)
-    t.fraction == 1.0 && !t.startsolid
-}
-
 /// Tries a slide from `from` for `time` seconds. Nothing is touched on it: a teleporter or a monster would act for a way that he may not take.
 fn ultra_try(mut cx: q.Ctx, mut sv: Server, e: u32, from: q.Vec3, vel: q.Vec3, time: f32) -> i32 fails { q.Stop } {
     sv.vm.set_v(e, progs.E_ORIGIN, from)
@@ -258,8 +289,9 @@ fn ultra_part(mut cx: q.Ctx, mut sv: Server, e: u32, dt: f32, ground: bool, step
     let hit = fly_move(mut cx, mut sv, e, dt, mut wall)?
     let way = sv.vm.v(e, progs.E_ORIGIN).sub(old.org)
     if sv.vm.free[e] || !is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_WALK) || way.length() > old.vel.length() * dt + 1.0 { return false }
-    // Where slopes lean towards each other the slide may find no way at all.
-    if hit & 10 != 0 || (ground && flat_speed(way) < flat_speed(old.vel) * dt * 0.25) {
+    // Along what leans he may slide, as long as it costs him nothing.
+    let braked: bool = flat_speed(sv.vm.v(e, progs.E_VELOCITY)) < flat_speed(old.vel) * 0.98
+    if hit & 2 != 0 || (hit & 8 != 0 && braked) {
         if steps { ultra_over(mut cx, mut sv, e, old, dt, ground)? }
     } else if ent_flags(sv, e) & q.FL_ONGROUND != 0 { ultra_slope(mut sv, e, old.vel) }
     true
@@ -295,10 +327,11 @@ fn ultra_over(mut cx: q.Ctx, mut sv: Server, e: u32, old: Stance, dt: f32, groun
         let from = move_ent(sv, e, old.org, old.org.add(q.v3(0.0, 0.0, up)), q.MOVE_NORMAL).endpos
         let _ = ultra_try(mut cx, mut sv, e, from, ahead.scale(speed), dt)?
         let there = stance(sv, e)
-        let tr = move_ent(sv, e, there.org, there.org.add(q.v3(0.0, 0.0, old.org.z + rise - from.z)), q.MOVE_NORMAL)
+        let back = q.v3(0.0, 0.0, old.org.z + rise - from.z)
+        let tr = move_ent(sv, e, there.org, there.org.add(back), q.MOVE_NORMAL)
         let end: f32 = if tr.fraction < 1.0 { tr.normal.z } else { 1.0 }
-        // An edge and an arch have an end. A slope that is too steep and a wall that leans go on, for more than the length of his own box.
-        if std.f32.abs(end) <= 0.7 && !ultra_free(sv, e, there.org, there.org.ma(32.0, ahead)) { continue }
+        // An edge and an arch have an end. A slope that is too steep and a wall that leans go on.
+        if std.f32.abs(end) <= 0.7 && !ultra_clear(mut cx, mut sv, e, there.org, ahead, back)? { continue }
         let gain: f32 = ultra_gain(old, there, ahead, dt)
         if gain <= most || tr.allsolid { continue }
         most = gain
@@ -308,20 +341,38 @@ fn ultra_over(mut cx: q.Ctx, mut sv: Server, e: u32, old: Stance, dt: f32, groun
         let z: f32 = if lands { 0.0 } else if end > 0.0 { old.vel.z } else { std.f32.min(old.vel.z, 0.0) }
         let flags: i32 = int_of(slid.flags) & ~q.FL_ONGROUND
         if lands { flags |= q.FL_ONGROUND }
-        best = Stance { org: tr.endpos, vel: q.v3(there.vel.x, there.vel.y, z), flags: flags.to_f32(), floor: if lands { tr.ent ?? 0 } else { slid.floor } }
+        best = Stance {
+            org: tr.endpos
+            vel: q.v3(there.vel.x, there.vel.y, z)
+            flags: flags.to_f32()
+            floor: if lands { tr.ent ?? 0 } else { slid.floor }
+        }
     }
     set_stance(mut sv, e, best)
-    // A dead stop, perhaps only because floats are not exact where two walls meet. Whoever falls gets on without help.
-    if flat_speed(best.org.sub(old.org)) >= 0.03125 || (!ground && sv.vm.f(e, progs.E_WATERLEVEL) < 2.0) { return }
+    // A dead stop on foot, perhaps only because floats are not exact where two walls meet.
+    if !ground || flat_speed(best.org.sub(old.org)) >= 0.03125 { return }
     sv.phys.quiet = true
-    let stuck: bool = try_unstick(mut cx, mut sv, e, old.vel)? == 7
+    let _ = try_unstick(mut cx, mut sv, e, old.vel)?
     sv.phys.quiet = false
-    // A swimmer still rises or sinks along the wall.
-    if stuck && !ground { set_stance(mut sv, e, best) }
+}
+
+/// Whether he gets on from `from` for more than the length of his own box, and finds nothing steep in his way when he then moves by `back`.
+fn ultra_clear(mut cx: q.Ctx, mut sv: Server, e: u32, from: q.Vec3, ahead: q.Vec3, back: q.Vec3) -> bool fails { q.Stop } {
+    let _ = ultra_try(mut cx, mut sv, e, from, ahead.scale(40.0), 1.0)?
+    let on = sv.vm.v(e, progs.E_ORIGIN)
+    let next = move_ent(sv, e, on, on.add(back), q.MOVE_NORMAL).normal
+    on.sub(from).dot(ahead) >= 36.0 && (std.f32.abs(next.z) > 0.7 || next.dot(ahead) >= 0.0)
 }
 
 /// How far along `ahead` he has come, and will come in the next part of the way.
 fn ultra_gain(old: Stance, now: Stance, ahead: q.Vec3, dt: f32) -> f32 { now.org.sub(old.org).dot(ahead) + now.vel.dot(ahead) * dt }
+
+/// How far below his feet the floor is when he is at `at`. Lava and slime are no floor.
+fn ultra_depth(sv: Server, e: u32, at: q.Vec3) -> f32 {
+    let low = move_ent(sv, e, at, at.sub(q.v3(0.0, 0.0, ULTRA_DEEP)), q.MOVE_NORMAL)
+    let c: i32 = point_contents(sv, low.endpos.sub(q.v3(0.0, 0.0, 20.0)))
+    if low.fraction == 1.0 || c == q.CONTENTS_LAVA || c == q.CONTENTS_SLIME { ULTRA_DEEP * 2.0 } else { at.z - low.endpos.z }
+}
 
 /// He has lost a good part of his speed on the way from `old`. If it was only an edge, and beside it there is room for his whole box, he is put
 /// there with the speed he had: so he slips round the frame of a door, or a pillar. False: it is a wall.
@@ -330,21 +381,22 @@ fn ultra_edge(mut cx: q.Ctx, mut sv: Server, e: u32, old: Stance) -> bool fails 
     // Whoever only slides along a wall goes on sliding.
     if speed < 200.0 || flat_speed(sv.vm.v(e, progs.E_VELOCITY)) > speed * 0.7 { return false }
     let slid = stance(sv, e)
-    let ahead = q.v3(old.vel.x, old.vel.y, 0.0).scale(40.0 / speed)
+    let ahead = q.v3(old.vel.x, old.vel.y, 0.0).scale(1.0 / speed)
     let left = q.v3(-old.vel.y, old.vel.x, 0.0).scale(ULTRA_EDGE / speed)
-    let deep = q.v3(0.0, 0.0, -64.0)
-    let floor: bool = !ultra_free(sv, e, old.org, old.org.add(deep))
+    let below: f32 = ultra_depth(sv, e, old.org)
+    // Behind the edge a runner needs a near floor. Whoever flies through a window wants down there, but not into lava or slime.
+    let most: f32 = if int_of(old.flags) & q.FL_ONGROUND != 0 { ULTRA_NEAR } else { ULTRA_DEEP }
     for i in 1..9 {
         for side in [left, left.scale(-1.0)] {
             let _ = ultra_try(mut cx, mut sv, e, old.org, side.scale(i.to_f32() / 8.0), 1.0)?
             let there = sv.vm.v(e, progs.E_ORIGIN)
+            // Nobody is put off the walkway that he runs or hops along.
+            if below <= ULTRA_NEAR && ultra_depth(sv, e, there) > below + ULTRA_NEAR { continue }
             // Behind the edge there may be a step.
             for up in [0.0f32, ULTRA_STEP] {
                 let from = move_ent(sv, e, there, q.v3(there.x, there.y, there.z + up), q.MOVE_NORMAL).endpos
-                let _ = ultra_try(mut cx, mut sv, e, from, ahead, 1.0)?
-                let end = sv.vm.v(e, progs.E_ORIGIN)
-                // Not off a ledge: if there is a floor below him, there has to be one behind the edge.
-                if end.sub(from).dot(ahead) < 36.0 * 40.0 || (floor && ultra_free(sv, e, end, end.add(deep))) { continue }
+                if !ultra_clear(mut cx, mut sv, e, from, ahead, there.sub(from))? { continue }
+                if below <= most && ultra_depth(sv, e, sv.vm.v(e, progs.E_ORIGIN)) > most { continue }
                 set_stance(mut sv, e, Stance { org: there, vel: old.vel, flags: old.flags, floor: old.floor })
                 return true
             }

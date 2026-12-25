@@ -23,6 +23,10 @@ pub struct Ui {
     /// Servers in the local network, for the menu: name, map, players, address.
     pub servers: Vec<[str; 4]> = []
     pub wants_servers: bool = false
+    /// What others type to join a game of this machine, for the page Start Game. The host fills it while that page is open, and looks
+    /// anew when `wants_addresses` is set.
+    pub addresses: Vec<str> = []
+    pub wants_addresses: bool = false
     /// SCR_BeginLoadingPlaque: shows the "loading" picture.
     pub loading: bool = false
     /// Set by `screenshot`: the host takes a picture after this frame.

@@ -98,7 +98,8 @@ test "Tab knows a game that was saved a moment ago" {
         g.wants.clear()
         let quiet: str = frames(mut g, 1, false)
         assert !quiet.contains("done.") && !quiet.contains("Dumped")
-        assert said(mut g, "condump", 2) == "|Dumped console text to condump.txt.|"
+        g.cx.files.save_dir = "/home/player/.local/share/qooked/id1"
+        assert said(mut g, "condump", 2) == "|Dumped console text to /home/player/.local/share/qooked/id1/condump.txt|"
         g.key(q.K_TAB, true)
         g.key(q.K_TAB, false)
         assert g.ui.saved == ["Boss", "other.txt", "lost"]

@@ -45,7 +45,10 @@ test "a window opens without a display and says what it is" {
             assert Host.info().vsync == 0
             Host.set_size(800, 500)?
             assert Host.info().win_w == 800
-            assert Host.program_dir()?.ends_with("/")
+            // Nobody maximizes a window here, so SDL cannot make one small again either, and says so.
+            let why: str = try { Host.restore()?; "" } catch { HostError { why } => why }
+            assert why == "restoring the window: That operation is not supported"
+            assert Host.program_dir()?.ends_with(if std.os.target() is .Windows { "\\" } else { "/" })
         }
         // Closed: nothing is left that Vulkan could draw into, and it opens again.
         assert Sdl.vk_hooks() == 0

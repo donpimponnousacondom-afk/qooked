@@ -508,3 +508,25 @@ test "a farewell arrives although an earlier message and the farewell itself get
     while now < until { w.step(now, mut a, mut b); now += 0.02 }
     assert !a.is_leaving()
 }
+
+test "the addresses for others: the local network first, and those of virtual machines only if there is nothing else" {
+    let n: Net = Net.new()
+    assert n.reached_at().is_empty()
+    for (own, told) in [
+        // Containers, a home network, a tunnel between friends.
+        ("172.17.0.1 192.168.1.5 100.101.102.103", "192.168.1.5 100.101.102.103")
+        // A server at a provider.
+        ("203.0.113.9 10.0.0.7", "10.0.0.7 203.0.113.9")
+        // Two computers on one cable, and one where nobody gives out addresses.
+        ("192.168.0.1", "192.168.0.1")
+        ("169.254.7.7 192.168.56.1", "169.254.7.7 192.168.56.1")
+        ("169.254.7.7 192.168.1.5", "192.168.1.5")
+    ] {
+        n.own.clear()
+        for a in own.split(" ") { n.own.push(parse_ip(a) ?? 0) }
+        std.test.assert_msg(std.text.join(n.reached_at(), " ") == told, "$own: ${std.text.join(n.reached_at(), " ")}")
+    }
+    n.set_port(27000)
+    n.own = [0xc0a8_0105]
+    assert n.reached_at() == ["192.168.1.5:27000"]
+}

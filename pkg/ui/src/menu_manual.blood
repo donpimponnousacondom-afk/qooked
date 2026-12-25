@@ -1,0 +1,293 @@
+// The manual (F1). First pages of our own, with the keys that this player really has, and then those of the game data, gfx/help0.lmp to
+// help5.lmp. The original's tell about 1996. Of LibreQuake's only the first has something to say so far, and the empty ones are left out.
+namespace ui
+
+/// A page is as large as the help of the original, 40 letters by 25 lines, with a frame of one letter and the air of another.
+const MANUAL_WIDE: i32 = 36
+const MANUAL_X: f32 = 16.0
+/// Where the text begins and the line under it with the number of the page.
+const MANUAL_Y: f32 = 26.0
+const MANUAL_END: f32 = 184.0
+/// Where the keys stand on the first page.
+const MANUAL_KEYS_X: f32 = 152.0
+const MANUAL_PAGES: i32 = 5
+/// As many pages the game data can have.
+const DATA_PAGES: i32 = 6
+
+/// Names in one row: the first, and as many more as fit into `most` letters. If `all` of them count, dots stand for the rest.
+priv fn in_a_row(names: Vec<str>, most: i32, all: bool) -> str {
+    let out: str = ""
+    for i in 0..names.len() {
+        let next: str = if i == 0 { names[i].clone() } else { "$out, ${names[i]}" }
+        let dots: i32 = if all && i + 1 < names.len() { 3 } else { 0 }
+        if i > 0 && letters(next) + dots > most { return if all { "$out..." } else { out } }
+        out = next
+    }
+    out
+}
+
+/// Whether a key does this, alone or among other things: "impulse 7; +attack".
+priv fn does(bound: str, command: str) -> bool {
+    if command.ends_with(" quick") { return quick(bound, command) is .Some(_) }
+    for part in bound.split(";") { if std.text.trim(part) == command { return true } }
+    false
+}
+
+/// The keys for a command on the keyboard and the mouse, or those on a gamepad if there are no others. Letters and keys with a name come
+/// first: "hold comma" is understood, but a comma is no use if there is an A as well.
+priv fn keys_first(u: Ui, command: str) -> Vec<i32> {
+    let keys: Vec<i32> = []
+    let signs: Vec<i32> = []
+    let pads: Vec<i32> = []
+    for n in 0..q.MAX_KEYS {
+        let key: i32 = n.to_i32()
+        if !does(binding(u, key), command) { continue }
+        if on_gamepad(key) { pads.push(key) } else if is_sign(key) { signs.push(key) } else { keys.push(key) }
+    }
+    for key in signs { keys.push(key) }
+    if keys.is_empty() { pads } else { keys }
+}
+priv fn on_gamepad(key: i32) -> bool { key >= q.K_LTHUMB && key <= q.K_RTRIGGER }
+priv fn is_sign(key: i32) -> bool { key > 32 && key < 127 && !(key >= '0' && key <= '9') && !(key >= 'a' && key <= 'z') }
+
+/// The keys for a command in plain words.
+priv fn key_words(u: Ui, command: str, most: i32) -> str {
+    let names: Vec<str> = []
+    for key in keys_first(u, command) { names.push(key_word(key)) }
+    in_a_row(names, most, false)
+}
+
+priv fn key_word(key: i32) -> str {
+    match key {
+        q.K_MOUSE1 => "left button"
+        q.K_MOUSE2 => "right button"
+        q.K_MOUSE3 => "middle button"
+        q.K_MOUSE4 => "mouse button 4"
+        q.K_MOUSE5 => "mouse button 5"
+        q.K_MWHEELUP => "wheel up"
+        q.K_MWHEELDOWN => "wheel down"
+        _ => if key >= 'a' && key <= 'z' { std.text.ascii_upper_str(q.keynum_to_string(key)) } else { key_name(key) }
+    }
+}
+
+/// The first key for a command, for the middle of a sentence. Whoever has none reads what it is called under Options, Controls.
+priv fn one_key(u: Ui, command: str, purpose: str) -> str {
+    let words: str = key_words(u, command, 1)
+    if words.is_empty() { "\"$purpose\"" } else { words }
+}
+
+/// The first key for each of these.
+priv fn one_each(u: Ui, commands: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for command in commands { out.push(key_words(u, command, 1)) }
+    out
+}
+
+/// What to walk with, in `most` letters.
+priv fn walking(cx: q.Ctx, u: Ui, most: i32) -> str {
+    let keys: Vec<str> = one_each(u, ["+forward", "+moveleft", "+back", "+moveright"])
+    if keys == ["", "", "", ""] {
+        let gamepad: bool = false
+        for key in q.K_LTHUMB..=q.K_RTRIGGER { if !binding(u, key).is_empty() { gamepad = true } }
+        return if !gamepad { "" } else if cx.cv.on(.JoySwapmovelook) { "right stick" } else { "left stick" }
+    }
+    if keys == ["UPARROW", "LEFTARROW", "DOWNARROW", "RIGHTARROW"] { return "arrow keys" }
+    // The keys of 1996: the arrows walk and turn, and two others step aside.
+    if one_each(u, ["+forward", "+left", "+back", "+right"]) == ["UPARROW", "LEFTARROW", "DOWNARROW", "RIGHTARROW"] {
+        let aside: str = "arrows, ${keys[1]}, ${keys[3]}"
+        return if keys[1].is_empty() || keys[3].is_empty() || letters(aside) > most { "arrow keys" } else { aside }
+    }
+    let all: str = std.text.trim(std.text.join(keys, " "))
+    if letters(all) > most { key_words(u, "+forward", most) } else { all }
+}
+
+/// The first page: what a key is for, and which one it is.
+priv fn manual_keys(cx: q.Ctx, u: Ui) -> Vec<(str, str)> {
+    let most: i32 = ((304.0 - MANUAL_KEYS_X) / 8.0).to_i32()
+    let weapons: Vec<str> = []
+    for n in 2..=8i32 {
+        let word: str = key_words(u, "impulse $n", 1)
+        if !word.is_empty() { weapons.push(word) }
+    }
+    let others: str = if weapons == ["2", "3", "4", "5", "6", "7", "8"] { "2 to 8" } else { in_a_row(weapons, most, true) }
+    // If these two do not fit, they are called as on the page of the controls: the buttons of a mouse have short names there.
+    let quick: Vec<str> = []
+    let short: Vec<str> = []
+    for command in ["save quick", "load quick"] {
+        let keys: Vec<i32> = keys_first(u, command)
+        quick.push(if keys.is_empty() { "no key" } else { key_word(keys[0]) })
+        short.push(if keys.is_empty() { "no key" } else { key_name(keys[0]) })
+    }
+    if letters(quick[0]) + letters(quick[1]) + 2 > most { quick = short }
+    let saves: str = if quick == ["no key", "no key"] { "" } else if letters(quick[0]) + letters(quick[1]) + 1 == most { "${quick[0]} ${quick[1]}" } else { in_a_row(quick, most, true) }
+    let walk: str = walking(cx, u, most)
+    let out: Vec<(str, str)> = [("walk", if walk.is_empty() { "no key yet" } else { walk })]
+    let rows: Vec<(str, str)> = [
+        ("attack", "+attack")
+        ("jump, swim up", "+jump")
+        ("swim down", "+movedown")
+        (speed_word(cx), "+speed")
+        ("chainsaw, axe", "impulse 1")
+        ("chainsaw at once", "+melee")
+        ("other weapons", "")
+        ("next weapon", "impulse 10")
+        ("previous weapon", "impulse 12")
+        ("zoom", "+zoom")
+        ("scores", "+showscores")
+        ("talk", "messagemode")
+        ("quick save, load", "")
+        ("screenshot", "screenshot")
+        ("console", "toggleconsole")
+    ]
+    for (label, command) in rows {
+        let words: str = if !command.is_empty() { key_words(u, command, most) } else if label == "other weapons" { others.clone() } else { saves.clone() }
+        out.push((label.clone(), if std.text.trim(words).is_empty() { "no key yet" } else { words }))
+    }
+    out
+}
+
+/// Title and paragraphs of the other pages.
+priv fn manual_text(cx: q.Ctx, u: Ui, page: i32) -> (str, Vec<str>) {
+    // The words of the big menus are pictures of the game data, and the original has others than LibreQuake.
+    let quake: bool = cx.files.has("maps/e1m1.bsp")
+    let online: str = if quake { "Multiplayer" } else { "Online" }
+    let start: str = if quake { "New Game" } else { "Start Game" }
+    let jump: str = one_key(u, "+jump", "jump / swim up")
+    let ahead: str = one_key(u, "+forward", "walk forward")
+    let left: str = one_key(u, "+moveleft", "step left")
+    let right: str = one_key(u, "+moveright", "step right")
+    match page {
+        1 => ("ULTRAQOOKED", [
+            "Alone: ${if quake { "Single Player" } else { "Solo" }}, ULTRAQOOKED. With others: $online, $start, Mode."
+            "Hold $jump: you leave the floor the moment you touch it, and every hop makes you faster."
+            "Faster still: let go of $ahead, hold $left and turn slowly to the left while you fly. Then $right, to the right."
+            "Stairs, beams and most doors do not stop you. Your speed stands at the bottom right."
+            "Too fast for your stomach? Options, ULTRAQOOKED."
+        ])
+        2 => ("PLAYING TOGETHER", [
+            "One of you starts the game: $online, $start. The settings there count for everybody. If Windows asks about networks, click Allow."
+            "The others: $online, ${if quake { "Join a Game" } else { "Join Game" }}, Search for local games."
+            "If the list stays empty, type the address there that you see on the page $start of the first computer."
+            "Over the internet: type the address of the first one's router. It has to forward UDP port 26000 to that computer."
+            "All of you need the same levels."
+        ])
+        3 => ("IF SOMETHING IS NOT RIGHT", [
+            "Slow: Options, Graphics, Quality medium, or low without rays. Then a smaller Render scale."
+            "Dark: Options, Video, Brightness."
+            "Small letters: Options, Video, Menu size, a larger number."
+            "Dizzy: Options, Graphics, Motion blur, and Options, Game, View bob and View roll."
+            "Broken: tell us what you did and what the console says. The command condump writes that into a file and says where."
+            "github.com/donpimponnousacondom-afk/ qooked/issues"
+        ])
+        _ => ("WHO COOKED THIS", [
+            "Quake: id Software, 1996. The code has been free since 1999."
+            "The free levels, monsters and sounds: LibreQuake, by lavenderdotpet and many others."
+            "Much of the code follows QuakeSpasm, vkQuake, DarkPlaces and Quake II RTX."
+            "Almost all of it is written in Blood, blood-lang.org."
+            "The file with the credits names everybody. Qooked $VERSION is free software (GPL 2 or later) and comes without any warranty."
+        ])
+    }
+}
+
+/// Breaks a paragraph into lines.
+priv fn broken(s: str, wide: i32) -> Vec<str> {
+    let out: Vec<str> = []
+    let line: str = ""
+    for word in s.split(" ") {
+        if !line.is_empty() && letters(line) + 1 + letters(word) > wide {
+            out.push(line.clone())
+            line = ""
+        }
+        if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    out.push(line)
+    out
+}
+
+/// Pages of the game data that show something, by their numbers. Those that look like another one hold nothing but their frame.
+priv fn data_pages(mut cx: q.Ctx) -> Vec<i32> {
+    let there: Vec<(i32, q.Pic)> = []
+    for n in 0..DATA_PAGES {
+        if cx.files.find("gfx/help$n.lmp").is_none() { continue }
+        if model.load_pic(mut cx, "gfx/help$n.lmp") is .Some(p) { there.push((n, p)) }
+    }
+    let out: Vec<i32> = []
+    for (n, p) in there {
+        let twin: bool = false
+        for (other, o) in there { if other != n && alike(p, o) { twin = true } }
+        if !twin { out.push(n) }
+    }
+    out
+}
+
+/// Fewer than one pixel in a hundred differs: the number of the page is no more than that.
+priv fn alike(a: q.Pic, b: q.Pic) -> bool {
+    if a.w != b.w || a.h != b.h { return false }
+    let n: u64 = 0
+    for i in 0..a.pixels.len() { if a.pixels[i] != b.pixels[i] { n += 1 } }
+    n * 100 < a.pixels.len()
+}
+
+/// Opens the manual. Its pages from the game data are looked at only once: other data comes with a new `Ui`.
+priv fn open_manual(mut cx: q.Ctx, mut u: Ui) {
+    if u.menu.data_pages.is_none() { u.menu.data_pages = .Some(data_pages(mut cx)) }
+    u.menu.help_page = 0
+    show(mut u, .Help)
+}
+
+priv fn manual_pages(u: Ui) -> i32 { MANUAL_PAGES + (u.menu.data_pages ?? []).len().to_i32() }
+
+/// M_Help_Key. A click turns the page too, on the sign "<" at the bottom left back.
+priv fn manual_key(mut u: Ui, key: i32) {
+    let n: i32 = u.menu.help_page
+    let k: i32 = if key == q.K_MOUSE1 { if at(u) == 1 { q.K_LEFTARROW } else { q.K_RIGHTARROW } } else { key }
+    if k == q.K_ESCAPE { show(mut u, .Main); return }
+    if k == q.K_UPARROW || k == q.K_RIGHTARROW || k == q.K_MWHEELDOWN || is_enter(k) { n += 1 }
+    if k == q.K_DOWNARROW || k == q.K_LEFTARROW || k == q.K_MWHEELUP { n -= 1 }
+    if n == u.menu.help_page { return }
+    let all: i32 = manual_pages(u)
+    u.menu.help_page = (n + all) % all
+    u.menu.entersound = true
+}
+
+/// M_Help_Draw
+priv fn manual_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
+    let n: i32 = u.menu.help_page
+    let from_data: Vec<i32> = u.menu.data_pages.clone() ?? []
+    // The first place that holds the pointer counts.
+    hot(mut u, k, 80.0, MANUAL_END - 8.0, 80.0, 24.0, 1)
+    hot(mut u, k, 0.0, 0.0, 320.0, 200.0, 0)
+    let mark: str = "< ${n + 1} of ${manual_pages(u)} >"
+    if n >= MANUAL_PAGES {
+        let page: i32 = from_data.get((n - MANUAL_PAGES).to_u64()) ?? 0
+        m_pic(mut cx, mut u, mut out, k, "gfx/help$page.lmp", 0.0, 0.0)
+        // Whoever leaves pages out covers their own numbers.
+        if from_data.len().to_i32() == DATA_PAGES { return }
+        fill(mut out, k.px(96.0), k.py(MANUAL_END - 3.0), 128.0 * k.s, 13.0 * k.s, black_alpha(1.0))
+        m_mid(mut out, k, MANUAL_END, mark, true)
+        return
+    }
+    m_box(mut cx, mut u, mut out, k, 0.0, 0.0, 38, 23)
+    m_mid(mut out, k, MANUAL_END, mark, false)
+    let y: f32 = MANUAL_Y
+    if n == 0 {
+        m_mid(mut out, k, 12.0, "KEYS", true)
+        for (label, names) in manual_keys(cx, u) {
+            m_print(mut out, k, MANUAL_X, y, label)
+            m_white(mut out, k, MANUAL_KEYS_X, y, names)
+            y += 9.0
+        }
+        m_print(mut out, k, MANUAL_X, y + 2.0, "To change them: Options, Controls.")
+        return
+    }
+    let (title, parts) = manual_text(cx, u, n)
+    m_mid(mut out, k, 12.0, title, true)
+    for part in parts {
+        for line in broken(part, MANUAL_WIDE) {
+            m_print(mut out, k, MANUAL_X, y, line)
+            y += 9.0
+        }
+        y += 4.0
+    }
+}

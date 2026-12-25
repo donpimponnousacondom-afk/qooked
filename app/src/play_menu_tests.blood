@@ -1,0 +1,31 @@
+// The menu over a game in which the mouse was used.
+namespace qooked.play
+
+/// Where every letter of the page stands, its cursor among them.
+fn Desk.page(mut d: Desk) -> str {
+    let quads: Vec<q.Quad> = []
+    ui.menu_draw(mut d.g.cx, mut d.g.ui, d.g.cl, mut quads)
+    let out: str = ""
+    for s in quads { out.push("${s.x} ${s.y} ") }
+    out
+}
+
+test "a menu that opens after playing with the mouse keeps its cursor on the first row, wherever the hidden pointer is" {
+    let d: Desk = Desk { g: host.Game.new(q.Files.new(), []), o: qooked.Options {}, setup: qooked.gamedir.Setup {} }
+    d.g.resize(640.0, 480.0)
+    d.g.ui.con.forced = false
+    for y in [200.0f32, 280.0, 360.0] {
+        d.g.ui.dest = .Game
+        // The game holds the mouse: the player looks around, and the pointer that nobody sees goes with it.
+        d.grab = true
+        d.during([plat.HostEvent { kind: .MouseMove, x: 320.0, y }])
+        d.grab = false
+        assert ui.menu_open(mut d.g.cx, mut d.g.ui, d.g.cl, "menu_video")
+        let first: str = d.page()
+        d.during([])
+        assert d.page() == first
+        // Once it is moved, it means the row that it is on.
+        d.during([plat.HostEvent { kind: .MouseMove, x: 321.0, y }])
+        assert d.page() != first
+    }
+}

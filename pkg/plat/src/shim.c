@@ -224,10 +224,15 @@ bool plat_set_fullscreen(bool on) {
     return true;
 }
 
+/* A maximized window becomes small again. X11 brings it to the front as well. */
+bool plat_restore(void) {
+    if (!SDL_RestoreWindow(g.win)) return fail("restoring the window");
+    SDL_SyncWindow(g.win);
+    return true;
+}
+
+/* SDL drops the size without an error as long as the window is full screen or maximized. */
 bool plat_set_size(uint32_t w, uint32_t h) {
-    /* SDL drops a size for a maximized window without an error. If the window is on its way back, X11 hands the size in
-     * later, however long that takes; so there is no waiting between the two. */
-    if (SDL_GetWindowFlags(g.win) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(g.win);
     if (!SDL_SetWindowSize(g.win, (int)SDL_clamp(w, 320u, 16384u), (int)SDL_clamp(h, 200u, 16384u)))
         return fail("window size");
     /* Only the first question waits: the game repeats it every half second, and would stand still each time. */

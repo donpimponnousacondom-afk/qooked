@@ -205,7 +205,7 @@ fn Game.save(mut g: Game, a: q.Args) {
 }
 /// The answer to `Want.Write`: whether the file is there now. A saved game is done only then, and `load` finds it.
 pub fn Game.written(mut g: Game, path: str, ok: bool) {
-    if ok && path == "condump.txt" { g.cx.print("Dumped console text to condump.txt.\n") }
+    if ok && path == "condump.txt" { g.cx.print("Dumped console text to ${g.cx.files.save_dir}/condump.txt\n") }
     for i in 0..g.saving.len() {
         if g.saving[i] != path { continue }
         let _ = g.saving.try_remove(i)

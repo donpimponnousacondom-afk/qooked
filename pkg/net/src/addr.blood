@@ -8,6 +8,10 @@ pub struct Addr { pub ip: u32, pub port: u16 }
 /// UDP_AddrToString: `192.168.1.5:26000`.
 pub fn Addr.text(a: Addr) -> str { "${ip_text(a.ip)}:${a.port}" }
 pub fn ip_text(ip: u32) -> str { "${ip >> 24}.${(ip >> 16) & 255}.${(ip >> 8) & 255}.${ip & 255}" }
+/// The address ranges of local networks. Neighbours on the open internet are left alone.
+fn is_private(ip: u32) -> bool {
+    ip >> 24 == 10 || ip >> 20 == 0xac1 || ip >> 16 == 0xc0a8 || ip >> 16 == 0xa9fe
+}
 
 /// PartialIPAddress: a dotted address with an optional port. Fewer than four numbers are the last
 /// ones, the rest comes from `near`, the address of this machine: `5` is the neighbour with number 5.

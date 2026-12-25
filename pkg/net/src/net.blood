@@ -99,6 +99,8 @@ pub struct Net {
     pub own: Vec<u32> = []
     /// Whether `search` asks the local network. If not, only this machine.
     pub sweep: bool = true
+    /// `pump` looks again which addresses this machine has.
+    priv look: bool = true
     priv port: u16 = 26000
     /// The port of the open server socket, which stays as long as players use it. Set by `pump`.
     priv bound: u16 = 0
@@ -144,6 +146,22 @@ pub fn Net.set_rules(mut n: Net, move rules: Vec<Rule>) { n.rules = move rules }
 /// The `port` command: where to listen, and which port an address without one means.
 pub fn Net.set_port(mut n: Net, port: u16) { if port != 0 { n.port = port } }
 pub fn Net.port(n: Net) -> u16 { n.port }
+/// This machine may be in another network than the last time: the next `pump` looks.
+pub fn Net.look_again(mut n: Net) { n.look = true }
+/// What others type to join here, the likeliest first (my_tcpip_address, which has room for one): the address in the local network, then
+/// one of the open internet or of a private tunnel. Only if there is neither, one that ends in 1, as routers have it and the networks
+/// between virtual machines and their host, or 169.254, which means that nobody gives out addresses. With the port if it is not the usual.
+pub fn Net.reached_at(n: Net) -> Vec<str> {
+    let out: Vec<str> = []
+    for rank in 0..3u32 {
+        if rank == 2 && !out.is_empty() { break }
+        for ip in n.own {
+            let mine: u32 = if ip & 255 == 1 || ip >> 16 == 0xa9fe { 2 } else if is_private(ip) { 0 } else { 1 }
+            if mine == rank { out.push(if n.port == 26000 { ip_text(ip) } else { "${ip_text(ip)}:${n.port}" }) }
+        }
+    }
+    out
+}
 pub fn Net.is_listening(n: Net) -> bool { n.listening }
 /// NET_Ban_f: refuse addresses that equal `ip` where `mask` has ones. An `ip` of 0 allows all.
 pub fn Net.ban(mut n: Net, ip: u32, mask: u32) { n.ban_ip = ip; n.ban_mask = mask }

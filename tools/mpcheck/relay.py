@@ -31,9 +31,10 @@ a.add_argument("--cut", type=float, nargs=2, default=(0, 0))
 # no answer to the third. Our server answers every request. QuakeSpasm's server does not, if it accepted him more than 2 seconds ago: it
 # closes that connection, and only the next request opens another. So "both" is for our server only, with the other one he would not get in.
 PLANS = {"none": ((), ()), "request": ((1,), ()), "answer": ((), (1,)), "requests": ((1, 2), ()), "both": ((1,), (1,))}
-# After that each side loses something once for each of its first reliable messages, those of the signon: the message or what confirms it,
-# in turn.
-FIRST = 4
+# Then each side sends three messages until he is in the game, the signon and the answers to it. Of each of them the last piece gets lost once,
+# or what confirms it, in turn and the other way round for the next player. Our server cuts a long message into pieces, and of such a one
+# the first piece gets lost as well.
+SIGNON = 3
 a.add_argument("--join", nargs="+", choices=PLANS, default=())
 o = a.parse_args()
 r = random.Random(o.seed)
@@ -47,6 +48,7 @@ begun = time.monotonic()
 # Of every PERIOD seconds a line that loses something is bad for BURST. What is said three times, a second apart, meets that twice at most.
 PERIOD, BURST = 0.8, 0.35
 asked = collections.Counter()       # (player, from him): how many datagrams of connecting
+pieces = collections.defaultdict(list)      # (player, from him): (number of the message, first piece, last piece) for each piece
 gone = set()        # what the plan has lost already
 
 
@@ -79,16 +81,23 @@ def planned(player, his, data):
             return False
         asked[player, his] += 1
         return asked[player, his] in PLANS[o.join[number]][0 if his else 1]
-    message, confirms = data[1] & 1, data[1] & 2
-    sequence = struct.unpack(">I", data[4:8])[0]
-    if not message and not confirms or sequence >= FIRST:
+    message, confirms, ends = data[1] & 1, data[1] & 2, data[1] & 8
+    if not message and not confirms:
         return False
-    sender = his if message else not his
+    sequence, sender = struct.unpack(">I", data[4:8])[0], his if message else not his
+    sent = pieces[player, sender]
+    if message and sequence == len(sent):
+        sent.append((sent[-1][0] + sent[-1][2] if sent else 0, not sent or sent[-1][2], bool(ends)))
     this = player, sender, sequence
-    if this in gone or bool(message) != ((sequence + sender) % 2 == 0):
+    if this not in wanted(player, sender) or this in gone or bool(message) != ((sequence + sender + number) % 2 == 0):
         return False
     gone.add(this)
     return True
+
+
+def wanted(player, sender):
+    """The pieces of the signon that have to get lost."""
+    return {(player, sender, i) for i, (n, begins, ends) in enumerate(pieces[player, sender]) if n < SIGNON and (begins or ends)}
 
 
 def send(sock, to, data, player, his):
@@ -112,7 +121,11 @@ def send(sock, to, data, player, his):
 def stop(*_):
     print(count)
     print(f"stood still for {still:.2f} seconds")
-    left = sum(len(requests) + len(answers) + 2 * FIRST for requests, answers in map(PLANS.get, o.join)) - count["planned"]
+    left = len(o.join) - min(len(o.join), len(backs))
+    for player, plan in zip(backs, o.join):
+        for his in True, False:
+            left += sum(n > asked[player, his] for n in PLANS[plan][0 if his else 1])
+            left += max(0, SIGNON - sum(ends for _, _, ends in pieces[player, his])) + len(wanted(player, his) - gone)
     if left:
         print("the plan was to lose", left, "more")
     sys.exit(left != 0)

@@ -6,6 +6,7 @@
 
 # Game data for tests: a link or a folder with the unpacked LibreQuake files
 /data
+/full
 
 # Compiled shaders (tools/shaders.sh) and pictures from test runs
 /assets/qooked/shaders/

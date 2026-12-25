@@ -1,6 +1,6 @@
 // The menus (menu.c): which page is open, its keys, the mouse, and the pages that lead to the others.
 // Lists of settings are in menu_options.blood, their rows in menu_rows.blood, network pages in menu_multi.blood, the line ULTRAQOOKED in
-// menu_mode.blood.
+// menu_mode.blood, the manual in menu_manual.blood.
 namespace ui
 
 /// m_state_e, and the settings pages of Qooked.
@@ -41,6 +41,8 @@ pub struct Menu {
     sure: Sure = .NewGame
     quit_text: u64 = 0
     help_page: i32 = 0
+    /// Pages of the game data's help that show something, once somebody has asked.
+    data_pages: Option<Vec<i32>> = .None
     /// bind_grab: the next key goes to the command under the cursor.
     grab: bool = false
     /// Rows of the settings page that is open.
@@ -65,6 +67,8 @@ pub struct Menu {
     maxplayers: i32 = 0
     /// The mode of the next multiplayer game.
     ultraqooked: bool = false
+    /// Mode and seats of the running game that the page of the next one has begun with.
+    offered: Option<(bool, i32)> = .None
     episodes: Vec<Episode> = []
     episode: i32 = 0
     level: i32 = 0
@@ -128,7 +132,16 @@ pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool {
         }
         "menu_multiplayer" => show(mut u, .Multi)
         "menu_join" => open_join(mut u)
-        "menu_newgame" => open_new_game(mut cx, mut u)
+        "menu_newgame" => {
+            // It begins with the mode and the seats of the game that runs. What the player chooses then stays until another game runs.
+            let runs: (bool, i32) = (c.st.ultraqooked, c.st.maxclients)
+            if playing(c) && u.menu.offered != .Some(runs) {
+                u.menu.offered = .Some(runs)
+                u.menu.ultraqooked = runs.0
+                u.menu.maxplayers = runs.1
+            }
+            open_new_game(mut cx, mut u)
+        }
         "menu_setup" => open_setup(mut cx, mut u)
         "menu_options" => open_rows(mut cx, mut u, .Options)
         "menu_video" => open_rows(mut cx, mut u, .Video)
@@ -138,7 +151,7 @@ pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool {
         "menu_ultraqooked" => open_rows(mut cx, mut u, .Ultraqooked)
         "menu_mouse" => open_rows(mut cx, mut u, .Mouse)
         "menu_keys" => show(mut u, .Keys)
-        "help" => { u.menu.help_page = 0; show(mut u, .Help) }
+        "help" => open_manual(mut cx, mut u)
         "menu_quit" => {
             if u.dest == .Menu && u.menu.page == .Quit { return true }
             over(mut u, .Quit)
@@ -238,7 +251,8 @@ pub fn menu_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32) {
             local_sound(mut u, "misc/menu3.wav")
             return
         }
-        k = q.K_ENTER
+        // Only the manual has two places that do different things without a line for the cursor.
+        k = if u.menu.page == .Help { q.K_MOUSE1 } else { q.K_ENTER }
     }
     match u.menu.page {
         .None => {}
@@ -253,7 +267,7 @@ pub fn menu_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32) {
         .Setup => setup_key(mut cx, mut u, c, k)
         .Options | .Video | .Graphics | .Sound | .Game | .Ultraqooked | .Mouse => rows_key(mut cx, mut u, c, k)
         .Keys => keys_key(mut cx, mut u, c, k)
-        .Help => help_key(mut cx, mut u, c, k)
+        .Help => manual_key(mut u, k)
         .Quit | .Confirm => question_key(mut cx, mut u, c, k)
     }
 }
@@ -368,17 +382,6 @@ priv fn save_line(u: Ui, slot: u64) -> Option<str> {
     if slot >= u.saves.len() { return .None }
     let .Some(s) = u.saves[slot].clone() else { return .None }
     .Some(s.replace("_", " "))
-}
-
-/// M_Help_Key; a click turns the page too.
-priv fn help_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
-    let n: i32 = u.menu.help_page
-    if k == q.K_ESCAPE { show(mut u, .Main); return }
-    if k == q.K_UPARROW || k == q.K_RIGHTARROW || k == q.K_MWHEELDOWN || is_enter(k) { n += 1 }
-    if k == q.K_DOWNARROW || k == q.K_LEFTARROW || k == q.K_MWHEELUP { n -= 1 }
-    if n == u.menu.help_page { return }
-    u.menu.help_page = (n + 6) % 6
-    u.menu.entersound = true
 }
 
 /// M_Quit_Key, and the same for "are you sure". Left and right choose, the cursor starts on "no".
@@ -540,11 +543,7 @@ priv fn draw_page(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) 
         .Setup => setup_draw(mut cx, mut u, mut out, k)
         .Options | .Video | .Graphics | .Sound | .Game | .Ultraqooked | .Mouse => rows_draw(mut cx, mut u, mut out, k)
         .Keys => keys_draw(mut cx, mut u, mut out, k)
-        .Help => {
-            let n: i32 = u.menu.help_page
-            m_pic(mut cx, mut u, mut out, k, "gfx/help$n.lmp", 0.0, 0.0)
-            hot(mut u, k, 0.0, 0.0, 320.0, 200.0, 0)
-        }
+        .Help => manual_draw(mut cx, mut u, mut out, k)
     }
 }
 

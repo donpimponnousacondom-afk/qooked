@@ -103,6 +103,8 @@ test "help pages and quitting" {
         let u = Ui.new(mut cx)
         let c = playing_client()
         assert menu_open(mut cx, mut u, c, "help")
+        // Our five, and the only one of LibreQuake's that is not empty.
+        assert u.menu.data_pages == .Some([0i32])
         keys(mut cx, mut u, c, [q.K_DOWNARROW])
         assert u.menu.help_page == 5
         keys(mut cx, mut u, c, [q.K_RIGHTARROW, q.K_RIGHTARROW])
@@ -175,8 +177,9 @@ test "multiplayer: setup, join, search and new game" {
         assert page_text(mut cx, mut u, c).contains("No Quake servers found")
         cx.realtime += 3.1
         let _ = page_text(mut cx, mut u, c)
-        assert u.menu.page == .Join
-        keys(mut cx, mut u, c, [q.K_ENTER])
+        // The next that somebody does is to type where the game is.
+        assert u.menu.page == .Join && at(u) == 2 && menu_wants_text(u)
+        keys(mut cx, mut u, c, [q.K_UPARROW, q.K_ENTER])
         u.servers = [["Qooked", "lq_e1m1", "2/ 8", "192.168.1.5:26000"], ["Another one with a long name", "start", "1/ 4", "10.0.0.9:26000"]]
         u.wants_servers = false
         let _ = page_text(mut cx, mut u, c)
@@ -185,8 +188,21 @@ test "multiplayer: setup, join, search and new game" {
         keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_ENTER])
         assert commands(mut cx) == "connect \"10.0.0.9:26000\"\n"
 
-        // New game: groups of maps in the order of their numbers.
-        assert menu_open(mut cx, mut u, c, "menu_newgame")
+        // New game: where the others have to go, once the host has told. A page that was open before has asked for it anew.
+        assert menu_open(mut cx, mut u, c, "menu_newgame") && u.wants_addresses
+        assert !page_text(mut cx, mut u, c).contains("address")
+        // Of the last two only one fits.
+        for (addresses, line) in [
+            ("192.168.1.5", "192.168.1.5\n")
+            ("192.168.1.5 100.101.102.103 10.0.0.3", "192.168.1.5 or 100.101.102.103\n")
+            ("192.168.100.105:27000 100.101.102.103:27000", "192.168.100.105:27000\n")
+        ] {
+            u.addresses.clear()
+            for a in addresses.split(" ") { u.addresses.push(a.clone()) }
+            let page: str = page_text(mut cx, mut u, c)
+            std.test.assert_msg(page.contains("Others search, or type this address:\n$line"), page)
+        }
+        // Groups of maps in the order of their numbers.
         assert u.menu.episodes.len() == 4
         assert u.menu.episodes[0].name == "start"
         assert u.menu.level_name.len() > 0
@@ -291,16 +307,17 @@ test "Options: every line is on the page, above the sentence at the bottom, and 
     }
 }
 
-test "the page ULTRAQOOKED: four settings of the mode, their steps and their ends" {
+test "the page ULTRAQOOKED: five settings of the mode, their steps and their ends" {
     provide { std.sys.Host } {
         let cx = test_ctx()?
         let u = Ui.new(mut cx)
         let c = playing_client()
-        assert command(mut cx, mut u, c, q.tokenize("menu_ultraqooked")) && u.menu.page == .Ultraqooked && u.menu.rows.len() == 4
+        assert command(mut cx, mut u, c, q.tokenize("menu_ultraqooked")) && u.menu.page == .Ultraqooked && u.menu.rows.len() == 5
         assert page_text(mut cx, mut u, c).contains("ULTRAQOOKED")
         // What it is at first, one step up and one down, and the ends.
         for (cv, first, up, down, least, most) in [
-            (q.Cv.UltraFov, "105", 110.0f32, 100.0f32, 90.0f32, 130.0f32), (q.Cv.UltraFovSpeed, "8", 10.0, 6.0, 0.0, 20.0), (q.Cv.UltraRush, "1.0", 1.0, 0.9, 0.0, 1.0)
+            (q.Cv.UltraFov, "105", 110.0f32, 100.0f32, 90.0f32, 130.0f32), (q.Cv.UltraFovSpeed, "8", 10.0, 6.0, 0.0, 20.0), (q.Cv.ClRollangle, "2.0", 2.5, 1.5, 0.0, 4.0)
+            (q.Cv.UltraRush, "1.0", 1.0, 0.9, 0.0, 1.0)
         ] {
             assert page_text(mut cx, mut u, c).contains(first) && u.menu.rows[at(u).to_u64()].cv == cv
             keys(mut cx, mut u, c, [q.K_RIGHTARROW])
@@ -312,7 +329,7 @@ test "the page ULTRAQOOKED: four settings of the mode, their steps and their end
             for _ in 0u32..20 { press(mut cx, mut u, c, q.K_RIGHTARROW) }
             assert cx.cv.f(cv) == most
             keys(mut cx, mut u, c, [q.K_BACKSPACE])
-            assert std.text.trim(q.fmt_f(cx.cv.f(cv).to_f64(), 0, if cv == .UltraRush { 1u64 } else { 0 })) == first
+            assert std.text.trim(q.fmt_f(cx.cv.f(cv).to_f64(), 0, if cv == .UltraRush || cv == .ClRollangle { 1u64 } else { 0 })) == first
             keys(mut cx, mut u, c, [q.K_DOWNARROW])
         }
         // The display of the speed has two states, whichever key it is.
@@ -329,9 +346,9 @@ test "the page ULTRAQOOKED: four settings of the mode, their steps and their end
         assert cx.cv.f(.UltraFov) == 110.0 && at(u) == 0
         point(mut cx, mut u, 400.0, 10.0, true)
         assert cx.cv.f(.UltraFov) == 130.0
-        point(mut cx, mut u, VALUE_X, ROW_Y + 3.0 * ROW_H + 4.0, false)
+        point(mut cx, mut u, VALUE_X, ROW_Y + 4.0 * ROW_H + 4.0, false)
         keys(mut cx, mut u, c, [q.K_MOUSE1])
-        assert at(u) == 3 && !cx.cv.on(.UltraSpeed)
+        assert at(u) == 4 && !cx.cv.on(.UltraSpeed)
     }
 }
 
@@ -357,8 +374,14 @@ test "rows that are more than one setting" {
         cx.cv.set(.RMeasured, "a card")
         keys(mut cx, mut u, c, [q.K_LEFTARROW])
         assert cx.cv.on(.RAutoquality) && cx.cv.text(.RMeasured).is_empty() && page_text(mut cx, mut u, c).contains("auto (low)")
+        // To the left it ends there: "one step less" must not be the most that a card can be asked for. To the right it goes around.
+        cx.cv.set(.RMeasured, "a card")
         keys(mut cx, mut u, c, [q.K_LEFTARROW])
-        assert cx.cv.i(.RQuality) == 4 && cx.cv.on(.RGi) && !preset_changed(cx)
+        assert cx.cv.on(.RAutoquality) && cx.cv.i(.RQuality) == 0 && cx.cv.text(.RMeasured) == "a card"
+        keys(mut cx, mut u, c, [q.K_RIGHTARROW, q.K_RIGHTARROW, q.K_RIGHTARROW, q.K_RIGHTARROW, q.K_RIGHTARROW, q.K_ENTER])
+        assert cx.cv.on(.RAutoquality) && cx.cv.i(.RQuality) == 4
+        keys(mut cx, mut u, c, [q.K_ENTER, q.K_ENTER, q.K_ENTER, q.K_ENTER, q.K_ENTER])
+        assert !cx.cv.on(.RAutoquality) && cx.cv.i(.RQuality) == 4 && cx.cv.on(.RGi) && !preset_changed(cx)
         assert page_text(mut cx, mut u, c).contains("insane\n")
         cx.cv.set(.RGi, "0")
         assert page_text(mut cx, mut u, c).contains("insane, changed")
@@ -491,6 +514,9 @@ test "pictures of every page" {
         let c = playing_client()
         c.st.stats[4] = 100
         u.saves = [.Some("Introduction____________kills:___0/__0"), .None, .Some("Slipgate Complex        kills:  12/ 31")]
+        u.addresses = ["192.168.1.5"]
+        u.fps = 143.0
+        cx.cv.set(.ScrShowfps, "1")
         for line in std.text.lines(cx.files.load_text("default.cfg") ?? std.sys.Fs.read_text("data/default.cfg")?) {
             let a: q.Args = q.tokenize(line)
             if a.at(0) == "bind" { let _ = command(mut cx, mut u, c, a) }

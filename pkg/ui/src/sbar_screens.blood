@@ -143,16 +143,21 @@ priv fn draw_mini_ranking(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>, 
     }
 }
 
-/// How far the classic bar reaches in the window: its right end, with the ranking beside it, and its upper edge.
+/// How far the classic bar reaches in the window: its right end, with the ranking beside it, and its upper edge. Where no bar is, that is
+/// the lower edge of the window. With the scores there is one in every style and at every size of the view.
 priv fn bar_corner(cx: q.Ctx, u: Ui, c: cl.Client) -> Spot {
     let k: Canvas = sbar_canvas(cx, u, c)
     let size: f32 = cx.cv.f(.Viewsize)
     let wide: f32 = 320.0
-    if c.st.gametype == q.GAME_DEATHMATCH && u.w / k.s >= 512.0 {
+    if c.st.gametype == q.GAME_DEATHMATCH && u.w / k.s >= 512.0 && size < 120.0 {
         for p in c.st.scores { if !p.name.is_empty() { wide = std.f32.max(wide, 372.0 + 8.0 * letters(p.name).to_f32()) } }
     }
-    Spot { x: k.px(wide), y: if size >= 120.0 { u.h } else if size >= 110.0 { k.py(24.0) } else { k.y } }
+    let none: bool = !scores_shown(u, c) && (size >= 120.0 || cx.cv.i(.ScrHudstyle) != 0)
+    Spot { x: k.px(wide), y: if none { u.h } else if size >= 110.0 { k.py(24.0) } else { k.y } }
 }
+
+/// TAB is held, or he is dead.
+priv fn scores_shown(u: Ui, c: cl.Client) -> bool { u.con.showscores || stat(c, q.STAT_HEALTH) <= 0 }
 
 /// Sbar_IntermissionPicForChar
 priv fn big_digit(u: Ui, ch: u8) -> Option<u32> {

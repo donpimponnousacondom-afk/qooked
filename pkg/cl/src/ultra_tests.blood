@@ -79,10 +79,13 @@ test "the eye goes down before the beam that the head will duck under" {
                 assert std.f32.abs(last - low) < 1.0
             }
         }
-        // A ceiling and a wall are no beams.
-        for (org, vel) in [(q.v3(943.97, 500.0, -0.03), q.v3(0.0, -600.0, 270.0)), (q.v3(970.0, 580.0, 17.0), q.v3(600.0, 0.0, 0.0))] {
+        // A ceiling and a wall are no beams. But one that is too low now, while he still rises, is one.
+        for (org, vel, low) in [
+            (q.v3(943.97, 500.0, -0.03), q.v3(0.0, -600.0, 270.0), 0.0f32), (q.v3(970.0, 580.0, 17.0), q.v3(600.0, 0.0, 0.0), 0.0)
+            (q.v3(358.54, -502.32, 262.16), q.v3(104.96, 475.73, 214.09), 25.0)
+        ] {
             g.c.st.velocity = vel
-            assert beam_ahead(g.c, org) == 0.0
+            assert std.f32.abs(beam_ahead(g.c, org) - low) < 1.0
         }
     }
 }

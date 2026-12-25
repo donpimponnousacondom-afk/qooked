@@ -352,7 +352,7 @@ pub fn sbar_draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
             tile(u, mut out, p, k.x + bar, u.h - lines, u.w - k.x - bar, lines, k.s)
         }
     }
-    let scores: bool = u.con.showscores || stat(c, q.STAT_HEALTH) <= 0
+    let scores: bool = scores_shown(u, c)
     if style != 0 && !scores {
         if size < 120.0 { draw_corners(mut cx, mut u, c, mut out, size < 110.0 && style == 1) }
         if c.st.maxclients > 1 && size < 110.0 { draw_frags(u, c, mut out, Canvas { x: u.w - 320.0 * k.s, y: 28.0 * k.s, s: k.s }) }

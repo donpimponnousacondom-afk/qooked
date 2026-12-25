@@ -216,7 +216,11 @@ priv fn search_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
     if cx.realtime - u.menu.search_start < SEARCH_SECONDS { return }
     u.wants_servers = false
     m_white(mut out, k, 72.0, 64.0, "No Quake servers found")
-    if cx.realtime - u.menu.search_start >= SEARCH_SECONDS + 3.0 { open_join(mut u) }
+    if cx.realtime - u.menu.search_start >= SEARCH_SECONDS + 3.0 {
+        // Now somebody has to type where the game is.
+        open_join(mut u)
+        put_at(mut u, 2)
+    }
 }
 
 /// The first `n` letters, filled up with blanks ("%-15.15s").
@@ -344,6 +348,7 @@ priv fn map_title(files: q.Files, map: str) -> str {
 /// M_Menu_GameOptions_f
 priv fn open_new_game(mut cx: q.Ctx, mut u: Ui) {
     show(mut u, .NewGame)
+    u.wants_addresses = true
     if u.menu.maxplayers < 2 { u.menu.maxplayers = 8 }
     if u.menu.episodes.is_empty() { u.menu.episodes = find_episodes(cx.files) }
     name_level(mut cx, mut u)
@@ -461,4 +466,10 @@ priv fn new_game_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas)
     m_char(mut out, k, 144.0, NEW_GAME_Y[n.to_u64()], arrow(cx))
     hot(mut u, k, 144.0, 32.0, 112.0, 22.0, 0)
     for i in 1..10u64 { hot(mut u, k, 40.0, NEW_GAME_Y[i], 272.0, 8.0, i.to_i32()) }
+    // The original shows the address on the page before this one.
+    if u.addresses.get_cloned(0) is .Some(first) {
+        let two: str = "$first or ${u.addresses.get_cloned(1) ?? ""}"
+        m_mid(mut out, k, 156.0, "Others search, or type this address:", false)
+        m_mid(mut out, k, 167.0, if u.addresses.len() > 1 && letters(two) <= 38 { two } else { first }, true)
+    }
 }

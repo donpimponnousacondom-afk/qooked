@@ -39,7 +39,7 @@ priv fn dry(frames: [f64], secs: f64) -> u64 {
     let last: f64 = 0.0
     let i: u64 = 0
     while at < secs {
-        queued += s.missing(queued, last)
+        queued += s.missing(queued, last, 0.05)
         last = frames[i % frames.len()]
         let used: u64 = (last * 48000.0).to_u64()
         if used > queued { gaps += 1; queued = 0 } else { queued -= used }
@@ -54,9 +54,11 @@ test "the sound never runs dry between frames and never waits long" {
     assert dry([0.004, 0.0333, 0.040, 0.006], 10.0) == 0
     assert dry([0.1], 10.0) <= 1
     let s: Stock = Stock { hz: 44100 }
-    let first: u64 = s.missing(0, 0.004)
+    let first: u64 = s.missing(0, 0.004, 0.05)
     assert first == 2205
-    assert s.missing(2205, 0.004) == 0 && s.missing(3000, 0.004) == 0
+    assert s.missing(2205, 0.004, 0.05) == 0 && s.missing(3000, 0.004, 0.05) == 0
+    // Before a frame that writes a file: more, once. After it nothing comes until that is used up.
+    assert s.missing(2205, 0.004, 0.2) == 8820 - 2205 && s.missing(8820 - 700, 0.016, 0.05) == 0
 }
 
 test "a cross fade starts with the old sound and ends with the new" {

@@ -58,6 +58,8 @@ pub fn Player.play(mut p: Player, mut r: Rig, h: Habits) needs { std.sys.Stdio }
     if p.noclip_until > 0 && r.frames >= p.noclip_until { p.noclip_until = 0; r.land() }
 
     if me_there && !dead && r.g.sv.ultraqooked { p.hop(mut r) } else {
+        // In another level, or after a load, he is not where he hopped from.
+        p.judged_at = 0.0
         // Looks around.
         if r.once_in(30) { p.turn = q.v3(r.between(-12.0, 12.0), r.between(-40.0, 40.0), 0.0) }
         if r.once_in(60) { p.turn = q.Vec3 {} }
@@ -96,7 +98,8 @@ pub fn Player.play(mut p: Player, mut r: Rig, h: Habits) needs { std.sys.Stdio }
 /// ULTRAQOOKED as it wants to be played: where there is room, with jump held down, and forward, or to the side with the view turning the same
 /// way.
 fn Player.hop(mut p: Player, mut r: Rig) needs { std.sys.Stdio } {
-    if p.judged_at > 0.0 && r.played >= p.judged_at {
+    // By the clock of the server, which stands still while a menu is open.
+    if p.judged_at > 0.0 && r.g.sv.time >= p.judged_at {
         p.judged_at = 0.0
         r.judge_way(p.from, p.room)
     }
@@ -114,7 +117,7 @@ fn Player.hop(mut p: Player, mut r: Rig) needs { std.sys.Stdio } {
     let key: str = if how < 6 { "forward" } else if how < 8 { "moveleft" } else { "moveright" }
     for k in ["jump", key] { r.say("+$k"); p.held.push(k.clone()) }
     if r.once_in(4) { r.say("+attack"); p.held.push("attack") }
-    if how < 6 { p.judged_at = r.played + 1.0; return }
+    if how < 6 { p.judged_at = r.g.sv.time + 1.0; return }
     let spin: f32 = r.between(10.0, 45.0)
     p.turn.y = if how < 8 { 0.0 - spin } else { spin }
 }
@@ -213,6 +216,7 @@ pub fn Rig.go_somewhere(mut r: Rig) {
 pub fn Rig.put(mut r: Rig, at: q.Vec3) {
     r.say("setpos ${at.x} ${at.y} ${at.z}")
     r.say("noclip 0")
+    r.straight = 0
 }
 /// After flying through walls: back to where a player can be.
 fn Rig.land(mut r: Rig) {

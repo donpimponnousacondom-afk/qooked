@@ -263,6 +263,26 @@ test "the page of a multiplayer game says which mode comes, by keys and by mouse
         keys(mut cx, mut u, game, [q.K_ENTER])
         assert commands(mut cx) == "disconnect\n$begin 0\nmap \"start\"\n" && u.loading
         u.loading = false
+        // While one is played, it begins with the mode and the seats of that game. Alone nobody has two seats, so there it offers eight.
+        for (mode, seats, offers) in [(true, 4i32, 4i32), (true, 1, 8), (false, 6, 6), (false, 1, 8)] {
+            game.st.ultraqooked = mode
+            game.st.maxclients = seats
+            assert menu_open(mut cx, mut u, game, "menu_newgame")
+            let now: str = page_text(mut cx, mut u, game)
+            assert now.contains(if mode { "Mode   ULTRAQOOKED\n" } else { "Mode   Normal\n" })
+            keys(mut cx, mut u, game, [q.K_HOME, q.K_ENTER])
+            assert commands(mut cx) == "disconnect\nlisten 0\nmaxplayers $offers\nultraqooked ${if mode { "1" } else { "0" }}\nmap \"start\"\n"
+            u.loading = false
+        }
+        // What he chooses then waits for him while this game goes on, and the next one has its say again.
+        assert menu_open(mut cx, mut u, game, "menu_newgame")
+        keys(mut cx, mut u, game, [q.K_HOME, q.K_DOWNARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_RIGHTARROW, q.K_HOME, q.K_ESCAPE])
+        assert menu_open(mut cx, mut u, game, "menu_newgame")
+        std.test.assert_msg(u.menu.ultraqooked && u.menu.maxplayers == 9, "${u.menu.ultraqooked} ${u.menu.maxplayers}")
+        game.st.maxclients = 4
+        assert menu_open(mut cx, mut u, game, "menu_newgame")
+        assert !u.menu.ultraqooked && u.menu.maxplayers == 4
+        u.menu.maxplayers = 8
 
         // Right, left, enter: two values, around the ends.
         assert menu_open(mut cx, mut u, c, "menu_newgame")
