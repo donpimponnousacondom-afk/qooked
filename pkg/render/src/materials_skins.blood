@@ -31,9 +31,17 @@ pub fn Materials.skin(mut m: Materials, mut cx: q.Ctx, a: model.Alias, skin: u32
     let flags: u32 = MAT_SKIN
     if a.flags & model.MF_HOLEY != 0 { flags |= MAT_FENCE }
     let new: TruePicture = m.new_picture(cx, m.new_for(cx, true, a.name, s.to_u32(), px.view_of(), w, h, m.largest_new_skin(cx)), w, h)
-    let took: u64 = m.make(at, px, w, h, scale_for_skin(w, h, m.largest(cx)), kind, flags, kind == STUFF_ENERGY, new)
+    let small: u32 = scale_for_skin(w, h, m.largest(cx))
+    let took: u64 = m.make(at, px, w, h, small, kind, flags, kind == STUFF_ENERGY, new)
+    let good: bool = took != 0 && m.run()
+    if !good && new.rgba.len() > 0 {
+        // No room for the new picture: the old one is better than grey.
+        cx.warn("no memory for the new skin of ${a.name}, the old one is shown: ${gpu.error_text()}\n")
+        took = m.make(at, px, w, h, small, kind, flags, kind == STUFF_ENERGY, TruePicture {})
+        good = took != 0 && m.run()
+    }
     m.used_skins += took
-    if took == 0 || !m.run() {
+    if !good {
         m.skins_failed = true
         cx.warn("no memory for the skin of ${a.name}: ${gpu.error_text()}\n")
     }

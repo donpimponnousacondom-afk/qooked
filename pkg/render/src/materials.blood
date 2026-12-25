@@ -34,8 +34,9 @@ pub struct Materials {
     pub quality: u32 = 0
     /// Bytes that the materials of all brush models may take together.
     pub budget: u64 = 398_458_880
-    /// Skins and sprites may take so many bytes before they are forgotten at the next map. Those of Quake take up to 300 MB.
-    pub budget_skins: u64 = 536_870_912
+    /// Skins and sprites may take so many bytes before they are forgotten at the next map. Those of Quake take up to 300 MB,
+    /// and a new skin of 2048x2048 takes 64 MB: a dozen of them go along from map to map and need not be read again.
+    pub budget_skins: u64 = 1_610_612_736
     /// Bytes that brush models, and skins with sprites, take now.
     pub used: u64 = 0
     /// Walls with a new picture have their own room beside `budget`: at 1024x1024 one takes 16 MB.
