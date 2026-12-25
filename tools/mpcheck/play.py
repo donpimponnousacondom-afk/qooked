@@ -77,6 +77,19 @@ class Game:
 PORTS = iter(range(27100, 32000, 10))
 
 
+def wait_for(path, texts, seconds):
+    """Whether one of the texts turns up in a log in this time."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                log = f.read()
+            if any(x in log for x in texts):
+                return True
+        time.sleep(0.05)
+    return False
+
+
 def play(name, g, keep):
     folder = os.path.join(keep, name)
     os.makedirs(folder, exist_ok=True)
@@ -133,7 +146,7 @@ def play(name, g, keep):
         target = port + 5
         relay = subprocess.Popen([sys.executable, "-I", HERE + "/relay.py", str(target), str(port)] + g.relay.split(),
                                  stdout=open(f"{folder}/relay.log", "wb"), stderr=subprocess.STDOUT)
-        time.sleep(0.2)
+        wait_for(f"{folder}/relay.log", [b"ready"], 20)
     foe = None
     if g.hostile:
         foe = subprocess.Popen([sys.executable, "-I", HERE + "/hostile.py", str(port), str(g.seconds / g.speed)] + g.hostile.split(),
@@ -147,6 +160,8 @@ def play(name, g, keep):
             script += bot(f"{name}{i}", 1.5 * g.speed, g.seconds, saw=g.saw)
         script += [(t, c.replace("@", f"127.0.0.1:{to}").replace("PORT", str(to))) for t, c in g.extra.get(i, [])]
         time.sleep(max(0, begun + wait - time.time()))
+        if i and "--join" in (g.relay or ""):       # the first plan is for the first who asks
+            wait_for(f"{folder}/relay.log", [b"player %d\n" % i], 20)
         smooth = ["-smooth"] if g.smooth else []
         start(f"client{i}", kind, ["-time", str(g.seconds + 2 * g.speed - wait * g.speed), "-seed", str(i + 1)] + smooth + g.args.get(i, []), script)
     problems = []
@@ -163,8 +178,11 @@ def play(name, g, keep):
     if foe and foe.wait(30) != 0:
         problems.append("hostile.py failed")
     if relay:
+        if relay.poll() is not None:
+            problems.append("the relay ended by itself")
         relay.terminate()
-        relay.wait()
+        if relay.wait() == 1:
+            problems.append("the relay did not lose what it had to")
     return folder, problems
 
 
