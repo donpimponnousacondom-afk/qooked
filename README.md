@@ -27,21 +27,23 @@ These are pictures of the game, drawn by a graphics card with the quality "insan
 - **A wide view,** wind in your ears, and a counter that shows how fast you are.
 - **Nine pieces of electro and techno,** made for this mode.
 
-It is the red line in the menu below New Game, and the row "Mode" for games with others. [How it plays](docs/playing.md#ultraqooked). For now it is in the [alphas](https://github.com/donpimponnousacondom-afk/qooked/releases) only: take the newest version with "alpha" in its name, for Linux or Windows 11.
+It is the red line in the menu below New Game, and the row "Mode" for games with others. [How it plays](docs/playing.md#ultraqooked). It is in the [latest release](https://github.com/donpimponnousacondom-afk/qooked/releases/latest), for Windows 11 and Linux.
 
 ## Play it
 
-1. Download the file that ends in `-linux-x86_64-librequake.tar.gz` from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases). It holds the program and [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), a free game with its own maps, monsters and music. For ULTRAQOOKED take the newest version with "alpha" in its name.
-2. Unpack it and start `./qooked`. There is nothing to install.
+1. Open the [latest release](https://github.com/donpimponnousacondom-afk/qooked/releases/latest) and download one file under "Assets". It holds the program and [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), a free game with its own maps, monsters and music.
+   - **Windows 11:** the one that ends in `-windows-x64.zip`
+   - **Linux:** the one that ends in `-linux-x86_64-librequake.tar.gz`
+2. Unpack all of it into one folder and start `qooked.exe`, on Linux `./qooked`. There is nothing to install. Windows warns you, because the program is not signed: click "More info", then "Run anyway".
 3. Choose Solo, New Game, or the red line ULTRAQOOKED. (With the data of the original, Solo is called Single Player.)
 
-**You own Quake?** Take the smaller file without LibreQuake. Qooked finds the Quake of Steam by itself. For any other copy, name the folder that holds `id1`:
+**You own Quake?** On Linux take the smaller file without LibreQuake. Qooked finds the Quake of Steam by itself. For any other copy, name the folder that holds `id1`:
 
 ```sh
 ./qooked -basedir ~/games/quake
 ```
 
-**You have Windows 11?** There is an alpha to try, see [how to start it](docs/playing.md#the-alpha-for-windows). Everything else here is about Linux.
+For now every version is an alpha, made for testing, so expect faults. The commands in these documents are those for Linux; [what differs on Windows](docs/playing.md#the-alpha-for-windows).
 
 The [guide for players](docs/playing.md) explains the settings, network games, saved games and mods.
 

@@ -4,9 +4,22 @@ What changed, for people who play Qooked and for those who build on it. The form
 
 ## [Unreleased]
 
+## [0.3.0-alpha.10] - 2026-12-25
+
+A trial version, for Linux and Windows 11. Games with others on Windows end as they should, and a server there goes on whatever happens in its window. Settings and saved games of 0.2.1 and of the other trial versions go on working.
+
+### Changed
+
+- Windows: a server opens its window also when its text goes into a file, so commands can be typed there. Before, such a server could only be killed. Only a program that reads its text and gives it commands does without the window, and `taskkill` ends that one.
+- Windows: a second server at the same time writes `server-2.log`. Before, it took `server.log` away from the first.
+
 ### Fixed
 
+- Windows: marked text in the window of a server, or the key Pause there, stopped the game for all its players, and the X then ended it without a goodbye. Now the game goes on.
+- Windows: whoever signs out, or shuts the computer down, while others play on his server or in his game no longer leaves them waiting: they are told at once.
+- Windows: a server lost its text when PowerShell led it into a file. Letters that Quake's font does not have, as ü, arrive as question marks when they are typed in the window of a server.
 - ULTRAQOOKED: whoever jumps down onto a lift that sinks keeps his health in more cases. In the mode a lift goes half as fast again, and the landing did not count that.
+- Linux: on a desktop with Wayland, two sizes of the window within a moment made it go to and fro between them without end.
 
 ## [0.3.0-alpha.9] - 2026-12-25
 
@@ -140,6 +153,7 @@ The first version: all of Quake, for Linux.
 - You have no body of your own yet: you cast no shadow, and mirrors do not show you.
 - No replacement textures, no music as `.mp3`, `.flac` or `.opus`, no QuakeWorld.
 
+[0.3.0-alpha.10]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.10
 [0.3.0-alpha.9]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.9
 [0.3.0-alpha.8]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.8
 [0.3.0-alpha.7]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.7

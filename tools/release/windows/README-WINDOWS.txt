@@ -58,8 +58,8 @@ Playing together
 
     start qooked.exe -dedicated 8 +ultraqooked 1 +map lqdm1
 
-  Its window takes commands: status, say hello, changelevel lqdm2, kick NAME. With quit, or with the X of the window, it says
-  goodbye to the players and ends.
+  Its window takes commands: status, say hello, changelevel lqdm2, kick NAME. With quit, with the X of the window, or when you
+  sign out of Windows it says goodbye to the players and ends.
 
 
 How fast is your card?
@@ -75,7 +75,7 @@ Your files
 
     qooked.log            what the program said at the last start, with the name of your graphics card
     qooked.previous.log   the same for the start before
-    server.log            what the last server without a picture said
+    server.log            what the last server without a picture said; a second one at the same time has server-2.log
     id1                   settings (config.cfg), saved games and pictures
 
   To remove Qooked, delete that folder and this one.

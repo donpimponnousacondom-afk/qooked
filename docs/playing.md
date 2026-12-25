@@ -34,7 +34,7 @@ The words of the big menus are pictures of the game data. With the original it s
 
 ### The alpha for Windows
 
-It is for trying, and only for Windows 11. Take the newest file among the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases) that ends in `-windows-x64.zip`; LibreQuake is inside. Unpack all of it into one folder and start `qooked.exe`. Windows warns you, because the program is not signed: click "More info", then "Run anyway".
+It is for trying, and only for Windows 11. Take the file of the [latest release](https://github.com/donpimponnousacondom-afk/qooked/releases/latest) that ends in `-windows-x64.zip`; LibreQuake is inside. Unpack all of it into one folder and start `qooked.exe`. Windows warns you, because the program is not signed: click "More info", then "Run anyway".
 
 This page is written for Linux, but most of it holds for Windows too. What differs:
 
@@ -406,7 +406,7 @@ QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's 
 
 It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. If you start it with `nohup`, it goes on when its terminal is closed. If the port is in use, it says so and ends.
 
-On Windows it opens a window for its text and your commands, whether a terminal, a `.bat` file or a shortcut starts it. Close that window and the server ends, as with `quit`. What it said stays in `%APPDATA%\qooked\server.log`, and what the server before said in `server.previous.log`. Text that you lead into a file or a pipe goes only there, and no window opens. Such a server ends with a `quit` through a pipe, or from the Task Manager.
+On Windows it opens a window for its text and your commands, whether a terminal, a `.bat` file or a shortcut starts it. Close that window and the server ends, as with `quit`; it also says goodbye when you sign out of Windows. What it said stays in `%APPDATA%\qooked\server.log`, and what the server before said in `server.previous.log`. A second server at the same time writes `server-2.log`. You can lead its text into a file as well, and commands may come from one. Only when another program reads the text and gives the commands does no window open: `quit` ends that server, or `taskkill /PID` with its number.
 
 Without `+map` it takes the map `start`. For a game against the monsters:
 
