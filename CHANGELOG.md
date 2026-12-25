@@ -2,6 +2,12 @@
 
 What changed, for people who play Qooked and for those who build on it. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the numbers follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+
+- ULTRAQOOKED: whoever jumps down onto a lift that sinks keeps his health in more cases. In the mode a lift goes half as fast again, and the landing did not count that.
+
 ## [0.3.0-alpha.9] - 2026-12-25
 
 A trial version, for Linux and Windows 11: playing together, lifts and ferries that do no harm, and a manual in the menu. Settings and saved games of 0.2.1 and of the other trial versions go on working.

@@ -83,13 +83,17 @@ test "who comes down on a lift that sinks is not hurt, wherever he jumped off" {
             board(mut cx, mut sv, m)?
             for _ in 0i32..72 * 5 { if sv.vm.v(m, progs.E_VELOCITY).z == 0.0 { step(mut cx, mut sv, 0.0, 0.0, false)? } }
             assert sv.vm.v(m, progs.E_VELOCITY).z < 0.0
-            // From the edge above, so what he stood on last is not the lift.
-            throw(mut sv, sv.vm.v(1, progs.E_ORIGIN).add(q.v3(0.0, 0.0, 40.0)), q.v3(0.0, 0.0, -700.0), false)
-            sv.clients[0].floor = 0
-            for _ in 0..10 { step(mut cx, mut sv, 0.0, 0.0, false)? }
-            assert stands(sv) && sv.vm.u(1, progs.E_GROUNDENTITY) == m && sv.vm.v(m, progs.E_VELOCITY).z < 0.0
-            let left: f32 = sv.vm.f(1, progs.E_HEALTH)
-            std.test.assert_msg(left == if on { 100.0 } else { 95.0 }, "ultraqooked $on: $left")
+            // Its speed is 300, and in the mode it goes half as fast again. More than 650 beyond that hurts.
+            for speed in [-700.0f32, -1050.0, -1150.0] {
+                // From the edge above, so what he stood on last is not the lift.
+                throw(mut sv, sv.vm.v(1, progs.E_ORIGIN).add(q.v3(0.0, 0.0, 40.0)), q.v3(0.0, 0.0, speed), false)
+                sv.clients[0].floor = 0
+                sv.vm.set_f(1, progs.E_HEALTH, 100.0)
+                for _ in 0..10 { step(mut cx, mut sv, 0.0, 0.0, false)? }
+                assert stands(sv) && sv.vm.u(1, progs.E_GROUNDENTITY) == m && sv.vm.v(m, progs.E_VELOCITY).z == -300.0
+                let left: f32 = sv.vm.f(1, progs.E_HEALTH)
+                std.test.assert_msg(left == if on && speed > -1100.0 { 100.0 } else { 95.0 }, "at $speed, ultraqooked $on: $left")
+            }
         }
     }
 }

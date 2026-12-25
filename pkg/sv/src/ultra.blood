@@ -23,7 +23,8 @@ const ULTRA_STEP: f32 = 24.0
 /// The edge of a door frame or of a pillar that covers no more of a player than this does not stop him: he slips round it. It is half of his
 /// box, so whoever flies at a door gets through if his eyes do.
 const ULTRA_EDGE: f32 = 16.0
-/// A floor so little below him is the one that he runs on or hops over (no hop is higher than 46), and so much lower it may be beside an edge.
+/// A floor so little below him is the one that he runs on or hops over, and so much lower it may be beside an edge. At the usual gravity no hop
+/// is higher than 46. Where gravity is low, a hop goes so far that the floor below him says nothing about where he lands.
 const ULTRA_NEAR: f32 = 64.0
 /// Where there is no floor in this depth, there is none.
 const ULTRA_DEEP: f32 = 1000.0
@@ -44,11 +45,12 @@ const HARMLESS: f32 = -650.0
 /// Doors that started open, and doors that each touch turns round: they would close in front of him. Both are bits of `spawnflags`.
 const ODD_DOORS: i32 = 1 | 32
 
-/// The time that passes in this frame for the door, lift or train `e`. They keep up with the players: half as fast again, and as much sooner
-/// back, so that whoever had to hurry through a door has to hurry as much as in the normal game.
-fn door_time(cx: q.Ctx, sv: Server, e: u32) -> f64 {
-    if sv.ultraqooked && !sv.phys.traps.contains(e) { cx.frametime * ULTRA_SPEED.to_f64() } else { cx.frametime }
-}
+/// How many times faster than its speed says the door, lift or train `e` goes. They keep up with the players: half as fast again, and as much
+/// sooner back, so that whoever had to hurry through a door has to hurry as much as in the normal game.
+fn mover_pace(sv: Server, e: u32) -> f32 { if sv.ultraqooked && !sv.phys.traps.contains(e) { ULTRA_SPEED } else { 1.0 } }
+
+/// The time that passes in this frame for the door, lift or train `e`.
+fn door_time(cx: q.Ctx, sv: Server, e: u32) -> f64 { cx.frametime * mover_pace(sv, e).to_f64() }
 
 /// Finds the movers that carry a trap: they have its name. The game program fires it at places and times that fit the pace of 1996, so they keep
 /// that pace. Otherwise the shots of the sweeping laser guns in lq_e4m1 would come out of the wall beside them.
@@ -238,8 +240,8 @@ fn ultra_walk(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
         sv.clients[c].landed_at = sv.time
         // The game program measures a fall by the speed of the player alone. On a lift that sinks, every hop ends deeper than it began, and the
         // last one perhaps when the lift already stands: a hop there is no fall that hurts. Whoever comes from elsewhere meets a floor that
-        // gives way by its own speed. For a lift that is a lot, for a button that sinks under his feet almost nothing.
-        let sinks: f32 = std.f32.min(sv.vm.v(floor, progs.E_VELOCITY).z, 0.0)
+        // gives way at its own pace. For a lift that is a lot, for a button that sinks under his feet almost nothing.
+        let sinks: f32 = std.f32.min(sv.vm.v(floor, progs.E_VELOCITY).z, 0.0) * mover_pace(sv, floor)
         let hop: bool = floor == sv.clients[c].floor && height < sv.clients[c].floor_at
         if sv.vm.field("jump_flag") is .Some(fall) {
             let speed: f32 = sv.vm.f(e, fall)
