@@ -7,6 +7,9 @@
 #   lavapipe   Vulkan on the CPU, with ray queries. The steps after the one that waits find it through VK_DRIVER_FILES
 #   desktop    a screen in memory, a window manager, keys from a script, pictures of the screen
 #   gl         the headers of OpenGL, for QuakeSpasm
+#
+# PACKAGES=<folder>: what is needed lies there from the last time, or stays there for the next, see .github/actions/packages. Ubuntu's servers
+# need between 10 seconds and more than a minute. If the packages there do not fit, they are fetched as ever.
 set -euo pipefail
 what=${1:-} log=${RUNNER_TEMP:-/var/tmp}/apt
 [ $# -gt 0 ] && shift
@@ -19,18 +22,30 @@ for set; do
     *) echo "apt.sh: there is no set $set" >&2; exit 64 ;;
   esac
 done
+# A computer that is thrown away after an hour does not have to be safe from a power cut: no waiting for the disk after every file.
+apt() { sudo env NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get -qy --no-install-recommends -o Dpkg::Options::=--force-unsafe-io "$@"; }
 install() {
+  local kept
   # Nobody reads manuals here, and no program has to start again after an update.
   sudo rm -f /var/lib/man-db/auto-update
-  sudo apt-get -q update
-  sudo env NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get -qy --no-install-recommends install "${packages[@]}"
+  kept=("${PACKAGES:-/nowhere}"/*.deb)
+  if [ -f "${kept[0]}" ] && apt install "${kept[@]}"; then return; fi
+  # Every line says what follows a fault: here `set -e` does nothing, because somebody asks how this function ended.
+  sudo apt-get -q update || return
+  sudo apt-get clean || return
+  apt -o APT::Keep-Downloaded-Packages=true install "${packages[@]}" || return
+  if [ -n "${PACKAGES:-}" ]; then
+    rm -rf "$PACKAGES"
+    mkdir -p "$PACKAGES"
+    cp /var/cache/apt/archives/*.deb "$PACKAGES/"
+  fi
 }
 case $what in
   begin)
     rm -f "$log".*
     (
       code=0
-      (set -e; install) || code=$?
+      install || code=$?
       echo "It took $SECONDS seconds."
       echo $code > "$log.part"
       mv "$log.part" "$log.code"   # it is there with its content or not at all

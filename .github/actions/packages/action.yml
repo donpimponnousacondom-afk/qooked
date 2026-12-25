@@ -1,0 +1,24 @@
+name: Begin to install packages
+description: Installs packages of Ubuntu in the background, from the last run if they are still there. tools/ci/apt.sh says what the sets are.
+# The step that needs them calls `tools/ci/apt.sh wait SETS`, which fails if this has failed. They come from Ubuntu's servers, where apt
+# checks who signed them, and then stay in the cache until GitHub has a new image. No release is built with them.
+inputs:
+  sets:
+    description: Names of sets, with spaces between them
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: image
+      shell: bash
+      env: { SETS: "${{ inputs.sets }}" }
+      run: echo "key=packages-${SETS// /-}-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/qooked-packages
+        key: ${{ steps.image.outputs.key }}-${{ hashFiles('tools/ci/apt.sh') }}
+    - shell: bash
+      env: { SETS: "${{ inputs.sets }}" }
+      run: |
+        read -ra sets <<< "$SETS"
+        PACKAGES=~/.cache/qooked-packages tools/ci/apt.sh begin "${sets[@]}"
