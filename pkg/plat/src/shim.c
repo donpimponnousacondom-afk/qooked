@@ -233,6 +233,10 @@ bool plat_restore(void) {
 
 /* SDL drops the size without an error as long as the window is full screen or maximized. */
 bool plat_set_size(uint32_t w, uint32_t h) {
+    /* On Wayland a window gives itself its size, and Sway confirms each one a moment after the picture that shows it. If the
+     * next size came before that, SDL would take the old one for an order, and the window would go to and fro for ever. */
+    const char *driver = SDL_GetCurrentVideoDriver();
+    if (driver && SDL_strcmp(driver, "wayland") == 0) SDL_SyncWindow(g.win);
     if (!SDL_SetWindowSize(g.win, (int)SDL_clamp(w, 320u, 16384u), (int)SDL_clamp(h, 200u, 16384u)))
         return fail("window size");
     /* Only the first question waits: the game repeats it every half second, and would stand still each time. */
