@@ -3,6 +3,7 @@
 #
 #   tools/ci/apt.sh begin SET...     in the background, and it goes on while other steps run
 #   tools/ci/apt.sh wait SET...      until that is done. What it said comes now, and it fails if that failed
+#   tools/ci/apt.sh idle             until nothing goes on in the background, for whoever wants to use apt then
 #
 #   lavapipe   Vulkan on the CPU, with ray queries. The steps after the one that waits find it through VK_DRIVER_FILES
 #   desktop    a screen in memory, a window manager, keys from a script, pictures of the screen
@@ -40,6 +41,7 @@ install() {
     cp /var/cache/apt/archives/*.deb "$PACKAGES/"
   fi
 }
+ended() { for ((i = 0; i < 3000; i++)); do if [ ! -f "$log.log" ] || [ -f "$log.code" ]; then return; fi; sleep 0.2; done; }
 case $what in
   begin)
     rm -f "$log".*
@@ -52,7 +54,7 @@ case $what in
     ) > "$log.log" 2>&1 < /dev/null & ;;
   wait)
     [ -f "$log.log" ] || { echo "apt.sh: nobody has begun" >&2; exit 1; }
-    for ((i = 0; i < 3000; i++)); do [ ! -f "$log.code" ] || break; sleep 0.2; done
+    ended
     cat "$log.log"
     [ "$(cat "$log.code" 2> /dev/null)" = 0 ] || { echo "apt.sh: not installed: ${packages[*]}" >&2; exit 1; }
     dpkg-query -W "${packages[@]}"
@@ -61,5 +63,6 @@ case $what in
         driver=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json)
         echo "VK_DRIVER_FILES=$driver" >> "$GITHUB_ENV" ;;
     esac ;;
+  idle) ended ;;
   *) sed -n '2,/^set /s/^# \{0,1\}//p' "$0" | sed '$d' >&2; exit 64 ;;
 esac

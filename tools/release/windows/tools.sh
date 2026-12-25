@@ -18,9 +18,11 @@ chmod +x "$work/bin/unzip"
 export PATH="$work/bin:$PATH"
 
 blood() {
-  local url=https://raw.githubusercontent.com/anomalyco/blood/v0.0.22/tools/install/install.ps1
-  curl -fsSL --retry 5 --retry-delay 10 -o "$work/install.ps1" "$url"
+  local version
+  version=$(sed -nE 's/.*toolchain: *"([0-9.]+)".*/\1/p' workspace.blood)
+  curl -fsSL --retry 5 --retry-delay 10 -o "$work/install.ps1" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.ps1"
   cat > "$work/blood.ps1" <<'P'
+param([string]$Version)
 $ErrorActionPreference = "Stop"
 # A server that is too busy for a moment stops nothing, also not in the downloads of install.ps1.
 foreach ($web in "Invoke-WebRequest", "Invoke-RestMethod") {
@@ -29,11 +31,11 @@ foreach ($web in "Invoke-WebRequest", "Invoke-RestMethod") {
 }
 # It checks the SHA-256. What it would say about the other tools on this computer the build shows anyway, and the PATH of the account is not
 # read again in this job: nine seconds for nothing.
-& "$PSScriptRoot\install.ps1" -Version 0.0.22 -SkipDoctor -NoPathUpdate
+& "$PSScriptRoot\install.ps1" -Version $Version -SkipDoctor -NoPathUpdate
 if (!(Test-Path "$env:LOCALAPPDATA\Programs\Blood\bin\blood.exe")) { throw "Blood is not there" }
 "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File $env:GITHUB_PATH -Append
 P
-  pwsh -NoProfile -File "$(cygpath -w "$work/blood.ps1")"
+  pwsh -NoProfile -File "$(cygpath -w "$work/blood.ps1")" -Version "$version"
 }
 sdl() {
   local sdl=SDL3-3.4.22 to=pkg/plat/.deps/sdl3

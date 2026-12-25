@@ -47,6 +47,8 @@ runs:
       if: inputs.sdl == 'true' && steps.sdl.outputs.cache-hit != 'true'
       shell: bash
       run: |
+        # Only one can use apt at a time, and packages may be on their way in the background.
+        tools/ci/apt.sh idle
         sudo apt-get -q update
         tools/deps/sdl3.sh
 
