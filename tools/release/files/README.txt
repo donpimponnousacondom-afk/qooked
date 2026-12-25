@@ -10,6 +10,20 @@ Start
 
   ./qooked --help lists the options. ./add-to-menu.sh puts Qooked into the menu of your desktop, and with --remove takes it out.
 
+  Solo, New Game is Quake as it was. Solo, ULTRAQOOKED, the red line, is a mode of its own: half as fast again, with a wide view and
+  electro and techno. Hold Space there, and you hop on and on, faster with every hop.
+
+
+Keys
+
+  W A S D and mouse   walk and look around        Escape             menu
+  left mouse button   shoot                       key left of 1      console
+  Space               jump                        Alt+Enter          window or whole screen
+  1 to 8              weapons                     F12                picture
+  chainsaw            key 1, and again for the axe
+
+  The guide for players:  https://github.com/donpimponnousacondom-afk/qooked/blob/v@VERSION@/docs/playing.md
+
 
 Game data
 

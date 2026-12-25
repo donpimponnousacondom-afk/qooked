@@ -31,9 +31,9 @@ It is the red line in the menu below New Game, and the row "Mode" for games with
 
 ## Play it
 
-1. Download the file that ends in `-linux-x86_64-librequake.tar.gz` from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases). It holds the program and [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), a free game with its own maps, monsters and music.
+1. Download the file that ends in `-linux-x86_64-librequake.tar.gz` from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases). It holds the program and [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), a free game with its own maps, monsters and music. For ULTRAQOOKED take the newest version with "alpha" in its name.
 2. Unpack it and start `./qooked`. There is nothing to install.
-3. Choose Solo, New Game. (With the data of the original it says Single Player.)
+3. Choose Solo, New Game, or the red line ULTRAQOOKED. (With the data of the original, Solo is called Single Player.)
 
 **You own Quake?** Take the smaller file without LibreQuake. Qooked finds the Quake of Steam by itself. For any other copy, name the folder that holds `id1`:
 
@@ -128,10 +128,11 @@ build/qooked
 
 ## Status
 
-Version 0.1 is young. AI agents wrote it in one day, on 24 December 2026, and nobody has played it for long. The whole game is there. What we know to be missing or untested:
+Qooked is young. AI agents wrote it, the game on 24 December 2026 and ULTRAQOOKED on the day after, and nobody has played it for long. The whole game is there. What we know to be missing or untested:
 
 - **Two real graphics cards have drawn it so far,** an NVIDIA L4 and an RTX PRO 6000, both made for servers and without a screen. Nobody has played it on a real card yet, and AMD and Intel are untested. We wrote it with Mesa's lavapipe, a Vulkan driver for the CPU. If your card shows something odd, please [tell us](https://github.com/donpimponnousacondom-afk/qooked/issues).
-- HDR output, gamepads and Wayland have only been tried with stand-ins, network games only inside one computer, and nobody has listened to the sound with ears.
+- HDR output, gamepads and Wayland have only been tried with stand-ins, and network games only inside one computer.
+- Ears have heard the trailers and a few samples. All other sounds and songs have only been measured.
 - We only have free data. The original Quake and its mission packs should work, but we could not try them.
 - No QuakeWorld, no replacement textures, no music as mp3 or flac.
 

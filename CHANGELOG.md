@@ -4,8 +4,15 @@ What changed, for people who play Qooked and for those who build on it. The form
 
 ## [0.3.0-alpha.8] - unreleased
 
+### Changed
+
+- ULTRAQOOKED: a door that opens by itself sees you coming, and is open when you get there. Before, most of them stopped every hop.
+
 ### Fixed
 
+- ULTRAQOOKED: whoever came to the exit of a level with the jump key held down skipped the scores, and at the end of an episode most of the story. These pages now wait until you let go of the key and press again.
+- ULTRAQOOKED: with the music off, the deep part of the wind crackled faintly.
+- On a computer that draws only a few pictures a second, the music had holes.
 - A server without a screen said "load failed." a minute after every change of map, although nothing had failed.
 
 ## [0.3.0-alpha.7] - 2026-12-25
