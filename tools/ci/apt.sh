@@ -30,7 +30,10 @@ install() {
   # Nobody reads manuals here, and no program has to start again after an update.
   sudo rm -f /var/lib/man-db/auto-update
   kept=("${PACKAGES:-/nowhere}"/*.deb)
-  if [ -f "${kept[0]}" ] && apt install "${kept[@]}" && dpkg-query -W "${packages[@]}" > /dev/null; then return; fi
+  # What Ubuntu's servers have in the same version, apt fetches from there even if it is given the file. Only a file in apt's own cache saves
+  # that. Usually nobody notices, but once the 99 MB took ten minutes.
+  if [ -f "${kept[0]}" ] && sudo cp "${kept[@]}" /var/cache/apt/archives/ && apt --no-download install "${kept[@]}" &&
+    dpkg-query -W "${packages[@]}" > /dev/null; then return; fi
   # Every line says what follows a fault: here `set -e` does nothing, because somebody asks how this function ended.
   sudo apt-get -q update || return
   sudo apt-get clean || return
