@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Somebody who wants to break a Quake server on 127.0.0.1.
    hostile.py PORT SECONDS KIND...
-garbage: random datagrams, and control messages with nonsense in them. crowd: connections that never say anything.
+garbage: random datagrams, and control messages with nonsense in them.
+crowd: as soon as the server has a player, connections that never say anything take all other places. One of them asks again and again. When
+the server has given it the place of another one, which was silent for five seconds, this says "now somebody may come": he will get one in the
+same way. After ten seconds of silence they all lose their places.
 player: connects properly, comes into the game and then sends commands that he may not use, broken messages and floods of talk, up to
 one message with thousands of the same command, before he is in the game or later.
 Prints what the server answered; ends with 0 unless the server stopped answering."""
@@ -85,6 +88,25 @@ def join():
     return None
 
 
+def accepted(s):
+    """Asks for a place. There is no answer if the server has just taken one away from somebody who is silent."""
+    s.sendto(control(b"\x01QUAKE\0\x03"), server)
+    try:
+        return s.recv(2000)[4] == 0x81
+    except OSError:
+        return False
+
+
+def players():
+    """How many the server has. It tells its address, its name and the map first."""
+    s = udp()
+    s.sendto(control(b"\x02QUAKE\0\x03"), server)
+    try:
+        return s.recv(2000)[5:].split(b"\0", 3)[3][0]
+    except OSError:
+        return 0
+
+
 def player():
     p = join()
     while p is None and time.monotonic() < end - 1:
@@ -138,16 +160,20 @@ def garbage(s):
         s.sendto(d, server)
 
 
-silent = []
+silent, full = [], False
 manner = -1
 g = udp()
 while time.monotonic() < end:
     if "garbage" in kinds:
         garbage(g)
-    if "crowd" in kinds and len(silent) < 40 and time.monotonic() > begun + 2:
-        s = udp()
-        s.sendto(control(b"\x01QUAKE\0\x03"), server)
-        silent.append(s)
+    if "crowd" in kinds and not full:
+        if silent and accepted(silent[-1]):
+            print("now somebody may come", flush=True)
+            full = True
+        elif not silent and players():
+            silent = [udp() for _ in range(40)]
+            for s in silent:
+                s.sendto(control(b"\x01QUAKE\0\x03"), server)
     if "player" in kinds:
         player()
     else:

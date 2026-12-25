@@ -75,8 +75,9 @@ def read(path):
 
 
 def plain(line):
-    """A line on a console. Talk begins with a character that makes a player beep, and Qooked prints that as #."""
-    return line.lstrip("#\1")
+    """A line on a console. Talk begins with a character that makes a player beep, and Qooked prints that as #. QuakeSpasm draws a bar
+    around a text in the middle of the screen, and what comes next stands right behind it."""
+    return line.lstrip("#\1\x1d\x1e\x1f")
 
 
 def turn(a, b):

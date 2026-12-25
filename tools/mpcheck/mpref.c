@@ -156,11 +156,12 @@ static void leave (void)
 	if (report && !serving && map_now[0]) fprintf (report, "Q %08x %d\n", bits (last_c), (int)((Sys_DoubleTime () - heard) * 1000));
 }
 
-/* Whether the script can go on after a line `players N MAP`. */
-static qboolean together (const char *line)
+/* Whether the script can go on after a line that waits, `gone` or `players N MAP`. */
+static qboolean ready (const char *line)
 {
 	char map[64];
 	int i, wanted, n = 0;
+	if (!strcmp (line, "gone")) return cls.state != ca_connected;
 	if (sscanf (line, "players %d %63s", &wanted, map) != 2) Sys_Error ("cannot read %s", line);
 	if (serving)
 		for (i = 0; i < svs.maxclients && !strcmp (sv.name, map); i++) n += svs.clients[i].active && svs.clients[i].spawned;
@@ -255,10 +256,10 @@ int main (int argc, char **argv)
 		for (; script_at < script_n && script[script_at].at + held <= now; script_at++)
 		{
 			s = script[script_at].text;
-			if (!strncmp (s, "players ", 8))
+			if (!strcmp (s, "gone") || !strncmp (s, "players ", 8))
 			{
 				/* What the script said before has to be done: a frame has run since. */
-				if (held < 30 && (asked == host_framecount || !together (s))) { held = now - script[script_at].at; break; }
+				if (held < 30 && (asked == host_framecount || !ready (s))) { held = now - script[script_at].at; break; }
 				continue;
 			}
 			if (!strcmp (s, "die") || !strcmp (s, "disconnect")) leave ();

@@ -37,15 +37,24 @@ def tour(players, maps, stay=2.0, first=FIRST):
 
 
 def hurry(players, maps, gaps):
-    """A server that goes on to the next map after so many seconds, while the players are still on their way into the one before."""
+    """A server that goes on to the next map after so many seconds, while the players are still on their way into the one before. Every time
+    it says something right before."""
     way, script, t = itertools.cycle(maps), [], FIRST
-    for gap in gaps:
-        script += [(t, f"changelevel {next(way)}")]
+    for n, gap in enumerate(gaps):
+        script += [(t, f"say number {n}"), (t, f"changelevel {next(way)}")]
         t += gap
         m = next(way)
         script += [(t, f"changelevel {m}"), (t, f"players {players} {m}")]
         t += 1.0
     return script + [(t, "quit")]
+
+
+def numbers(count):
+    """Whether every player heard so many numbers from the server, each of them once and in order."""
+    def run(folder, logs, server):
+        heard = {who: re.findall(r"<\w+> number (\d+)$", log, re.M) for who, log in logs.items() if who != "server"}
+        return [f"{who} heard the numbers {' '.join(x)} of the server, wanted 0 to {count - 1}" for who, x in heard.items() if x != [str(i) for i in range(count)]]
+    return run
 
 
 LQDM = [f"lqdm{i}" for i in range(2, 14)]
@@ -104,8 +113,8 @@ GAMES = {
     "maps-coop-c": Game("c", "qqc", map="start", cvars=COOP, protocol=666, seconds=60, extra={"server": tour(3, CAMPAIGN, 3.6)}),
     # The map changes again while players are on their way into it. A server of QuakeSpasm throws its own kind out of the game then, if
     # they are still loading ("CL_KeepaliveMessage: received a message"), so there only Qooked plays.
-    "twice-q": Game("q", "qqc", map="start", cvars=COOP, seconds=60, extra={"server": hurry(3, ["lq_e4m1", "lq_e0m1", "start"], GAPS)}),
-    "twice-c": Game("c", "qqq", map="start", cvars=COOP, seconds=60, extra={"server": hurry(3, ["lq_e4m1", "lq_e0m1", "start"], GAPS)}),
+    "twice-q": Game("q", "qqc", map="start", cvars=COOP, seconds=60, extra={"server": hurry(3, ["lq_e4m1", "lq_e0m1", "start"], GAPS)}, expect=numbers(len(GAPS))),
+    "twice-c": Game("c", "qqq", map="start", cvars=COOP, seconds=60, extra={"server": hurry(3, ["lq_e4m1", "lq_e0m1", "start"], GAPS)}, expect=numbers(len(GAPS))),
     # rules
     "rules-team1": Game("q", "qqqq", cvars="teamplay 1"),
     "rules-team2": Game("q", "qqcc", cvars="teamplay 2"),
@@ -137,13 +146,15 @@ AGAIN, TWICE = "^still trying", r"^still trying(.|\n)*^still trying"
 GAMES["join-q"] = Game("q", "qcqc", relay="--delay 20 --join request answer both requests", expect=expect(c0=[AGAIN], c1=[AGAIN], c2=[TWICE], c3=[TWICE]), **LOSS)
 GAMES["join-c"] = Game("c", "qcqc", relay="--delay 20 --join request answer requests request", expect=expect(c0=[AGAIN], c1=[AGAIN], c2=[TWICE], c3=[AGAIN]), **LOSS)
 # Somebody walks through an exit, which takes everybody along at once, and in the next map through one with a table of results. He walks
-# when his program must have heard into which direction `setpos` has turned him.
+# when his program must have heard into which direction `setpos` has turned him. Before that bot2 stands in front of a gate, and a text comes
+# up in the middle of his screen. QuakeSpasm draws a bar around it on the console, and the talk that he hears next stands right behind that.
 GAMES |= both("exit", players="qqc", map="start", cvars="coop 1;deathmatch 0", seconds=60, bots=False,
               extra={"server": [(8, "players 3 lq_e1m1"), (15, "players 3 lq_e1m2"), (17, "quit")],
                      0: [(3, "setpos 304 -860 -20 0 270 0"), (3.2, "noclip"), (6, "+forward"), (8, "players 3 lq_e1m1"), (8.1, "-forward"),
                          (11, "setpos -192 944 476"), (14, "+attack"), (15, "players 3 lq_e1m2"), (15.1, "-attack")],
-                     1: [(5.6, "+left"), (6.6, "+jump")], 2: [(5.6, "+right"), (6.6, "+forward")]},
-              expect=expect(c1=["bot0 exited the level"], c2=["bot0 exited the level"]))
+                     1: [(4.5, "say tick 1"), (5.5, "say tick 2"), (5.6, "+left"), (6.6, "+jump")],
+                     2: [(3, "setpos 832 -816 0 0 270 0"), (5.6, "+right"), (6.6, "+forward")]},
+              expect=expect(c1=["bot0 exited the level"], c2=[r"\x1f\x01?bot1: tick \d", "bot0 exited the level"]))
 GAMES |= both("talk", players="qcq", bots=False, cvars="teamplay 1", extra=TALK, expect=TALK_HEARD)
 GAMES |= both("talk15", players="qcq", bots=False, cvars="teamplay 1", protocol=15, extra=TALK, expect=TALK_HEARD)
 # One comes late, one leaves and returns, one dies without a goodbye, one stops for longer than the server waits, one for less.
@@ -173,8 +184,8 @@ GAMES |= {f"foes-mangle{i}": Game("q", "qqqq", slots=6, seconds=20, protocol=p, 
           for i, (p, m) in enumerate([(999, 0.3), (999, 5), (666, 1), (15, 1), (15, 10)])}
 GAMES |= {f"foes-{k}": Game("q", "qqc", slots=8, seconds=20, hostile=k, cvars=c) for k, c in
           [("garbage", ""), ("player", "pausable 0")]}
-# Silent connections take all other places before bot1 comes. He gets one of them when he asks again.
-GAMES["foes-crowd"] = Game("q", "qq", slots=8, seconds=12, late=10, hostile="crowd", expect=expect(c1=[AGAIN]))
+# Silent connections take all other places, and then bot1 comes. He gets one of them when he asks again.
+GAMES["foes-crowd"] = Game("q", "qq", slots=8, seconds=16, hostile="crowd", expect=expect(c1=[AGAIN]))
 # With pauses: they stop the clock while some players still turn, so nobody turns here. A new start ends a pause, and later there are none.
 GAMES["foes-coop"] = Game("q", "qqc", slots=8, map="start", seconds=20, rounds=4, hostile="player garbage", cvars="coop 1;deathmatch 0", bots=False,
                           extra={"server": [(4, "restart"), (8, "restart"), (11.9, "pausable 0"), (12, "restart")]})
@@ -212,8 +223,10 @@ def told(folder, logs, server):
 
 GAMES["mode"] = Game("q", "qccq", cvars="ultraqooked 1", expect=told,
                      extra={"server": tour(4, ["lqdm2"], 4, 7), 0: [(4, "record told"), (7.5, "players 4 lqdm2"), (9, "stop")]})
-# Questions of other machines: test (players), test2 (rules), slist. QuakeSpasm's slist needs a network, there is none in a sandbox.
+# Questions of other machines: test (players), test2 (rules), slist. Qooked waits two seconds for each answer and only one and a half for those
+# to slist, so they ask again. QuakeSpasm's slist needs a network, there is none in a sandbox.
 ASKED = [r"^bot0\n  frags: +-?\d+  colors:0 0  time:0\n +127\.0\.0\.1:\d+", r"^sv_gravity +800", r"^fraglimit +7", r"^sv_maxspeed +320"]
+ASK = [(t, x) for t in (3, 5.5, 8) for x in ("test @", "test2 @")]
 GAMES |= both("ask", players="qc", slots=5, bots=False, cvars="hostname Queried;fraglimit 7",
-              extra={0: [(4, "test @"), (7, "test2 @"), (10, "port PORT"), (10.1, "slist")], 1: [(4, "test @"), (7, "test2 @")]},
-              seconds=14, expect=expect(c0=ASKED + [r"^Queried +lqdm1 +2/ 5"], c1=ASKED))
+              extra={0: ASK + [(10, "port PORT"), (10.1, "slist"), (12.5, "slist"), (15, "slist")], 1: ASK},
+              seconds=17, expect=expect(c0=ASKED + [r"^Queried +lqdm1 +2/ 5"], c1=ASKED))

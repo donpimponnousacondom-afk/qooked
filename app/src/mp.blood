@@ -7,7 +7,8 @@
 // -once: a player whose server has said goodbye ends too.
 // A script has lines "seconds command", counted from the start of the program. Some of its commands belong to this program: `aim 1`
 // looks at the nearest player, `die` ends the program without a goodbye, `hang SECONDS` stops it for a while. `players N MAP` waits until
-// N players are in the game on that map, 30 seconds in all; the clocks of the script and of -time stand still meanwhile.
+// N players are in the game on that map, `gone` until this player has no connection any more, 30 seconds in all; the clocks of the script
+// and of -time stand still meanwhile.
 //
 // The report has lines of words; t is sv.time as the bits of a f32, which a client gets with every message:
 //   M t protocol maxclients map            a map runs (server), the client is in it (client)
@@ -103,16 +104,17 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         }
         while next < script.len() && script[next].at + held <= now {
             let text: str = script[next].text.clone()
-            if text.starts_with("players ") && held < 30.0 && !r.together(text) {
+            let waits: bool = text == "gone" || text.starts_with("players ")
+            if waits && held < 30.0 && !r.ready(text) {
                 held = now - script[next].at
                 break
             }
             next += 1
+            if waits { continue }
             if text == "die" || text == "disconnect" { r.leave(now) }
             if text == "die" { save(report, r.out)?; return 0 }
             if text.starts_with("hang ") { std.sys.Clock.sleep(std.time.millis((q.atof(text[5..]) / speed * 1000.0).to_i64())); continue }
             if text.starts_with("aim ") { r.aim = text != "aim 0"; continue }
-            if text.starts_with("players ") { continue }
             r.g.cx.cmd.add("$text\n")
         }
         if r.aim { aim(mut r.g) }
@@ -149,12 +151,13 @@ priv fn save(path: str, out: std.bytes.Bytes) needs { std.sys.Fs } fails { std.s
     std.sys.Fs.write(path, data)?
 }
 
-/// Whether the script can go on after a line `players N MAP`: what it said before is done, and so many are in the game there. A player
-/// counts the names on his list once he is in the game himself. Everybody is called "unconnected" until he has said his name, shortly
-/// before he comes in.
-priv fn Run.together(r: Run, line: str) -> bool {
+/// Whether the script can go on after a line that waits: what it said before is done, and then either this player has no connection, or so
+/// many players are in the game on that map. A player counts the names on his list once he is in the game himself. Everybody is called
+/// "unconnected" until he has said his name, shortly before he comes in.
+priv fn Run.ready(r: Run, line: str) -> bool {
     let a: q.Args = q.tokenize(line)
     if !r.g.cx.cmd.text.is_empty() { return false }
+    if a.at(0) == "gone" { return r.g.cl.cls.state == .Disconnected }
     let n: i32 = 0
     if r.server {
         if r.g.sv.name == a.at(2) { for c in r.g.sv.clients { if c.active && c.spawned { n += 1 } } }

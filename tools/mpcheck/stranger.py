@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """A server that wants to harm whoever joins it, and the check that it cannot. Part of tools/mpcheck.sh.
-   stranger.py PORT SECONDS KIND FOLDER      the server alone, on 127.0.0.1
-early: before the signon ends, texts for the console that would write files and spoil the settings; joined: the same in a running game.
-endless: a signon that never ends, with as much data as the line takes, always new names, and messages without an end.
+   stranger.py PORT KIND FOLDER      the server alone, on 127.0.0.1, for two minutes
+early: before the signon ends, texts for the console that would write files and spoil the settings; joined: the same in a running game. When
+all have arrived it says goodbye.
+endless: a signon that never ends, with as much data as the line takes and always new names, and then a message without an end.
 broken: nonsense in every message.
 The player's files lie in FOLDER/a/b/save, so that a way out of there by ../ leads to a place that the check looks at."""
 import hashlib
@@ -15,14 +16,15 @@ import subprocess
 import sys
 import time
 
+DISCONNECT = 2
 PRINT, STUFFTEXT, SERVERINFO, CENTERPRINT, SIGNONNUM, ACHIEVEMENT = 8, 9, 11, 26, 25, 52
 
 
 class Stranger:
-    """A game against such a server. `seconds` is how long the player's program runs."""
+    """A game against such a server."""
 
-    def __init__(self, kind, seconds=9):
-        self.kind, self.seconds = kind, seconds
+    def __init__(self, kind):
+        self.kind = kind
 
 
 # The server
@@ -70,7 +72,7 @@ class Line:
         for at in range(0, len(body), 30000):
             piece = body[at:at + 30000]
             kind = 9 if end and at + 30000 >= len(body) else 1
-            for _ in range(20):
+            for _ in range(100):
                 self.sock.sendto(struct.pack(">HHI", kind, len(piece) + 8, self.seq) + piece, self.to)
                 self.seq += 1
                 heard = self.hear(0.1)
@@ -104,7 +106,7 @@ def join(line):
     ok = line.reliable(text(STUFFTEXT, b"cmd pext\n"))
     for words, then in ((b"pext", serverinfo() + b"\x05\x01\x00" + bytes([SIGNONNUM, 1])), (b"prespawn", bytes([SIGNONNUM, 2])),
                         (b"spawn", bytes([SIGNONNUM, 3])), (b"begin", b"")):
-        until = time.monotonic() + 3
+        until = time.monotonic() + 10
         while ok and words not in line.said and time.monotonic() < until:
             line.hear(0.02)
         ok = ok and words in line.said and (not then or line.reliable(then))
@@ -120,9 +122,9 @@ def harm(folder):
             b"game x10", b"disconnect", b"quit now", b"quit"]
 
 
-def serve(port, seconds, kind, folder):
+def serve(port, kind, folder):
     r = random.Random(4)
-    end = time.monotonic() + seconds
+    end = time.monotonic() + 120
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("127.0.0.1", port))
     line = Line(sock)
@@ -135,7 +137,7 @@ def serve(port, seconds, kind, folder):
             continue
         if line.joins != joins:
             joins, since, number = line.joins, time.monotonic(), 0
-            print(f"{end - time.monotonic():.1f} seconds left: somebody joined")
+            print("somebody joined")
             line.reliable(text(PRINT, b"\x02Welcome\n"))
             todo = list(texts)
             if kind == "joined":
@@ -149,6 +151,7 @@ def serve(port, seconds, kind, folder):
                     print("all texts have arrived")
                     line.reliable(text(STUFFTEXT, b";" * 60000))
                     line.reliable(text(STUFFTEXT, b"wait;" * 12000))
+                    line.reliable(bytes([DISCONNECT]))
             line.hear(0.05)
         elif kind == "endless":
             number += 1
@@ -205,7 +208,7 @@ def memory(pid):
         return 0
 
 
-def play(name, g, keep, port, program):
+def play(name, g, keep, port, program, disturbed):
     folder = os.path.abspath(os.path.join(keep, name))
     save = folder + "/a/b/save"
     # What an earlier run left would hide what this one does.
@@ -214,26 +217,32 @@ def play(name, g, keep, port, program):
     for file, inside in (("config.cfg", 'bind "x" "echo mine"\nsensitivity "7"\n'), ("autoexec.cfg", "echo mine\n"), ("s0.sav", "a saved game\n")):
         with open(f"{save}/{file}", "w") as f:
             f.write(inside)
-    # Nonsense ends a connection at once, a message that is too long does it later.
-    often = {"broken": [0.5 + 0.7 * i for i in range(int(g.seconds / 0.7))], "endless": [0.5, g.seconds - 1.6]}.get(g.kind, [0.5])
-    script = [(0.4, "writeconfig before")] + [(t, f"connect 127.0.0.1:{port}") for t in often]
-    script += [(g.seconds - 0.7, "disconnect"), (g.seconds - 0.4, "writeconfig after; echo still here")]
+    # `gone` waits until the server says goodbye, or until its nonsense or the message without an end has ended the connection. After that
+    # message the player comes once more and leaves himself.
+    here = f"connect 127.0.0.1:{port}"
+    lines = [("writeconfig before", 0.1)] + [(here, 0), ("gone", 0.05)] * (12 if g.kind == "broken" else 1)
+    lines += [(here, 1), ("disconnect", 0.3)] if g.kind == "endless" else []
+    lines += [("writeconfig after; echo still here", 0.3)]
+    t = 0.4
     with open(folder + "/client.script", "w") as f:
-        f.writelines(f"{t} {c}\n" for t, c in sorted(script))
+        for line, seconds in lines:
+            f.write(f"{t:.2f} {line}\n")
+            t += seconds
     before, id1 = state(folder), sorted(os.listdir(os.environ["DATA"] + "/id1"))
     with open(folder + "/server.log", "wb") as log:
-        server = subprocess.Popen([sys.executable, "-Iu", os.path.abspath(__file__), str(port), str(g.seconds + 3), g.kind, folder], stdout=log, stderr=subprocess.STDOUT)
+        server = subprocess.Popen([sys.executable, "-Iu", os.path.abspath(__file__), str(port), g.kind, folder], stdout=log, stderr=subprocess.STDOUT)
     with open(folder + "/client.log", "wb") as log:
-        client = subprocess.Popen([program, "-basedir", os.environ["DATA"], "-savedir", save, "-time", str(g.seconds), "-script", folder + "/client.script"],
+        client = subprocess.Popen([program, "-basedir", os.environ["DATA"], "-savedir", save, "-time", f"{t:.2f}", "-script", folder + "/client.script"],
                                   stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
     problems, first, most = [], 0, 0
-    until = time.monotonic() + g.seconds + 60
-    while client.poll() is None and time.monotonic() < until:
-        most = max(most, memory(client.pid))
-        # What the program takes for itself: once it has read its files.
-        if not first and os.path.exists(save + "/before.cfg"):
-            first = memory(client.pid)
-        time.sleep(0.05)
+    until = time.monotonic() + 60
+    with disturbed([server, client]):
+        while client.poll() is None and time.monotonic() < until:
+            most = max(most, memory(client.pid))
+            # What the program takes for itself: once it has read its files.
+            if not first and os.path.exists(save + "/before.cfg"):
+                first = memory(client.pid)
+            time.sleep(0.05)
     if client.poll() is None:
         client.kill()
         problems.append("the program hangs")
@@ -281,4 +290,4 @@ def judge(name, g, folder, problems):
 
 
 if __name__ == "__main__":
-    sys.exit(serve(int(sys.argv[1]), float(sys.argv[2]), sys.argv[3], sys.argv[4]))
+    sys.exit(serve(int(sys.argv[1]), sys.argv[2], sys.argv[3]))
