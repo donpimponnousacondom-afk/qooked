@@ -112,7 +112,7 @@ Blood writes down what a function may do to the outside as part of its type: `ne
 
 Two packages contain C, about 4,000 lines together:
 
-- `pkg/plat/src/shim.c` talks to SDL3: window, keyboard, mouse, gamepad, sound card. `windows.c` beside it is for Windows alone: a file for the log, a console window for a server, a message after a crash, a larger stack.
+- `pkg/plat/src/shim.c` talks to SDL3: window, keyboard, mouse, gamepad, sound card. `windows.c` beside it is for Windows alone: a file for the log, a console window for a server, a goodbye to the others when somebody signs out, a message after a crash, a larger stack.
 - `pkg/gpu/c/` talks to Vulkan: memory, images, pipelines, ray structures, frames.
 
 Both libraries describe themselves in C headers, with nested structs full of pointers, unions and callbacks. Blood can call C functions, but it does not read headers. Writing all those structs again in Blood would be a second, unchecked copy of them, in the part of the language where the compiler no longer helps (`Unsafe`). A small C file knows them exactly, and Blood sees a few functions with numbers, slices and flat structs. For the structs that both sides share a test compares every offset.
