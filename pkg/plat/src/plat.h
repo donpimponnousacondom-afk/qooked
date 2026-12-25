@@ -32,9 +32,9 @@ typedef struct HostInfo {
     uint32_t win_w, win_h, px_w, px_h, audio_hz;
     int32_t vsync;
     float density, display_scale, refresh_hz, sdr_white, hdr_headroom;
-    bool fullscreen, focused, grabbed, hidden, audio, vulkan, hdr, main_thread;
+    bool fullscreen, maximized, focused, grabbed, hidden, audio, vulkan, hdr, main_thread;
 } HostInfo;
-_Static_assert(sizeof(HostInfo) == 52, "HostInfo");
+_Static_assert(sizeof(HostInfo) == 56, "HostInfo");
 
 typedef struct PadState {
     uint32_t id, buttons;

@@ -46,7 +46,7 @@ fn feed(mut pcm: Vec<f32>, mut at: u64) needs { plat.Host } fails { plat.HostErr
 }
 
 fn describe(i: plat.HostInfo) -> str {
-    "window ${i.win_w}x${i.win_h} pixels ${i.px_w}x${i.px_h} density ${i.density} scale ${i.display_scale} refresh ${i.refresh_hz} fullscreen ${i.fullscreen} focused ${i.focused} grabbed ${i.grabbed} audio ${i.audio} hdr ${i.hdr} headroom ${i.hdr_headroom}\n"
+    "window ${i.win_w}x${i.win_h} pixels ${i.px_w}x${i.px_h} density ${i.density} scale ${i.display_scale} refresh ${i.refresh_hz} fullscreen ${i.fullscreen} maximized ${i.maximized} focused ${i.focused} grabbed ${i.grabbed} audio ${i.audio} hdr ${i.hdr} headroom ${i.hdr_headroom}\n"
 }
 
 fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, std.sys.IoError } {
