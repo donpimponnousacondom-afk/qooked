@@ -75,13 +75,15 @@ All of this is for Linux on x86-64. Windows is on the [roadmap](roadmap.md), but
 
 An alpha is a version for testers. It has a number like `0.3.0-alpha.7`, and GitHub shows it as a pre-release. For Linux it is made like every other version: number, changelog and tag as above.
 
-The zip for Windows comes from a workflow of its own, `.github/workflows/windows.yml`, on the branch `project/windows`:
+The zip for Windows comes from a workflow of its own, `.github/workflows/windows.yml`. It builds the game on Windows, packs it, and tries it there with real keys, on a software driver for Vulkan.
 
-1. Wait until the draft with the archives for Linux is there. An alpha for Windows alone needs no draft.
-2. Merge `main` into `project/windows`. Put the number into `VERSION` in that file, and what is new into `tools/release/windows/NOTES.md`: it becomes the text of the release.
-3. Push. The workflow builds the game on Windows, packs it, and tries it there with real keys, on a software driver for Vulkan. That is a rehearsal: nothing is published.
-4. Look at the pictures of the trials. Then push a commit whose message holds `[publish]`. When all trials pass, the zip joins the draft of the same number. If there is none, it becomes a pre-release of its own.
-5. Read the text, download the zip, compare its checksum, and publish the draft.
+1. Put the number into `VERSION` in that file, and what is new into `tools/release/windows/NOTES.md`: it becomes the text of the release.
+2. Rehearse: push to the branch `project/windows`, or start the workflow by hand on any branch, `gh workflow run windows.yml --ref BRANCH`. Nothing is published. Look at the pictures of the trials.
+3. Bring it into `main` and push the tag as above. That makes the draft with the archives for Linux.
+4. Build the zip from the same commit: `gh workflow run windows.yml --ref v0.3.0-alpha.7 -f publish=true`. When all trials pass, it waits for the draft, adds the zip and replaces the text.
+5. Read the text, download everything, compare the checksums, and publish the draft.
+
+An alpha for Windows alone needs no tag. Push a commit whose message holds `[publish]` to `project/windows`, and the zip becomes a pre-release of its own, with a new tag.
 
 ## When something goes wrong
 
