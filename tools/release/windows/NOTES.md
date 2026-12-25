@@ -9,7 +9,7 @@ There are no Linux files in this one.
 ### What is new
 
 - **New skins for every weapon that you hold, and for the dog**, several times finer than before: at 2560x1440 one dot of them is about one dot of your screen. Shotgun, double shotgun, nailgun, super nailgun, grenade launcher, rocket launcher, lightning gun, chainsaw and axe.
-- **Compare old and new at any time:** open the console (the key left of 1) and type `r_newtextures 0` for the old pictures, `r_newtextures 1` for the new ones. The map is loaded again when you do, so it takes a moment.
+- **Compare old and new at any time:** open the console (the key left of 1) and type `r_newtextures 0` for the old pictures, `r_newtextures 1` for the new ones. The map is loaded again when you do, so it takes a moment, and the game remembers your choice.
 - They were painted by an image model from the old ones and then fitted to the models by scripts. Some may look wrong: a seam, paint that sits a little off, a part that is too smooth or too busy. **Please tell us which weapon and what you see.**
 - Loading a map takes a little longer, and the graphics card needs about 0.8 GB more memory.
 
