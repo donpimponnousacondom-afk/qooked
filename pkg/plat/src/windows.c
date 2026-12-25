@@ -29,10 +29,13 @@ static DWORD kind(DWORD which) {
     return h && h != INVALID_HANDLE_VALUE ? GetFileType(h) : FILE_TYPE_UNKNOWN;
 }
 
-/* The file or the pipe that somebody led the text or the commands of this program to, or NULL. */
+/* The file or the pipe that somebody led the text or the commands of this program to, or NULL. It is a copy, for the C library closes
+ * the handles that it began with when it gets others. */
 static HANDLE led(DWORD which) {
     DWORD k = kind(which);
-    return k == FILE_TYPE_DISK || k == FILE_TYPE_PIPE ? GetStdHandle(which) : NULL;
+    HANDLE h = NULL, me = GetCurrentProcess();
+    if (k == FILE_TYPE_DISK || k == FILE_TYPE_PIPE) DuplicateHandle(me, GetStdHandle(which), me, &h, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    return h;
 }
 
 /* The log ------------------------------------------------------------------------------------- */
