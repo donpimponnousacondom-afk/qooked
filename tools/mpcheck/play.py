@@ -28,8 +28,8 @@ import stranger  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(HERE))
 PROGRAMS = {"q": os.environ.get("MP", ROOT + "/build/mpcheck/mp"), "c": os.environ.get("MPREF", ROOT + "/build/mpcheck/mpref")}
 STOPS = float(os.environ.get("STOPS", 0))
-# For how many seconds a program may stand still: after five QuakeSpasm's server gives up waiting for a player. And for how many our program
-# may compute without a break.
+# For how many seconds a program of ours may stand still: after five QuakeSpasm's server gives up waiting for a player. And for how many it may
+# compute without a break. QuakeSpasm itself does that while it connects, and on a busy machine it looks as if it stood still.
 STILL, BUSY = 5, 3
 
 
@@ -353,9 +353,11 @@ def judge(name, g, folder, problems):
     for who, stops in still.items():
         longest[who] = max((x.idle for x in stops), default=0)
         computed = max((x.computed for x in stops), default=0)
+        if "c" == (g.server if who == "server" else g.players[int(who[6:])]):
+            continue
         if longest[who] > STILL and who not in g.lost:
             problems.append(f"{who} stood still for {longest[who]:.1f} seconds")
-        if computed > BUSY and "q" == (g.server if who == "server" else g.players[int(who[6:])]):
+        if computed > BUSY:
             problems.append(f"{who} computed for {computed:.1f} seconds without a break")
     if g.spoil and not problems:
         same = copy.copy(g)
@@ -397,6 +399,10 @@ def main():
     a.add_argument("--keep", help="folder for reports and logs")
     a.add_argument("--jobs", type=int, default=3)
     o = a.parse_args()
+    for x in o.names:
+        if not any(n == x or n.startswith(x + "-") for n in games.GAMES):
+            print("no such game:", x)
+            return 2
     # A name that is also the beginning of others means only the game that is called so.
     chosen = {n: g for n, g in games.GAMES.items() if not o.names or any(n == x or x not in games.GAMES and n.startswith(x + "-") for x in o.names)}
     k, n = map(int, o.part.split("/"))
@@ -406,9 +412,6 @@ def main():
     if o.list:
         print("\n".join(chosen))
         return 0
-    if not chosen:
-        print("no such game")
-        return 2
     keep = o.keep or tempfile.mkdtemp(prefix="mpcheck.")
     ok = True
     with ThreadPoolExecutor(o.jobs) as pool:

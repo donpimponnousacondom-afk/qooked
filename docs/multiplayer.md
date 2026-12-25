@@ -38,7 +38,7 @@ Besides the comparison these rules hold in every game (`check.py`):
 - What a player says arrives at the server and at all others, once and in the right order. Only what he says in the last two seconds of a
   map may get lost on the way to the server.
 - In a tour through several maps the planned changes of map happen, and no others.
-- No program stands still for more than five seconds, and ours never computes for more than three without a break.
+- No program of ours stands still for more than five seconds, or computes for more than three without a break.
 
 A rule that has gone blind looks like a good game. So `spoil.py` puts faults into copies of the reports of some good games, at least one for
 every rule, and the comparison has to find each of them. It also makes changes that do no harm, such as a lost message, and there it has to
