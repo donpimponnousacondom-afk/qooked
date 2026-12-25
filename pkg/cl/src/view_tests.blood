@@ -647,6 +647,8 @@ test "the player's own body steps back until no gun sticks in a wall" {
 /// gun and the saw point past it, and nothing else is near.
 const AT_WALL: f32 = 270.0
 const PAST_IT: f32 = 315.0
+/// So far to the east they are past it too, although he looks south. That is a corner without a turn: only time counts.
+const ASIDE: f32 = 10.0
 fn at_corner(yaw: f32) -> Rig needs { std.sys.Fs } fails { std.sys.IoError } {
     let g: Rig = stage()?
     g.c.ents[1].origin = q.v3(936.0, 1744.0, 88.0)
@@ -655,18 +657,28 @@ fn at_corner(yaw: f32) -> Rig needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 /// How far his own body stands from him. North is back from the wall.
 fn back_of(g: Rig, s: q.Scene) -> q.Vec3 { own_body(s).org.sub(g.c.ents[1].origin) }
+/// How deep its gun is in a wall.
+fn depth_of(g: Rig, s: q.Scene) -> f32 {
+    let reach: f32 = if (g.c.ents[1].effects & EF_SAW) != 0 { 46.0 } else { 30.0 }
+    let gun: q.Vec3 = own_body(s).org.add(q.v3(0.0, 0.0, 5.0))
+    reach - trace_line(g.c, gun, gun.ma(reach, q.angle_vectors(q.v3(0.0, own_body(s).angles.y, 0.0)).forward)).sub(gun).length()
+}
+/// The distance between two directions, so many degrees apart.
+fn apart(degrees: f32) -> f32 { 2.0 * std.f32.abs(std.f32.sin(degrees * 0.5 * 0.017453292)) }
 
 test "past a corner the player's own body goes evenly, with few pictures a second as with many" {
     provide { std.sys.Host } {
-        let g: Rig = at_corner(PAST_IT)?
+        let g: Rig = at_corner(AT_WALL)?
         let s = q.Scene {}
+        let x: f32 = g.c.ents[1].origin.x
+        g.c.ents[1].origin.x = x + ASIDE
         tick(mut g, mut s)
         for (effects, whole) in [(0i32, 14.0f32), (EF_SAW, 30.0)] {
             g.c.ents[1].effects = effects
             for fps in [30.0f64, 72.0, 250.0, 1000.0] {
                 g.cx.frametime = 1.0 / fps
-                for (yaw, from, to, time) in [(AT_WALL, 0.0f32, whole, 0.05f64), (PAST_IT, whole, 0.0, 0.1)] {
-                    g.c.st.viewangles.y = yaw
+                for (aside, from, to, time) in [(0.0f32, 0.0f32, whole, 0.05f64), (ASIDE, whole, 0.0, 0.1)] {
+                    g.c.ents[1].origin.x = x + aside
                     for n in 1..=(fps * 0.2).to_u64() {
                         tick(mut g, mut s)
                         let done: f32 = std.f64.min(n.to_f64() / fps / time, 1.0).to_f32()
@@ -695,13 +707,13 @@ test "a turn past a corner takes the player's own body the same way at 30 and at
                 g.c.st.viewangles.y = AT_WALL + (PAST_IT - AT_WALL) * (1.0 - std.f32.abs(2.0 * t - 1.0))
                 tick(mut g, mut s)
                 let now: q.Vec3 = back_of(g, s)
-                assert now.sub(last).length() < 14.0 / 0.05 / fps.to_f32() + 0.01
+                assert std.f32.abs(now.length() - last.length()) < 14.0 * (1.0 / 0.05 / fps.to_f32() + apart(90.0 / fps.to_f32()) / 0.5) + 0.01
                 last = now
                 if k % (fps / 10) == 0 { ways[n].push(now) }
             }
         }
         // Apart by no more than what the slow one does in the picture that finds the corner.
-        for i in 0..10u64 { assert ways[0][i].sub(ways[1][i]).length() < 14.0 / 0.1 / 30.0 }
+        for i in 0..10u64 { assert ways[0][i].sub(ways[1][i]).length() < 14.0 * (1.0 / 0.1 / 30.0 + apart(3.0) / 0.5) }
         assert ways[0][4].is_zero() && ways[0][9] == ways[1][9]
     }
 }
@@ -710,19 +722,21 @@ test "turning around beside a wall does not throw the player's own body to his o
     provide { std.sys.Host } {
         let g: Rig = at_corner(AT_WALL)?
         let s = q.Scene {}
-        // Degrees a second: the hand on the mouse, and a turn that is over in one picture.
-        for speed in [720.0f64, 100000.0] {
+        // Degrees a second: a hand that takes its time, one in a hurry, and a turn that is over in one picture.
+        for speed in [180.0f64, 720.0, 100000.0] {
             for fps in [60.0f64, 250.0] {
                 g.cx.frametime = 1.0 / fps
                 g.c.st.viewangles.y = AT_WALL
                 for _ in 0..30 { tick(mut g, mut s) }
                 let last: q.Vec3 = back_of(g, s)
                 assert std.f32.abs(last.y - 14.0) < 0.01
-                for n in 1..=fps.to_u64() {
+                for n in 1..=(fps * 3.0).to_u64() {
                     g.c.st.viewangles.y = AT_WALL + std.f64.min(speed * n.to_f64() / fps, 540.0).to_f32()
                     tick(mut g, mut s)
                     let now: q.Vec3 = back_of(g, s)
-                    assert now.sub(last).length() < 14.0 / 0.05 / fps.to_f32() + 0.01 && now.y > -0.01
+                    // It goes along with the view, and evenly besides.
+                    let most: f32 = 14.0 / 0.05 / fps.to_f32() + (14.0 + 14.0 / 0.5) * apart((speed / fps).to_f32())
+                    assert (now.sub(last).length() < most + 0.01 || speed > 1000.0) && now.y > -0.01
                     last = now
                 }
                 assert last.is_zero()
@@ -731,22 +745,75 @@ test "turning around beside a wall does not throw the player's own body to his o
     }
 }
 
-test "whoever runs at a wall has his gun in it for a twentieth of a second at most" {
+test "however quickly he turns to a wall, the gun of the player's own body is not in it" {
     provide { std.sys.Host } {
         let g: Rig = at_corner(AT_WALL)?
         let s = q.Scene {}
-        g.cx.frametime = 1.0 / 250.0
-        // At a run, and as an explosion throws him.
-        for speed in [320.0f32, 1000.0] {
-            let inside: u64 = 0
-            g.c.ents[1].origin.y = 1744.0 + 90.0
-            for _ in 0..200 {
-                tick(mut g, mut s)
-                if own_body(s).org.y - 30.0 < 1728.0 - 0.3 { inside += 1 }
-                g.c.ents[1].origin.y = std.f32.max(g.c.ents[1].origin.y - speed / 250.0, 1744.0)
+        g.cx.frametime = 1.0 / 60.0
+        for effects in [0i32, EF_SAW] {
+            g.c.ents[1].effects = effects
+            // Half a turn, to the left and to the right, in one picture and up to a fifth of a second.
+            for way in [180.0f32, -180.0] {
+                for pictures in 1..=12u64 {
+                    g.c.st.viewangles.y = AT_WALL - way
+                    for _ in 0..12 { tick(mut g, mut s) }
+                    assert back_of(g, s).is_zero()
+                    for n in 1..=pictures {
+                        // A hand on a mouse starts slowly and ends slowly.
+                        let t: f32 = n.to_f32() / pictures.to_f32()
+                        g.c.st.viewangles.y = AT_WALL - way * (1.0 - t * t * t * (10.0 - 15.0 * t + 6.0 * t * t))
+                        tick(mut g, mut s)
+                        assert depth_of(g, s) < 0.1
+                    }
+                }
             }
-            assert std.f32.abs(back_of(g, s).y - 14.0) < 0.01
-            assert inside <= 13
+        }
+    }
+}
+
+test "a turn takes the player's own body along even if no time passes, 29 degrees the whole way" {
+    provide { std.sys.Host } {
+        let g: Rig = at_corner(PAST_IT)?
+        let s = q.Scene {}
+        tick(mut g, mut s)
+        g.cx.frametime = 0.0
+        for (step, count) in [(0.25f32, 180u64), (3.0, 15), (15.0, 3)] {
+            for n in 1..=count {
+                let yaw: f32 = PAST_IT - step * n.to_f32()
+                g.c.st.viewangles.y = yaw
+                tick(mut g, mut s)
+                // The wall ends 8 units beside him and 16 before him. From there on the gun has to go back.
+                let past: f32 = std.f32.max(296.57 - yaw, 0.0)
+                let need: f32 = 30.0 - 16.0 / std.f32.cos((yaw - 270.0) * 0.017453292)
+                let now: f32 = back_of(g, s).length()
+                assert now > std.f32.min(14.0 * past / 28.7, need) - 0.01 && now < 14.0 * (if past > 0.0 { past + step } else { 0.0 }) / 28.6 + 0.01
+            }
+            g.c.st.viewangles.y = PAST_IT
+            tick(mut g, mut s)
+            assert back_of(g, s).is_zero()
+        }
+    }
+}
+
+test "whoever runs at a wall, or is thrown at it, never has the gun of his own body in it" {
+    provide { std.sys.Host } {
+        let g: Rig = at_corner(AT_WALL)?
+        let s = q.Scene {}
+        for effects in [0i32, EF_SAW] {
+            g.c.ents[1].effects = effects
+            for fps in [30.0f32, 60.0, 250.0] {
+                g.cx.frametime = 1.0 / fps.to_f64()
+                // At a run, and as explosions throw him.
+                for speed in [320.0f32, 1000.0, 2000.0] {
+                    g.c.ents[1].origin.y = 1744.0 + 90.0
+                    for _ in 0..200 {
+                        tick(mut g, mut s)
+                        assert depth_of(g, s) < 0.1
+                        g.c.ents[1].origin.y = std.f32.max(g.c.ents[1].origin.y - speed / fps, 1744.0)
+                    }
+                    assert std.f32.abs(back_of(g, s).y - (if effects == 0 { 14.0 } else { 30.0 })) < 0.01
+                }
+            }
         }
     }
 }
@@ -758,7 +825,7 @@ test "after a cut the player's own body stands where it belongs at once" {
         tick(mut g, mut s)
         assert s.cut && std.f32.abs(back_of(g, s).y - 14.0) < 0.01
         let place: q.Vec3 = g.c.ents[1].origin
-        // What happens while he looks past the wall, and whether there is a picture of it before he stands at the wall.
+        // What happens while he stands past the end of the wall, and whether there is a picture of it before he is back at the wall.
         for (event, shown) in [
             ("nothing", false)
             ("the same map again", false)
@@ -773,7 +840,7 @@ test "after a cut the player's own body stands where it belongs at once" {
             ("a message without him", true)
             ("death", true)
         ] {
-            g.c.st.viewangles.y = PAST_IT
+            g.c.ents[1].origin.x = place.x + ASIDE
             for _ in 0..10 { tick(mut g, mut s) }
             assert back_of(g, s).is_zero()
             match event {
@@ -804,7 +871,6 @@ test "after a cut the player's own body stands where it belongs at once" {
             g.cx.cv.set(.RDrawentities, "1")
             g.c.ents[1].msgtime = g.c.st.mtime[0]
             g.c.st.stats[0] = 100
-            g.c.st.viewangles.y = AT_WALL
             tick(mut g, mut s)
             let there: bool = std.f32.abs(back_of(g, s).y - 14.0) < 0.01
             if there == (event == "nothing") { std.sys.Stdio.eprintln("$event: ${back_of(g, s).y}") }
@@ -828,10 +894,11 @@ test "the moment of death does not move the player's own body" {
 
 test "in a pause the player's own body stands still, and time in one step is no trouble" {
     provide { std.sys.Host } {
-        let g: Rig = at_corner(PAST_IT)?
+        let g: Rig = at_corner(AT_WALL)?
         let s = q.Scene {}
+        g.c.ents[1].origin.x += ASIDE
         tick(mut g, mut s)
-        g.c.st.viewangles.y = AT_WALL
+        g.c.ents[1].origin.x -= ASIDE
         tick(mut g, mut s)
         let there: q.Vec3 = own_body(s).org
         assert back_of(g, s).y > 1.0 && back_of(g, s).y < 13.0
@@ -936,9 +1003,11 @@ test "the player's own body holds the saw that others see" {
         g = at_corner(PAST_IT)?
         load_saw(mut g)?
         g.c.ents[1].effects = EF_SAW
-        for n in 0..30 {
-            if n == 10 { g.c.st.viewangles.y = AT_WALL }
+        for n in 0..50 {
+            // He turns to the wall, turns away, turns back and walks past its end.
+            if n == 10 || n == 30 { g.c.st.viewangles.y = AT_WALL }
             if n == 20 { g.c.st.viewangles.y = PAST_IT }
+            if n == 40 { g.c.ents[1].origin.x += ASIDE }
             tick(mut g, mut s)
             let .Some(there) = s.body_saw else { assert false; return }
             let at: q.Vec3 = there.org.sub(own_body(s).org)

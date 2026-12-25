@@ -176,25 +176,29 @@ const NEAREST: f32 = 16.0
 /// Seconds for the longest way that a wall can ask of it: back, while its gun sticks in the wall, and forward again.
 const BACK_TIME: f32 = 0.05
 const FORWARD_TIME: f32 = 0.1
+/// A turn of the view that is worth that way as well, as the distance between the two directions: 29 degrees.
+const TURN: f32 = 0.5
 
-/// How far from the player his own body stands: as far back from a wall as its gun needs. A gun that sticks in the wall leaves a spot on it,
-/// and that would be right before his eyes.
+/// Where the player's own body stands: as far behind him as its gun needs before a wall. A gun that sticks in the wall leaves a spot on it, and
+/// that would be right before his eyes.
 ///
-/// When the gun points past a corner, that changes from one frame to the next, and his shadow would jump. So the body goes evenly from `old`,
-/// where it stood in the last frame, for `dt` seconds. That is a way in the world, not along the view: when he turns around beside a wall,
-/// the body must not end up on his other side.
-priv fn step_back(c: Client, org: q.Vec3, saw: bool, dead: bool, old: Option<q.Vec3>, dt: f32) -> q.Vec3 {
+/// When the gun points past a corner, that changes from one frame to the next, and his shadow would jump. So the body goes evenly from where it
+/// stood in the last frame, for `dt` seconds. A turn counts like time: without that, whoever turns quickly to a wall sees his own dark outline
+/// on it, and where everything moves nobody sees a shadow jump.
+priv fn step_back(c: Client, org: q.Vec3, saw: bool, dead: bool, old: Option<Stand>, dt: f32) -> Stand {
     let ahead: q.Vec3 = q.angle_vectors(q.v3(0.0, c.v.aim.y, 0.0)).forward
     let reach: f32 = if saw { SAW_REACH } else { REACH }
+    let now = Stand { org, ahead, back: 0.0, dead }
     let gun: q.Vec3 = org.add(q.v3(0.0, 0.0, 5.0))
-    let to: q.Vec3 = q.Vec3 {}
     // The dead hold no gun.
-    if !dead { if saw_touch(c, gun, gun.ma(reach, ahead)) is .Some(hit) { to = ahead.scale((hit.0.part - 1.0) * reach) } }
-    let .Some(from) = old else { return to }
-    let way: q.Vec3 = to.sub(from)
-    let far: f32 = way.length()
-    let step: f32 = (reach - NEAREST) * dt / (if way.dot(ahead) < 0.0 { BACK_TIME } else { FORWARD_TIME })
-    if far > step { from.ma(step / far, way) } else { to }
+    if !dead { if saw_touch(c, gun, gun.ma(reach, ahead)) is .Some(hit) { now.back = (1.0 - hit.0.part) * reach } }
+    let .Some(last) = old else { return now }
+    let turned: f32 = ahead.sub(last.ahead).length() / TURN
+    let least: f32 = last.back - (reach - NEAREST) * (dt / FORWARD_TIME + turned)
+    // It never has to follow him towards the wall, not even when an explosion throws him.
+    let most: f32 = last.back + std.f32.max((reach - NEAREST) * (dt / BACK_TIME + turned), org.sub(last.org).dot(ahead))
+    now.back = std.f32.clamp(now.back, least, most)
+    now
 }
 
 /// The visible entities: those of the last message, static ones, pieces of beams.
@@ -204,7 +208,7 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
     out.body_saw = .None
     let dead: bool = c.st.stats[q.STAT_HEALTH.to_u64()] <= 0
     // Where the player's own body stood, if it goes on from there: not after a cut, and a new life begins somewhere else.
-    let old: Option<q.Vec3> = if c.v.body is .Some(b) && !out.cut && (dead || !b.dead) { .Some(b.back) } else { .None }
+    let old: Option<Stand> = if c.v.body is .Some(b) && !out.cut && (dead || !b.dead) { .Some(b) } else { .None }
     c.v.body = .None
     let time: f64 = c.st.time
     let show: bool = cx.cv.on(.RDrawentities)
@@ -245,9 +249,9 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
         d.org.z += c.v.oldz - e.origin.z
         // The clock of a paused demo creeps.
         let dt: f32 = if c.st.paused { 0.0 } else { out.dt }
-        let back: q.Vec3 = step_back(c, d.org, (e.effects & EF_SAW) != 0, dead, old, dt)
-        c.v.body = .Some(Stand { back, dead })
-        d.org = d.org.add(back)
+        let now: Stand = step_back(c, d.org, (e.effects & EF_SAW) != 0, dead, old, dt)
+        c.v.body = .Some(now)
+        d.org = d.org.ma(0.0 - now.back, now.ahead)
         out.body = .Some(d)
     }
     if !show { return }
