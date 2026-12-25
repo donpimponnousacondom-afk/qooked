@@ -41,6 +41,8 @@ pub struct Menu {
     sure: Sure = .NewGame
     quit_text: u64 = 0
     help_page: i32 = 0
+    /// Pages of the game data's help that show something, once somebody has asked.
+    data_pages: Option<Vec<i32>> = .None
     /// bind_grab: the next key goes to the command under the cursor.
     grab: bool = false
     /// Rows of the settings page that is open.
@@ -138,7 +140,7 @@ pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool {
         "menu_ultraqooked" => open_rows(mut cx, mut u, .Ultraqooked)
         "menu_mouse" => open_rows(mut cx, mut u, .Mouse)
         "menu_keys" => show(mut u, .Keys)
-        "help" => { u.menu.help_page = 0; show(mut u, .Help) }
+        "help" => open_manual(mut cx, mut u)
         "menu_quit" => {
             if u.dest == .Menu && u.menu.page == .Quit { return true }
             over(mut u, .Quit)
@@ -253,7 +255,7 @@ pub fn menu_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32) {
         .Setup => setup_key(mut cx, mut u, c, k)
         .Options | .Video | .Graphics | .Sound | .Game | .Ultraqooked | .Mouse => rows_key(mut cx, mut u, c, k)
         .Keys => keys_key(mut cx, mut u, c, k)
-        .Help => help_key(mut cx, mut u, c, k)
+        .Help => manual_key(mut u, k)
         .Quit | .Confirm => question_key(mut cx, mut u, c, k)
     }
 }
@@ -368,17 +370,6 @@ priv fn save_line(u: Ui, slot: u64) -> Option<str> {
     if slot >= u.saves.len() { return .None }
     let .Some(s) = u.saves[slot].clone() else { return .None }
     .Some(s.replace("_", " "))
-}
-
-/// M_Help_Key; a click turns the page too.
-priv fn help_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
-    let n: i32 = u.menu.help_page
-    if k == q.K_ESCAPE { show(mut u, .Main); return }
-    if k == q.K_UPARROW || k == q.K_RIGHTARROW || k == q.K_MWHEELDOWN || is_enter(k) { n += 1 }
-    if k == q.K_DOWNARROW || k == q.K_LEFTARROW || k == q.K_MWHEELUP { n -= 1 }
-    if n == u.menu.help_page { return }
-    u.menu.help_page = (n + 6) % 6
-    u.menu.entersound = true
 }
 
 /// M_Quit_Key, and the same for "are you sure". Left and right choose, the cursor starts on "no".
@@ -540,11 +531,7 @@ priv fn draw_page(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) 
         .Setup => setup_draw(mut cx, mut u, mut out, k)
         .Options | .Video | .Graphics | .Sound | .Game | .Ultraqooked | .Mouse => rows_draw(mut cx, mut u, mut out, k)
         .Keys => keys_draw(mut cx, mut u, mut out, k)
-        .Help => {
-            let n: i32 = u.menu.help_page
-            m_pic(mut cx, mut u, mut out, k, "gfx/help$n.lmp", 0.0, 0.0)
-            hot(mut u, k, 0.0, 0.0, 320.0, 200.0, 0)
-        }
+        .Help => manual_draw(mut cx, mut u, mut out, k)
     }
 }
 

@@ -103,6 +103,8 @@ test "help pages and quitting" {
         let u = Ui.new(mut cx)
         let c = playing_client()
         assert menu_open(mut cx, mut u, c, "help")
+        // Our five, and the only one of LibreQuake's that is not empty.
+        assert u.menu.data_pages == .Some([0i32])
         keys(mut cx, mut u, c, [q.K_DOWNARROW])
         assert u.menu.help_page == 5
         keys(mut cx, mut u, c, [q.K_RIGHTARROW, q.K_RIGHTARROW])

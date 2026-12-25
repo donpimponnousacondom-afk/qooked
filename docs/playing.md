@@ -30,6 +30,8 @@ Then choose Solo and New Game. The first map is a hall: three gates set the skil
 
 The words of the big menus are pictures of the game data. With the original it says Single Player instead of Solo, Multiplayer instead of Online, and Help instead of Manual.
 
+**Manual**, or F1, shows this page in short: your keys as you have set them, the mode ULTRAQOOKED, playing together, and what to do if something is not right. With the original's data its own help pages follow.
+
 ### The alpha for Windows
 
 It is for trying, and only for Windows 11. Take the newest file among the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases) that ends in `-windows-x64.zip`; LibreQuake is inside. Unpack all of it into one folder and start `qooked.exe`. Windows warns you, because the program is not signed: click "More info", then "Run anyway".
@@ -65,7 +67,7 @@ You run at 480 units a second instead of 320. That is only where it starts:
 
 The view is 105 degrees wide and opens by up to 8 more when you are fast. It leans into the curves, and follows steps, edges and beams softly. If that is too much for your stomach, set `ultra_fov_speed` and `cl_rollangle` to 0.
 
-You also hear how fast you are. Wind sets in above 400 units a second and roars at 1400, every hop and every landing has its own sound, and walls and pillars rush past your left or right ear. The first time you pass 700, 1000 and 1300, you hear that too; get slower than 400, and you can earn it again.
+You also hear how fast you are. Wind sets in above 400 units a second and roars at 1400, every hop and every landing has its own sound, and walls and pillars rush past your left or right ear. The first time you pass 700, 1000 and 1300, you hear that too; get slower than 400, and you can earn it again. In a network game you hear the others hop as well, from where they are.
 
 And you see it. As soon as a hop is faster than running, your speed stands at the bottom right: white at first, orange from 700, red from 1000. The number jumps at every new hundred, and the bar under it is full at 1500. When you stop hopping, it goes away. At the exit of a level it comes back once more, with your highest speed.
 
@@ -139,7 +141,7 @@ LibreQuake's keys, which you can change under Options, Controls:
 | Tab | scores |
 | T | talk to other players |
 | F6, F9 | quick save, quick load |
-| F2, F3, F4, F5, F1 | save, load, options, multiplayer, help |
+| F2, F3, F4, F5, F1 | save, load, options, multiplayer, manual |
 | F12 | picture of the screen |
 | + and - | size of the view |
 | Pause, Esc | pause, menu |
