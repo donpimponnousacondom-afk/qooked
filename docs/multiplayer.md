@@ -16,7 +16,7 @@ tools/mpcheck/smooth.py build/mpcheck/out                                      #
 |---|---|
 | `mix`, `listen`, `full` | each program as server, both as players, protocols 15, 666 and 999, 15 players |
 | `maps` | all deathmatch maps, the largest campaign maps in coop, everybody stays connected |
-| `exit`, `twice` | a player walks through an exit; the map changes again while the players are on their way into it |
+| `exit`, `twice` | a player walks through an exit; the map changes again while the players are on their way into it, also on a server with five frames a second |
 | `rules`, `talk` | teamplay, time and frag limit, restart; say, say_team, tell, name, color, ping, status, pause, kill |
 | `leave`, `hang`, `crowd`, `kick`, `ban`, `ask` | leaving and coming back, dying without a goodbye, full servers, what other machines ask |
 | `line` | delay, jitter, loss, duplicates, wrong order, three seconds of nothing, changes of map over such a line (`relay.py`) |
