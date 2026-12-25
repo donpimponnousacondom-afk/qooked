@@ -1,2 +1,14 @@
 # True-colour pictures that replace palette pictures (pkg/render/src/materials_new.blood). One per line, tabs between:
 # kind(wall|skin)	name	skinindex	old width	old height	FNV-1a 32 of the old pixels	file
+skin	progs/v_axe.mdl	0	256	256	7f485574	skin_v_axe.jpg
+skin	progs/v_shot.mdl	0	200	200	d657e73c	skin_v_shot.jpg
+skin	progs/v_shot2.mdl	0	200	200	b06b507c	skin_v_shot2.jpg
+skin	progs/v_nail.mdl	0	200	200	c43612d8	skin_v_nail.jpg
+skin	progs/v_nail2.mdl	0	200	200	f424b24f	skin_v_nail2.jpg
+skin	progs/v_rock.mdl	0	200	200	3b9cfb45	skin_v_rock.jpg
+skin	progs/v_rock2.mdl	0	200	200	b6f6d8cd	skin_v_rock2.jpg
+skin	progs/v_rock2.mdl	1	200	200	b6f6d8cd	skin_v_rock2.jpg
+skin	progs/v_light.mdl	0	200	200	5b40ff17	skin_v_light.jpg
+skin	progs/v_saw.mdl	0	512	480	cc02ba0c	skin_v_saw.jpg
+skin	progs/v_saw.mdl	1	512	480	a5729b97	skin_v_saw_1.jpg
+skin	progs/dog.mdl	0	256	256	ac435031	skin_dog.jpg
