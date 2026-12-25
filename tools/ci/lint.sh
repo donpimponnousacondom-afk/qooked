@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks the workflows with actionlint and the shell scripts with shellcheck, both fetched by SHA-256 on the first run.
+# Checks the workflows with actionlint and the shell scripts with shellcheck, both fetched by SHA-256 on the first run, and that CI forgets
+# nothing, see complete.sh.
 #
 #   tools/ci/lint.sh
 set -euo pipefail
@@ -26,3 +27,4 @@ echo "actionlint: the workflows are fine"
 mapfile -t scripts < <(git grep --untracked -lIE '^#!.*\b(ba)?sh$' -- . ':!.claude')
 "$bin/shellcheck" --severity=warning "${scripts[@]}"
 echo "shellcheck: ${#scripts[@]} scripts are fine"
+tools/ci/complete.sh
