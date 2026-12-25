@@ -2,6 +2,12 @@
 
 What changed, for people who play Qooked and for those who build on it. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the numbers follow [Semantic Versioning](https://semver.org).
 
+## [0.3.0-alpha.8] - unreleased
+
+### Fixed
+
+- A server without a screen said "load failed." a minute after every change of map, although nothing had failed.
+
 ## [0.3.0-alpha.7] - 2026-12-25
 
 A trial version, for Linux and Windows 11: the first with the second mode. Settings and saved games of 0.2.1 go on working.

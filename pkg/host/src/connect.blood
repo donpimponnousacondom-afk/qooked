@@ -37,6 +37,8 @@ priv fn Game.leave(mut g: Game) {
 
 /// SCR_BeginLoadingPlaque
 priv fn Game.begin_loading(mut g: Game) {
+    // A server without a screen shows no picture, and would say a minute later that loading failed.
+    if g.dedicated { return }
     g.ui.loading = true
     ui.clear_notify(mut g.ui.con)
 }
