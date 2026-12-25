@@ -1,0 +1,45 @@
+file	library	path in the library	author	licence
+kick_a.wav	karoryfer.big-rusty-drums	Samples/kick_24/kick/kick/k_vl14_rr1.flac	Karoryfer Lecolds	CC0-1.0
+kick_a.wav	karoryfer.big-rusty-drums	Samples/kick_24/kick/oh/k_vl14_rr1.flac	Karoryfer Lecolds	CC0-1.0
+kick_a.wav	karoryfer.big-rusty-drums	Samples/kick_24/kick/sn/k_vl14_rr1.flac	Karoryfer Lecolds	CC0-1.0
+kick_b.wav	karoryfer.big-rusty-drums	Samples/kick_24/kick/kick/k_vl14_rr3.flac	Karoryfer Lecolds	CC0-1.0
+kick_b.wav	karoryfer.big-rusty-drums	Samples/kick_24/kick/oh/k_vl14_rr3.flac	Karoryfer Lecolds	CC0-1.0
+kick_b.wav	karoryfer.big-rusty-drums	Samples/kick_24/kick/sn/k_vl14_rr3.flac	Karoryfer Lecolds	CC0-1.0
+snare_a.wav	karoryfer.big-rusty-drums	Samples/snare_14/rimshot/top/sn_rims_vl6_rr1.flac	Karoryfer Lecolds	CC0-1.0
+snare_a.wav	karoryfer.big-rusty-drums	Samples/snare_14/rimshot/btm/sn_rims_vl6_rr1.flac	Karoryfer Lecolds	CC0-1.0
+snare_a.wav	karoryfer.big-rusty-drums	Samples/snare_14/rimshot/oh/sn_rims_vl6_rr1.flac	Karoryfer Lecolds	CC0-1.0
+snare_b.wav	karoryfer.big-rusty-drums	Samples/snare_14/rimshot/top/sn_rims_vl6_rr2.flac	Karoryfer Lecolds	CC0-1.0
+snare_b.wav	karoryfer.big-rusty-drums	Samples/snare_14/rimshot/btm/sn_rims_vl6_rr2.flac	Karoryfer Lecolds	CC0-1.0
+snare_b.wav	karoryfer.big-rusty-drums	Samples/snare_14/rimshot/oh/sn_rims_vl6_rr2.flac	Karoryfer Lecolds	CC0-1.0
+snare_c.wav	karoryfer.big-rusty-drums	Samples/snare_14/rimshot/top/sn_rims_vl6_rr4.flac	Karoryfer Lecolds	CC0-1.0
+snare_c.wav	karoryfer.big-rusty-drums	Samples/snare_14/rimshot/btm/sn_rims_vl6_rr4.flac	Karoryfer Lecolds	CC0-1.0
+snare_c.wav	karoryfer.big-rusty-drums	Samples/snare_14/rimshot/oh/sn_rims_vl6_rr4.flac	Karoryfer Lecolds	CC0-1.0
+ghost_a.wav	karoryfer.big-rusty-drums	Samples/snare_14/center/top/sn_center_vl4_rr1.flac	Karoryfer Lecolds	CC0-1.0
+ghost_a.wav	karoryfer.big-rusty-drums	Samples/snare_14/center/oh/sn_center_vl4_rr1.flac	Karoryfer Lecolds	CC0-1.0
+ghost_b.wav	karoryfer.big-rusty-drums	Samples/snare_14/center/top/sn_center_vl4_rr2.flac	Karoryfer Lecolds	CC0-1.0
+ghost_b.wav	karoryfer.big-rusty-drums	Samples/snare_14/center/oh/sn_center_vl4_rr2.flac	Karoryfer Lecolds	CC0-1.0
+ghost_c.wav	karoryfer.big-rusty-drums	Samples/snare_14/center/top/sn_center_vl4_rr3.flac	Karoryfer Lecolds	CC0-1.0
+ghost_c.wav	karoryfer.big-rusty-drums	Samples/snare_14/center/oh/sn_center_vl4_rr3.flac	Karoryfer Lecolds	CC0-1.0
+hat_a.wav	karoryfer.big-rusty-drums	Samples/hihat_14/tc/oh/ht_tc_vl6_rr1.flac	Karoryfer Lecolds	CC0-1.0
+hat_a.wav	karoryfer.big-rusty-drums	Samples/hihat_14/tc/cl/ht_tc_vl6_rr1.flac	Karoryfer Lecolds	CC0-1.0
+hat_b.wav	karoryfer.big-rusty-drums	Samples/hihat_14/tc/oh/ht_tc_vl6_rr2.flac	Karoryfer Lecolds	CC0-1.0
+hat_b.wav	karoryfer.big-rusty-drums	Samples/hihat_14/tc/cl/ht_tc_vl6_rr2.flac	Karoryfer Lecolds	CC0-1.0
+hat_c.wav	karoryfer.big-rusty-drums	Samples/hihat_14/tc/oh/ht_tc_vl6_rr3.flac	Karoryfer Lecolds	CC0-1.0
+hat_c.wav	karoryfer.big-rusty-drums	Samples/hihat_14/tc/cl/ht_tc_vl6_rr3.flac	Karoryfer Lecolds	CC0-1.0
+hat_d.wav	karoryfer.big-rusty-drums	Samples/hihat_14/tc/oh/ht_tc_vl6_rr4.flac	Karoryfer Lecolds	CC0-1.0
+hat_d.wav	karoryfer.big-rusty-drums	Samples/hihat_14/tc/cl/ht_tc_vl6_rr4.flac	Karoryfer Lecolds	CC0-1.0
+open_a.wav	karoryfer.big-rusty-drums	Samples/hihat_14/ho/oh/ht_ho_vl4_rr1.flac	Karoryfer Lecolds	CC0-1.0
+open_b.wav	karoryfer.big-rusty-drums	Samples/hihat_14/ho/oh/ht_ho_vl4_rr3.flac	Karoryfer Lecolds	CC0-1.0
+crash_a.wav	karoryfer.big-rusty-drums	Samples/crash_17/cr/oh/cr_vl5_rr1.flac	Karoryfer Lecolds	CC0-1.0
+crash_b.wav	karoryfer.big-rusty-drums	Samples/crash_17/cr/oh/cr_vl4_rr2.flac	Karoryfer Lecolds	CC0-1.0
+china.wav	karoryfer.big-rusty-drums	Samples/china_18/cn/oh/cn_vl5_rr2.flac	Karoryfer Lecolds	CC0-1.0
+stack.wav	karoryfer.big-rusty-drums	Samples/stack_3_layer/ed/oh/st_ed_vl3_rr1.flac	Karoryfer Lecolds	CC0-1.0
+ride.wav	karoryfer.big-rusty-drums	Samples/ride_22/bl/oh/rd_bl_vl4_rr1.flac	Karoryfer Lecolds	CC0-1.0
+tom.wav	karoryfer.big-rusty-drums	Samples/tom_18/center/cl/t18_vl8_rr1.flac	Karoryfer Lecolds	CC0-1.0
+tom.wav	karoryfer.big-rusty-drums	Samples/tom_18/center/oh/t18_vl8_rr1.flac	Karoryfer Lecolds	CC0-1.0
+clap_a.wav	VCSL	Idiophones/Struck Idiophones/Claps/Clap_rr1.wav	Versilian Studios and contributors	CC0-1.0
+clap_b.wav	VCSL	Idiophones/Struck Idiophones/Claps/Clap_rr3.wav	Versilian Studios and contributors	CC0-1.0
+clap_c.wav	VCSL	Idiophones/Struck Idiophones/Claps/Clap_rr5.wav	Versilian Studios and contributors	CC0-1.0
+clash.wav	VCSL	Idiophones/Struck Idiophones/Clash Cymbals 2/cymbal_crash2_fff1.wav	Versilian Studios and contributors	CC0-1.0
+anvil.wav	VCSL	Idiophones/Struck Idiophones/Anvil/Anvil_Hit1_v3_rr1_Mid.wav	Versilian Studios and contributors	CC0-1.0
+brake.wav	VCSL	Idiophones/Struck Idiophones/Brake Drum/BrakeDrum1_Hammer_v3_rr1_Mid.wav	Versilian Studios and contributors	CC0-1.0

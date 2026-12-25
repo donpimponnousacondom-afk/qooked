@@ -1,0 +1,40 @@
+# Checks the program that writes and renders the songs of ULTRAQOOKED, but only when it changes. It is Rust, the rest of the
+# project never needs it: the finished songs lie in assets/qooked/music.
+name: Music
+on:
+  push:
+    branches: [main]
+    paths: [tools/music/**, assets/qooked/music/**, .github/workflows/music.yml]
+  pull_request:
+    paths: [tools/music/**, assets/qooked/music/**, .github/workflows/music.yml]
+permissions:
+  contents: read
+concurrency:
+  group: music-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+    working-directory: tools/music
+
+jobs:
+  check:
+    name: The songs and their program
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Rust and ffmpeg
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          command -v ffmpeg || { sudo apt-get -q update; sudo apt-get -qy --no-install-recommends install ffmpeg; }
+      - name: Tidy
+        run: |
+          cargo fmt --check
+          cargo clippy --release --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --release --locked
+      - name: Every note is in its key, every loop has whole bars
+        run: cargo run --release --locked -- check
