@@ -19,6 +19,9 @@ env:
   VERSION: 0.3.0-alpha.10
   # Nothing that was compiled before is used (anomalyco/blood#2519).
   BLOOD_QUERY_V2_COLD: 1
+  # A checkout that crawls is cut off after 15 seconds and tried again, up to three times. One took 224 seconds instead of 2.
+  GIT_HTTP_LOW_SPEED_LIMIT: 500000
+  GIT_HTTP_LOW_SPEED_TIME: 15
 
 jobs:
   known:

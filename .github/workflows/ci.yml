@@ -26,6 +26,9 @@ defaults:
 env:
   # Compile everything anew. After a small change Blood 0.0.22 can link the old code (anomalyco/blood#2519).
   BLOOD_QUERY_V2_COLD: 1
+  # A checkout that crawls is cut off after 15 seconds and tried again, up to three times. One took 224 seconds instead of 2.
+  GIT_HTTP_LOW_SPEED_LIMIT: 500000
+  GIT_HTTP_LOW_SPEED_TIME: 15
 
 jobs:
   # Only for a workflow that asks for it. tools/ci/proven.sh says what counts as a proof. If it finds none, or fails, all jobs run.
@@ -190,13 +193,14 @@ jobs:
       - uses: ./.github/actions/setup
         with: { data: "true", sdl: "true", vulkan: "true" }
       - name: Build both programs, QuakeSpasm from its source
+        env: { QUAKESPASM: 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f }
         run: |
           mkdir -p build/mpcheck
           # Of OpenGL only the headers: the server draws nothing.
           tools/ci/together.sh 'blood build --release qooked.mp.main -o build/mpcheck/mp' '
             tools/ci/apt.sh wait gl
             git init -q build/quakespasm
-            git -C build/quakespasm fetch -q --depth 1 https://github.com/sezero/quakespasm 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f
+            for _ in 1 2 3; do git -C build/quakespasm fetch -q --depth 1 https://github.com/sezero/quakespasm "$QUAKESPASM" && break; sleep 10; done
             git -C build/quakespasm checkout -q FETCH_HEAD
             tools/mpcheck/build.sh'
       - name: Both programs as server and as players
