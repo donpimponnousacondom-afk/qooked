@@ -28,6 +28,7 @@ for manifest in pkg/*/package.blood app/package.blood; do
   if grep -rqE --include='*.blood' '^[[:space:]]*test[[:space:]]' "$package"; then rest+="$package "; fi
 done
 groups[rest]=${rest% }
+[ "$(printf '%s\n' "${!groups[@]}" | sort)" = "$(printf '%s\n' "${names[@]}" | sort)" ] || { echo "tests.sh: names and groups are not the same" >&2; exit 1; }
 
 case ${1:-} in
   '' | -h | --help) sed -n '2,/^set /s/^# \{0,1\}//p' "$0" | sed '$d'; exit 64 ;;

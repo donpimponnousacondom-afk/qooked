@@ -52,7 +52,7 @@ A tag is the number with a `v` in front: `v0.1.0`.
    git push origin v0.1.0
    ```
 
-6. After about three minutes, or five without a rehearsal, there is a draft under [Releases](https://github.com/donpimponnousacondom-afk/qooked/releases) that only the maintainers see. Read its text, download an archive, start it. Then press "Publish release".
+6. After about three minutes, or four without a rehearsal, there is a draft under [Releases](https://github.com/donpimponnousacondom-afk/qooked/releases) that only the maintainers see. Read its text, download an archive, start it. Then press "Publish release".
 7. Begin the next section of the changelog.
 
 ## What the workflow does
@@ -79,7 +79,7 @@ A tag usually has exactly the files of the branch that was merged before it, and
 |---|---|
 | the tests, for a tag or a rehearsal | CI has passed with the same files |
 | the trial of the archives for Linux, for a tag | a rehearsal has passed with the same files **and** made archives with the same checksums |
-| building and trying the zip for Windows, when it is published | `windows.yml` has passed with the same files. That run's zip is published |
+| building and trying the zip for Windows, when it is published | `windows.yml` has passed with the same files in the last 14 days. That run's zip is published |
 
 "The same files" means that git has the same checksum for all files together, the workflows among them. `tools/ci/proven.sh` looks for the run and believes only what GitHub says about it: it belongs to this repository and to no fork, its commit has these files, and every job has passed. One changed letter, a job that failed or a question without an answer, and everything runs as if there had been no rehearsal. The archives for Linux are always built from nothing and signed in the run of the tag.
 
@@ -98,7 +98,7 @@ The zip for Windows comes from a workflow of its own, `.github/workflows/windows
 | Build, Shaders, Pack | builds the game on Windows, compiles the shaders and fetches LibreQuake on Linux, and makes the zip that players get. Meanwhile another computer builds the player without a window for the trials |
 | Test | the tests of all packages on Windows, on three computers, except `pkg/gpu` and `pkg/render`, which need a graphics driver and the validation layer |
 | Try | `tools/release/windows/try.ps1` unpacks the zip and plays with real keys, on a software driver for Vulkan. Each part has a computer of its own. `play`, `title`, `mode`, `window`, `errors` and `measure` start one program at a time. `net` starts two: one lets others join from its menu, the other finds that game and joins it. `join` does the same with a server, and ends with a player who signs out of Windows. `server` types into the console window of `-dedicated`, lets players come and be killed, and ends it with `quit`, Ctrl+C and the X of the window |
-| Publish | only if you ask for it. Then a first job looks for [a run that has passed with the same files](#what-has-passed-already), and if there is one, its zip is published after half a minute |
+| Publish | only if you ask for it. Then a first job looks for [a run that has passed with the same files](#what-has-passed-already), and if there is one, its zip is published after half a minute, or as soon as the draft is there |
 
 What only Linux checks: `pkg/gpu` and `pkg/render`, nine games and every map against the C program, network games with it, the demos and the whole campaign of LibreQuake, and `tools/play-check.sh`.
 
@@ -122,8 +122,9 @@ They stay as they are until a person changes them, each in a commit of its own t
 
 | What | Where |
 |---|---|
-| Blood | `toolchain` in `workspace.blood`, and the checksum in `tools/ci/blood.sh`. The skill in `.claude/skills/blood` has to be the one of the same version |
-| SDL3 | `tools/deps/sdl3.sh` |
+| Blood | `toolchain` in `workspace.blood`, and the checksums in `tools/ci/blood.sh` and `tools/release/windows/tools.sh`. The skill in `.claude/skills/blood` has to be the one of the same version |
+| SDL3 | `tools/deps/sdl3.sh`, and for Windows `tools/release/windows/tools.sh` and `pack.sh` |
+| the software driver and the Vulkan loader for the trials on Windows | `tools/release/windows/try.ps1` |
 | shader compiler, Vulkan headers, validation layer | `tools/deps/vulkan.sh` |
 | the QuakeC compiler FTEQCC | `tools/deps/qcc.sh`. Compile `progs.dat` again in the same commit |
 | LibreQuake | `tools/get-data.sh`: version, checksums and the list of its files. Its maps are what the tests play, so expect new expected values |

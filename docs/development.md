@@ -68,7 +68,7 @@ Run commands from the top folder of the checkout, one Blood command at a time in
 Tests live beside the code in files that end in `_tests.blood`. CI runs them in groups, and so can you:
 
 ```sh
-tools/ci/tests.sh --list       # which packages or files are in which group
+tools/ci/tests.sh --list       # which packages are in which group
 tools/ci/tests.sh server       # one group, compiled anew. Several names run one after the other
 ```
 
