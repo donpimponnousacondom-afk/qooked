@@ -52,6 +52,7 @@ fn geo_fight(mut s: GeoStage, debug: str) -> Vec<u8> needs { gpu.Vk, Pod } fails
     geo_draw(mut s, "lq_e1m1", q.v3(177.0, -471.0, 217.0), q.v3(26.0, 269.0, 0.0), GEO_THINGS, debug)?
 }
 
+@tag("scenes")
 test "scene: rays meet what is drawn" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: GeoStage = geo_open(["lq_e1m1"], GEO_THINGS)?
@@ -93,6 +94,7 @@ fn body_light(s: GeoStage) -> f64 needs { gpu.Vk } {
     sum
 }
 
+@tag("scenes")
 test "scene: the player's own body stops the light of a lamp but not his own, and the eye never meets it" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: GeoStage = geo_open(["lq_e1m1"], ["player"])?
@@ -123,6 +125,7 @@ test "scene: the player's own body stops the light of a lamp but not his own, an
     }
 }
 
+@tag("scenes")
 test "scene: a map without doors and triggers is a map too" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: GeoStage = geo_open(["lq_e1m1"], GEO_THINGS)?
@@ -137,6 +140,7 @@ test "scene: a map without doors and triggers is a map too" {
     }
 }
 
+@tag("scenes")
 test "scene: maps leave nothing behind" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: GeoStage = geo_open(["lq_e1m1", "lq_e0m4"], GEO_THINGS)?
@@ -170,6 +174,7 @@ test "scene: maps leave nothing behind" {
     }
 }
 
+@tag("scenes")
 test "scene: a map without light data is bright, with rays and without" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: GeoStage = geo_open(["start"], [])?
@@ -191,6 +196,7 @@ test "scene: a map without light data is bright, with rays and without" {
     }
 }
 
+@tag("scenes")
 test "scene: a small brush model has the size of its entity, and is no map even with several submodels" {
     provide { gpu.Vk, Pod, std.sys.Host } {
         let s: GeoStage = geo_open(["lq_e1m1"], [])?
@@ -220,6 +226,7 @@ test "scene: a small brush model has the size of its entity, and is no map even 
     }
 }
 
+@tag("scenes")
 test "what is seen near the surface of a liquid does not depend on where the eye came from" {
     provide { std.sys.Host } {
         let log: Vec<str> = []
