@@ -30,7 +30,7 @@ pub fn Materials.skin(mut m: Materials, mut cx: q.Ctx, a: model.Alias, skin: u32
     if at == 0 { return 0 }
     let flags: u32 = MAT_SKIN
     if a.flags & model.MF_HOLEY != 0 { flags |= MAT_FENCE }
-    let new: TruePicture = m.new_picture(cx, m.new_for(cx, true, a.name, s.to_u32(), px.view_of(), w, h, m.largest_new_skin(cx)), w, h)
+    let new: TruePicture = m.new_picture(cx, m.new_for(cx, true, a.name, s.to_u32(), px.view_of(), w, h, m.largest_new_skin(cx)), px.view_of(), w, h)
     let small: u32 = scale_for_skin(w, h, m.largest(cx))
     let took: u64 = m.make(at, px, w, h, small, kind, flags, kind == STUFF_ENERGY, new)
     let good: bool = took != 0 && m.run()

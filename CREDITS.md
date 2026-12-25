@@ -36,6 +36,7 @@ Quake is a trademark of its owner. This project has no connection to id Software
 | [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR): the sharpening filter RCAS; the idea of EASU for enlarging textures | Advanced Micro Devices, Inc. | MIT |
 | [Baking Lab](https://github.com/TheRealMJP/BakingLab): tone curve 4 (ACES), fitted by Stephen Hill | MJP and David Neubelt | MIT |
 | [Minimal AgX](https://web.archive.org/web/2024/https://iolite-engine.com/blog_posts/minimal_agx_implementation): tone curve 3, after [AgX](https://github.com/sobotka/AgX) by Troy Sobotka | Benjamin Wrensch | MIT |
+| [stb_image](https://github.com/nothings/stb): the numbers of the integer inverse DCT in the JPEG reader, a transform of Loeffler, Ligtenberg and Moschytz; colours as [libjpeg](https://ijg.org) computes them | Sean Barrett and others | public domain |
 
 Ideas came from these papers and talks:
 

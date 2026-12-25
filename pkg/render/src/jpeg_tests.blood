@@ -63,3 +63,15 @@ test "JPEG: broken and other files are refused" {
     }
     assert jpeg_size(other).is_none() && read_jpeg(other).is_none()
 }
+
+test "JPEG pictures glow where the old skin did, softly between its texels" {
+    // 2x2 old pixels, the upper left one glows; 255 is the hole of a fence and does not.
+    let px: Vec<u8> = [240, 10, 255, 10]
+    let rgba: Vec<u8> = Vec.with_capacity(64)
+    rgba.resize_u8(64, 0)
+    glow_from_old(mut rgba, px, 2, 2, 4, 4)
+    assert rgba[3] == 255 && rgba[15] == 0 && rgba[51] == 0 && rgba[63] == 0
+    let between: u32 = rgba[7].to_u32()
+    assert between > 100 && between < 255
+    for i in 0u64..16 { assert rgba[i * 4] == 0 }
+}

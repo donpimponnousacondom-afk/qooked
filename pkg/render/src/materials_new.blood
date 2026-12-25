@@ -1,6 +1,6 @@
-// True-colour pictures that take the place of palette pictures: textures/list.txt and the .tga files beside it, among the game files
-// (assets/qooked). RGB is the base colour, alpha is glow. A picture counts only for the very pixels it was made for: the original
-// Quake has the same names with other pictures.
+// True-colour pictures that take the place of palette pictures: textures/list.txt and the .tga and .jpg files beside it, among the
+// game files (assets/qooked). RGB is the base colour. In a .tga alpha is glow; a .jpg has none, and glows where the old picture did.
+// A picture counts only for the very pixels it was made for: the original Quake has the same names with other pictures.
 namespace render
 
 /// One line of the list: what it replaces, and the file.
@@ -129,6 +129,39 @@ pub fn read_tga(d: [u8]) -> Option<(u32, u32, Vec<u8>)> {
     .Some((size.0, size.1, turned))
 }
 
+/// Width and height from the header of a new picture: a .jpg by its name, else a .tga.
+fn picture_size(file: str, d: [u8]) -> Option<(u32, u32)> { if file.ends_with(".jpg") { jpeg_size(d) } else { tga_size(d) } }
+
+fn read_picture(file: str, d: [u8]) -> Option<(u32, u32, Vec<u8>)> { if file.ends_with(".jpg") { read_jpeg(d) } else { read_tga(d) } }
+
+/// 255 for a palette number that glows, the hole of a fence apart.
+fn lit(p: u8) -> f32 { if p >= 224 && p < 255 { 255.0 } else { 0.0 } }
+
+/// Writes into the alpha of `rgba`, `to_w` x `to_h`, what glows in the old picture `px` of `w` x `h`, linearly between its texels.
+pub fn glow_from_old(mut rgba: Vec<u8>, px: [u8], w: u64, h: u64, to_w: u64, to_h: u64) {
+    let any: bool = false
+    for i in 0..w * h { if px[i] >= 224 && px[i] < 255 { any = true } }
+    if !any { return }
+    for y in 0..to_h {
+        let fy: f32 = std.f32.max((y.to_f32() + 0.5) * h.to_f32() / to_h.to_f32() - 0.5, 0.0)
+        let y0: u64 = std.num.min(fy.to_u64(), h - 1)
+        let y1: u64 = std.num.min(y0 + 1, h - 1)
+        let ty: f32 = fy - y0.to_f32()
+        for x in 0..to_w {
+            let fx: f32 = std.f32.max((x.to_f32() + 0.5) * w.to_f32() / to_w.to_f32() - 0.5, 0.0)
+            let x0: u64 = std.num.min(fx.to_u64(), w - 1)
+            let x1: u64 = std.num.min(x0 + 1, w - 1)
+            let tx: f32 = fx - x0.to_f32()
+            let a: f32 = lit(px[y0 * w + x0])
+            let b: f32 = lit(px[y0 * w + x1])
+            let c: f32 = lit(px[y1 * w + x0])
+            let d: f32 = lit(px[y1 * w + x1])
+            let v: f32 = (a + (b - a) * tx) * (1.0 - ty) + (c + (d - c) * tx) * ty
+            rgba[(y * to_w + x) * 4 + 3] = std.f32.clamp(v + 0.5, 0.0, 255.0).to_u8()
+        }
+    }
+}
+
 /// Brings an RGBA picture to another size: each new pixel is the mean of the area it covers.
 pub fn resize_rgba(src: [u8], sw: u64, sh: u64, w: u64, h: u64) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(w * h * 4)
@@ -221,7 +254,7 @@ fn Materials.new_for(m: Materials, cx: q.Ctx, skin: bool, name: str, index: u32,
         if m.new_list[i].skin != skin || m.new_list[i].w != w || m.new_list[i].h != h || m.new_list[i].index != index { continue }
         if m.new_list[i].name != name || m.new_list[i].sum != pixel_sum(px[0..size]) { continue }
         let .Some(at) = cx.files.find("textures/${m.new_list[i].file}") else { continue }
-        let .Some(new) = tga_size(cx.files.view(at)) else { continue }
+        let .Some(new) = picture_size(m.new_list[i].file, cx.files.view(at)) else { continue }
         let scale: u32 = std.num.max((new.0 + w / 2) / w, (new.1 + h / 2) / h)
         scale = std.num.clamp(scale, 1, std.num.min(most, NEW_SCALE_MOST))
         while scale > 1 && std.num.max(w, h) * scale > NEW_MOST { scale -= 1 }
@@ -230,20 +263,23 @@ fn Materials.new_for(m: Materials, cx: q.Ctx, skin: bool, name: str, index: u32,
     .None
 }
 
-/// Reads what `new_for` found, at the size that `scale` says. Empty if the file is broken: then the old picture stays.
-fn Materials.new_picture(m: Materials, cx: q.Ctx, found: Option<(u64, u32)>, w: u32, h: u32) -> TruePicture {
+/// Reads what `new_for` found, at the size that `scale` says. Empty if the file is broken: then the old picture stays. `px`: the old
+/// pixels, which say where a .jpg glows.
+fn Materials.new_picture(m: Materials, cx: q.Ctx, found: Option<(u64, u32)>, px: [u8], w: u32, h: u32) -> TruePicture {
     let .Some(f) = found else { return TruePicture {} }
-    let .Some(at) = cx.files.find("textures/${m.new_list[f.0].file}") else { return TruePicture {} }
-    let .Some(read) = read_tga(cx.files.view(at)) else { return TruePicture {} }
+    let file: str = m.new_list[f.0].file.clone()
+    let .Some(at) = cx.files.find("textures/$file") else { return TruePicture {} }
+    let .Some(read) = read_picture(file, cx.files.view(at)) else { return TruePicture {} }
     let to_w: u64 = w.to_u64() * f.1.to_u64()
     let to_h: u64 = h.to_u64() * f.1.to_u64()
     let same: bool = read.0.to_u64() == to_w && read.1.to_u64() == to_h
     let rgba: Vec<u8> = if same { read.2.clone() } else { resize_rgba(read.2.view_of(), read.0.to_u64(), read.1.to_u64(), to_w, to_h) }
+    if file.ends_with(".jpg") { glow_from_old(mut rgba, px, w.to_u64(), h.to_u64(), to_w, to_h) }
     let height: Vec<u8> = []
     let name: str = m.new_list[f.0].height.clone()
     if name != "" {
         if cx.files.find("textures/$name") is .Some(there) {
-            if read_tga(cx.files.view(there)) is .Some(grey) {
+            if read_picture(name, cx.files.view(there)) is .Some(grey) {
                 height = height_at_size(grey.2.view_of(), grey.0.to_u64(), grey.1.to_u64(), to_w, to_h)
             }
         }

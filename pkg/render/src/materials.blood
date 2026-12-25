@@ -253,7 +253,7 @@ pub fn Materials.add_bsp(mut m: Materials, mut cx: q.Ctx, b: model.Bsp) -> u32 n
         }
         // The budget may have made it smaller than the list asked for.
         let found: Option<(u64, u32)> = if news[i] is .Some(f) { .Some((f.0, scales[i])) } else { .None }
-        let took: u64 = m.make(at, b.textures[i].pixels, w, h, scales[i], kinds[i], flags, false, m.new_picture(cx, found, w, h))
+        let took: u64 = m.make(at, b.textures[i].pixels, w, h, scales[i], kinds[i], flags, false, m.new_picture(cx, found, b.textures[i].pixels.view_of(), w, h))
         if news[i].is_some() { m.used_new += took } else { m.used += took }
         if took == 0 { short = true }
     }
