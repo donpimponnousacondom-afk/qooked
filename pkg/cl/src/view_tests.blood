@@ -892,6 +892,32 @@ test "the moment of death does not move the player's own body" {
     }
 }
 
+test "when the saw is gone, the player's own body still comes home evenly in a tenth of a second" {
+    provide { std.sys.Host } {
+        // Dead men lose it at once. Others put it away and walk past the end of the wall, or stay before the wall: a gun needs 14 units there.
+        for (event, to) in [("death", 0.0f32), ("a gun, and away from the wall", 0.0), ("a gun", 14.0)] {
+            let g: Rig = at_corner(AT_WALL)?
+            let s = q.Scene {}
+            g.c.ents[1].effects = EF_SAW
+            tick(mut g, mut s)
+            assert std.f32.abs(back_of(g, s).y - 30.0) < 0.01
+            g.c.ents[1].effects = 0
+            if event == "death" { g.c.st.stats[0] = -10 }
+            if event == "a gun, and away from the wall" { g.c.ents[1].origin.x += ASIDE }
+            for n in 1..=8u64 {
+                tick(mut g, mut s)
+                assert std.f32.abs(back_of(g, s).y - std.f32.max(30.0 - 30.0 * n.to_f32() / 7.2, to)) < 0.02
+            }
+            // From then on it is a gun like any other: 14 units in a tenth of a second.
+            if event == "a gun" {
+                g.c.ents[1].origin.x += ASIDE
+                tick(mut g, mut s)
+                assert std.f32.abs(back_of(g, s).y - (14.0 - 14.0 / 7.2)) < 0.02
+            }
+        }
+    }
+}
+
 test "in a pause the player's own body stands still, and time in one step is no trouble" {
     provide { std.sys.Host } {
         let g: Rig = at_corner(AT_WALL)?

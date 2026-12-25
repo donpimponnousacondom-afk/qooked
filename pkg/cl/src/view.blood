@@ -55,9 +55,9 @@ pub struct ViewState {
     pub body: Option<Stand> = .None
 }
 
-/// The player's own body: where he was and looked, how far behind him it stood, and whether he was dead.
+/// The player's own body: where he was and looked, how far behind him it stood, how far its gun reached, and whether he was dead.
 @derive(Copy)
-pub struct Stand { pub org: q.Vec3, pub ahead: q.Vec3, pub back: f32, pub dead: bool }
+pub struct Stand { pub org: q.Vec3, pub ahead: q.Vec3, pub back: f32, pub reach: f32, pub dead: bool }
 
 /// V_CalcRoll: leaning into sideways movement.
 pub fn calc_roll(cx: q.Ctx, angles: q.Vec3, velocity: q.Vec3) -> f32 {

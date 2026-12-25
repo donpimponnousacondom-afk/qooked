@@ -187,17 +187,21 @@ const TURN: f32 = 0.5
 /// on it, and where everything moves nobody sees a shadow jump.
 priv fn step_back(c: Client, org: q.Vec3, saw: bool, dead: bool, old: Option<Stand>, dt: f32) -> Stand {
     let ahead: q.Vec3 = q.angle_vectors(q.v3(0.0, c.v.aim.y, 0.0)).forward
-    let reach: f32 = if saw { SAW_REACH } else { REACH }
-    let now = Stand { org, ahead, back: 0.0, dead }
+    let now = Stand { org, ahead, back: 0.0, reach: if saw { SAW_REACH } else { REACH }, dead }
     let gun: q.Vec3 = org.add(q.v3(0.0, 0.0, 5.0))
     // The dead hold no gun.
-    if !dead { if saw_touch(c, gun, gun.ma(reach, ahead)) is .Some(hit) { now.back = (1.0 - hit.0.part) * reach } }
+    if !dead { if saw_touch(c, gun, gun.ma(now.reach, ahead)) is .Some(hit) { now.back = (1.0 - hit.0.part) * now.reach } }
     let .Some(last) = old else { return now }
+    // Whoever has put the saw away before a wall still has the saw's way home.
+    let reach: f32 = std.f32.max(now.reach, last.reach)
     let turned: f32 = ahead.sub(last.ahead).length() / TURN
     let least: f32 = last.back - (reach - NEAREST) * (dt / FORWARD_TIME + turned)
     // It never has to follow him towards the wall, not even when an explosion throws him.
     let most: f32 = last.back + std.f32.max((reach - NEAREST) * (dt / BACK_TIME + turned), org.sub(last.org).dot(ahead))
-    now.back = std.f32.clamp(now.back, least, most)
+    if now.back < least || now.back > most {
+        now.back = std.f32.clamp(now.back, least, most)
+        now.reach = reach
+    }
     now
 }
 
