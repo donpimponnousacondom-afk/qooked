@@ -92,22 +92,33 @@ fn far_player(mut cx: q.Ctx, mut sv: Server, way: u64, load: u64) -> Far fails {
     p
 }
 
+/// The server says two lines. The second one still waits afterwards, because the player has not confirmed the first.
+fn Far.talk(mut p: Far, mut cx: q.Ctx, mut sv: Server) fails { q.Stop, BadMessage } {
+    for words in ["one", "two"] {
+        say(mut cx, mut sv, .None, q.tokenize("say $words"), false)
+        p.play(mut cx, mut sv, 1)?
+    }
+}
+
 /// Two changes with `gap` frames between them.
 fn change_twice(mut cx: q.Ctx, gap: u64, map: str) -> str fails { q.Stop, BadMessage } {
     let sv = Server.new()
     let p: Far = far_player(mut cx, mut sv, 2, 10)?
     if !sv.clients[0].spawned { return "he does not come into the first map" }
+    p.talk(mut cx, mut sv)?
     p.change(mut cx, mut sv, "lq_e0m1")?
     p.play(mut cx, mut sv, gap)?
     p.change(mut cx, mut sv, map)?
     p.play(mut cx, mut sv, 80)?
     if p.f.models[1] != sv.modelname { return "he is in ${p.f.models[1]}" }
     if !sv.clients[0].spawned || p.f.signons != [1, 2, 3] { return "he waits at signon ${p.f.signon}" }
+    let heard: Vec<str> = p.f.printed.lines().filter { x => x.contains("<Qooked>") }
+    if heard != ["\u{1}<Qooked> one", "\u{1}<Qooked> two"] { return "he heard ${std.text.join(heard, ", ")}" }
     if !p.f.seen.contains(1) || std.f32.abs(p.f.time - sv.time.to_f32()) > 0.1 { return "his clock says ${p.f.time}, that of the server ${sv.time}" }
     if sv.vm.f(1, progs.E_HEALTH) == 100.0 { "" } else { "he has no body" }
 }
 
-test "a player goes along whenever the map changes a second time" {
+test "a player goes along whenever the map changes a second time, and hears what was said before" {
     provide { std.sys.Host } {
         let cx = q.Ctx.new()
         server_files(mut cx, ["start", "lq_e0m1"])?
@@ -141,5 +152,21 @@ test "somebody who loads slowly misses the maps that come and go meanwhile" {
         assert p.f.loads == 2 && p.f.models[1] == "maps/lq_e0m1.bsp" && p.f.nops > 0 && !sv.clients[0].spawned
         p.play(mut cx, mut sv, 800)?
         assert p.f.loads == 3 && p.f.models[1] == "maps/start.bsp" && sv.clients[0].spawned
+    }
+}
+
+test "an answer that nobody asked for does not tear a message apart when the map changes twice" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start", "lq_e0m1"])?
+        let sv = Server.new()
+        let p: Far = far_player(mut cx, mut sv, 2, 10)?
+        p.talk(mut cx, mut sv)?
+        p.change(mut cx, mut sv, "lq_e0m1")?
+        // It takes the place of what waits for him.
+        assert client_command(mut cx, mut sv, 0, "spawn")?
+        p.change(mut cx, mut sv, "start")?
+        p.play(mut cx, mut sv, 80)?
+        assert p.f.models[1] == "maps/start.bsp" && sv.clients[0].spawned
     }
 }

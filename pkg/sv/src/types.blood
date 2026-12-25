@@ -42,6 +42,8 @@ pub struct Client {
     pub wishdir: q.Vec3 = q.Vec3 {}
     /// Reliable messages collect here (up to 64000 bytes) and go to `outbox` when the connection is ready.
     pub message: q.Msg = q.Msg.new(64000)
+    /// So many bytes of `message` are older than the serverinfo that waits in it.
+    pub before: u64 = 0
     pub edict: u32 = 0
     pub name: str = ""
     pub colors: i32 = 0

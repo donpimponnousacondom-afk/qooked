@@ -333,6 +333,7 @@ fn spawn(mut cx: q.Ctx, mut sv: Server, c: u32) fails { q.Stop } {
 
     let m: q.Msg = std.mem.replace(mut sv.clients[c].message, q.Msg.new(1))
     m.clear()
+    sv.clients[c].before = 0
     m.byte(q.SVC_TIME)
     m.float(sv.time.to_f32())
     for i in 0..sv.maxclients {
