@@ -182,7 +182,8 @@ enum Mood {
     /// Everything has happened when the call returns, as on Windows.
     AtOnce
     /// SDL as it is on Wayland: it counts in units, whatever the scale of the screen. How many pixels go into one it measures, in whole pixels.
-    /// The desktop is Weston, and makes no window small that has not shown a picture since it came out of the whole screen.
+    /// The desktop is Weston, and makes no window small that has not shown a picture since it came out of the whole screen. Here it may answer
+    /// as late as the others, although the real SDL waits until it has.
     Wayland
     /// It gives only even numbers.
     Rounds
