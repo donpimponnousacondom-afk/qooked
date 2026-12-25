@@ -37,7 +37,8 @@ struct Wish {
     /// window or lays out its tiles.
     pictures: u32 = 0
     rest: u64 = 0
-    /// Once a look after this time has found the window as it was, only the height is, for it has a size of its own again. 0 if it has none yet.
+    /// Once a look after this time has found the window as it was, a new width is the player's doing, and only a new height may still be the
+    /// desktop's: that is a title bar. Every new size puts this time off. 0 as long as the window has no size of its own, as in the whole screen.
     still: u64 = 0
     /// In that time the desktop has given it another size than it was asked for. That may be its answer, or a title bar on top of the right one:
     /// one more question will tell.
