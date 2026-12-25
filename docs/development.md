@@ -201,6 +201,20 @@ Look at the pictures at full size before you call something good. `--validate` t
 2. The function `pf_name` beside the others: read parameters with `sv.vm.gf(progs.OFS_PARM0)` and its neighbours, write the result to `progs.OFS_RETURN`.
 3. A test in `builtins_tests.blood`, also with entity 0, with a text that is too long, with numbers like NaN.
 
+**A rule of ULTRAQOOKED**
+
+1. On the server `sv.ultraqooked` says that the running game is ULTRAQOOKED. Ask it where the normal rule stands. `spawn_server` in `pkg/sv/src/main.blood` sets it from the setting `ultraqooked`, as it does with `skill`; the setting itself says only what the next map will be. QuakeC reads the setting with `cvar("ultraqooked")`: once, in `worldspawn`, where both are still the same.
+2. The client knows it as `c.st.ultraqooked`, in network games and demos too: before the `svc_cdtrack` of every map the server sends the line `//ultraqooked 1` (`q.ULTRAQOOKED`) with `svc_stufftext`. A saved game has the same line at its end.
+3. The normal game stays as it is, to the byte. Tests in `pkg/sv/src/ultraqooked_tests.blood` compare what clients are told and what is saved, `tools/parity/check.py` the rest.
+4. How players move there is in `pkg/sv/src/ultra.blood`, how they see it in `pkg/cl/src/ultra.blood`, and what they hear of their own speed in `pkg/cl/src/rush.blood`. Constants with a name and a reason stand at the top of each.
+5. Say in `docs/playing.md` what is different.
+
+**A song of ULTRAQOOKED**
+
+1. The file `assets/qooked/music/ID.ogg`: Ogg Vorbis, 48 kHz, stereo, whose last sample leads into the first. The mixer joins the two without a gap.
+2. A variant, its title and its place in one of the tables: all of it is in `pkg/q/src/songs.blood`. The tests beside it say if two maps that follow each other would have the same song.
+3. Who made it, and its licence, in `assets/qooked/CREDITS`. The scripts in `tools/release` refuse to pack a version that lacks a song of the table.
+
 **A pass of the renderer**
 
 1. A struct in a file of its own in `pkg/render/src` with `new` (pipelines), `resize` (images with the size of the picture) and `run`.

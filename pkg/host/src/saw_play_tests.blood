@@ -87,6 +87,37 @@ test "the saw kills a grunt and gets bloody" { provide { std.sys.Host } { assert
 test "the saw kills an ogre" { provide { std.sys.Host } { assert kills("lq_e1m2", "monster_ogre")? } }
 test "the saw kills a zombie" { provide { std.sys.Host } { assert kills("lq_e1m3", "monster_zombie")? } }
 
+test "the noise of the saw in flesh has no holes" {
+    provide { std.sys.Host } {
+        let g: Game = saw_game(["lq_e1m2"], [], "skill 1; map lq_e1m2")?
+        g.cx.cmd.add("god; notarget; impulse 1\n")
+        let _ = frames(mut g, 90, false)
+        // 16 bits, one channel.
+        let lasts: f64 = std.sys.Fs.read("assets/qooked/sound/weapons/saw_flesh.wav")?.len().to_f64() / 2.0 / 44100.0
+        for e in alive(g, "monster_ogre") {
+            if !stand_before(mut g, e, 62.0) { continue }
+            g.cx.cmd.add("+attack\n")
+            let last: f64 = 0.0
+            let heard: u64 = 0
+            for _ in 0..700 {
+                g.sv.vm.set_f(e, progs.E_HEALTH, 5000.0)
+                look_at(mut g, e)
+                let _ = frames(mut g, 1, false)
+                for s in g.sounds {
+                    if s is .Start { name, .. } && name == "weapons/saw_flesh.wav" {
+                        assert heard == 0 || g.sv.time - last < lasts
+                        last = g.sv.time
+                        heard += 1
+                    }
+                }
+            }
+            assert heard > 15
+            return
+        }
+        assert false
+    }
+}
+
 test "the saw cuts nothing beyond its reach" {
     provide { std.sys.Host } {
         let g: Game = saw_game(["lq_e1m8"], [], "skill 1; map lq_e1m8")?

@@ -1,12 +1,13 @@
 // The menus (menu.c): which page is open, its keys, the mouse, and the pages that lead to the others.
-// Lists of settings are in menu_options.blood, their rows in menu_rows.blood, network pages in menu_multi.blood.
+// Lists of settings are in menu_options.blood, their rows in menu_rows.blood, network pages in menu_multi.blood, the line ULTRAQOOKED in
+// menu_mode.blood.
 namespace ui
 
 /// m_state_e, and the settings pages of Qooked.
 @repr(u32) @derive(Copy, Eq, Show, std.EnumTag)
 pub enum Page {
     None, Main, Single, Load, Save, Multi, Join, Search, Servers, NewGame, Setup
-    Options, Video, Graphics, Sound, Game, Mouse, Keys, Help, Quit, Confirm
+    Options, Video, Graphics, Sound, Game, Ultraqooked, Mouse, Keys, Help, Quit, Confirm
 }
 
 /// A place that the mouse can point at, in window pixels, as it was drawn last.
@@ -21,13 +22,13 @@ struct Hot {
 
 /// What the "are you sure" page runs.
 @repr(u32) @derive(Copy, Eq, Show)
-enum Sure { NewGame, Reset }
+enum Sure { NewGame, Ultraqooked, Reset }
 
 pub struct Menu {
     /// Page that is open, `.None` when the menu is closed.
     pub page: Page = .None
     /// Line of the cursor on every page. Join (6) begins at the address, where most people type first (M_Menu_LanConfig_f).
-    cursors: [i32; 21] = [0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    cursors: [i32; 22] = [0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     /// First line shown on pages that scroll.
     top: i32 = 0
     /// m_entersound: played when the page is drawn.
@@ -62,6 +63,8 @@ pub struct Menu {
     joining: Page = .None
     search_start: f64 = 0.0
     maxplayers: i32 = 0
+    /// The mode of the next multiplayer game.
+    ultraqooked: bool = false
     episodes: Vec<Episode> = []
     episode: i32 = 0
     level: i32 = 0
@@ -103,7 +106,7 @@ priv fn show(mut u: Ui, page: Page) {
 
 /// Opens a page by the name of its command: "togglemenu", "menu_main", "menu_singleplayer", "menu_load", "menu_save",
 /// "menu_multiplayer", "menu_join", "menu_newgame", "menu_setup", "menu_options", "menu_video", "menu_graphics", "menu_sound",
-/// "menu_game", "menu_mouse", "menu_keys", "help", "menu_quit". True if there is such a page.
+/// "menu_game", "menu_ultraqooked", "menu_mouse", "menu_keys", "help", "menu_quit". True if there is such a page.
 pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool {
     match name {
         "togglemenu" => {
@@ -132,6 +135,7 @@ pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool {
         "menu_graphics" => open_rows(mut cx, mut u, .Graphics)
         "menu_sound" => open_rows(mut cx, mut u, .Sound)
         "menu_game" => open_rows(mut cx, mut u, .Game)
+        "menu_ultraqooked" => open_rows(mut cx, mut u, .Ultraqooked)
         "menu_mouse" => open_rows(mut cx, mut u, .Mouse)
         "menu_keys" => show(mut u, .Keys)
         "help" => { u.menu.help_page = 0; show(mut u, .Help) }
@@ -247,7 +251,7 @@ pub fn menu_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32) {
         .Servers => servers_key(mut cx, mut u, c, k)
         .NewGame => new_game_key(mut cx, mut u, c, k)
         .Setup => setup_key(mut cx, mut u, c, k)
-        .Options | .Video | .Graphics | .Sound | .Game | .Mouse => rows_key(mut cx, mut u, c, k)
+        .Options | .Video | .Graphics | .Sound | .Game | .Ultraqooked | .Mouse => rows_key(mut cx, mut u, c, k)
         .Keys => keys_key(mut cx, mut u, c, k)
         .Help => help_key(mut cx, mut u, c, k)
         .Quit | .Confirm => question_key(mut cx, mut u, c, k)
@@ -317,23 +321,24 @@ priv fn main_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
 
 priv fn single_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
     if k == q.K_ESCAPE { show(mut u, .Main); return }
-    if move_cursor(mut u, k, 3, false) || !is_enter(k) { return }
-    match at(u) {
-        0 => {
+    if move_cursor(mut u, k, 4, false) || !is_enter(k) { return }
+    let n: i32 = at(u)
+    match n {
+        0 | 1 => {
             if playing(c) {
                 over(mut u, .Confirm)
-                u.menu.sure = .NewGame
-            } else { start_new_game(mut cx, mut u, false) }
+                u.menu.sure = if n == 1 { .Ultraqooked } else { .NewGame }
+            } else { start_new_game(mut cx, mut u, false, n == 1) }
         }
-        1 => { let _ = menu_open(mut cx, mut u, c, "menu_load") }
+        2 => { let _ = menu_open(mut cx, mut u, c, "menu_load") }
         _ => { let _ = menu_open(mut cx, mut u, c, "menu_save") }
     }
 }
 
-priv fn start_new_game(mut cx: q.Ctx, mut u: Ui, leave: bool) {
+priv fn start_new_game(mut cx: q.Ctx, mut u: Ui, leave: bool, ultraqooked: bool) {
     menu_close(mut u)
     if leave { cx.cmd.add("disconnect\n") }
-    cx.cmd.add("maxplayers 1\ndeathmatch 0\ncoop 0\nmap start\n")
+    cx.cmd.add("maxplayers 1\ndeathmatch 0\ncoop 0\n${mode_line(ultraqooked)}map start\n")
 }
 
 /// M_Load_Key, M_Save_Key
@@ -409,7 +414,11 @@ priv fn menu_answer(mut cx: q.Ctx, mut u: Ui, yes: bool) {
         cx.cmd.add("quit\n")
         return
     }
-    if u.menu.sure == .NewGame { start_new_game(mut cx, mut u, true); return }
+    if u.menu.sure != .Reset {
+        let ultraqooked: bool = u.menu.sure == .Ultraqooked
+        start_new_game(mut cx, mut u, true, ultraqooked)
+        return
+    }
     cx.cmd.add("resetcfg\nexec default.cfg\n")
     u.menu.page = back
     u.menu.entersound = true
@@ -517,7 +526,10 @@ priv fn draw_page(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) 
     match u.menu.page {
         .None | .Quit | .Confirm => {}
         .Main => big_page(mut cx, mut u, mut out, k, "gfx/ttl_main.lmp", "gfx/mainmenu.lmp", 5)
-        .Single => big_page(mut cx, mut u, mut out, k, "gfx/ttl_sgl.lmp", "gfx/sp_menu.lmp", 3)
+        .Single => {
+            make_single_lines(mut cx, mut u)
+            big_page(mut cx, mut u, mut out, k, "gfx/ttl_sgl.lmp", SINGLE_LINES, 4)
+        }
         .Multi => big_page(mut cx, mut u, mut out, k, "gfx/p_multi.lmp", "gfx/mp_menu.lmp", 3)
         .Load => saves_draw(mut cx, mut u, mut out, k, "gfx/p_load.lmp")
         .Save => saves_draw(mut cx, mut u, mut out, k, "gfx/p_save.lmp")
@@ -526,7 +538,7 @@ priv fn draw_page(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) 
         .Servers => servers_draw(mut cx, mut u, mut out, k)
         .NewGame => new_game_draw(mut cx, mut u, mut out, k)
         .Setup => setup_draw(mut cx, mut u, mut out, k)
-        .Options | .Video | .Graphics | .Sound | .Game | .Mouse => rows_draw(mut cx, mut u, mut out, k)
+        .Options | .Video | .Graphics | .Sound | .Game | .Ultraqooked | .Mouse => rows_draw(mut cx, mut u, mut out, k)
         .Keys => keys_draw(mut cx, mut u, mut out, k)
         .Help => {
             let n: i32 = u.menu.help_page
@@ -554,6 +566,7 @@ priv fn question_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas)
     let lines: [str; 4] = if u.menu.page == .Quit { quit_lines(u.menu.quit_text) } else {
         match u.menu.sure {
             .NewGame => ["", "Are you sure you want to", "   start a new game?    ", ""]
+            .Ultraqooked => ["", "Are you sure you want to", "    start a new game    ", "    of ULTRAQOOKED?     "]
             .Reset => ["This will reset all keys", "  and stored settings.  ", "       Continue?        ", ""]
         }
     }

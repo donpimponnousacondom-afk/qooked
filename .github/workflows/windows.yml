@@ -2,6 +2,7 @@
 #
 # Every push to project/windows builds and tries it. It is published as a pre-release only when the message of the last commit
 # holds [publish], or when somebody starts this workflow by hand with "publish". For the next version change VERSION below.
+# docs/releasing.md says how it meets the archives for Linux.
 name: Windows
 on:
   push:
@@ -12,7 +13,7 @@ on:
 permissions:
   contents: read
 env:
-  VERSION: 0.1.0-alpha.4
+  VERSION: 0.3.0-alpha.8
 
 jobs:
   files:
@@ -54,12 +55,17 @@ jobs:
         with: { persist-credentials: false }
       - name: Install Blood
         run: |
+          # A server that is too busy for a moment stops nothing, also not in the downloads of install.ps1.
+          foreach ($web in "Invoke-WebRequest", "Invoke-RestMethod") {
+            $PSDefaultParameterValues["${web}:MaximumRetryCount"] = 5
+            $PSDefaultParameterValues["${web}:RetryIntervalSec"] = 10
+          }
           Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/v0.0.22/tools/install/install.ps1 -OutFile $env:RUNNER_TEMP/install.ps1
           & $env:RUNNER_TEMP/install.ps1 -Version 0.0.22
           "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File $env:GITHUB_PATH -Append
       - name: SDL3
         run: |
-          Invoke-WebRequest https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-devel-3.4.22-VC.zip -OutFile $env:RUNNER_TEMP/sdl.zip
+          Invoke-WebRequest https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-devel-3.4.22-VC.zip -OutFile $env:RUNNER_TEMP/sdl.zip -MaximumRetryCount 5 -RetryIntervalSec 10
           if ((Get-FileHash $env:RUNNER_TEMP/sdl.zip).Hash -ne "8e2abf2c6a0d91593b1cc9af6da5368f916da7fc8defae1bb1921247ba30954b") { throw "SDL3 has another checksum" }
           Expand-Archive $env:RUNNER_TEMP/sdl.zip $env:RUNNER_TEMP/sdl
           $sdl = "$env:RUNNER_TEMP/sdl/SDL3-3.4.22"
@@ -122,7 +128,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: { part: [play, title, errors, measure] }
+      matrix: { part: [play, title, mode, window, errors, measure] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -139,7 +145,7 @@ jobs:
     needs: [pack, try]
     if: github.event_name == 'push' && contains(github.event.head_commit.message, '[publish]') || inputs.publish
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     permissions:
       contents: write
     steps:
@@ -155,10 +161,17 @@ jobs:
           (cd zip && sha256sum -c ./*.sha256)
           { cat tools/release/windows/NOTES.md; printf '\nBuilt from commit %s by [this run](%s).\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             printf '\nSHA-256 of the zip: `%s`\n' "$(cut -d' ' -f1 zip/*.sha256)"; } > notes.md
+          # When there is a tag, release.yml makes a draft with the archives for Linux. It may need longer than we do, and half a release
+          # must not get out.
+          there=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -qx "refs/tags/$tag" <<< "$there"; then
+            for _ in $(seq 50); do gh release view "$tag" > /dev/null 2>&1 && break; sleep 30; done
+            gh release view "$tag" > /dev/null || { echo "::error::$tag has no draft"; exit 1; }
+          fi
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" zip/*.zip zip/*.sha256 --clobber
             gh release edit "$tag" --notes-file notes.md
           else
             gh release create "$tag" zip/*.zip zip/*.sha256 --prerelease --target "$GITHUB_SHA" \
-              --title "Qooked 0.1.0 alpha ${VERSION##*.} for Windows 11" --notes-file notes.md
+              --title "Qooked ${VERSION%-alpha.*} alpha ${VERSION##*.} for Windows 11" --notes-file notes.md
           fi

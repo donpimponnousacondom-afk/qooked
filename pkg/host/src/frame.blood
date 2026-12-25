@@ -290,6 +290,7 @@ priv fn Game.show(mut g: Game) {
         g.scene.parts.clear()
         g.scene.gun = .None
     }
+    g.teach()
     g.trace_view()
     ui.draw(mut g.cx, mut g.ui, g.cl, mut g.quads)
     let cmds: Vec<q.SndCmd> = std.mem.take(mut g.cl.sounds)
@@ -347,6 +348,17 @@ priv fn Game.listen(mut g: Game) {
     let cmds: Vec<q.SndCmd> = g.sounds.clone()
     let still: bool = g.sv.active && (g.sv.paused || (g.sv.maxclients == 1 && g.ui.dest != .Game))
     g.mixer.frame(mut g.cx, cmds, ear, g.cx.frametime, still)
+    // Not while a map loads: the lines at the top of the screen go when it is there.
+    if g.cl.cls.signon >= 4 && g.mixer.music.take_news() is .Some(song) { g.cx.print("${song.announce()}\n") }
+}
+
+/// What players of Quake do not expect of ULTRAQOOKED, once after the start of the program: when somebody runs for the first time.
+priv fn Game.teach(mut g: Game) {
+    if g.taught || !g.cl.st.ultraqooked || g.cl.cls.playing { return }
+    let v: q.Vec3 = g.cl.st.velocity
+    if q.v3(v.x, v.y, 0.0).length() < 400.0 { return }
+    g.taught = true
+    if ui.key_for(g.ui, "+jump") is .Some(key) { g.cx.print("Hold $key: every hop is faster\n") }
 }
 
 priv fn Game.count_fps(mut g: Game) {

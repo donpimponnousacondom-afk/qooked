@@ -1,0 +1,179 @@
+// The speed of the player in the mode ULTRAQOOKED, as its trailer shows it (tools/film/ultra/look.py): narrow digits, a small "U/S", and
+// under them a thin bar that is full at 1500. When a level is over, "TOP" stands there with his highest speed.
+namespace ui
+
+/// How high the digits are, in units of the status bar: 60 pixels in a window of 1080 lines.
+const SPEED_HIGH: f32 = 20.0
+/// What the counter takes from its lower right end on, in the same units: to the left, and upwards when it jumps.
+const SPEED_WIDE: f32 = 67.0
+const SPEED_TALL: f32 = 29.0
+/// The trailer has digits of 104 pixels. The other sizes of the drawing below are pixels of the trailer too.
+const SPEED_TRAILER: f32 = 104.0
+/// The counter comes when a hop is this fast. Running ends at 480, so whoever stands, walks or fights on the ground sees no number, and
+/// the empty corner fills in the moment when hopping pays. After the last such hop it stays for a while.
+const SPEED_FROM: f32 = 500.0
+const SPEED_STAYS: f64 = 1.2
+const SPEED_FADES: f64 = 0.4
+/// Below this one every hundred is new again, like the rewards that one hears (pkg/cl/src/rush.blood).
+const SPEED_CALM: i32 = 400
+const SPEED_FULL: f32 = 1500.0
+
+/// The pictures for one size: every letter, and the dark around it that makes it readable on a bright wall.
+struct SpeedSet { high: f32, pad: f32, letters: Vec<u32>, shades: Vec<u32> }
+
+pub struct Speedometer {
+    sets: Vec<SpeedSet> = []
+    /// The number that stands there, and the twentieth of a second that it is from.
+    number: i32 = 0
+    tick: i64 = 0
+    /// How much of the counter there is to see, 0 to 1, and when a hop was fast enough for it.
+    lit: f32 = 0.0
+    fast: f64 = -9.0
+    /// The highest hundred of this run, and when it came.
+    best: i32 = 0
+    jumped: f64 = -9.0
+}
+
+/// White, orange from 700 on, red from 1000 on.
+priv fn speed_color(number: i32, lit: f32) -> u32 {
+    let tone: u32 = if number >= 1000 { 0x001a_28ff } else if number >= 700 { 0x001a_96ff } else { 0x00f0_f4f4 }
+    black_alpha(lit) | tone
+}
+
+priv fn over_ground(c: cl.Client) -> f32 { q.v3(c.st.velocity.x, c.st.velocity.y, 0.0).length() }
+
+/// Once in a frame, whatever that shows: whether the counter is there, its number and its jumps.
+priv fn speed_step(cx: q.Ctx, mut u: Ui, c: cl.Client) {
+    let speed: f32 = over_ground(c)
+    // No hop outlives its player or its level. In a new one there was none yet, also when a demo goes on there without a picture in between.
+    if stat(c, q.STAT_HEALTH) <= 0 || c.st.intermission != 0 || c.st.top_speed < SPEED_FROM {
+        u.speed.fast = -9.0
+    } else if !c.st.onground && speed >= SPEED_FROM {
+        u.speed.fast = cx.realtime
+    }
+    let new: bool = u.speed.lit <= 0.0
+    // There at once, gone slowly.
+    u.speed.lit = std.f64.clamp(1.0 - (cx.realtime - u.speed.fast - SPEED_STAYS) / SPEED_FADES, 0.0, 1.0).to_f32()
+    if u.speed.lit <= 0.0 { return }
+    // Twenty new numbers a second can be read, sixty cannot.
+    let tick: i64 = (cx.realtime * 20.0).to_i64()
+    if tick == u.speed.tick && !new { return }
+    u.speed.tick = tick
+    u.speed.number = speed.to_i32()
+    if new || u.speed.number < SPEED_CALM { u.speed.best = SPEED_FROM.to_i32() / 100 - 1 }
+    if u.speed.number / 100 > u.speed.best {
+        u.speed.best = u.speed.number / 100
+        u.speed.jumped = cx.realtime
+    }
+}
+
+/// Its lower right end in window pixels, in the corner of the view and clear of all that stands there. `.None` if there is no room.
+priv fn speed_place(cx: q.Ctx, u: Ui, c: cl.Client, v: q.View, finished: bool) -> Option<Spot> {
+    let corner: Canvas = right_corner(cx, u)
+    let s: f32 = corner.s
+    // At the end of a level only the time, the secrets and the kills stand there, in the middle.
+    if finished {
+        if corner.y - SPEED_TALL * s < menu_canvas(cx, u).py(168.0) { return .None }
+        return .Some(Spot { x: std.f32.floor(corner.x), y: std.f32.floor(corner.y) })
+    }
+    // To the left of the ammunition, on the same line, and a little lower so that it does not jump at the runes above.
+    let at: Spot = Spot { x: corner.x - 112.0 * s, y: corner.y + s }
+    if cx.cv.i(.ScrHudstyle) == 0 || cx.cv.f(.Viewsize) >= 120.0 {
+        at = Spot { x: std.f32.min(v.x + v.w - 8.0 * s, corner.x), y: std.f32.min(v.y + v.h - 8.0 * s, corner.y) }
+        // Beside the classic bar, or above it in a narrow window, with the same air to it as to the edge of the view.
+        let bar: Spot = bar_corner(cx, u, c)
+        if at.x - (SPEED_WIDE + 8.0) * s < bar.x { at.y = std.f32.min(at.y, bar.y - 8.0 * s) }
+    }
+    let left: f32 = at.x - SPEED_WIDE * s
+    let top: f32 = at.y - SPEED_TALL * s
+    // A tiny view has its crosshair there, a long text comes down that far, and the console may hang over it.
+    let mark: f32 = 4.0 * crosshair_scale(cx, u)
+    if top < u.con.height || (left < v.x + v.w / 2.0 + mark && top < v.y + v.h / 2.0 + mark) || center_reaches(cx, u, c, left, top) { return .None }
+    .Some(Spot { x: std.f32.floor(at.x), y: std.f32.floor(at.y) })
+}
+
+/// The pictures for digits of this height, drawn when they are needed first. Their place in `sets`.
+priv fn speed_set(mut u: Ui, high: f32) -> u64 {
+    for i in 0..u.speed.sets.len() { if u.speed.sets[i].high == high { return i } }
+    let k: f32 = high / SPEED_TRAILER
+    let pad: f32 = std.f32.round(20.0 * k)
+    let set: SpeedSet = SpeedSet { high, pad, letters: [], shades: [] }
+    for i in 0..LETTERS.len() {
+        // In a small window the trailer's "U/S" would be too small to read.
+        let tall: f32 = if i >= UNIT { std.f32.max(std.f32.round(26.0 * k), 7.0) } else { high }
+        let (cover, w) = letter_cover(i, tall.to_u64(), pad.to_u64())
+        // Wider and darker than in the trailer: here a white number has to be read on a white wall, too.
+        let shade: Vec<f32> = letter_blur(cover, w, if i >= UNIT { 5.2 * k } else { 6.5 * k })
+        for v in mut shade { v = std.f32.min(v * 2.4, 1.0) * 0.65 }
+        set.letters.push(add_mask(mut u, "speed", w, cover))
+        set.shades.push(add_mask(mut u, "speed", w, shade))
+    }
+    u.speed.sets.push(set)
+    u.speed.sets.len() - 1
+}
+
+/// A letter with its middle at (x, y). At its own size it lies on whole pixels and is as sharp as it was drawn.
+priv fn speed_letter(u: Ui, mut out: Vec<q.Quad>, at: u32, x: f32, y: f32, grow: f32, color: u32) {
+    let (w, h) = pic_size(u, at)
+    let x0: f32 = x - w * grow / 2.0
+    let y0: f32 = y - h * grow / 2.0
+    if grow == 1.0 {
+        x0 = std.f32.round(x0)
+        y0 = std.f32.round(y0)
+    }
+    out.push(q.Quad { x: x0, y: y0, w: w * grow, h: h * grow, color, pic: at })
+}
+
+/// For somebody who plays: not for the dead, and not behind a menu or the scores. Who has finished a level sees the best of it.
+priv fn draw_speed(cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>, v: q.View) {
+    if !c.st.ultraqooked || !cx.cv.on(.UltraSpeed) { return }
+    // Also while there is nothing to show, so that no hop has to wait for them.
+    let n: u64 = speed_set(mut u, std.f32.round(SPEED_HIGH * sbar_scale(cx, u)))
+    // The scores of a deathmatch need the whole window.
+    let finished: bool = c.st.intermission == 1 && u.dest == .Game && c.st.gametype != q.GAME_DEATHMATCH && c.st.top_speed >= SPEED_FROM
+    if !finished && (u.speed.lit <= 0.0 || u.dest == .Menu || u.con.showscores) { return }
+    let speed: f32 = if finished { c.st.top_speed } else { over_ground(c) }
+    let number: i32 = if finished { speed.to_i32() } else { u.speed.number }
+    let lit: f32 = if finished { 1.0 } else { u.speed.lit }
+    let .Some(at) = speed_place(cx, u, c, v, finished) else { return }
+    let k: f32 = u.speed.sets[n].high / SPEED_TRAILER
+    let word: u64 = if finished { TOP } else { UNIT }
+    let (word_w, word_h) = pic_size(u, u.speed.sets[n].letters[word])
+    let pad: f32 = u.speed.sets[n].pad
+    let half: f32 = word_w / 2.0 - pad
+    let middle: f32 = std.f32.max(36.0 * k, half)
+    let place: f32 = std.f32.round(63.0 * k)
+    // In a small window the word takes more room than in the trailer. A longer bar has room for it and four digits.
+    let wide: f32 = std.f32.max(std.f32.round(330.0 * k), std.f32.ceil(middle + half + 10.0 * k + 4.0 * place))
+    let thin: f32 = std.f32.max(std.f32.round(8.0 * k), 2.0)
+    let x: f32 = at.x - wide
+    let y: f32 = at.y - thin
+    let color: u32 = speed_color(number, lit)
+
+    // A new hundred: the number jumps up, a little larger, and is back within a quarter of a second. From 2000 on there is no room beside
+    // the word for a larger one.
+    let kick: f32 = std.f64.exp((u.speed.jumped - cx.realtime) / 0.053).to_f32()
+    if kick < 0.01 { kick = 0.0 }
+    let grow: f32 = if number < 2000 { 1.0 + 0.13 * kick } else { 1.0 }
+    let step: f32 = place * grow
+    let text: str = "$number"
+    // All the dark first, so that no letter stands in the shade of its neighbour.
+    for dark in [true, false] {
+        let from: Vec<u32> = if dark { u.speed.sets[n].shades.clone() } else { u.speed.sets[n].letters.clone() }
+        let tint: u32 = if dark { black_alpha(lit) } else { color }
+        for i in 0..text.len() {
+            let digit: u64 = (text.byte(text.len() - 1 - i) - '0').to_u64()
+            speed_letter(u, mut out, from[digit], at.x - (i.to_f32() + 0.5) * step, y - (68.0 + 11.0 * kick) * k, grow, tint)
+        }
+        speed_letter(u, mut out, from[word], x + middle, y - 17.0 * k - (word_h / 2.0 - pad), 1.0, tint)
+    }
+
+    let edge: f32 = std.f32.max(std.f32.round(2.0 * k), 1.0)
+    fill(mut out, x - edge, y - edge, wide + 2.0 * edge, thin + 2.0 * edge, black_alpha(0.47 * lit))
+    fill(mut out, x, y, wide, thin, white_alpha(0.18 * lit))
+    fill(mut out, x, y, std.f32.round(wide * std.f32.min(speed / SPEED_FULL, 1.0)), thin, color)
+    let over: f32 = std.f32.round(5.0 * k)
+    for mark in [500.0f32, 1000.0] {
+        fill(mut out, x + std.f32.round(wide * mark / SPEED_FULL), y - over, std.f32.max(std.f32.round(3.0 * k), 1.0), thin + 2.0 * over, white_alpha(0.51 * lit))
+    }
+}

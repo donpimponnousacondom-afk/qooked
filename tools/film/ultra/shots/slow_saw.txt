@@ -1,0 +1,25 @@
+# The slow scene, filmed by itself at 240 pictures a second (`again` in ultra.json). The nails come first so that the wall behind has its marks.
+# From picture 1794 on it is seen: he flies past the fiend with the saw, and turns his eyes to it.
+40 god
+48 notarget
+72 impulse 9
+80 @put 1 -250 -2650 60 0
+80 @put 20 0 -2650 60 180
+84 @stay 20
+120 @shoot 20 supernails 3.2
+912 @put 20 0 -2650 60 180
+916 @stay 20
+916 @put 1 -58 -2650 60 0
+920 impulse 1
+1100 +attack
+1132 -attack
+1224 @put 20 -650 -2990 230 225
+1228 @stay 20
+1228 @put 1 500 -3600 230 180
+1232 impulse 1
+1232 @speed why
+1240 @run side right 300 -3598 218; 100 -3598 218; -100 -3598 218; -300 -3598 218; -640 -3570 218; -700 -3500 218; -712 -3350 218; -712 -3150 218; -712 -2950 218; -712 -2750 218; -712 -2550 218; -712 -2350 218; -712 -2060 218
+1320 @shoot 20 saw 3
+1764 @hunt 20 1
+1981 @run look 20
+2131 @run side right

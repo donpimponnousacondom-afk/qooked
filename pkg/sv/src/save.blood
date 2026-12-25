@@ -20,9 +20,9 @@ fn save_refused(sv: Server) -> Option<str> {
     .None
 }
 
-/// Host_SavegameComment: the name of the level and the kills, for the menu.
+/// Host_SavegameComment: the name of the level and the kills, for the menu. An ULTRAQOOKED game has UQ in front, for the eye only.
 fn make_comment(sv: Server) -> str {
-    let line: Vec<u8> = []
+    let line: Vec<u8> = if sv.ultraqooked { q.to_bytes("UQ ") } else { [] }
     for b in q.to_bytes(sv.vm.s(0, progs.E_MESSAGE)) { if line.len() < COMMENT_KILLS { line.push(b) } }
     while line.len() < COMMENT_KILLS { line.push(' ') }
     let killed: str = q.pad_left("${sv.vm.gf(progs.G_KILLED_MONSTERS).to_i32()}", 3)
@@ -57,6 +57,7 @@ pub fn save_game(mut cx: q.Ctx, mut sv: Server) -> Option<str> {
         sv.vm.alpha[e] = sv.ents[e].alpha.to_u8()
         out.push(sv.vm.write_edict(e))
     }
+    if sv.ultraqooked { out.push("${q.ULTRAQOOKED}\n") }
     .Some(out)
 }
 
@@ -182,6 +183,7 @@ pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
     // the models mean others, or none at all.
     cx.cv.set_f(.Deathmatch, saved_global(text, "deathmatch"))
     cx.cv.set_f(.Coop, saved_global(text, "coop"))
+    cx.cv.set(.Ultraqooked, if saved_ultraqooked(text) { "1" } else { "0" })
     // A saved game is always one player's.
     sv.maxclients = 1
     spawn_server(mut cx, mut sv, map)?
@@ -212,17 +214,21 @@ fn saved_global(text: str, name: str) -> f32 {
     if v > 0.0 && v < 1.0e6 { v } else { 0.0 }
 }
 
+/// Whether the line of an ULTRAQOOKED game stands behind the last entity. Before that a text of the level could say the same.
+fn saved_ultraqooked(text: str) -> bool {
+    let b: [u8] = text
+    let at: u64 = b.len()
+    while at > 0 && b[at - 1] != '}' { at -= 1 }
+    for line in text[at..].lines() { if line.trim() == q.ULTRAQOOKED { return true } }
+    false
+}
+
 /// Globals, then every entity. Returns their number.
 fn load_edicts(mut cx: q.Ctx, mut sv: Server, mut p: q.Parser) -> u32 fails { q.Stop } {
     let globals: bool = false
     let e: u32 = 0
-    while true {
-        let .Some(word) = p.next() else { break }
-        if word.starts_with("/*") {
-            // Newer engines add their own data in a comment.
-            skip_comment(mut p)
-            continue
-        }
+    // Newer engines add their own data in comments, which the parser steps over.
+    while p.next() is .Some(word) {
         if word != "{" { fail q.Stop.Error("First token isn't a brace") }
         if !globals {
             if !sv.vm.parse_globals(mut cx, mut p) { fail q.Stop.Error(sv.vm.err.clone()) }
@@ -245,10 +251,6 @@ fn load_edicts(mut cx: q.Ctx, mut sv: Server, mut p: q.Parser) -> u32 fails { q.
     if !globals { fail q.Stop.Error("Savegame is broken: no globals") }
     if e <= sv.maxclients { fail q.Stop.Error("Savegame is broken: only $e entities") }
     e
-}
-fn skip_comment(mut p: q.Parser) {
-    while p.at + 1 < p.src.len() && !(p.src[p.at] == '*' && p.src[p.at + 1] == '/') { p.at += 1 }
-    p.at = std.num.min(p.at + 2, p.src.len())
 }
 
 /// Puts the numbers of the models right. They are places in the list of the program that saved the game, and another program, or

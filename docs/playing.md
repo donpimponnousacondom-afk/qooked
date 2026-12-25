@@ -1,6 +1,7 @@
 # Playing Qooked
 
 - [Start](#start)
+- [ULTRAQOOKED](#ultraqooked)
 - [Game data](#game-data)
 - [Controls](#controls)
 - [Console](#console)
@@ -25,7 +26,7 @@ cd qooked-*-linux-x86_64-librequake
 
 `./add-to-menu.sh` puts Qooked into the menu of your desktop, `./add-to-menu.sh --remove` takes it out again.
 
-Then choose Solo and New Game. The first map is a hall: three gates set the skill, the gates behind them lead to the episodes.
+Then choose Solo and New Game. The first map is a hall: three gates set the skill, the gates behind them lead to the episodes. The red line below New Game starts the same game as [ULTRAQOOKED](#ultraqooked).
 
 The words of the big menus are pictures of the game data. With the original it says Single Player instead of Solo, Multiplayer instead of Online, and Help instead of Manual.
 
@@ -40,6 +41,56 @@ This page is written for Linux, but most of it holds for Windows too. What diffe
 - The processor needs AVX2.
 - Of Steam it finds only the usual folders on drive C. For any other copy of Quake use `-basedir`.
 - Nobody has tried servers and network games there yet. The [roadmap](roadmap.md) says what else is missing.
+
+## ULTRAQOOKED
+
+A mode of its own, for playing alone and with others. You run half as fast again as in the normal game, hop through the rooms without losing speed, and no stair stops you. The view is wide, the wind roars past your ears, and nine pieces of electro and techno play instead of the tracks of the game. Monsters and weapons are still those of the normal game.
+
+- **Alone:** Solo, ULTRAQOOKED. The line New Game always starts a normal game.
+- **With others:** Online, Start Game, and there the row "Mode". Who starts the game decides for all, and everybody moves this way, whatever program they play with. The wide view, the wind and the songs need Qooked; other programs go on playing the tracks of the maps.
+- **In the console:** `ultraqooked 1`, and then for example `map start`. Like `skill` it counts when a map is loaded: a change in the middle of a map waits for the next one, or for `restart`. It is not saved, so after the next start of the program you play the normal game again.
+
+In the lists of saved games these games have a `UQ` in front of the level. A saved game knows its mode, and so do demos: it does not matter what you played before.
+
+### Movement
+
+You run at 480 units a second instead of 320. That is only where it starts:
+
+- **Hold jump.** You leave the floor again in the moment you touch it, and no landing costs speed. Every hop makes you a little faster, up to about 950.
+- **Strafe for more.** Let go of forward, hold left, and turn the view slowly to the left while you fly; then the same to the right. This is the bunny hopping of Quake and of Counter-Strike 1.6, with twice as much room for the angle. On a long way it takes you past 1000 units a second, and further with a rocket under your feet.
+- **Steer in the air.** Forward alone bends the flight to where you look, without making you slower.
+- **Stairs do not stop you.** You glide over whatever is no higher than 24 units, on the ground and in the air, and it costs no speed. Slopes do not brake you either, not even when you land on them, and lift you a little.
+- **Doors do not stop you.** A door that opens by itself sees you coming and is open when you get there. Where your eyes get through at full speed, your shoulders do too: you slip round the frame of a door or a pillar. In a hop you also duck under a beam. Doors, lifts and trains keep up with you: they move half as fast again as well, and close as much sooner. Only a door that wants a key, a button or a shot still makes you wait.
+- **A late jump counts.** For a tenth of a second after a landing the floor does not brake.
+
+The view is 105 degrees wide and opens by up to 8 more when you are fast. It leans into the curves, and follows steps, edges and beams softly. If that is too much for your stomach, set `ultra_fov_speed` and `cl_rollangle` to 0.
+
+You also hear how fast you are. Wind sets in above 400 units a second and roars at 1400, every hop and every landing has its own sound, and walls and pillars rush past your left or right ear. The first time you pass 700, 1000 and 1300, you hear that too; get slower than 400, and you can earn it again.
+
+And you see it. As soon as a hop is faster than running, your speed stands at the bottom right: white at first, orange from 700, red from 1000. The number jumps at every new hundred, and the bar under it is full at 1500. When you stop hopping, it goes away. At the exit of a level it comes back once more, with your highest speed.
+
+![A hop past the pool of a marble temple, at a speed that blurs grass and walls. At the bottom right stands 956 in orange, above a thin bar.](images/hop.jpg)
+
+You can change these under Options, ULTRAQOOKED:
+
+| Setting | Default | |
+|---|---|---|
+| `ultra_fov` | 105 | field of view in the mode, unless your own `fov` is wider |
+| `ultra_fov_speed` | 8 | how many degrees speed adds, 0 keeps the view still |
+| `ultra_rush` | 1 | how loud your own speed is, from 0 to 1 |
+| `ultra_speed` | 1 | shows your speed while you hop, 0 does not |
+
+### Songs
+
+| Song | Plays |
+|---|---|
+| ULTRAQOOKED | in the hall where a game begins, and at the end of an episode |
+| Preheat | in the first level of each episode |
+| Overcooked, Acid Bath, Cast Iron, Rocket Jump, Pressure Cooker | in the levels between |
+| Flambe | in the last level of each episode and of the game, in three others, and in five of the arenas for deathmatch |
+| Well Done | while you look at the scores after a level |
+
+When a song begins, its title is at the top of the screen for a moment. It goes on without a break when you die, when you load a saved game and when the next map has the same song. Maps of others get their song by the number of the track that they ask for, or by their name.
 
 ## Game data
 
@@ -295,6 +346,8 @@ For HDR on Linux you need a Wayland desktop with HDR turned on in its settings, 
 | `snd_reverb` | 1 | halls echo, tunnels boom |
 | `snd_waterfx` | 1 | sounds get dull while your head is under water |
 
+[ULTRAQOOKED](#ultraqooked) has settings of its own for the view, the sound and the display of speed.
+
 ### Rules of the game
 
 They count on the computer that runs the server, that is yours in single player.
@@ -308,6 +361,7 @@ They count on the computer that runs the server, that is yours in single player.
 | `sv_friction` | 4 | |
 | `nomonsters` | 0 | 1 leaves the monsters out |
 | `deathmatch`, `coop` | 0 | all against all, or together against the monsters |
+| `ultraqooked` | 0 | 1 plays the next map in the mode ULTRAQOOKED. Like `skill` it counts when a map is loaded; it is not saved |
 | `teamplay` | 0 | 1 you cannot hurt your team, 2 you can |
 | `fraglimit`, `timelimit` | 0 | frags or minutes until the next map, 0 for no limit |
 | `samelevel`, `noexit` | 0 | 1 stays on the same map, 1 punishes who leaves it |
@@ -320,7 +374,7 @@ They count on the computer that runs the server, that is yours in single player.
 
 Up to 16 players, over a local network or the internet, together against the monsters or against each other. Everybody needs the same maps and the same game folder.
 
-**Start a game:** Online, Start Game. Or in the console:
+**Start a game:** Online, Start Game. The row "Mode" there chooses between the normal game and [ULTRAQOOKED](#ultraqooked). Or in the console:
 
 ```
 maxplayers 8        // this also sets deathmatch to 1; for coop: deathmatch 0, then coop 1
@@ -346,6 +400,8 @@ It needs no graphics card and no desktop. Commands come from the terminal: `stat
 ```sh
 ./qooked -dedicated 4 +deathmatch 0 +coop 1 +skill 2 +map start
 ```
+
+With `+ultraqooked 1` before `+map` it plays the mode [ULTRAQOOKED](#ultraqooked).
 
 It reads `autoexec.cfg`, too, but not `config.cfg`: what you have set for yourself does not count there. `sys_ticrate` is the time between two steps of the game in seconds, 0.05 at first; `sys_ticrate 0.0139` gives 72 a second.
 

@@ -12,11 +12,13 @@ Qooked itself is free software under the GNU General Public License, version 2 o
 | [QuakeSpasm](https://github.com/sezero/quakespasm), the C program that Qooked is ported from and compared with (version of 22 December 2026, commit `45ceb518`) | copyright (C) 1996-2001 Id Software, Inc., 2002-2009 John Fitzgibbons and others, 2007-2008 Kristian Duske, 2010-2026 QuakeSpasm developers, O. Sezer and others | GPL-2.0-or-later |
 | [vkQuake](https://github.com/Novum/vkQuake): how to run the picture faster than the server | Axel Gneiting and others | GPL-2.0-or-later |
 | [DarkPlaces](https://github.com/DarkPlacesEngine/darkplaces): numbers and behaviour of the functions that mods look for with `checkextension`, some of them first in ZQuake | copyright (C) 2000-2021 DarkPlaces contributors | GPL-2.0-or-later |
-| [LibreQuake](https://github.com/lavenderdotpet/LibreQuake): the free game data that we play and test with (v0.09-beta), its QuakeC in the folder `qc`, the frames of the chainsaw's icons, the letters of the menu's title | contributors to LibreQuake, with parts of [Freedoom](https://github.com/freedoom/freedoom) | art, sound and maps BSD-3-Clause; QuakeC, `progs.dat` and `pop.lmp` GPL-2.0-or-later |
+| [LibreQuake](https://github.com/lavenderdotpet/LibreQuake): the free game data that we play and test with (v0.09-beta), its QuakeC in the folder `qc`, the frames of the chainsaw's icons, the letters of the menu's title and of its line ULTRAQOOKED | contributors to LibreQuake, with parts of [Freedoom](https://github.com/freedoom/freedoom) | art, sound and maps BSD-3-Clause; QuakeC, `progs.dat` and `pop.lmp` GPL-2.0-or-later |
+| Recordings of wind, cloth, leather, wings, boots, jets of air and passing cars, out of which `tools/assets/make_rush_sounds.py` makes the sound of speed: clips of [FSD50K](https://zenodo.org/records/4060432) by Eduardo Fonseca and others, first published on [Freesound](https://freesound.org). [SOURCES.tsv](assets/qooked/sound/ultra/SOURCES.tsv) names every clip | 1histori, 961_Studios, ani_music, Caitlin_100, carrigsound, ciaranm758, Claudio3R, dersinnsspace, ghettovan, Iamgiorgio, otreck, Ownederd, Planet-Leader, qubodup, Ryding, SamuelGremaud, sturmankin, Tomycatts | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Recordings of chainsaws, chains, meat, steel and stone, out of which `tools/assets/make_saw_sounds.py` makes the voice of the chainsaw: clips of [FSD50K](https://zenodo.org/records/4060432) by Eduardo Fonseca and others, first published on [Freesound](https://freesound.org). [saw_SOURCES.tsv](assets/qooked/sound/weapons/saw_SOURCES.tsv) names every clip | Alexbuk, anim4tion564, esperri, fkurz, gprosser, Infernus2, ivolipa, Jedo, ldezem, melliug, mickyman5000, ProductionNow, spookymodem, Stefan021, thomaspettigrew, wjoojoo | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 
 Pictures in `docs/images`, demos and recorded games for the tests show and hold parts of LibreQuake too.
 
-The chainsaw, its model, sounds and QuakeC, was made from nothing for Qooked. It uses no picture, recording or model of anybody else, nothing from DOOM either; only the frames around its icons are LibreQuake's. [assets/qooked/CREDITS](assets/qooked/CREDITS) has the details for every file there.
+The chainsaw, its model and QuakeC, was made from nothing for Qooked: no picture or model of anybody else, nothing from DOOM either; only the frames around its icons are LibreQuake's. Its voice comes from recordings of real chainsaws, see the table. [assets/qooked/CREDITS](assets/qooked/CREDITS) has the details for every file there.
 
 Quake is a trademark of its owner. This project has no connection to id Software, ZeniMax or Microsoft, and contains no data of the original game.
 
@@ -61,9 +63,23 @@ They come from [Poly Haven](https://polyhaven.com) and are in the downloads, but
 | storm | [Overcast Soil (Pure Sky)](https://polyhaven.com/a/overcast_soil_puresky) | Sergej Majboroda; sky edits by Jarod Guest |
 | dusk | [Belfast Sunset (Pure Sky)](https://polyhaven.com/a/belfast_sunset_puresky) | Dimitrios Savva (photography), Greg Zaal (processing); sky edits by Jarod Guest |
 
-## The trailer
+## The music of ULTRAQOOKED
+
+The nine songs in `assets/qooked/music` were written for Qooked and are part of it (GPL-2.0-or-later): by Claude, like most of the code. Every note is text in [tools/music](tools/music), and that program plays them. It uses the work of these people:
+
+| What | By | Licence |
+|---|---|---|
+| [Pulsefern](https://github.com/intra-secdsm/pulsefern) 0.2.0, which plays the notes. `tools/music/src/notation.rs` is its notation with our additions | copyright (c) 2026 Pulsefern contributors | [MIT](tools/music/LICENSE-PULSEFERN) or Apache-2.0 |
+| [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums): single strokes of its drums and cymbals. [SOURCES.tsv](tools/music/samples/cc0/SOURCES.tsv) names every file | Karoryfer Lecolds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| [Versilian Community Sample Library](https://github.com/sgossner/VCSL): claps, clash cymbals, an anvil, a brake drum. The same list names the files | Versilian Studios and contributors | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Recordings of pans, steel, knives, doors, clocks, fire and steam: clips of [FSD50K](https://zenodo.org/records/4060432) by Eduardo Fonseca and others, first published on [Freesound](https://freesound.org). [SOURCES.tsv](tools/music/samples/kitchen/SOURCES.tsv) names every clip | 13FPanska_Novotny_Stepan, Adam_N, AlaskaRobotics, davidh4976, Denys, editor_adp, egolessdub, Glitchedtones, Jbricker1997, Joedozer, joseph.larralde, kellyconidi, kretopi, ldezem, megashroom, Necrosensual, PlayPauseAndRewind, ryancacophony, scalywhale, suzenako, toiletrolltube, wilhellboy | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| [eSpeak NG](https://github.com/espeak-ng/espeak-ng), which speaks the words of the robot | its authors | GPL-3.0-or-later; it is a tool, no part of it is here |
+
+## The trailers
 
 `tools/film` makes it out of pictures and sounds of our own engine. Maps, monsters, sounds and the music (`track02`) are LibreQuake's: BSD-3-Clause, copyright (c) 2019-2023 contributors to the LibreQuake project. Its credits name Futuretime23, Markie Music and John S. Weekley (PRIMEVAL) as musicians, but not who made which track. The letters are [Cantarell](https://gitlab.gnome.org/GNOME/cantarell-fonts), SIL Open Font License 1.1; the font is not part of this repository. The sky over the castle is `moon` from the table above.
+
+`tools/film/ultra` makes the trailer of ULTRAQOOKED in the same way, with the maps, monsters and sounds of LibreQuake. Its music and the sounds between the scenes come out of `tools/music` and the recordings named above. The large letters are drawn by the program, the small ones are Cantarell.
 
 ## In the program
 

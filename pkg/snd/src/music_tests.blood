@@ -84,6 +84,9 @@ test "music: loops, ends, pauses, changes and never runs dry" {
             let top: f32 = 0.0
             for s in all { top = std.f32.max(top, std.f32.abs(s)) }
             assert top > 0.249 && top < 0.2505
+            // On a very slow computer a frame lasts a quarter of a second, and the most that is mixed at once is 0.365 seconds.
+            let slow: Vec<f32> = Vec.filled((rate / 4).to_u64() * 2, 0.0)
+            for _ in 0..12 { m.mix(mut slow); m.frame(mut cx, [], quiet, 0.25); assert m.music.ahead() > 0.365 }
             // Paused: silence, and the music goes on from the same place.
             m.run(mut cx, .MusicPause(true))
             for _ in 0..5 { m.frame(mut cx, [], quiet, 0.016); m.mix(mut out) }

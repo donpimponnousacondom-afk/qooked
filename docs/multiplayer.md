@@ -24,6 +24,7 @@ tools/mpcheck/smooth.py build/mpcheck/out                                      #
 | `foes` | damaged messages, garbage, commands a client may not use, floods of data and of commands, seats taken and never used (`hostile.py`) |
 | `stranger` | a server that wants to harm its players: it types into their consoles, never ends the signon, sends nonsense (`stranger.py`) |
 | `saw` | the chainsaw: who dies, who hears it and where, and that it falls silent |
+| `mode` | [ULTRAQOOKED](playing.md#ultraqooked) with players of both kinds: QuakeSpasm reads its line as a comment |
 
 The two programs are `app/src/mp.blood` and `tools/mpcheck/mpref.c`; the first describes the format of the reports. The games are in
 `tools/mpcheck/games.py`. A name that ends in `-q` or `-c` tells which of them is the server.
@@ -77,3 +78,6 @@ found": copy `assets/qooked` beside `id1` and start it with `-game qooked`. Qook
   `kill` once a moment, and talk is left out for those whose line is full.
 - Line breaks in names become blanks.
 - The noise of a chainsaw moves with its owner.
+- A server that plays [ULTRAQOOKED](playing.md#ultraqooked) types the line `//ultraqooked 1` into the console of every player, before the
+  music track of each map. Qooked then plays the songs of that mode. Every other program reads a comment and does nothing. A server of a
+  normal game sends the same bytes as ever.

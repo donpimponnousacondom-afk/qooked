@@ -1,0 +1,91 @@
+// The music of an ULTRAQOOKED game: its songs, and which of them plays when. A normal game plays music/trackNN.ogg.
+//
+// To add a song: a variant here, its row in SONGS, its file assets/qooked/music/ID.ogg, and a place in one of the tables below.
+namespace q
+
+@derive(Copy, Eq, Show, std.EnumTag, std.Variants)
+pub enum Song {
+    /// Of the hall where a game begins, and of the end of an episode.
+    Theme
+    Preheat
+    Overcooked
+    AcidBath
+    CastIron
+    RocketJump
+    PressureCooker
+    Flambe
+    /// For the scores after a level.
+    WellDone
+}
+
+/// The name of its file and its title, in the order of `Song`. The game's letters have no accents.
+priv const SONGS: [(str, str); 9] = [
+    ("ultraqooked", "ULTRAQOOKED")
+    ("preheat", "Preheat")
+    ("overcooked", "Overcooked")
+    ("acid_bath", "Acid Bath")
+    ("cast_iron", "Cast Iron")
+    ("rocket_jump", "Rocket Jump")
+    ("pressure_cooker", "Pressure Cooker")
+    ("flambe", "Flambe")
+    ("well_done", "Well Done")
+]
+
+/// For the numbers 4 to 11 of svc_cdtrack, which maps name in their worldspawn as "sounds".
+priv const BY_NUMBER: [Song; 8] = [.RocketJump, .Overcooked, .Preheat, .Flambe, .AcidBath, .CastIron, .PressureCooker, .Flambe]
+
+/// Maps whose number does not count. A name without lq_ stands for the map of LibreQuake and for that of the original.
+priv const BY_MAP: [(str, Song); 19] = [
+    ("start", .Theme)
+    ("e1m1", .Preheat)
+    // The last maps of the episodes, and of the game.
+    ("e0m7", .Flambe)
+    ("e1m7", .Flambe)
+    ("e2m6", .Flambe)
+    ("e3m6", .Flambe)
+    ("e4m7", .Flambe)
+    ("end", .Flambe)
+    // It has the number of the map before it.
+    ("lq_e1m3", .AcidBath)
+    // These have no number.
+    ("lq_e1m6", .PressureCooker)
+    ("lq_e2m1", .Preheat)
+    ("lq_e2m7", .CastIron)
+    ("lq_e3m5", .CastIron)
+    ("lq_e3m7", .Overcooked)
+    ("lq_e4m2", .Overcooked)
+    ("lq_e4m6", .AcidBath)
+    ("lq_e4m8", .CastIron)
+    ("lqdm11", .RocketJump)
+    ("lqdm13", .Flambe)
+]
+
+/// Every other map without a number gets one of these by its name.
+priv const FIGHT: [Song; 7] = [.Preheat, .Overcooked, .AcidBath, .CastIron, .RocketJump, .PressureCooker, .Flambe]
+
+pub fn Song.file(s: Song) -> str { "music/${SONGS[s.tag()].0}.ogg" }
+
+pub fn Song.title(s: Song) -> str { SONGS[s.tag()].1.clone() }
+
+/// What the console says when it begins.
+pub fn Song.announce(s: Song) -> str { if s == .Theme { s.title() } else { "${Song.Theme.title()}: ${s.title()}" } }
+
+/// The song of a map. `track` is the number in its worldspawn.
+pub fn Song.for_map(map: str, track: i32) -> Song {
+    let name: str = std.text.ascii_lower_str(map)
+    for row in BY_MAP { if row.0 == name || "lq_${row.0}" == name { return row.1 } }
+    if track >= 4 && track <= 11 { return BY_NUMBER[(track - 4).to_u64()] }
+    FIGHT[(crc16(to_bytes(name)) % 7).to_u64()]
+}
+
+/// The song for a number that the game logic sends while the map runs, `.None` for silence. `finale` says that the text at the end of
+/// an episode is there: LibreQuake's last map asks for the music of the scores under it.
+pub fn Song.for_track(track: i32, map: str, finale: bool) -> Option<Song> {
+    match track {
+        0 => .None
+        2 => .Some(.Theme)
+        3 => .Some(if finale { .Theme } else { .WellDone })
+        4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 => .Some(BY_NUMBER[(track - 4).to_u64()])
+        _ => .Some(Song.for_map(map, track))
+    }
+}

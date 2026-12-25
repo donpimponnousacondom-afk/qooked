@@ -258,6 +258,8 @@ void(vector org) Saw_Sparks =
 	particle (org, out * 6, BITE_HARD, 12 + random () * 10);
 };
 
+// The saw bites every tenth of a second. "length" ends between two bites, so that no rounding decides which of them is the next to be heard:
+// a bite too late would leave a hole in the noise.
 void(string wav, float length) Saw_Grind =
 {
 	if (time < self.saw_grind)
@@ -367,7 +369,7 @@ float() Saw_Bite =
 		if (Is_Flesh (trace_ent))
 		{
 			Saw_Blood (trace_endpos - v_forward * 4, damage);
-			Saw_Grind ("weapons/saw_flesh.wav", 0.4);
+			Saw_Grind ("weapons/saw_flesh.wav", 0.35);
 			return TRUE;
 		}
 
@@ -391,7 +393,7 @@ float() Saw_Bite =
 		if (Is_Flesh (victim))
 		{	// Shub-Niggurath
 			Saw_Blood (org, damage);
-			Saw_Grind ("weapons/saw_flesh.wav", 0.4);
+			Saw_Grind ("weapons/saw_flesh.wav", 0.35);
 		}
 		else
 		{	// a button, a barrel: it can break, but it does not bleed
@@ -404,7 +406,7 @@ float() Saw_Bite =
 	}
 
 	Saw_Blood (org, damage);
-	Saw_Grind ("weapons/saw_flesh.wav", 0.4);
+	Saw_Grind ("weapons/saw_flesh.wav", 0.35);
 
 	// the chain drags the player in
 	dir = victim.origin - self.origin;

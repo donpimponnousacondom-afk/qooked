@@ -9,6 +9,7 @@ Where Qooked stands, what comes next and what will not come. The order is a plan
 - A renderer with traced light, shadows, bounces and mirrors, and one without rays for other cards.
 - Sound with echo and music from `.ogg` and `.wav`.
 - A chainsaw.
+- A second mode, [ULTRAQOOKED](playing.md#ultraqooked), in both menus, in network games, saved games and demos: faster, with bunny hops, a wide view, a display of your speed, and songs and sounds of its own.
 - Linux on x86-64: tests on every push, releases built by GitHub.
 
 ## Next
@@ -17,12 +18,13 @@ Where Qooked stands, what comes next and what will not come. The order is a plan
 2. **Windows.** There is an [alpha](playing.md#the-alpha-for-windows) for Windows 11. GitHub builds it and starts it there with a Vulkan driver for the CPU. What is missing: somebody who plays it with a real graphics card and with sound, our tests on Windows, servers and network games. Blood itself calls its Windows support experimental.
 3. **HDR on a real screen.** The code for HDR10 and scRGB is there, and nobody has seen its picture.
 4. **Real gamepads,** real sound cards, Wayland. Tests used stand-ins for all of them.
-5. **Ears.** The sounds were measured, not heard: the mixer, the echo, the chainsaw.
+5. **Ears.** Most of the sound was measured, not heard: the mixer, the echo, the songs of ULTRAQOOKED from their first to their last bar.
 6. **The original game and its mission packs.** We only have free data. Somebody who owns them should play them from start to end.
 7. **Games against real QuakeSpasm players** over the internet. Until now both sides ran on one computer.
 
 ## Later
 
+- Other weapons and more monsters in ULTRAQOOKED
 - Loading maps without a pause, and messages that keep a connection alive while a slow computer loads
 - Replacement textures (`.tga`, `.png`) for those who want them
 - Music as `.mp3`, `.flac` and `.opus`
@@ -32,7 +34,7 @@ Where Qooked stands, what comes next and what will not come. The order is a plan
 
 ## Out of scope
 
-- Other rules. Weapons, monsters and movement stay as they are. The chainsaw is the one exception, and `set saw_away 1` takes it away.
+- Other rules for the normal game. Weapons, monsters and movement stay as they are there. The chainsaw is the one exception, and `set saw_away 1` takes it away. New things belong into the mode ULTRAQOOKED.
 - QuakeWorld with its own protocol, and maps of Quake 64 or Half-Life
 - Renderers for OpenGL or for cards without Vulkan 1.3
 - Data of the original game. You need your own copy, or LibreQuake.

@@ -177,6 +177,9 @@ priv fn print_ent(mut t: Trace, c: cl.Client, what: str, n: u64, e: cl.Ent) {
     t.detail.push("$what$n = $name frame ${e.frame} skin ${e.skinnum} alpha ${e.alpha} origin ${bits3(e.origin)} angles ${bits3(e.angles)}\n")
 }
 
+priv fn trace_music(mut t: Trace, frame: u64, track: i32) {
+    t.text.push("N $frame music $track 0 0 ${bits(0.0)} ${bits(0.0)} ${bits3(q.Vec3 {})}\n")
+}
 priv fn trace_sound(mut t: Trace, frame: u64, s: q.SndCmd) {
     match s {
         .Start { ent, channel, name, org, volume, atten } =>
@@ -185,7 +188,9 @@ priv fn trace_sound(mut t: Trace, frame: u64, s: q.SndCmd) {
         .Stop { ent, channel } => t.text.push("N $frame stop - $ent $channel ${bits(0.0)} ${bits(0.0)} ${bits3(q.Vec3 {})}\n")
         .Local { name } => t.text.push("N $frame local $name 0 0 ${bits(1.0)} ${bits(0.0)} ${bits3(q.Vec3 {})}\n")
         // Without looping it is only the end of the last piece.
-        .Music { track, looping } => { if looping { t.text.push("N $frame music $track 0 0 ${bits(0.0)} ${bits(0.0)} ${bits3(q.Vec3 {})}\n") } }
+        .Music { track, looping } => { if looping { trace_music(mut t, frame, track) } }
+        // The number is what the reference would play.
+        .Song { track, .. } => trace_music(mut t, frame, track)
         _ => {}
     }
 }

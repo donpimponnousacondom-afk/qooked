@@ -342,13 +342,16 @@ pub fn OggVorbis.read(mut f: OggVorbis) -> u64 {
         f.done += n.to_i64()
         let g: i64 = f.ogg.granule
         if g >= 0 {
-            if f.base < 0 { f.base = if g > f.done && !f.ogg.last { g - f.done } else { 0 } }
-            // The last page says how long the music really is.
+            let first: bool = f.base < 0
+            if first { f.base = if g > f.done && !f.ogg.last { g - f.done } else { 0 } }
             let over: i64 = f.done + f.base - g
-            if f.ogg.last && over > 0 {
+            if over > 0 && (first || f.ogg.last) {
                 let cut: u64 = std.num.min(over.to_u64(), n)
                 n -= cut
                 f.done -= cut.to_i64()
+                // The last page says how long the music really is. The first one says how much lies before its start, if somebody has
+                // cut the file (A.2 of the specification).
+                if !f.ogg.last { std.slice.copy_within(mut f.dec.pcm, 0, cut * 2, n * 2) }
             }
         }
         if n > 0 { return n }

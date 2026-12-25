@@ -1,0 +1,7 @@
+10 god
+12 notarget
+18 impulse 9
+20 @put 1 1140 768 -40 180
+24 @speed
+26 impulse 1
+40 +forward

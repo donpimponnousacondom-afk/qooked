@@ -1,0 +1,1083 @@
+// qooked.stunt: a player for films who runs, hops and shoots like a champion. He has what a human has: the mouse, forward, back, moveleft,
+// moveright, jump and attack. Nobody sets his place or his speed.
+//
+// How one gets fast in the air. In every picture the server raises the part of the velocity v that points along the wished direction w up
+// to a cap c. If that part was d before, the new speed is sqrt(v*v + c*c - d*d), and the flight turns by about (c - d) / v. So w has to
+// stand nearly square to the flight, and because the flight turns, w has to turn with it. The easiest way: the view points along the
+// flight, one key goes to the left, and the mouse turns to the left. Then the same to the right, or one flies in a circle. The faster he
+// is, the slower the flight turns: at most c / v in a picture. A corner needs a radius of v*v / (c * pictures a second).
+//
+// He plans like a player who knows the map: some times in a second he tries in his head how the next flight goes with each of many ways to
+// steer, with the walls of the map, and takes the best.
+namespace qooked.stunt
+
+/// What the server allows, from its settings.
+pub struct Rules {
+    /// Seconds of a picture.
+    pub dt: f32 = 0.016666668
+    pub gravity: f32 = 800.0
+    pub friction: f32 = 4.0
+    pub m: sv.Moves = sv.Moves { ultra: false, keys: 1.0, top: 320.0, air: 30.0, push: 53.333332, low: 0.0, steer: 0.0, share: 1.0, more: 0.0, hop_top: 0.0, step: 0.0 }
+    /// What the keys forward, back and to the sides ask for.
+    pub ahead: f32 = 400.0
+    pub back: f32 = 400.0
+    pub side: f32 = 700.0
+    /// With 60 pictures a second he can turn his flight by `bend / speed` radians in a second.
+    pub bend: f32 = 1800.0
+}
+
+const JUMP: f32 = 270.0
+const ME: u32 = 1
+/// What `solid` of players and monsters is.
+const BODY: f32 = 3.0
+const DEG: f32 = 57.29578
+const MINS: q.Vec3 = q.Vec3 { x: -16.0, y: -16.0, z: -24.0 }
+const MAXS: q.Vec3 = q.Vec3 { x: 16.0, y: 16.0, z: 32.0 }
+
+pub fn rules(g: host.Game, dt: f64) -> Rules {
+    let m: sv.Moves = sv.moves(g.cx, g.sv, dt)
+    // With more pictures a second one can turn faster. He does as if he had 60: so a film with 240, for slow motion, shows the same flight.
+    let slow: f64 = std.f64.max(dt, 1.0 / 60.0)
+    let k: f32 = m.keys * (if g.cx.cv.on(.ClAlwaysrun) { g.cx.cv.f(.ClMovespeedkey) } else { 1.0 })
+    Rules {
+        dt: dt.to_f32()
+        gravity: g.cx.cv.f(.SvGravity)
+        friction: g.cx.cv.f(.SvFriction)
+        m
+        ahead: g.cx.cv.f(.ClForwardspeed) * k
+        back: g.cx.cv.f(.ClBackspeed) * k
+        side: g.cx.cv.f(.ClSidespeed) * k
+        bend: sv.moves(g.cx, g.sv, slow).air / slow.to_f32()
+    }
+}
+
+/// The places he runs along. `far[i]` is the length of the way up to place i.
+pub struct Way { pub at: Vec<q.Vec3> = [], far: Vec<f32> = [] }
+
+fn flat(v: q.Vec3) -> f32 { std.f32.sqrt(v.x * v.x + v.y * v.y) }
+/// The direction of `v` seen from above, in degrees.
+fn heading(v: q.Vec3) -> f32 { (std.f64.atan2(v.y.to_f64(), v.x.to_f64())).to_f32() * DEG }
+fn wrap(a: f32) -> f32 { a - 360.0 * std.f32.floor((a + 180.0) / 360.0) }
+fn toward(deg: f32) -> q.Vec3 { q.v3(std.f32.cos(deg / DEG), std.f32.sin(deg / DEG), 0.0) }
+
+pub fn Way.of(at: Vec<q.Vec3>) -> Way {
+    let w: Way = Way {}
+    let far: f32 = 0.0
+    for i in 0..at.len() {
+        if i > 0 { far += flat(at[i].sub(at[i - 1])) }
+        w.at.push(at[i])
+        w.far.push(far)
+    }
+    w
+}
+pub fn Way.length(w: Way) -> f32 { if w.far.is_empty() { 0.0 } else { w.far[w.far.len() - 1] } }
+
+/// The place `s` units along the way. Behind the last place it goes on straight.
+pub fn Way.place(w: Way, s: f32) -> q.Vec3 {
+    let n: u64 = w.at.len()
+    if n < 2 { return if n == 1 { w.at[0] } else { q.Vec3 {} } }
+    let i: u64 = 1
+    while i + 1 < n && w.far[i] < s { i += 1 }
+    let long: f32 = std.f32.max(1.0, w.far[i] - w.far[i - 1])
+    w.at[i - 1].lerp(w.at[i], (s - w.far[i - 1]) / long)
+}
+
+/// How far along the way `org` is, and how far beside it: left is positive. It does not look behind `from` nor far ahead of it.
+pub fn Way.near(w: Way, org: q.Vec3, from: f32) -> (f32, f32) {
+    let best: f32 = 1.0e9
+    let along: f32 = from
+    let side: f32 = 0.0
+    for i in 1..w.at.len() {
+        if w.far[i] < from - 32.0 && i + 1 < w.at.len() { continue }
+        if w.far[i - 1] > from + 500.0 { break }
+        let a: q.Vec3 = w.at[i - 1]
+        let d: q.Vec3 = w.at[i].sub(a)
+        let long: f32 = std.f32.max(1.0, flat(d))
+        let r: q.Vec3 = org.sub(a)
+        let t: f32 = (r.x * d.x + r.y * d.y) / long
+        let end: f32 = if i + 1 == w.at.len() { 1.0e6 } else { long }
+        let k: f32 = std.f32.clamp(t, 0.0, end)
+        let off: f32 = flat(q.v3(r.x - d.x / long * k, r.y - d.y / long * k, 0.0))
+        // The nearer place, but rather one a bit further on than one behind.
+        if off < best {
+            best = off
+            along = w.far[i - 1] + k
+            side = (d.x * r.y - d.y * r.x) / long
+        }
+    }
+    (std.f32.max(along, from - 32.0), side)
+}
+
+/// One way to steer.
+@derive(Copy)
+struct Plan {
+    /// How far ahead he looks, in radii of the tightest turn.
+    look: f32 = 1.0
+    /// How wide he swings to both sides, as a part of the usual.
+    swing: f32 = 1.0
+    /// He keeps so many units to the left of the line.
+    off: f32 = 0.0
+    /// He does not want to be faster than this.
+    most: f32 = 1.0e6
+    /// First he turns to one side as sharply as he can for so many seconds, wherever the line is.
+    hold: f32 = 0.0
+}
+
+/// What he has in mind from picture to picture.
+@derive(Copy)
+struct Mind {
+    /// 1: he turns to the left. -1: to the right.
+    turn: f32 = 1.0
+    /// Seconds since he changed the side.
+    since: f32 = 0.0
+    along: f32 = 0.0
+    /// Seconds since he took this plan.
+    held: f32 = 0.0
+}
+
+/// Seconds for one arc: longer when he is faster.
+fn arc_time(v: f32) -> f32 { std.f32.clamp(0.30 + (v - 480.0) * 0.0004, 0.27, 0.56) }
+
+/// How fast his flight should turn now, in radians a second, and where he wants to go, in degrees. Left is positive.
+fn steer(mut m: Mind, w: Way, p: Plan, r: Rules, org: q.Vec3, vel: q.Vec3) -> (f32, f32) {
+    let v: f32 = std.f32.max(flat(vel), 120.0)
+    let most: f32 = if r.dt < 0.0166 { r.bend / v } else { r.m.air / (r.dt * v) }
+    let (along, side) = w.near(org, m.along)
+    m.along = along
+    // Slow and beside the line: first back to it.
+    let ahead: f32 = std.f32.max(16.0, 80.0 - std.f32.abs(side)) + v / most * p.look
+    let to: q.Vec3 = w.place(along + ahead)
+    if p.off != 0.0 {
+        let d: q.Vec3 = toward(heading(to.sub(w.place(along + ahead - 8.0))) + 90.0)
+        to = to.ma(p.off, d)
+    }
+    let base: f32 = heading(to.sub(org))
+    let err: f32 = wrap(heading(vel) - base) / DEG
+    let time: f32 = arc_time(v)
+    let half: f32 = std.f32.min(0.47, most * 0.78 * time * 0.5) * p.swing
+    m.since += r.dt
+    m.held += r.dt
+    if m.held <= p.hold { return (m.turn * most * 0.97, base) }
+    if m.turn * err >= half && m.since >= 0.13 {
+        m.turn = 0.0 - m.turn
+        m.since = 0.0
+    }
+    let left: f32 = half - m.turn * err
+    let rate: f32 = if left > half * 2.3 { most * 0.97 } else { std.f32.clamp(2.0 * half / time, most * 0.12, most * 0.9) }
+    (m.turn * rate, base)
+}
+
+/// Too slow to strafe: he gathers speed.
+fn slow(r: Rules, v: f32) -> bool { v < r.m.top * (if r.m.ultra { 0.92 } else { 0.7 }) }
+
+/// A player in his head.
+@derive(Copy)
+struct Body {
+    org: q.Vec3
+    vel: q.Vec3
+    ground: bool = false
+    /// Speed that walls took.
+    lost: f32 = 0.0
+}
+
+/// What the keys of one picture do to a flight that turns by `rate` radians a second, when he strafes well.
+fn Body.strafe(mut b: Body, r: Rules, rate: f32, base: f32, most: f32) {
+    let v: f32 = flat(b.vel)
+    if slow(r, v) && (r.m.ultra || b.ground) {
+        let n: q.Vec3 = after(r, b.vel, base, 1, 0, b.ground)
+        b.vel.x = n.x
+        b.vel.y = n.y
+        if b.ground && r.m.ultra {
+            b.ground = false
+            b.vel.z = JUMP
+        }
+    } else if b.ground {
+        b.ground = false
+        b.vel.z = JUMP
+        let k: f32 = if !r.m.ultra { std.f32.max(0.0, 1.0 - r.friction * r.dt) } else if v < 1.0 || v >= r.m.hop_top { 1.0 } else { std.f32.min(v * r.m.share + r.m.more, r.m.hop_top) / v }
+        b.vel.x *= k
+        b.vel.y *= k
+    } else if v > 1.0 {
+        let u: f32 = std.f32.min(1.0, std.f32.abs(rate) * r.dt * v / r.m.air)
+        let fast: f32 = if v > most { std.f32.max(most, v - r.m.push * 0.8) } else { std.f32.sqrt(v * v + r.m.air * r.m.air * (2.0 - u) * u) }
+        let to: q.Vec3 = toward(heading(b.vel) + (if rate < 0.0 { 0.0 - u } else { u }) * r.m.air / v * DEG)
+        b.vel.x = to.x * fast
+        b.vel.y = to.y * fast
+    }
+}
+
+/// The same when the view points to `yaw`, whatever keys fit then.
+fn Body.steal(mut b: Body, r: Rules, yaw: f32, turn: f32) {
+    if b.ground {
+        b.strafe(r, 0.0, heading(b.vel), 1.0e6)
+        return
+    }
+    let (ahead, side) = air_keys(r, b.vel, yaw, turn, false, (0, 0))
+    let n: q.Vec3 = after(r, b.vel, yaw, ahead, side, false)
+    b.vel.x = n.x
+    b.vel.y = n.y
+}
+
+/// One picture of gravity and movement.
+fn Body.fly(mut b: Body, s: sv.Server, r: Rules) {
+    b.vel.z -= r.gravity * r.dt
+    let left: f32 = r.dt
+    for _ in 0..3 {
+        let t: sv.Trace = sv.move_box(s, b.org, MINS, MAXS, b.org.ma(left, b.vel), q.MOVE_NORMAL, ME)
+        if t.allsolid {
+            b.lost += 1000.0
+            return
+        }
+        b.org = t.endpos
+        if t.fraction == 1.0 { return }
+        if t.normal.z > 0.7 { b.ground = true }
+        else if t.normal.z > -0.1 && r.m.ultra && b.climb(s, r.m.step, left * (1.0 - t.fraction)) { return }
+        left *= 1.0 - t.fraction
+        let was: f32 = flat(b.vel)
+        let into: f32 = b.vel.dot(t.normal)
+        b.vel = b.vel.ma(0.0 - into, t.normal)
+        if t.normal.z < 0.7 { b.lost += std.f32.max(0.0, was - flat(b.vel)) }
+    }
+}
+
+/// Over a step in the air.
+fn Body.climb(mut b: Body, s: sv.Server, step: f32, left: f32) -> bool {
+    let up: sv.Trace = sv.move_box(s, b.org, MINS, MAXS, b.org.add(q.v3(0.0, 0.0, step)), q.MOVE_NORMAL, ME)
+    let go: q.Vec3 = q.v3(b.vel.x, b.vel.y, 0.0)
+    let on: sv.Trace = sv.move_box(s, up.endpos, MINS, MAXS, up.endpos.ma(std.f32.max(left, 0.004), go), q.MOVE_NORMAL, ME)
+    if on.fraction < 1.0 || on.startsolid { return false }
+    let down: sv.Trace = sv.move_box(s, on.endpos, MINS, MAXS, on.endpos.sub(q.v3(0.0, 0.0, step)), q.MOVE_NORMAL, ME)
+    b.org = down.endpos
+    if down.fraction < 1.0 && down.normal.z > 0.7 && b.vel.z <= 0.0 { b.ground = true }
+    true
+}
+
+/// What else he has to think of.
+@derive(Copy)
+struct Duty {
+    /// For so many seconds he turns the view all round, and flies straight on.
+    spin: f32 = 0.0
+    /// For so many seconds he looks at `at`.
+    busy: f32 = 0.0
+    /// He wants to pass `at` so closely that the saw bites, and looks there while he passes.
+    close: bool = false
+    at: q.Vec3 = q.Vec3 {}
+    /// How `at` moves.
+    run: q.Vec3 = q.Vec3 {}
+    /// Where he looks now, and how far beside his flight he wants to look.
+    yaw: f32 = 0.0
+    beside: f32 = 0.0
+    /// What a unit of speed that a wall takes is worth to him.
+    wall: f32 = 0.7
+}
+
+/// Between the middles of two bodies, when the saw reaches well and nobody bumps.
+const SAW_WIDTH: f32 = 50.0
+/// As fast as a hand turns the view, in degrees a second.
+const FLICK: f32 = 690.0
+
+/// Does he look at somebody now, because he passes him with the saw? `away` is where the other one is, seen from him, and `vel` how fast
+/// he comes nearer.
+fn passes(away: q.Vec3, vel: q.Vec3) -> bool {
+    let far: f32 = flat(away)
+    if away.x * vel.x + away.y * vel.y > 0.0 { far < SAW_WIDTH + flat(vel) * 0.13 } else { far < 90.0 }
+}
+
+/// Where he looks while he passes. The other one goes by faster than a hand can follow, so the view goes ahead of him and lets him catch up:
+/// both meet where he is nearest.
+fn glance(away: q.Vec3, vel: q.Vec3) -> f32 {
+    let v2: f32 = std.f32.max(1.0, vel.x * vel.x + vel.y * vel.y)
+    let t: f32 = (away.x * vel.x + away.y * vel.y) / v2
+    let side: f32 = if away.x * vel.y - away.y * vel.x < 0.0 { 1.0 } else { -1.0 }
+    let direct: f32 = heading(away)
+    let hand: f32 = heading(away.ma(0.0 - t, vel)) - side * t * FLICK * 0.92
+    let ahead: f32 = side * wrap(hand - direct)
+    if (t > 0.0 && ahead > 0.0) || (t < 0.0 && ahead < 0.0) { hand } else { direct }
+}
+
+/// Somebody near him who may be in the way: where he is, how he moves, and how near the middles of the two may come.
+@derive(Copy)
+struct Other {
+    at: q.Vec3
+    run: q.Vec3
+    wide: f32
+    tall: f32
+}
+
+/// How good it is to go on for `n` pictures with plan `p`.
+fn try_plan(s: sv.Server, w: Way, r: Rules, others: Vec<Other>, body: Body, mind: Mind, p: Plan, n: u32, duty: Duty) -> f32 {
+    let b: Body = body
+    let m: Mind = mind
+    let start: f32 = m.along
+    let wide: f32 = 0.0
+    let score: f32 = 0.0
+    let nearest: f32 = 1.0e6
+    let yaw: f32 = duty.yaw
+    for i in 0..n {
+        let (rate, base) = steer(mut m, w, p, r, b.org, b.vel)
+        let t: f32 = i.to_f32() * r.dt
+        let away: q.Vec3 = duty.at.ma(t, duty.run).sub(b.org)
+        let comes: q.Vec3 = b.vel.sub(duty.run)
+        if t < duty.busy || (duty.close && passes(away, comes)) {
+            let most: f32 = FLICK * r.dt
+            yaw += std.f32.clamp(wrap((if duty.close { glance(away, comes) } else { heading(away) }) - yaw), 0.0 - most, most)
+            b.steal(r, yaw, m.turn)
+        } else {
+            let back: f32 = wrap(heading(b.vel) + duty.beside - yaw)
+            if std.f32.abs(back) > 40.0 && t >= duty.spin {
+                // The view comes back from somewhere else. Until then the keys do what they can.
+                yaw += std.f32.clamp(back, -600.0 * r.dt, 600.0 * r.dt)
+                b.steal(r, yaw, m.turn)
+            } else {
+                b.strafe(r, if t < duty.spin { 0.0 } else { rate }, base, p.most)
+                yaw += back
+            }
+        }
+        b.fly(s, r)
+        if duty.close { nearest = std.f32.min(nearest, flat(away)) }
+        for o in others {
+            let to: q.Vec3 = o.at.ma(std.f32.min(t, 0.7), o.run).sub(b.org)
+            // They would bump.
+            if std.f32.abs(to.x) < o.wide && std.f32.abs(to.y) < o.wide && std.f32.abs(to.z) < o.tall { b.lost += 60.0 }
+        }
+        if i % 6 == 5 {
+            let (along, side) = w.near(b.org, m.along)
+            wide += std.f32.max(0.0, std.f32.abs(side) - 40.0)
+            let floor: f32 = w.place(along).z
+            if b.org.z < floor - 120.0 { score -= 60.0 }
+            if b.ground || i + 6 >= n {
+                if sv.point_contents(s, b.org.sub(q.v3(0.0, 0.0, 23.0))) <= q.CONTENTS_WATER { score -= 300.0 }
+            }
+            if b.lost > 900.0 { return score + m.along - start - 2000.0 }
+        }
+    }
+    if duty.close && nearest < 400.0 { score -= std.f32.min(400.0, std.f32.abs(nearest - SAW_WIDTH) * 5.0) }
+    score + (m.along - start) - b.lost * duty.wall - wide * 6.0 / n.to_f32() * 1.5 + (flat(b.vel) - flat(body.vel)) * 0.8
+}
+
+/// Where his view goes compared with his flight.
+@derive(Copy, Eq, Show)
+pub enum Style { Fast, Side, Back, Half, Look }
+
+const KEYS: [str; 6] = ["forward", "back", "moveleft", "moveright", "jump", "attack"]
+
+pub struct Runner {
+    pub on: bool = false
+    way: Way = Way {}
+    /// He rather brakes than bumps, turns sharply round edges, and finds his way again when he stands at a wall.
+    careful: bool = false
+    style: Style = .Fast
+    /// Which side he looks to when he flies sideways: 1 is left.
+    hand: f32 = 1.0
+    /// Whom he looks at.
+    who: u32 = 0
+    mind: Mind = Mind {}
+    plan: Plan = Plan {}
+    /// Seconds until he thinks again.
+    think: f32 = 0.0
+    /// How fast the mouse goes to the left, in degrees a second.
+    rate: f32 = 0.0
+    down: [bool; 6] = [false; 6]
+    /// One full turn of the view: how many seconds of it are over, or -1. It waits for the next hop.
+    spin: f32 = -1.0
+    spins: bool = false
+    way_round: f32 = 1.0
+    /// How far the view is turned away from where it would be without the spin.
+    extra: f32 = 0.0
+    shot: Shot = Shot {}
+    blast: Blast = Blast {}
+    /// Whom he shot at last.
+    shot_at: u32 = 0
+    /// Where every thing was in the last picture, and how it moves. Monsters walk without a velocity, in ten steps a second.
+    was: Vec<q.Vec3> = []
+    runs: Vec<q.Vec3> = []
+    /// The way as the script gave it. He makes a bend in it to pass somebody closely.
+    first: Vec<q.Vec3> = []
+    /// Seconds in which he may turn the view faster, to get back from a shot.
+    haste: f32 = 0.0
+    /// Seconds since he left the ground, and on it.
+    air: f32 = 0.0
+    run_up: f32 = 0.0
+    pub speeds: bool = false
+    pub notes: Notes = Notes {}
+    /// With "@speed why": what he thinks.
+    thoughts: bool = false
+    why: str = ""
+}
+
+/// What he does for a shot.
+@derive(Copy, Eq, Show)
+enum Aiming { No, Waits, Turns, Fires }
+
+@derive(Copy)
+struct Shot {
+    step: Aiming = .No
+    who: u32 = 0
+    saw: bool = false
+    /// How fast the missile is. 0: it hits at once.
+    speed: f32 = 0.0
+    /// Seconds he keeps the trigger down.
+    hold: f32 = 0.05
+    time: f32 = 0.0
+    /// How long the turn to the target takes, and where it began.
+    long: f32 = 0.1
+    from: q.Vec3 = q.Vec3 {}
+    /// It was alive when he began.
+    lives: bool = false
+}
+
+/// A rocket jump: he looks down shortly before he lands, fires in the picture of the hop, and looks up again.
+@derive(Copy)
+struct Blast {
+    step: Aiming = .No
+    time: f32 = 0.0
+    /// How far down he looks for it, in degrees.
+    dip: f32 = 0.0
+}
+/// So far down, so long before the landing. Steep, because the rocket has to burst below him before he is away.
+const DIP: f32 = 68.0
+const DIP_TIME: f32 = 0.16
+
+fn smooth(x: f32) -> f32 {
+    let k: f32 = std.f32.clamp(x, 0.0, 1.0)
+    k * k * (3.0 - 2.0 * k)
+}
+
+/// What the film says at the end.
+pub struct Notes {
+    pub pictures: u32 = 0
+    pub top: f32 = 0.0
+    pub sum: f64 = 0.0
+    pub hops: u32 = 0
+    pub ground: f32 = 0.0
+    pub slow: f32 = 0.0
+    pub stuck: u32 = 0
+    /// Where he got stuck first, and at what.
+    pub place: str = ""
+    was_ground: bool = true
+}
+
+/// One line without its "@": run, spin, shoot, rocketjump, speed, halt. What is wrong with it, or "".
+pub fn Runner.order(mut p: Runner, mut g: host.Game, line: str) -> str {
+    let w: Vec<str> = []
+    for x in line.replace(";", " ; ").replace(",", " ").split(" ") { if !x.is_empty() { w.push(x.clone()) } }
+    if w.is_empty() { return "" }
+    match w[0] {
+        "speed" => {
+            p.speeds = true
+            p.thoughts = w.len() > 1 && w[1] == "why"
+        }
+        "run" => { return p.start(g, w) }
+        "halt" => { p.halt(mut g) }
+        "spin" => {
+            p.spins = true
+            p.way_round = if w.len() > 1 && w[1] == "right" { -1.0 } else { 1.0 }
+        }
+        "shoot" => { return p.shoot(mut g, w) }
+        "rocketjump" => {
+            if g.sv.vm.f(ME, progs.E_WEAPON) != BITS[6] { g.cx.cmd.add("impulse 7\n") }
+            p.blast = Blast { step: .Waits }
+        }
+        _ => { return "he does not know @${w[0]}" }
+    }
+    ""
+}
+pub fn knows(line: str) -> bool {
+    for x in ["run", "spin", "shoot", "rocketjump", "speed", "halt"] { if line == x || line.starts_with("$x ") { return true } }
+    false
+}
+
+priv fn number(s: str) -> bool { !s.is_empty() && (s.byte(0) == '-' || s.byte(0) == '.' || (s.byte(0) >= '0' && s.byte(0) <= '9')) }
+
+priv fn Runner.start(mut p: Runner, g: host.Game, w: Vec<str>) -> str {
+    let i: u64 = 1
+    let careful: bool = false
+    while i < w.len() && !number(w[i]) {
+        match w[i] {
+            "careful" => { careful = true }
+            "fast" => { p.style = .Fast }
+            "side" => { p.style = .Side }
+            "back" => { p.style = .Back }
+            "half" => { p.style = .Half }
+            "left" => { p.hand = 1.0 }
+            "right" => { p.hand = -1.0 }
+            "look" => {
+                p.style = .Look
+                i += 1
+                if i >= w.len() { return "@run look needs a thing" }
+                p.who = q.atoi(w[i]).to_u32()
+                if p.who < 1 || p.who >= g.sv.vm.num_edicts || g.sv.vm.free[p.who] { return "there is no thing ${w[i]}" }
+            }
+            _ => { return "@run does not know ${w[i]}" }
+        }
+        i += 1
+    }
+    let at: Vec<q.Vec3> = [g.sv.vm.v(ME, progs.E_ORIGIN)]
+    let one: Vec<f32> = []
+    while i <= w.len() {
+        if i == w.len() || w[i] == ";" {
+            if one.len() == 3 { at.push(q.v3(one[0], one[1], one[2])) }
+            else if !one.is_empty() { return "a place needs three numbers" }
+            one.clear()
+        } else {
+            if !number(w[i]) { return "${w[i]} is not a number" }
+            one.push(q.atof(w[i]).to_f32())
+        }
+        i += 1
+    }
+    // Only another style: the way stays.
+    if at.len() < 2 { return if p.on { "" } else { "@run needs places: x y z; x y z" } }
+    p.careful = careful
+    p.way = Way.of(at)
+    p.first = at.clone()
+    p.mind = Mind { turn: p.mind.turn }
+    p.think = 0.0
+    p.on = true
+    ""
+}
+
+priv const WEAPONS: [str; 8] = ["saw", "shotgun", "double", "nails", "supernails", "grenade", "rocket", "lightning"]
+/// The bit of each weapon in the field `weapon`, how fast its missiles are, and how long he keeps the trigger down.
+priv const BITS: [f32; 8] = [128.0, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+priv const SPEEDS: [f32; 8] = [0.0, 0.0, 0.0, 1000.0, 1000.0, 600.0, 1000.0, 0.0]
+priv const HOLDS: [f32; 8] = [0.5, 0.05, 0.05, 0.5, 0.5, 0.05, 0.05, 0.45]
+
+/// @shoot A [weapon] [seconds]
+priv fn Runner.shoot(mut p: Runner, mut g: host.Game, w: Vec<str>) -> str {
+    if w.len() < 2 { return "@shoot needs a thing" }
+    let who: u32 = q.atoi(w[1]).to_u32()
+    if who <= ME || who >= g.sv.vm.num_edicts || g.sv.vm.free[who] { return "there is no thing ${w[1]}" }
+    let has: f32 = g.sv.vm.f(ME, progs.E_WEAPON)
+    let gun: u64 = 8
+    for i in 0..8u64 {
+        if w.len() > 2 && (w[2] == WEAPONS[i] || w[2] == "${i + 1}") { gun = i }
+        if w.len() <= 2 && has == BITS[i] { gun = i }
+    }
+    if gun == 8 { return if w.len() > 2 { "there is no weapon ${w[2]}" } else { "@shoot does not know what he holds" } }
+    // 1 changes between saw and axe.
+    if has != BITS[gun] { g.cx.cmd.add("impulse ${gun + 1}\n") }
+    p.key(mut g, 5, false)
+    p.shot = Shot { step: .Waits, who, saw: gun == 0, speed: SPEEDS[gun], hold: if w.len() > 3 { q.atof(w[3]).to_f32() } else { HOLDS[gun] }, lives: g.sv.vm.f(who, progs.E_HEALTH) > 0.0 }
+    p.shot_at = who
+    p.think = 0.0
+    ""
+}
+
+/// The middle of thing `e`.
+fn middle(g: host.Game, e: u32) -> q.Vec3 { g.sv.vm.v(e, progs.E_ORIGIN).add(g.sv.vm.v(e, progs.E_MINS).add(g.sv.vm.v(e, progs.E_MAXS)).scale(0.5)) }
+
+/// Where something at `mid` that moves with `run` will be when a missile of this speed arrives, seen from `eye`.
+fn lead(mid: q.Vec3, run: q.Vec3, eye: q.Vec3, speed: f32) -> q.Vec3 {
+    if speed <= 0.0 { return mid }
+    let at: q.Vec3 = mid
+    for _ in 0..3 { at = mid.ma(at.sub(eye).length() / speed, run) }
+    // A grenade falls on its way.
+    if speed < 700.0 { at.z += 400.0 * (at.sub(eye).length() / speed) * (at.sub(eye).length() / speed) - 200.0 * at.sub(eye).length() / speed }
+    at
+}
+
+/// Looks where everybody goes.
+fn Runner.watch(mut p: Runner, g: host.Game, r: Rules) {
+    let n: u64 = g.sv.vm.num_edicts.to_u64()
+    let new: u64 = p.was.len()
+    while p.was.len() < n {
+        p.was.push(g.sv.vm.v(p.was.len().to_u32(), progs.E_ORIGIN))
+        p.runs.push(q.Vec3 {})
+    }
+    for i in 2..(if new < n { new } else { n }) {
+        let e: u32 = i.to_u32()
+        let place: q.Vec3 = g.sv.vm.v(e, progs.E_ORIGIN)
+        let step: q.Vec3 = place.sub(p.was[i])
+        p.was[i] = place
+        // Somebody who was put elsewhere did not run there.
+        if g.sv.vm.free[e] || step.length() > 80.0 { p.runs[i] = q.Vec3 {} }
+        else { p.runs[i] = p.runs[i].lerp(step.scale(1.0 / r.dt), std.f32.min(1.0, r.dt * 6.0)) }
+    }
+}
+fn Runner.moves(p: Runner, e: u32) -> q.Vec3 { if e.to_u64() < p.runs.len() { p.runs[e] } else { q.Vec3 {} } }
+
+/// The view for a shot in this picture. None: his eyes are free.
+fn Runner.aim(mut p: Runner, mut g: host.Game, r: Rules, now: q.Vec3) -> Option<q.Vec3> {
+    if p.shot.step == .No { return .None }
+    let e: u32 = p.shot.who
+    if g.sv.vm.free[e] || (p.shot.lives && g.sv.vm.f(e, progs.E_HEALTH) <= 0.0) {
+        p.rest(mut g)
+        return .None
+    }
+    let run: q.Vec3 = p.moves(e)
+    let eye: q.Vec3 = g.sv.vm.v(ME, progs.E_ORIGIN).add(q.v3(0.0, 0.0, 16.0))
+    let at: q.Vec3 = lead(middle(g, e), run, eye, p.shot.speed)
+    let away: q.Vec3 = at.sub(eye)
+    let comes: q.Vec3 = g.sv.vm.v(ME, progs.E_VELOCITY).sub(run)
+    if p.shot.step == .Waits {
+        if p.shot.saw {
+            // The motor is up before he comes. He looks there shortly before he passes.
+            if flat(away) < 60.0 + flat(comes) * 0.7 { p.key(mut g, 5, true) }
+            if !passes(away, comes) { return .None }
+        }
+        let t: sv.Trace = sv.move_box(g.sv, eye, q.Vec3 {}, q.Vec3 {}, at, q.MOVE_NOMONSTERS, ME)
+        if t.fraction < 1.0 || (p.on && p.air < 0.03) || g.sv.time.to_f32() < g.sv.vm.f(ME, progs.E_TELEPORT_TIME) { return .None }
+        let angles: q.Vec3 = cl.view_angles_of(away)
+        let far: f32 = std.f32.max(std.f32.abs(wrap(angles.y - now.y)), std.f32.abs(wrap(angles.x - now.x)))
+        p.shot.step = .Turns
+        p.shot.time = 0.0
+        p.shot.from = now
+        // A smooth turn is at most one and a half times as fast as its mean.
+        p.shot.long = std.f32.clamp(far * 1.5 / FLICK, 0.1, 0.4)
+    }
+    p.shot.time += r.dt
+    let to: q.Vec3 = cl.view_angles_of(away)
+    to.x = std.f32.clamp(wrap(to.x), -60.0, 60.0)
+    if p.shot.saw {
+        to.y = glance(away, comes)
+        to.x = std.f32.clamp(to.x, -20.0, 25.0)
+    }
+    if p.shot.step == .Turns {
+        let k: f32 = std.f32.min(1.0, p.shot.time / p.shot.long)
+        k = k * k * (3.0 - 2.0 * k)
+        if p.shot.time >= p.shot.long - r.dt * 0.5 {
+            p.shot.step = .Fires
+            p.shot.time = 0.0
+            p.key(mut g, 5, true)
+            return .Some(q.v3(to.x, now.y + wrap(to.y - now.y), 0.0))
+        }
+        return .Some(q.v3(p.shot.from.x + (to.x - p.shot.from.x) * k, p.shot.from.y + wrap(to.y - p.shot.from.y) * k, 0.0))
+    }
+    // While he fires he stays with it, as fast as a hand can.
+    let past: bool = p.shot.saw && !passes(away, comes)
+    if p.shot.time >= p.shot.hold && !p.shot.saw || past || p.shot.time > 5.0 {
+        p.rest(mut g)
+        return .None
+    }
+    let most: f32 = FLICK * r.dt
+    .Some(q.v3(now.x + std.f32.clamp(to.x - now.x, 0.0 - most, most), now.y + std.f32.clamp(wrap(to.y - now.y), 0.0 - most, most), 0.0))
+}
+
+/// The view and the trigger of a rocket jump, for one picture.
+priv fn Runner.jumps(mut p: Runner, mut g: host.Game, r: Rules, b: Body) {
+    p.blast.time += r.dt
+    match p.blast.step {
+        .No => {}
+        .Waits => {
+            if b.ground || b.vel.z >= 0.0 { return }
+            let floor: sv.Trace = sv.move_box(g.sv, b.org, MINS, MAXS, b.org.sub(q.v3(0.0, 0.0, 400.0)), q.MOVE_NORMAL, ME)
+            let far: f32 = b.org.z - floor.endpos.z
+            if floor.fraction == 1.0 || (std.f32.sqrt(b.vel.z * b.vel.z + 2.0 * r.gravity * far) + b.vel.z) / r.gravity > DIP_TIME { return }
+            p.blast = Blast { step: .Turns }
+        }
+        .Turns => {
+            p.blast.dip = DIP * smooth(p.blast.time / DIP_TIME)
+            if b.ground || p.blast.time > 0.5 {
+                p.key(mut g, 5, b.ground)
+                p.blast.step = .Fires
+                p.blast.time = 0.0
+            }
+        }
+        .Fires => {
+            if p.blast.time > 0.05 { p.key(mut g, 5, false) }
+            p.blast.dip = std.f32.min(p.blast.dip, DIP * (1.0 - smooth((p.blast.time - 0.05) / 0.28)))
+            if p.blast.time > 0.33 { p.blast = Blast {} }
+        }
+    }
+}
+
+/// The shot is over: the finger leaves the trigger, and the view goes back.
+priv fn Runner.rest(mut p: Runner, mut g: host.Game) {
+    if p.shot.step != .Waits { p.haste = 0.35 }
+    p.key(mut g, 5, false)
+    p.shot = Shot {}
+}
+
+/// The turn of the view for a spin: 360 degrees in the time of one hop. It gets going and comes to rest in a tenth of it.
+const SPIN: f32 = 0.65
+fn spun(t: f32) -> f32 {
+    let k: f32 = std.f32.clamp(t / SPIN, 0.0, 1.0)
+    let e: f32 = 0.18
+    let top: f32 = 1.0 / (1.0 - e)
+    let part: f32 = if k < e { top * k * k / (2.0 * e) } else if k > 1.0 - e { 1.0 - top * (1.0 - k) * (1.0 - k) / (2.0 * e) } else { top * (k - e / 2.0) }
+    part * 360.0
+}
+
+/// All keys up.
+priv fn Runner.halt(mut p: Runner, mut g: host.Game) {
+    for i in 0..6u64 { p.key(mut g, i, false) }
+    p.on = false
+    p.rate = 0.0
+}
+
+priv fn Runner.key(mut p: Runner, mut g: host.Game, i: u64, down: bool) {
+    if p.down[i] == down { return }
+    p.down[i] = down
+    // 200: a number that no key has, so that keys of the script do not free it.
+    g.cx.cmd.add(if down { "+${KEYS[i]} ${200 + i}\n" } else { "-${KEYS[i]} ${200 + i}\n" })
+}
+
+/// What one picture makes of `vel` with these keys. `yaw` is that of the view.
+fn after(r: Rules, vel: q.Vec3, yaw: f32, ahead: i32, side: i32, ground: bool) -> q.Vec3 {
+    let f: q.Vec3 = toward(yaw)
+    let a: f32 = ahead.to_f32() * (if ahead > 0 { r.ahead } else { r.back })
+    let b: f32 = side.to_f32() * r.side
+    let wish: q.Vec3 = q.v3(f.x * a + f.y * b, f.y * a - f.x * b, 0.0)
+    let v: q.Vec3 = q.v3(vel.x, vel.y, 0.0)
+    let size: f32 = wish.normalize()
+    if ground && !r.m.ultra { v = v.scale(std.f32.max(0.0, 1.0 - r.friction * r.dt)) }
+    if size == 0.0 { return v }
+    let want: f32 = std.f32.min(size, r.m.top)
+    let push: f32 = r.m.push * want / r.m.top
+    let along: f32 = v.dot(wish)
+    // The first hop of ULTRAQOOKED is worth a few steps of running.
+    if ground { return v.ma(std.f32.clamp(want - along, 0.0, if r.m.ultra { r.m.top * 0.6 } else { push }), wish) }
+    let speed: f32 = flat(v)
+    if r.m.ultra && side == 0 && along > 0.0 && speed > 1.0 {
+        let to: q.Vec3 = v.ma(r.m.steer * along * along / (speed * speed), wish)
+        v = to.scale(speed / flat(to))
+        along = v.dot(wish)
+    }
+    let add: f32 = std.f32.clamp(std.f32.min(want, r.m.air) - along, 0.0, push)
+    if r.m.ultra && speed < r.m.top { add = std.f32.max(add, std.f32.clamp(want - along, 0.0, r.m.low)) }
+    v.ma(add, wish)
+}
+
+/// The keys (forward, right: -1, 0 or 1) that turn a flight best to the side of `turn` without losing speed. With `slow` he wants to lose it.
+fn air_keys(r: Rules, vel: q.Vec3, yaw: f32, turn: f32, slow: bool, last: (i32, i32)) -> (i32, i32) {
+    let v: f32 = std.f32.max(1.0, flat(vel))
+    let best: f32 = -1.0e9
+    let out: (i32, i32) = (0, 0)
+    for a in -1i32..2 {
+        for b in -1i32..2 {
+            let n: q.Vec3 = after(r, vel, yaw, a, b, false)
+            let gain: f32 = flat(n) - v
+            let across: f32 = (vel.x * n.y - vel.y * n.x) / v * turn
+            let score: f32 = if slow { across * 0.4 - gain } else { across + gain * 4.0 + std.f32.min(gain, 0.0) * 15.0 }
+            if (a, b) == last { score += 2.0 }
+            if score > best + 0.001 {
+                best = score
+                out = (a, b)
+            }
+        }
+    }
+    out
+}
+
+/// The keys that bring him fastest into direction `to`.
+fn run_keys(r: Rules, vel: q.Vec3, yaw: f32, to: f32, ground: bool) -> (i32, i32) {
+    let best: f32 = -1.0e9
+    let out: (i32, i32) = (0, 0)
+    let way: q.Vec3 = toward(to)
+    for a in -1i32..2 {
+        for b in -1i32..2 {
+            let n: q.Vec3 = after(r, vel, yaw, a, b, ground)
+            let score: f32 = n.dot(way) - std.f32.abs(n.x * way.y - n.y * way.x) * 0.5
+            if score > best + 0.001 {
+                best = score
+                out = (a, b)
+            }
+        }
+    }
+    out
+}
+
+/// The angles between view and flight with which keys can turn the flight to both sides without losing speed: 0, 180, 90 with forward and
+/// back, and those where forward and a side key together point square to the flight. The one nearest to `want`.
+fn fitting(r: Rules, want: f32) -> f32 {
+    let skew: f32 = 90.0 - std.f32.atan2(r.side, r.ahead) * DEG
+    let best: f32 = 0.0
+    for c in [0.0f32, skew, 0.0 - skew, 90.0, -90.0, 180.0 - skew, skew - 180.0, 180.0] {
+        if std.f32.abs(wrap(want - c)) < std.f32.abs(wrap(want - best)) { best = c }
+    }
+    best
+}
+
+/// How far beside the flight he looks.
+fn Runner.beside(p: Runner, g: host.Game, r: Rules, org: q.Vec3, vel: q.Vec3) -> f32 {
+    match p.style {
+        .Fast => 0.0
+        .Side => 90.0 * p.hand
+        .Back => 180.0
+        .Half => fitting(r, 45.0 * p.hand)
+        .Look => if g.sv.vm.free[p.who] { 0.0 } else { fitting(r, wrap(heading(middle(g, p.who).sub(org)) - heading(vel))) }
+    }
+}
+
+/// The mouse for one picture: how fast it goes to the left, in degrees a second. `now` is the view, `want` how fast the flight should turn.
+fn Runner.hand_rate(p: Runner, r: Rules, now: f32, goal: f32, want: f32, v: f32) -> f32 {
+    let miss: f32 = wrap(goal - now)
+    // As long as view and flight fit together, the view leads and the flight follows. Too far ahead it waits.
+    let fits: f32 = std.f32.atan2(r.m.air, std.f32.max(v, 1.0)) * DEG
+    let ahead: f32 = 0.0 - miss * p.mind.turn
+    let k: f32 = std.f32.clamp((fits - ahead) / (fits * 0.6), 0.0, 1.0)
+    let most: f32 = if p.haste > 0.0 { 640.0 } else { 430.0 }
+    let hand: f32 = std.f32.clamp(want * k + miss * 10.0, 0.0 - most, most)
+    let jerk: f32 = (if p.haste > 0.0 { 11000.0 } else { 7000.0 }) * r.dt
+    p.rate + std.f32.clamp(hand - p.rate, 0.0 - jerk, jerk)
+}
+
+/// Thinks and plays for one picture of `dt` seconds. Call it before the picture.
+pub fn Runner.play(mut p: Runner, mut g: host.Game, dt: f64) {
+    if !g.sv.active || g.sv.clients.is_empty() || !g.sv.clients[0].spawned { return }
+    let r: Rules = rules(g, dt)
+    p.watch(g, r)
+    let now: q.Vec3 = g.cl.st.viewangles
+    let org: q.Vec3 = g.sv.vm.v(ME, progs.E_ORIGIN)
+    let vel: q.Vec3 = g.sv.vm.v(ME, progs.E_VELOCITY)
+    let ground: bool = g.sv.vm.f(ME, progs.E_FLAGS).to_i32() & q.FL_ONGROUND != 0
+    if !p.on {
+        if p.aim(mut g, r, now) is .Some(to) { g.cl.st.viewangles = to }
+        else if p.blast.step != .No {
+            let level: f32 = now.x - p.blast.dip
+            p.jumps(mut g, r, Body { org, vel, ground })
+            g.cl.st.viewangles = q.v3(level + p.blast.dip, now.y, 0.0)
+        }
+        return
+    }
+    let v: f32 = flat(vel)
+    p.air = if ground { 0.0 } else { p.air + r.dt }
+    p.haste -= r.dt
+    p.think -= r.dt
+    if p.think <= 0.0 { p.choose(mut g, dt, Body { org, vel, ground }) }
+    let (want, base) = steer(mut p.mind, p.way, p.plan, r, org, vel)
+    if p.mind.along >= p.way.length() {
+        p.halt(mut g)
+        return
+    }
+    // On the ground he runs until he is fast, and then hops for good. In ULTRAQOOKED a hop is as good as a run.
+    let runs: bool = !r.m.ultra && ground && v < r.m.top * (if p.run_up > 0.0 { 0.93 } else { 0.7 }) && p.run_up < 0.7
+    p.run_up = if runs { p.run_up + r.dt } else { 0.0 }
+    let gathers: bool = runs || (r.m.ultra && slow(r, v)) || v < 60.0
+
+    // The mouse. A spin comes on top of what the view does anyway.
+    if p.spins && ground && !runs && v > r.m.top * 0.8 {
+        p.spins = false
+        p.spin = 0.0
+    }
+    let view: q.Vec3 = q.v3(now.x - p.blast.dip, now.y - p.extra, 0.0)
+    if p.blast.step != .No { p.jumps(mut g, r, Body { org, vel, ground }) }
+    if p.spin >= 0.0 {
+        p.spin += r.dt
+        p.extra = spun(p.spin) * p.way_round
+        if p.spin >= SPIN {
+            p.spin = -1.0
+            p.extra = 0.0
+        }
+    }
+    let aimed: Option<q.Vec3> = p.aim(mut g, r, view)
+    if aimed is .Some(to) {
+        p.rate = std.f32.clamp(wrap(to.y - view.y) / r.dt, -640.0, 640.0)
+        view = to
+    } else {
+        let beside: f32 = p.beside(g, r, org, vel)
+        let u: f32 = std.f32.min(1.0, std.f32.abs(want) * r.dt * v / r.m.air)
+        let far: f32 = std.f32.atan2(r.m.air * (1.0 - u), std.f32.max(v, 1.0)) * DEG
+        let goal: f32 = if gathers { base + beside } else { heading(vel) + beside - far * p.mind.turn }
+        p.rate = p.hand_rate(r, view.y, goal, if gathers || p.spin >= 0.0 { 0.0 } else { want * DEG }, v)
+        let calm: f32 = if p.haste > 0.0 { 9.0 } else { 3.0 }
+        view = q.v3(view.x + (3.0 - view.x) * std.f32.min(1.0, calm * r.dt), view.y + p.rate * r.dt, 0.0)
+    }
+    let yaw: f32 = view.y + p.extra
+    g.cl.st.viewangles = q.v3(view.x + p.blast.dip, yaw, 0.0)
+
+    // The keys.
+    let last: (i32, i32) = ((if p.down[0] { 1 } else { 0 }) - (if p.down[1] { 1 } else { 0 }), (if p.down[3] { 1 } else { 0 }) - (if p.down[2] { 1 } else { 0 }))
+    let (a, b) = if gathers { run_keys(r, vel, yaw, base, ground) } else { air_keys(r, vel, yaw, p.mind.turn, v > p.plan.most + 20.0, last) }
+    // Without any key a hop does not push him on.
+    if a == 0 && b == 0 && ground {
+        let (c, d) = run_keys(r, vel, yaw, heading(vel), ground)
+        a = c
+        b = d
+    }
+    p.key(mut g, 0, a > 0)
+    p.key(mut g, 1, a < 0)
+    p.key(mut g, 2, b < 0)
+    p.key(mut g, 3, b > 0)
+    if p.thoughts { p.why = " fly ${heading(vel).to_i32()} view ${yaw.to_i32()} rate ${p.rate.to_i32()} want ${(want * DEG).to_i32()} turn ${p.mind.turn} since ${p.mind.since} keys $a $b plan ${p.plan.look} ${p.plan.swing} ${p.plan.off} ${p.plan.most} along ${p.mind.along}${p.sees(g)}" }
+    // Without the mode a held key jumps only once: he lets go of it in the first half of the flight.
+    p.key(mut g, 4, if ground { !runs } else { r.m.ultra || p.air > 0.12 })
+}
+
+priv fn Runner.sees(p: Runner, g: host.Game) -> str {
+    if p.shot.step == .No { return if p.shot_at == 0 || g.sv.vm.free[p.shot_at] { "" } else { " health ${g.sv.vm.f(p.shot_at, progs.E_HEALTH).to_i32()}" } }
+    let o: q.Vec3 = g.sv.vm.v(p.shot.who, progs.E_ORIGIN)
+    " shot ${p.shot.step} at ${o.x.to_i32()} ${o.y.to_i32()} run ${flat(p.moves(p.shot.who)).to_i32()} far ${flat(o.sub(g.sv.vm.v(ME, progs.E_ORIGIN))).to_i32()} health ${g.sv.vm.f(p.shot.who, progs.E_HEALTH).to_i32()}"
+}
+
+/// Makes a bend in the way beside the one he wants to cut, on the side where he flies already.
+priv fn Runner.bend(mut p: Runner, g: host.Game, b: Body) {
+    let mid: q.Vec3 = middle(g, p.shot.who)
+    let run: q.Vec3 = p.moves(p.shot.who)
+    let comes: q.Vec3 = b.vel.sub(run)
+    // Where they meet, if the other one goes on like this.
+    let at: q.Vec3 = mid.ma(std.f32.clamp(flat(mid.sub(b.org)) / std.f32.max(200.0, flat(comes)), 0.0, 1.0), run)
+    let plain: Way = Way.of(p.first)
+    let (far, side) = plain.near(at, p.mind.along)
+    if far <= p.mind.along + 40.0 || std.f32.abs(side) > 260.0 { return }
+    let dir: q.Vec3 = toward(heading(plain.place(far + 4.0).sub(plain.place(far - 4.0))) + (if side > 0.0 { -90.0 } else { 90.0 }))
+    let points: Vec<q.Vec3> = []
+    let done: bool = false
+    for i in 0..plain.at.len() {
+        if !done && plain.far[i] > far {
+            points.push(at.ma(SAW_WIDTH, dir))
+            done = true
+        }
+        // Places close to the bend would make a kink.
+        if std.f32.abs(plain.far[i] - far) > 120.0 || i == 0 || i + 1 == plain.at.len() { points.push(plain.at[i]) }
+    }
+    p.way = Way.of(points)
+}
+
+/// He stands at a wall. He looks for the farthest part of his way that he can reach from here in a straight line, and goes on from there.
+fn Runner.seek(mut p: Runner, g: host.Game, org: q.Vec3) {
+    let from: q.Vec3 = org.add(q.v3(0.0, 0.0, 6.0))
+    for k in 0..50 {
+        let s: f32 = p.mind.along + 800.0 - 32.0 * k.to_f32()
+        if s < 0.0 { return }
+        if s > p.way.length() { continue }
+        let to: q.Vec3 = p.way.place(s).add(q.v3(0.0, 0.0, 6.0))
+        if flat(to.sub(from)) < 48.0 { continue }
+        if sv.move_box(g.sv, from, MINS, MAXS, to, q.MOVE_NORMAL, ME).fraction < 1.0 { continue }
+        let at: Vec<q.Vec3> = [org, p.way.place(s)]
+        for i in 0..p.way.at.len() { if p.way.far[i] > s + 24.0 { at.push(p.way.at[i]) } }
+        p.way = Way.of(at)
+        p.first = at
+        p.mind = Mind { turn: p.mind.turn }
+        p.plan = Plan {}
+        return
+    }
+}
+
+/// Tries many ways to steer in his head and takes the best.
+priv fn Runner.choose(mut p: Runner, mut g: host.Game, dt: f64, b: Body) {
+    p.think = if p.shot.saw { 0.05 } else { 0.1 }
+    if p.careful && p.notes.slow > 0.3 { p.seek(g, b.org) }
+    // In his head a second and a half passes, in steps of a 60th of a second or longer ones.
+    let r: Rules = rules(g, std.f64.max(dt, 1.0 / 60.0))
+    let n: u32 = (1.5 / r.dt).round().to_u32()
+    let duty: Duty = Duty { spin: if p.spin >= 0.0 { SPIN - p.spin } else { 0.0 }, yaw: g.cl.st.viewangles.y - p.extra, beside: p.beside(g, r, b.org, b.vel), wall: if p.careful { 1.2 } else { 0.7 } }
+    // Those near him move. In his head they are no walls where they stand now, but where they will be.
+    let others: Vec<Other> = []
+    let who: Vec<u32> = []
+    if flat(b.vel) > 250.0 {
+        for e in 2..g.sv.vm.num_edicts {
+            if g.sv.vm.free[e] || g.sv.vm.f(e, progs.E_SOLID) != BODY || g.sv.vm.f(e, progs.E_HEALTH) <= 0.0 { continue }
+            let at: q.Vec3 = middle(g, e)
+            if flat(at.sub(b.org)) > 1100.0 { continue }
+            let high: q.Vec3 = g.sv.vm.v(e, progs.E_MAXS)
+            others.push(Other { at, run: p.moves(e), wide: high.x + 18.0, tall: (high.z - g.sv.vm.v(e, progs.E_MINS).z) * 0.5 + 28.0 })
+            who.push(e)
+            g.sv.vm.set_f(e, progs.E_SOLID, 0.0)
+        }
+    }
+    if p.shot.step != .No && !g.sv.vm.free[p.shot.who] {
+        duty.at = middle(g, p.shot.who)
+        duty.run = p.moves(p.shot.who)
+        duty.close = p.shot.saw
+        if p.shot.saw { p.bend(g, b) }
+        else if p.shot.step == .Turns { duty.busy = p.shot.long - p.shot.time + p.shot.hold }
+        else if p.shot.step == .Fires { duty.busy = std.f32.max(0.0, p.shot.hold - p.shot.time) }
+    }
+    let (along, _) = p.way.near(b.org, p.mind.along)
+    let mind: Mind = p.mind
+    mind.along = along
+    // To stay with what he does is worth something: a hand that changes its mind all the time looks nervous.
+    let best: f32 = try_plan(g.sv, p.way, r, others, b, mind, p.plan, n, duty) + 25.0
+    let plan: Plan = p.plan
+    let turn: f32 = mind.turn
+    let fresh: bool = false
+    for l in [0.4f32, 0.8, 1.2, 1.8, 2.6] {
+        for k in [0.12f32, 0.35, 0.65, 1.0] {
+            for off in [-56.0f32, 0.0, 56.0] {
+                let c: Plan = Plan { look: l, swing: k, off }
+                let score: f32 = try_plan(g.sv, p.way, r, others, b, mind, c, n, duty)
+                if score > best { best = score; plan = c; turn = mind.turn }
+                if mind.since >= (if duty.close { 0.08 } else { 0.2 }) {
+                    let m: Mind = mind
+                    m.turn = 0.0 - m.turn
+                    m.since = 0.0
+                    let other: f32 = try_plan(g.sv, p.way, r, others, b, m, c, n, duty) - 10.0
+                    if other > best { best = other; plan = c; turn = m.turn }
+                }
+            }
+        }
+    }
+    let v: f32 = flat(b.vel)
+    if p.careful {
+        // A sharp turn first, to one side or the other: past an edge, or through a door.
+        for side in [1.0f32, -1.0] {
+            for t in [0.1f32, 0.2, 0.32, 0.45] {
+                for most in [1.0e6f32, std.f32.max(r.m.top * 0.7, v * 0.6)] {
+                    let c: Plan = plan
+                    c.hold = t
+                    c.most = most
+                    let m: Mind = mind
+                    m.held = 0.0
+                    m.turn = side
+                    if side != mind.turn { m.since = 0.0 }
+                    let score: f32 = try_plan(g.sv, p.way, r, others, b, m, c, n, duty) - (if most < 1.0e5 { 40.0 } else { 15.0 })
+                    if score > best { best = score; plan = c; turn = side; fresh = true }
+                }
+            }
+        }
+        // Slower, if that is the only way round the corner.
+        for k in [0.85f32, 0.7, 0.55, 0.4] {
+            for l in [0.4f32, 0.8, 1.6] {
+                for off in [-56.0f32, -24.0, 0.0, 24.0, 56.0] {
+                    let c: Plan = Plan { look: l, swing: 0.12, off, most: std.f32.max(r.m.top * 0.7, v * k) }
+                    let score: f32 = try_plan(g.sv, p.way, r, others, b, mind, c, n, duty) - 40.0
+                    if score > best { best = score; plan = c; turn = mind.turn; fresh = false }
+                }
+            }
+        }
+    } else {
+        for k in [0.85f32, 0.7, 0.55] {
+            let c: Plan = plan
+            c.most = std.f32.max(r.m.top * 0.8, v * k)
+            let score: f32 = try_plan(g.sv, p.way, r, others, b, mind, c, n, duty) - 40.0
+            if score > best { best = score; plan = c }
+        }
+    }
+    for e in who { g.sv.vm.set_f(e, progs.E_SOLID, BODY) }
+    if turn != p.mind.turn {
+        p.mind.turn = turn
+        p.mind.since = 0.0
+    }
+    if fresh { p.mind.held = 0.0 }
+    p.plan = plan
+}
+
+/// Counts after a picture.
+pub fn Runner.note(mut p: Runner, g: host.Game, dt: f64) {
+    if !g.sv.active || g.cl.cls.signon < 4 || !p.on { return }
+    let v: f32 = flat(g.sv.vm.v(ME, progs.E_VELOCITY))
+    let ground: bool = g.sv.vm.f(ME, progs.E_FLAGS).to_i32() & q.FL_ONGROUND != 0
+    let up: bool = g.sv.vm.v(ME, progs.E_VELOCITY).z > 200.0
+    p.notes.pictures += 1
+    p.notes.top = std.f32.max(p.notes.top, v)
+    p.notes.sum += v.to_f64()
+    if p.notes.was_ground && !ground && up { p.notes.hops += 1 }
+    p.notes.was_ground = ground
+    if ground { p.notes.ground += dt.to_f32() }
+    let before: f32 = p.notes.slow
+    p.notes.slow = if v < 100.0 { before + dt.to_f32() } else { 0.0 }
+    if before < 0.5 && p.notes.slow >= 0.5 {
+        p.notes.stuck += 1
+        if p.notes.stuck == 1 {
+            let o: q.Vec3 = g.sv.vm.v(ME, progs.E_ORIGIN)
+            let t: sv.Trace = sv.move_box(g.sv, o, MINS, MAXS, o.ma(60.0, toward(heading(p.way.place(p.mind.along + 100.0).sub(o)))), q.MOVE_NORMAL, ME)
+            let what: str = if t.ent is .Some(e) { if e == 0 { "a wall" } else { "${g.sv.vm.s(e, progs.E_CLASSNAME)} $e" } } else { "nothing" }
+            p.notes.place = " at ${o.x.to_i32()} ${o.y.to_i32()} ${o.z.to_i32()} before $what"
+        }
+    }
+}
+
+/// Place, speed and whether he stands, for one picture.
+pub fn Runner.line(p: Runner, g: host.Game) -> str {
+    let o: q.Vec3 = g.sv.vm.v(ME, progs.E_ORIGIN)
+    let ground: bool = g.sv.vm.f(ME, progs.E_FLAGS).to_i32() & q.FL_ONGROUND != 0
+    let on: str = if ground { "1" } else { "0" }
+    "speed ${flat(g.sv.vm.v(ME, progs.E_VELOCITY))} at ${o.x} ${o.y} ${o.z} ground $on keys ${cl.held_keys(g.cl)}${p.why}"
+}
+
+pub fn Notes.text(n: Notes) -> str {
+    let mean: f32 = if n.pictures == 0 { 0.0 } else { (n.sum / n.pictures.to_f64()).to_f32() }
+    let stuck: str = if n.stuck == 0 { "never stuck" } else { "stuck ${n.stuck} times, first${n.place}" }
+    "top speed ${n.top.round().to_i32()}, mean ${mean.round().to_i32()}, ${n.hops} hops, ${n.ground} s on the ground, $stuck"
+}

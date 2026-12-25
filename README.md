@@ -14,11 +14,26 @@ Qooked is Quake, the shooter from 1996, ported to the programming language [Bloo
 
 These are pictures of the game, drawn by a graphics card with the quality "insane". The [trailer](https://github.com/donpimponnousacondom-afk/qooked/releases/download/v0.1.0/qooked-trailer.mp4) shows it in motion (58 seconds, 87 MB).
 
+## ULTRAQOOKED
+
+1996 is too slow for you? ULTRAQOOKED is a second mode, alone or with others. The normal game stays as it was.
+
+| | |
+|---|---|
+| [![The word ULTRAQOOKED in burning letters with a saw chain through them. Behind it somebody flies over a pool, and a counter shows 806 units a second.](docs/images/ultraqooked.jpg)](https://github.com/donpimponnousacondom-afk/qooked/releases/download/v0.3.0-alpha.7/ULTRAQOOKED-trailer.mp4)<br>Click for the trailer (56 seconds, 189 MB). | ![A shambler with lightning between its raised hands, the running chainsaw is already at its belly. The counter shows 638.](docs/images/shambler.jpg)<br>A shambler has a visitor at 638 units a second. Quake runs at 320. |
+
+- **Half as fast again** as Quake, and that is only the start: hold jump, and every hop is faster than the last.
+- **Nothing in the way:** no stair, no beam and no door frame stops you.
+- **A wide view,** wind in your ears, and a counter that shows how fast you are.
+- **Nine pieces of electro and techno,** made for this mode.
+
+It is the red line in the menu below New Game, and the row "Mode" for games with others. [How it plays](docs/playing.md#ultraqooked). For now it is in the [alphas](https://github.com/donpimponnousacondom-afk/qooked/releases) only: take the newest version with "alpha" in its name, for Linux or Windows 11.
+
 ## Play it
 
-1. Download the file that ends in `-linux-x86_64-librequake.tar.gz` from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases). It holds the program and [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), a free game with its own maps, monsters and music.
+1. Download the file that ends in `-linux-x86_64-librequake.tar.gz` from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases). It holds the program and [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), a free game with its own maps, monsters and music. For ULTRAQOOKED take the newest version with "alpha" in its name.
 2. Unpack it and start `./qooked`. There is nothing to install.
-3. Choose Solo, New Game. (With the data of the original it says Single Player.)
+3. Choose Solo, New Game, or the red line ULTRAQOOKED. (With the data of the original, Solo is called Single Player.)
 
 **You own Quake?** Take the smaller file without LibreQuake. Qooked finds the Quake of Steam by itself. For any other copy, name the folder that holds `id1`:
 
@@ -113,10 +128,11 @@ build/qooked
 
 ## Status
 
-Version 0.1 is young. AI agents wrote it in one day, on 24 December 2026, and nobody has played it for long. The whole game is there. What we know to be missing or untested:
+Qooked is young. AI agents wrote it, the game on 24 December 2026 and ULTRAQOOKED on the day after, and nobody has played it for long. The whole game is there. What we know to be missing or untested:
 
 - **Two real graphics cards have drawn it so far,** an NVIDIA L4 and an RTX PRO 6000, both made for servers and without a screen. Nobody has played it on a real card yet, and AMD and Intel are untested. We wrote it with Mesa's lavapipe, a Vulkan driver for the CPU. If your card shows something odd, please [tell us](https://github.com/donpimponnousacondom-afk/qooked/issues).
-- HDR output, gamepads and Wayland have only been tried with stand-ins, network games only inside one computer, and nobody has listened to the sound with ears.
+- HDR output, gamepads and Wayland have only been tried with stand-ins, and network games only inside one computer.
+- Ears have heard the trailers and a few samples. All other sounds and songs have only been measured.
 - We only have free data. The original Quake and its mission packs should work, but we could not try them.
 - No QuakeWorld, no replacement textures, no music as mp3 or flac.
 
