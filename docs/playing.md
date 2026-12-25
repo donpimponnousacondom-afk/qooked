@@ -405,7 +405,7 @@ QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's 
 
 It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. If you start it with `nohup`, it goes on when its terminal is closed. If the port is in use, it says so and ends.
 
-On Windows it opens a window for its text and your commands, whether a terminal, a `.bat` file or a shortcut starts it. Close that window and the server ends, as with `quit`. What it said stays in `%APPDATA%\qooked\server.log`, and what the server before said in `server.previous.log`. Text that you lead into a file or a pipe goes only there, and no window opens.
+On Windows it opens a window for its text and your commands, whether a terminal, a `.bat` file or a shortcut starts it. Close that window and the server ends, as with `quit`. What it said stays in `%APPDATA%\qooked\server.log`, and what the server before said in `server.previous.log`. Text that you lead into a file or a pipe goes only there, and no window opens. Such a server ends with a `quit` through a pipe, or from the Task Manager.
 
 Without `+map` it takes the map `start`. For a game against the monsters:
 

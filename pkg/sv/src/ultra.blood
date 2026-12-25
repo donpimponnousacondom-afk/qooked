@@ -240,7 +240,7 @@ fn ultra_walk(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
         // last one perhaps when the lift already stands: a hop there is no fall that hurts. Whoever comes from elsewhere meets a floor that
         // gives way by its own speed. For a lift that is a lot, for a button that sinks under his feet almost nothing.
         let sinks: f32 = std.f32.min(sv.vm.v(floor, progs.E_VELOCITY).z, 0.0)
-        let hop: bool = floor == sv.clients[c].floor && (sinks < 0.0 || height < sv.clients[c].floor_at)
+        let hop: bool = floor == sv.clients[c].floor && height < sv.clients[c].floor_at
         if sv.vm.field("jump_flag") is .Some(fall) {
             let speed: f32 = sv.vm.f(e, fall)
             sv.vm.set_f(e, fall, if hop { std.f32.max(speed, HARMLESS) } else { speed - sinks })
