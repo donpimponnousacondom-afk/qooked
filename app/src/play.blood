@@ -2,10 +2,6 @@
 // (Sys_Main, VID_ and IN_ functions of the C source.)
 namespace qooked.play
 
-/// The window as the settings want it, for a desktop at 100 %.
-@derive(Copy, Eq)
-priv struct Mode { w: u32 = 1280, h: u32 = 720, full: bool = false }
-
 /// Everything that lives as long as the window.
 pub struct Desk {
     pub g: host.Game
@@ -28,8 +24,10 @@ pub struct Desk {
     typing: bool = false
     /// When the free pointer last moved.
     moved: u64 = 0
+    /// What the window should be, and how far it is from that: play_window.blood.
     mode: Mode = Mode {}
-    /// Until then changes of the window's size are our own doing.
+    wish: Wish = Wish {}
+    /// Until then the window moves under the mouse and not the mouse over the window.
     settle: u64 = 0
     vsync: i32 = 1
     hdr: bool = false
@@ -126,17 +124,6 @@ priv fn stored(r: qooked.Ready) -> q.Cvars {
     }
     cv
 }
-priv fn mode_of(cv: q.Cvars) -> Mode {
-    // Anything may stand in a file.
-    let w: i32 = std.num.clamp(cv.i(.VidWidth), 320, 16384)
-    let h: i32 = std.num.clamp(cv.i(.VidHeight), 200, 16384)
-    Mode { w: w.to_u32(), h: h.to_u32(), full: cv.on(.VidFullscreen) }
-}
-priv fn put_mode(mut cv: q.Cvars, m: Mode) {
-    cv.set(.VidWidth, "${m.w}")
-    cv.set(.VidHeight, "${m.h}")
-    cv.set(.VidFullscreen, if m.full { "1" } else { "0" })
-}
 
 priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
     let i: plat.HostInfo = plat.Host.info()
@@ -151,7 +138,7 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.P
     if d.setup.own.is_empty() { d.g.cx.warn("our own files (assets/qooked) were not found: there is no chainsaw\n") }
     d.start_sound(i)
     d.start_renderer()?
-    d.settle = plat.Host.now_ns() + HALF_SECOND
+    d.opened()
     d.last = plat.Host.now_ns()
     let first: bool = true
     while !d.g.quit {
@@ -342,13 +329,14 @@ fn Desk.fit(mut d: Desk) needs { plat.Host } {
     if i.px_w == 0 || i.px_h == 0 || (i.px_w == d.w && i.px_h == d.h) { return }
     d.w = i.px_w
     d.h = i.px_h
+    // The desktop answers late.
+    if d.wish.waits != .Nothing { d.settle = plat.Host.now_ns() + HALF_SECOND }
     d.g.resize(d.w.to_f32(), d.h.to_f32())
     d.g.cx.dprint("Window ${d.w} x ${d.h}\n")
 }
 
 /// Mouse and keyboard as the game needs them now, and the size and mode of the window.
 fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
-    let i: plat.HostInfo = plat.Host.info()
     // While a demo plays nobody looks around, so the mouse stays free.
     let looks: bool = ui.wants_mouse(d.g.ui) && !d.g.cl.cls.playing
     if looks != d.grab { d.grab = looks; plat.Host.grab_mouse(looks) ?? () }
@@ -358,45 +346,15 @@ fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.
     let typing: bool = ui.wants_text(d.g.ui)
     if typing != d.typing { d.typing = typing; plat.Host.set_text_input(typing) ?? () }
 
-    let now: u64 = plat.Host.now_ns()
-    // Units of a desktop at 100 %, see HostConfig.
-    let unit: f32 = std.f32.max(1.0, i.display_scale / std.f32.max(i.density, 0.1))
-    let full: bool = d.g.cx.cv.on(.VidFullscreen)
-    if restart {
-        let m: Mode = mode_of(d.g.cx.cv)
-        if !m.full {
-            if i.fullscreen { d.fullscreen(false) }
-            plat.Host.set_size((m.w.to_f32() * unit).to_u32(), (m.h.to_f32() * unit).to_u32()) ?? ()
-        } else if !i.fullscreen { d.fullscreen(true) }
-        d.mode = m
-        d.settle = now + HALF_SECOND
-    } else if full != d.mode.full {
-        // Alt+Enter, or somebody typed it.
-        d.fullscreen(full)
-        d.mode.full = full
-        d.settle = now + HALF_SECOND
-    } else if d.input.resized && now > d.settle && !i.fullscreen && !full {
-        // Drawn larger by hand: that is the size to start with next time.
-        d.mode.w = std.f32.round(i.win_w.to_f32() / unit).to_u32()
-        d.mode.h = std.f32.round(i.win_h.to_f32() / unit).to_u32()
-        put_mode(mut d.g.cx.cv, d.mode)
-    }
+    d.arrange(restart)
 
-    i = plat.Host.info()
-    let hdr: bool = wants_hdr(d.g.cx.cv, i)
+    let hdr: bool = wants_hdr(d.g.cx.cv, plat.Host.info())
     if hdr != d.hdr { d.restart_renderer()? }
     else if d.vsync_now() != d.vsync && !d.bench.on {
         d.vsync = d.vsync_now()
         d.r.cfg.vsync = vsync_of(d.vsync)
         if d.alive && gpu.Vk.resize(d.w, d.h, d.r.cfg.vsync, d.r.cfg.hdr, mut d.r.info) != 0 { fail Broken { why: gpu.error_text() } }
     }
-}
-
-priv fn Desk.fullscreen(mut d: Desk, on: bool) needs { plat.Host } {
-    plat.Host.set_fullscreen(on) catch { plat.HostError { why } => {
-        d.g.cx.print("The window cannot change its mode: $why\n")
-        d.g.cx.cv.set(.VidFullscreen, if on { "0" } else { "1" })
-    } }
 }
 
 /// Only when the desktop itself shows HDR: some drivers offer it always, and then the picture looks washed out.
