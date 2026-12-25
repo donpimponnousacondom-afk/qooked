@@ -514,12 +514,13 @@ bind F7 "vid_width $($screen.Width); vid_height $($screen.Height); vid_fullscree
     $null = [Win]::SetForegroundWindow($w)
     function Size { $r = New-Object Win+Rect; $null = [Win]::GetClientRect($w, [ref]$r); "$($r.R)x$($r.B)" }
     function Said { @(Get-Content "$home_\qooked.log" | Select-String '^"vid_(width|height|fullscreen)" is "(\d+)"' | ForEach-Object { $_.Matches[0].Groups[2].Value }) }
-    function Settings { $n = (Said).Count; Key 0x71; for ($i = 0; $i -lt 100 -and (Said).Count -lt $n + 3; $i++) { Start-Sleep -Milliseconds 100 }; (Said | Select-Object -Last 3) -join " " }
-    # Up to 20 seconds for the size, and once more 2 seconds later: a size that comes and goes is wrong too.
+    function Settings { $n = (Said).Count; Key 0x71; for ($i = 0; $i -lt 600 -and (Said).Count -lt $n + 3; $i++) { Start-Sleep -Milliseconds 100 }; (Said | Select-Object -Last 3) -join " " }
+    # Up to a minute for the size, and once more 2 seconds later: a size that comes and goes is wrong too. The first change took 17 to 22
+    # seconds on one computer in three, for without a graphics card the driver has to translate the shaders.
     $script:step = 0
     function Want($size, $settings, $what) {
         $t = Get-Date
-        for ($i = 0; $i -lt 200 -and (Size) -ne $size; $i++) { Start-Sleep -Milliseconds 100 }
+        for ($i = 0; $i -lt 600 -and (Size) -ne $size; $i++) { Start-Sleep -Milliseconds 100 }
         $ms = [int]((Get-Date) - $t).TotalMilliseconds
         Start-Sleep 2; $got = Size; $has = Settings
         $script:step++; Desktop ("window-{0:d2}" -f $script:step)
@@ -557,6 +558,8 @@ bind F7 "vid_width $($screen.Width); vid_height $($screen.Height); vid_fullscree
 }
 if ($Part -eq "measure") {
     $report = "$home_\id1\measure\report.txt"
+    # The demo lasts 47 seconds on every computer, and how fast this driver draws is of no interest. Without its optimizer it begins sooner.
+    $env:GALLIVM_PERF = "nopt"
     $bat = Start-Process "$game\measure.bat" -ArgumentList "-window", "-width", "320", "-height", "200" -PassThru; $null = $bat.Handle
     for ($s = 0; $s -lt 300 -and !(Test-Path $report) -and !$bat.HasExited; $s += 2) { Start-Sleep 2 }
     "the first report after $s seconds"
