@@ -44,9 +44,11 @@ pub service Host {
     fn set_title(title: str) fails { HostError }
     /// `side * side` pixels, 0xAARRGGBB. `icon` draws Qooked's own.
     fn set_icon(argb: [u32], side: u32) fails { HostError }
-    /// Borderless, at the resolution of the desktop.
+    /// Borderless, at the resolution of the desktop. The desktop may do it later or not at all, without an error: `info` tells what the
+    /// window is.
     fn set_fullscreen(on: bool) fails { HostError }
-    /// In window units, for a window that is not fullscreen.
+    /// In window units. A maximized window is restored first; one that is still fullscreen never gets the size. The desktop has the last
+    /// word here too.
     fn set_size(w: u32, h: u32) fails { HostError }
     /// Only remembered, and shown in `info`: the renderer owns the swapchain.
     fn set_vsync(vsync: i32)

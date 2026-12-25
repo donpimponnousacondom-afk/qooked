@@ -98,6 +98,8 @@ pub struct HostInfo {
     /// The brightest the screen can show, divided by SDR white. 1.0 without HDR.
     pub hdr_headroom: f32 = 1.0
     pub fullscreen: bool = false
+    /// As large as the desktop allows, at the wish of the player.
+    pub maximized: bool = false
     pub focused: bool = false
     pub grabbed: bool = false
     pub hidden: bool = false

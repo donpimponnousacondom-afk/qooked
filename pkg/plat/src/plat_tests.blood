@@ -24,7 +24,7 @@ test "Blood and C agree on every field" {
         assert e.x == 6.0 && e.y == 7.0 && e.dx == 8.0 && e.dy == 9.0 && e.key == -10 && e.sym == 11
         assert i.win_w == 1 && i.win_h == 2 && i.px_w == 3 && i.px_h == 4 && i.audio_hz == 5 && i.vsync == -6
         assert i.density == 7.0 && i.display_scale == 8.0 && i.refresh_hz == 9.0 && i.sdr_white == 10.0 && i.hdr_headroom == 11.0
-        assert i.fullscreen && !i.focused && i.grabbed && !i.hidden && i.audio && !i.vulkan && i.hdr && !i.main_thread
+        assert i.fullscreen && !i.maximized && i.focused && !i.grabbed && i.hidden && !i.audio && i.vulkan && !i.hdr && i.main_thread
         assert p.id == 1 && p.buttons == 2 && p.lx == 3.0 && p.ly == 4.0 && p.rx == 5.0 && p.ry == 6.0 && p.lt == 7.0 && p.rt == 8.0
         assert TestKit.config(HostConfig {
             win_w: 1, win_h: 2, audio_hz: 3, audio_frames: 4, vsync: -5

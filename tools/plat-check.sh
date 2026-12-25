@@ -81,8 +81,8 @@ want '^focus false, grabbed false'; want '^focus true, grabbed true'
 want '^char 104'; want '^char 105'; want '^char 126'
 want '^window 900x600'
 want 'pixels 1600x900.*fullscreen true'
-want '^window 1600x8.*fullscreen false'
-[ "$(grep '^window' "$out/demo.log" | tail -1 | cut -d' ' -f2)" = 800x500 ] || { echo "a window that fills the screen took no size"; bad=1; }
+want '^window 1600x8.*fullscreen false maximized true'
+grep '^window' "$out/demo.log" | tail -1 | grep -q '^window 800x500 .* maximized false' || { echo "a window that fills the screen took no size"; bad=1; }
 want '^closed'
 python3 -I - "$out/tone.raw" <<'P' || bad=1
 import array, math, sys
