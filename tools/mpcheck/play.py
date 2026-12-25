@@ -7,10 +7,12 @@ import os
 import random
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -23,6 +25,7 @@ import stranger  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 PROGRAMS = {"q": os.environ.get("MP", ROOT + "/build/mpcheck/mp"), "c": os.environ.get("MPREF", ROOT + "/build/mpcheck/mpref")}
+STOPS = float(os.environ.get("STOPS", 0))
 
 
 def bot(seed, begin, end, fight=True, saw=False):
@@ -121,6 +124,15 @@ def wait_for(path, texts, seconds):
     return False
 
 
+def disturb(programs, end):
+    """Stops one program or another for up to STOPS seconds, as a very busy machine does."""
+    while not end.wait(random.uniform(0, 3)):
+        p = random.choice(programs)
+        p.send_signal(signal.SIGSTOP)
+        end.wait(random.uniform(0.1, STOPS))
+        p.send_signal(signal.SIGCONT)
+
+
 def play(name, g, keep, port):
     folder = os.path.join(keep, name)
     # What an earlier run left would hide what this one does.
@@ -133,7 +145,7 @@ def play(name, g, keep, port):
         os.symlink(data + "/id1", base + "/id1")
         shutil.copytree(ROOT + "/assets/qooked", base + "/qooked", ignore=shutil.ignore_patterns("shaders"))
         data = base
-    started = []
+    started, programs = [], []
 
     def start(who, kind, words, script):
         path = f"{folder}/{who}"
@@ -149,6 +161,7 @@ def play(name, g, keep, port):
         line += words
         p = subprocess.Popen(line, stdin=subprocess.DEVNULL, stdout=open(path + ".log", "wb"), stderr=subprocess.STDOUT)
         started.append((who, p, time.time()))
+        programs.append(p)
 
     total = g.seconds + 8 * g.speed
     words = ["-listen" if g.listen else "-dedicated", str(g.slots), "-port", str(port), "-time", str(total)] + g.args.get("server", [])
@@ -161,6 +174,9 @@ def play(name, g, keep, port):
     if g.listen and g.bots:
         script += [(0.0, "name host")] + bot(name + "server", 3 * g.speed, g.seconds)
     start("server", g.server, words, script)
+    end = threading.Event()
+    if STOPS:
+        threading.Thread(target=disturb, args=(programs, end), daemon=True).start()
     # Players come when the server answers; loading takes a second or two.
     wait_for(f"{folder}/server.log", [b"entered", b"Quake Initialized", b"Qooked Initialized"], 20)
     time.sleep(0.5)
@@ -170,11 +186,13 @@ def play(name, g, keep, port):
         target = port + 5
         relay = subprocess.Popen([sys.executable, "-I", HERE + "/relay.py", str(target), str(port)] + g.relay.split(),
                                  stdout=open(f"{folder}/relay.log", "wb"), stderr=subprocess.STDOUT)
+        programs.append(relay)
         wait_for(f"{folder}/relay.log", [b"ready"], 20)
     foe = None
     if g.hostile:
         foe = subprocess.Popen([sys.executable, "-I", HERE + "/hostile.py", str(port), str(g.seconds / g.speed)] + g.hostile.split(),
                                stdout=open(f"{folder}/hostile.log", "wb"), stderr=subprocess.STDOUT)
+        programs.append(foe)
     begun = time.time()
     for i, kind in enumerate(g.players):
         to = port if i in g.direct else target
@@ -207,6 +225,7 @@ def play(name, g, keep, port):
             problems.append(f"{who} ended with {code}")
     if foe and foe.wait(30) != 0:
         problems.append("hostile.py failed")
+    end.set()
     if relay:
         if relay.poll() is not None:
             problems.append("the relay ended by itself")
