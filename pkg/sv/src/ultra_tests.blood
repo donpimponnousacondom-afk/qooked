@@ -301,43 +301,6 @@ test "doors and lifts keep up with the players" {
     }
 }
 
-test "a door that opens by itself is open when he gets there, and in the normal game he has to wait for it" {
-    provide { std.sys.Host } {
-        // 0: the normal game. 1: the mode. 2: a door that each touch turns round, for which the mode does nothing. 3: so fast and so near that
-        // the door has to hurry.
-        for (kind, away, speed) in [(0i32, 446.0f32, 320.0f32), (1, 446.0, 480.0), (2, 446.0, 480.0), (3, 210.0, 950.0)] {
-            let cx = q.Ctx.new()
-            // East of the door, whose two halves slide apart. Not towards the middle, where they part first.
-            let sv = runner(mut cx, "lq_e1m7", kind > 0, q.v3(-2055.0 + away, -2690.0, -1062.0), 180.0)?
-            let door: u32 = 0
-            for e in 2..sv.vm.num_edicts {
-                if !sv.vm.free[e] && sv.vm.s(e, progs.E_CLASSNAME) == "door" && sv.vm.v(e, progs.E_ABSMAX).x == -2055.0 { door = e }
-            }
-            assert door != 0
-            let first: u32 = sv.vm.u(door, progs.E_OWNER)
-            if kind == 2 { sv.vm.set_f(first, progs.E_SPAWNFLAGS, 32.0) }
-            let shut: q.Vec3 = sv.vm.v(door, progs.E_ORIGIN)
-            sv.vm.set_v(1, progs.E_VELOCITY, q.v3(speed * -1.0, 0.0, 0.0))
-            let least: f32 = 1.0e9
-            let opened: f32 = 0.0
-            for _ in 0..90 {
-                if sv.vm.v(1, progs.E_ORIGIN).x < -2110.0 { break }
-                step(mut cx, mut sv, 400.0, 0.0, kind > 0)?
-                least = std.f32.min(least, speed_now(sv))
-                if opened == 0.0 && sv.vm.v(door, progs.E_ORIGIN) != shut { opened = sv.vm.v(1, progs.E_ORIGIN).x + 2055.0 }
-            }
-            if kind == 1 || kind == 3 {
-                // Early enough, but not from the other end of the room.
-                assert least > speed - 1.0
-                assert opened > 150.0 && opened < 300.0
-            } else {
-                assert least < 50.0
-                assert opened < 76.0
-            }
-        }
-    }
-}
-
 /// A player at `org` in `map` who looks along `yaw` and already moves with `vel`, on the ground or in the air, at 72 frames a second.
 priv fn thrown(mut cx: q.Ctx, map: str, org: q.Vec3, vel: q.Vec3, yaw: f32, ground: bool) -> Server needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
     let sv = runner(mut cx, map, true, org, yaw)?
@@ -427,6 +390,12 @@ test "a jump in a corner is a jump, and whoever is pressed into one falls" {
         let sv = thrown(mut cx, "lq_e1m5", q.v3(102.18, -432.03, -351.84), q.v3(0.0, 0.0, -300.0), 90.0, false)?
         for _ in 0..36 { step(mut cx, mut sv, 400.0, 0.0, false)? }
         assert place_now(sv).z < -500.0
+        // And whoever flies exactly along a wall at an angle does not stay there.
+        cx = q.Ctx.new()
+        sv = thrown(mut cx, "lq_e1m1", q.v3(368.16147, -126.08073, 131.69125), q.v3(-461.28143, 230.64072, -26.0), 238.12633, false)?
+        cx.frametime = 0.01
+        for _ in 0..12 { step(mut cx, mut sv, 400.0, 0.0, false)? }
+        assert place_now(sv).z < 125.0
         // Pressed into one under water he comes up, if he looks up.
         cx = q.Ctx.new()
         sv = thrown(mut cx, "lq_e2m4", q.v3(71.89682, -1936.0312, -455.96875), q.Vec3 {}, 0.0, false)?
@@ -439,26 +408,51 @@ test "a jump in a corner is a jump, and whoever is pressed into one falls" {
 
 test "a rock that is too steep stays too steep" {
     provide { std.sys.Host } {
-        for (map, org, yaw) in [("lq_e1m4", q.v3(900.6538, -925.22754, 792.03125), 276.45325f32), ("lq_e3m6", q.v3(883.54663, -925.37494, -3550.3374), 215.9367)] {
+        for (map, org, yaw) in [
+            ("lq_e1m4", q.v3(900.6538, -925.22754, 792.03125), 276.45325f32), ("lq_e3m6", q.v3(883.54663, -925.37494, -3550.3374), 215.9367)
+        ] {
             let cx = q.Ctx.new()
             let sv = thrown(mut cx, map, org, q.Vec3 {}, yaw, true)?
             for _ in 0..144 { step(mut cx, mut sv, 400.0, 0.0, false)? }
             // As high as his speed carries him.
             assert place_now(sv).z < org.z + 150.0
         }
+        // Nor does he glide up along one at an angle, while he falls faster and faster.
+        for (map, org, yaw) in [
+            ("lq_e1m5", q.v3(-73.29065, -1554.499, -433.0683), 72.81698f32), ("lq_e3m6", q.v3(-2567.8345, 1558.4373, 1203.7354), 218.3685)
+            ("lq_e0m1", q.v3(246.55298, 1224.3052, -7.96875), 3.2558303)
+        ] {
+            let cx = q.Ctx.new()
+            let sv = thrown(mut cx, map, org, q.Vec3 {}, yaw, true)?
+            let rise: f32 = 0.0
+            for _ in 0..144 {
+                let z: f32 = place_now(sv).z
+                step(mut cx, mut sv, 400.0, 0.0, false)?
+                if sv.vm.v(1, progs.E_VELOCITY).z < -60.0 { rise += std.f32.max(place_now(sv).z - z, 0.0) }
+            }
+            assert rise < 5.0
+        }
+        // And along the foot of one he runs on the floor.
+        let cx = q.Ctx.new()
+        let sv = thrown(mut cx, "lq_e1m1", q.v3(1231.95, 1180.0, -7.96875), q.v3(8.29, -840.19, 0.0), 270.0, true)?
+        for _ in 0..4 { step(mut cx, mut sv, 400.0, 0.0, false)?; assert stands(sv) }
     }
 }
 
-test "of a slope that is too steep the normal game hears as little as in C" {
+test "the normal game slides as in C, with its flaws" {
     provide { std.sys.Host } {
-        let cx = q.Ctx.new()
-        let org = q.v3(900.95734, -927.911, 792.03125)
-        let sv = thrown(mut cx, "lq_e1m4", org, q.Vec3 {}, 0.0, true)?
-        for (on, heard) in [(true, 8i32), (false, 0)] {
-            sv.ultraqooked = on
-            throw(mut sv, org, q.v3(14.36, -126.97, 0.0), true)
+        // It says nothing of a slope that is too steep. And whoever flies exactly along a wall at an angle may hang in the air.
+        for (map, org, vel, time, ultra, normal, hangs) in [
+            ("lq_e1m4", q.v3(900.95734, -927.911, 792.03125), q.v3(14.36, -126.97, 0.0), 1.0f32 / 72.0, 8i32, 0i32, false)
+            ("lq_e1m1", q.v3(368.16147, -126.08073, 131.69125), q.v3(-461.28143, 230.64072, -26.0), 0.01, 2, 2, true)
+        ] {
+            let cx = q.Ctx.new()
+            let sv = thrown(mut cx, map, org, vel, 0.0, false)?
             let wall = Trace {}
-            assert fly_move(mut cx, mut sv, 1, 1.0 / 72.0, mut wall)? == heard
+            assert fly_move(mut cx, mut sv, 1, time, mut wall)? == ultra && place_now(sv) != org
+            sv.ultraqooked = false
+            throw(mut sv, org, vel, false)
+            assert fly_move(mut cx, mut sv, 1, time, mut wall)? == normal && (place_now(sv) == org) == hangs
         }
     }
 }
@@ -468,6 +462,7 @@ test "an edge pushes nobody off a ledge" {
         // Above slime, above lava, above a pit, and where the floor ends behind the edge.
         for (map, org, vel, yaw, jump, frames) in [
             ("lq_e2m4", q.v3(558.86475, 574.23267, 184.03125), q.v3(-411.44214, 80.86178, 0.0), 182.23903f32, false, 216i32),
+            ("lq_e2m4", q.v3(558.86475, 574.23267, 184.03125), q.v3(-411.44214, 80.86178, 0.0), 182.23903, true, 60),
             ("lq_e1m7", q.v3(368.43384, 55.308105, -1087.9688), q.v3(874.19464, 6.4927325, 0.0), 7.056339, true, 144),
             ("lq_e0m6", q.v3(1643.0859, 179.20532, 56.03125), q.v3(699.6241, 398.77582, 0.0), 23.89925, false, 144)
             ("lq_e0m4", q.v3(862.00586, -2098.0798, 152.03125), q.v3(139.0925, -440.86325, 0.0), 291.25317, false, 144)
@@ -478,6 +473,22 @@ test "an edge pushes nobody off a ledge" {
             // At most a step lower.
             assert place_now(sv).z > org.z - 18.0 && sv.vm.f(1, progs.E_HEALTH) == 100.0
         }
+        // But a flight goes on where it is deep behind the edge.
+        for (map, org, vel) in [
+            ("lq_e1m2", q.v3(157.45119, 919.96875, 137.05205), q.v3(404.05734, 0.0, 212.39996))
+            ("lq_e3m1", q.v3(-70.39943, -1297.9417, 30.16565), q.v3(-456.25278, 158.88649, 250.79999))
+        ] {
+            let cx = q.Ctx.new()
+            let sv = thrown(mut cx, map, org, vel, 0.0, false)?
+            step(mut cx, mut sv, 0.0, 0.0, false)?
+            assert speed_now(sv) > flat_speed(vel) * 0.98
+        }
+        // Nor does a post in the lava stop anybody who flies over it.
+        let cx = q.Ctx.new()
+        let sv = thrown(mut cx, "lq_e1m7", q.v3(500.0, 16.0, -1000.0), q.v3(600.0, 0.0, 0.0), 0.0, false)?
+        let _ = new_thing(mut cx, mut sv, [("solid", "2"), ("origin", "518 16 -1024"), ("mins", "0 -200 0"), ("maxs", "8 -11 100")])?
+        step(mut cx, mut sv, 400.0, 0.0, false)?
+        assert speed_now(sv) > 500.0
     }
 }
 
@@ -526,7 +537,9 @@ test "a way that he only tries touches nothing" {
         for _ in 0..72 { step(mut cx, mut sv, 400.0, 0.0, false)? }
         assert place_now(sv).x < wall + 1.0 && sv.vm.f(1, progs.E_HEALTH) == 100.0
         // And what is solid he touches once in each frame, on foot and in a hop. This function of the game counts down.
-        let post: u32 = new_thing(mut cx, mut sv, [("solid", "2"), ("touch", "counter_use"), ("origin", "-3600 -2400 -740"), ("mins", "-32 -32 -24"), ("maxs", "32 32 64")])?
+        let post: u32 = new_thing(mut cx, mut sv, [
+            ("solid", "2"), ("touch", "counter_use"), ("origin", "-3600 -2400 -740"), ("mins", "-32 -32 -24"), ("maxs", "32 32 64")
+        ])?
         let count: u32 = sv.vm.field("count") ?? 0
         for (z, ground) in [(-743.96875f32, true), (-720.0, false)] {
             sv.vm.set_f(post, count, 1000.0)
@@ -544,7 +557,9 @@ test "his way ends where something kills him or sends him elsewhere, and no fiel
         for dmg in ["101", "1000"] {
             let cx = q.Ctx.new()
             let sv = thrown(mut cx, "lq_e3m6", from, q.v3(480.0, 0.0, 0.0), 0.0, true)?
-            let _ = new_thing(mut cx, mut sv, [("solid", "2"), ("touch", "hurt_touch"), ("dmg", "$dmg"), ("origin", "-3800 -2388 -760"), ("mins", "-8 -8 -8"), ("maxs", "8 8 8")])?
+            let _ = new_thing(mut cx, mut sv, [
+                ("solid", "2"), ("touch", "hurt_touch"), ("dmg", "$dmg"), ("origin", "-3800 -2388 -760"), ("mins", "-8 -8 -8"), ("maxs", "8 8 8")
+            ])?
             for _ in 0..60 { step(mut cx, mut sv, 400.0, 0.0, false)? }
             assert sv.vm.f(1, progs.E_HEALTH) <= 0.0 && std.f32.abs(place_now(sv).x + 3824.0) < 1.0
         }
@@ -553,7 +568,9 @@ test "his way ends where something kills him or sends him elsewhere, and no fiel
         let cx = q.Ctx.new()
         let sv = thrown(mut cx, "lq_e3m6", from, q.v3(480.0, 0.0, 0.0), 0.0, true)?
         let _ = new_thing(mut cx, mut sv, [("targetname", "there"), ("origin", "-3900 -2300 -740")])?
-        let _ = new_thing(mut cx, mut sv, [("solid", "2"), ("touch", "teleport_touch"), ("target", "there"), ("origin", "-3800 -2400 -756"), ("mins", "-8 -8 -8"), ("maxs", "8 8 8")])?
+        let _ = new_thing(mut cx, mut sv, [
+            ("solid", "2"), ("touch", "teleport_touch"), ("target", "there"), ("origin", "-3800 -2400 -756"), ("mins", "-8 -8 -8"), ("maxs", "8 8 8")
+        ])?
         for _ in 0..60 { step(mut cx, mut sv, 400.0, 0.0, false)? }
         assert std.f32.abs(place_now(sv).y + 2300.0) < 1.0
 
@@ -585,6 +602,11 @@ test "a bevelled edge does not brake a runner, and a slanted ceiling no hop" {
             step(mut cx, mut sv, forward, side, false)?
             assert speed_now(sv) > flat_speed(vel) * 0.98
         }
+        // But a wall that leans over is a wall. He does not dive along it at full speed.
+        let cx = q.Ctx.new()
+        let sv = thrown(mut cx, "lq_e2m2", q.v3(177.53447, 616.6434, 199.75511), q.v3(-229.3404, -409.3786, 74.54965), 181.0, false)?
+        for _ in 0..4 { step(mut cx, mut sv, 400.0, 0.0, false)? }
+        assert place_now(sv).z > 190.0
     }
 }
 
@@ -595,6 +617,11 @@ test "he slips round an edge at an angle too" {
             ("lq_e2m2", q.v3(94.7485, -456.03125, 228.87712), q.v3(476.83713, 0.0, 0.0), 61.9, 400.0),
             ("lq_e2m2", q.v3(782.2, -1096.0312, 400.9), q.v3(371.0, 20.0, -11.0), 0.0, 0.0),
             ("lq_e1m1", q.v3(203.5, 1243.5, 89.0), q.v3(-84.0, 572.0, 137.0), 0.0, 0.0)
+            // Where behind the edge a step begins that is bevelled, and where the wall beside him is near.
+            ("lq_e1m1", q.v3(1212.4302, -109.77405, 5.48804), q.v3(83.23516, -522.4107, 225.55554), 279.0528, 400.0)
+            ("lq_e1m1", q.v3(1276.7599, -208.03125, 212.3831), q.v3(484.71478, 0.0, -233.33337), 10.716448, 400.0)
+            // Along a wall that he presses against, to a pillar in front of it.
+            ("start", q.v3(-66.0, -911.96875, -23.0), q.v3(430.0, 0.0, 0.0), 335.0, 400.0)
         ] {
             let cx = q.Ctx.new()
             let sv = thrown(mut cx, map, org, vel, yaw, false)?
@@ -660,6 +687,12 @@ test "he stands on a step that he has climbed, and what is too high stops him" {
         // Even if he has met it only at the very end of his way.
         let (far, vel, on) = meets(0.0, 20.0, -200.0, 200.0, 0.0, q.v3(144.5, 460.0, -11.0))?
         assert on && near(far.z, 20.0) && vel == q.v3(144.5, 460.0, 0.0)
+        // Or if he stands right before it already.
+        let cx = q.Ctx.new()
+        let sv = facing(mut cx, 0.0, 20.0, -200.0, 200.0, 0.0, q.Vec3 {})?
+        throw(mut sv, HERE.add(q.v3(1.96875, 0.0, 0.0)), q.v3(480.0, 0.0, -11.0), true)
+        ultra_walk(mut cx, mut sv, 1)?
+        assert near(place_now(sv).x, HERE.x + 1.96875 + way) && speed_now(sv) == 480.0
         // Along what is too high he slides, as in every Quake.
         for (up, vx, vy, vz) in [(0.0f32, 300.0f32, 300.0f32, 0.0f32), (0.0, 160.0, 452.0, 0.0), (30.0, 300.0, 300.0, 100.0)] {
             let (far, vel, on) = meets(0.0, up + 25.0, -200.0, 200.0, up, q.v3(vx, vy, if up == 0.0 { -11.0 } else { vz }))?
@@ -683,6 +716,12 @@ test "below a beam he ducks no deeper than he has to, and only in a hop" {
         // Whoever jumps up at it wants up.
         let (far, vel, _) = meets(86.0, 300.0, -200.0, 200.0, 40.0, q.v3(200.0, 0.0, 270.0))?
         assert near(far.x, 2.0) && near(far.z, 270.0 / 72.0) && vel == q.v3(0.0, 0.0, 270.0)
+        // Whoever has only just run off a ledge is still on foot.
+        let cx = q.Ctx.new()
+        let sv = facing(mut cx, 86.0, 300.0, -200.0, 200.0, 40.0, q.v3(480.0, 0.0, 0.0))?
+        set_flag(mut sv, 1, q.FL_ONGROUND)
+        ultra_walk(mut cx, mut sv, 1)?
+        assert near(place_now(sv).x, HERE.x + 2.0)
     }
 }
 
@@ -699,6 +738,12 @@ test "a post that hides less than half of him does not stop him, and he goes no 
                 assert near(far.x, 480.0 / 72.0) && aside > hidden && aside < hidden + 2.1 && vel == q.v3(480.0, 0.0, 0.0)
             }
         }
+        // Nor into a nook that ends behind the post.
+        let cx = q.Ctx.new()
+        let sv = facing(mut cx, 0.0, 300.0, -200.0, -11.0, 0.0, q.v3(480.0, 0.0, -11.0))?
+        let _ = new_thing(mut cx, mut sv, [("solid", "2"), ("origin", "-3650 -2400 -768"), ("mins", "40 -200 0"), ("maxs", "50 200 300")])?
+        ultra_walk(mut cx, mut sv, 1)?
+        assert near(place_now(sv).y, HERE.y) && speed_now(sv) == 0.0
         // Whoever only walks against it is helped past the last two units on foot, as in 1996, but not in the air.
         for up in [0.0f32, 40.0] {
             let cx = q.Ctx.new()
@@ -771,6 +816,43 @@ test "a hop pushes only whoever wants to go on, and slows nobody down" {
             throw(mut sv, org, q.v3(speed, 0.0, 0.0), true)
             step(mut cx, mut sv, forward, 0.0, true)?
             assert !stands(sv) && speed_now(sv) > least && speed_now(sv) < most
+        }
+    }
+}
+
+test "a door that opens by itself is open when he gets there, and in the normal game he has to wait for it" {
+    provide { std.sys.Host } {
+        // 0: the normal game. 1: the mode. 2: a door that each touch turns round, for which the mode does nothing. 3: so fast and so near that
+        // the door has to hurry.
+        for (kind, away, speed) in [(0i32, 446.0f32, 320.0f32), (1, 446.0, 480.0), (2, 446.0, 480.0), (3, 210.0, 950.0)] {
+            let cx = q.Ctx.new()
+            // East of the door, whose two halves slide apart. Not towards the middle, where they part first.
+            let sv = runner(mut cx, "lq_e1m7", kind > 0, q.v3(-2055.0 + away, -2690.0, -1062.0), 180.0)?
+            let door: u32 = 0
+            for e in 2..sv.vm.num_edicts {
+                if !sv.vm.free[e] && sv.vm.s(e, progs.E_CLASSNAME) == "door" && sv.vm.v(e, progs.E_ABSMAX).x == -2055.0 { door = e }
+            }
+            assert door != 0
+            let first: u32 = sv.vm.u(door, progs.E_OWNER)
+            if kind == 2 { sv.vm.set_f(first, progs.E_SPAWNFLAGS, 32.0) }
+            let shut: q.Vec3 = sv.vm.v(door, progs.E_ORIGIN)
+            sv.vm.set_v(1, progs.E_VELOCITY, q.v3(speed * -1.0, 0.0, 0.0))
+            let least: f32 = 1.0e9
+            let opened: f32 = 0.0
+            for _ in 0..90 {
+                if sv.vm.v(1, progs.E_ORIGIN).x < -2110.0 { break }
+                step(mut cx, mut sv, 400.0, 0.0, kind > 0)?
+                least = std.f32.min(least, speed_now(sv))
+                if opened == 0.0 && sv.vm.v(door, progs.E_ORIGIN) != shut { opened = sv.vm.v(1, progs.E_ORIGIN).x + 2055.0 }
+            }
+            if kind == 1 || kind == 3 {
+                // Early enough, but not from the other end of the room.
+                assert least > speed - 1.0
+                assert opened > 150.0 && opened < 300.0
+            } else {
+                assert least < 50.0
+                assert opened < 76.0
+            }
         }
     }
 }

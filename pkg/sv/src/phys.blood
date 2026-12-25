@@ -128,6 +128,7 @@ fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -
     let primal = original
     let planes: [q.Vec3; 5] = [q.Vec3 {}; 5]
     let numplanes: u32 = 0
+    let last = q.Vec3 {}
     let time_left: f32 = time
 
     for _ in 0..4 {
@@ -164,6 +165,13 @@ fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -
         impact(mut cx, mut sv, e, hit)?
         if sv.vm.free[e] { break }
         time_left -= time_left * tr.fraction
+
+        // He moves along this wall already, but floats are not exact at one that stands at an angle. A little away from it, as in Quake 3.
+        if sv.ultraqooked && tr.normal == last {
+            sv.vm.set_v(e, progs.E_VELOCITY, sv.vm.v(e, progs.E_VELOCITY).add(tr.normal))
+            continue
+        }
+        last = tr.normal
 
         if numplanes >= MAX_CLIP_PLANES {
             sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {})
