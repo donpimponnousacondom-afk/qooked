@@ -1,0 +1,460 @@
+// Reads baseline JPEG pictures (ITU-T T.81: 8 bits, Huffman, one scan, one or three components) for the new pictures of
+// materials_new.blood: a skin of 2000x2000 takes 12 MB as a .tga and about 1 MB as a .jpg. Progressive, arithmetic and CMYK files
+// are refused. Colours and the upsampling of halved colour planes are computed as libjpeg does them; the inverse DCT is the integer
+// form of the transform of Loeffler, Ligtenberg and Moschytz with 12 bits behind the point, as in stb_image (public domain).
+namespace render
+
+/// The places of the 64 numbers of a block in the order in which a file holds them.
+const JPEG_ORDER: [u8; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10
+    17, 24, 32, 25, 18, 11, 4, 5
+    12, 19, 26, 33, 40, 48, 41, 34
+    27, 20, 13, 6, 7, 14, 21, 28
+    35, 42, 49, 56, 57, 50, 43, 36
+    29, 22, 15, 23, 30, 37, 44, 51
+    58, 59, 52, 45, 38, 31, 39, 46
+    53, 60, 61, 54, 47, 55, 62, 63
+]
+
+/// One Huffman code.
+struct JpegHuff {
+    /// By the next 9 bits: the length of the code times 256 plus its symbol, or 0 for a longer code.
+    fast: Vec<u16> = []
+    /// For the coefficients: where a code and its value both fit into 9 bits, value * 256 + zeros before it * 16 + bits, else 0.
+    both: Vec<i16> = []
+    /// For codes of n bits: the first 16 bits that no code of n bits or less begins.
+    end: [u32; 17] = [0; 17]
+    /// Added to a code of n bits it gives its place in `symbols`.
+    first: [i32; 17] = [0; 17]
+    symbols: Vec<u8> = []
+}
+
+/// The entropy coded data, bit by bit.
+struct JpegBits {
+    /// The next byte.
+    at: u64
+    /// The next bits, the first one highest, and how many of them there are.
+    next: u64 = 0
+    have: u64 = 0
+    /// A marker was met: from here on there are only zeros.
+    done: bool = false
+}
+
+@derive(Copy)
+struct JpegComp {
+    id: u32
+    /// Blocks in one MCU, across and down.
+    hs: u64
+    vs: u64
+    /// Its table of quantisation, and its Huffman codes: 0..3 for the first number of a block, 4..7 for the others.
+    q: u64
+    dc: u64 = 0
+    ac: u64 = 4
+}
+
+/// What the segments before the scan told.
+struct JpegHead {
+    w: u64 = 0
+    h: u64 = 0
+    /// MCUs between restart markers, or 0.
+    restart: u64 = 0
+    comps: Vec<JpegComp> = []
+    /// Four tables of 64, in file order.
+    quant: Vec<i32> = []
+    huffs: Vec<JpegHuff> = []
+}
+
+/// The marker at `at`, and where the data of its segment begin and end.
+fn jpeg_segment(d: [u8], at: u64) -> Option<(u32, u64, u64)> {
+    let i: u64 = at
+    if i >= d.len() || d[i] != 0xff { return .None }
+    while i < d.len() && d[i] == 0xff { i += 1 }
+    if i + 2 >= d.len() { return .None }
+    let n: u64 = d[i + 1].to_u64() << 8 | d[i + 2].to_u64()
+    if n < 2 || i + 1 + n > d.len() { return .None }
+    .Some((d[i].to_u32(), i + 3, i + 1 + n))
+}
+
+/// Width and height that the header of a .jpg names, if it is a baseline one of at most NEW_MOST pixels each way.
+pub fn jpeg_size(d: [u8]) -> Option<(u32, u32)> {
+    if d.len() < 4 || d[0] != 0xff || d[1] != 0xd8 { return .None }
+    let at: u64 = 2
+    loop {
+        let .Some(s) = jpeg_segment(d, at) else { return .None }
+        if s.0 == 0xc0 || s.0 == 0xc1 {
+            if s.2 - s.1 < 6 || d[s.1] != 8 { return .None }
+            let h: u32 = d[s.1 + 1].to_u32() << 8 | d[s.1 + 2].to_u32()
+            let w: u32 = d[s.1 + 3].to_u32() << 8 | d[s.1 + 4].to_u32()
+            if w == 0 || h == 0 || w > NEW_MOST || h > NEW_MOST { return .None }
+            return .Some((w, h))
+        }
+        if s.0 == 0xda || s.0 == 0xd9 { return .None }
+        at = s.2
+    }
+}
+
+/// A code from how many there are of each length 1..16, and their symbols in order.
+fn jpeg_huff(counts: [u8], symbols: [u8]) -> Option<JpegHuff> {
+    let h: JpegHuff = JpegHuff {}
+    for _ in 0u32..512 {
+        h.fast.push(0)
+        h.both.push(0)
+    }
+    h.symbols.push_bytes(symbols)
+    let code: u32 = 0
+    let k: u64 = 0
+    for n in 1u32..17 {
+        let len: u64 = n.to_u64()
+        h.first[len] = k.to_i32() - code.to_i32()
+        for _ in 0u32..counts[len - 1].to_u32() {
+            if k >= symbols.len() || code >= 1u32 << n { return .None }
+            if n <= 9 {
+                let from: u64 = (code << (9 - n)).to_u64()
+                let entry: u16 = (n << 8 | symbols[k].to_u32()).to_u16()
+                for i in from..from + (1u64 << (9 - len)) { h.fast[i] = entry }
+            }
+            code += 1
+            k += 1
+        }
+        h.end[len] = code << (16 - n)
+        code <<= 1
+    }
+    for i in 0u64..512 {
+        let f: u32 = h.fast[i].to_u32()
+        if f == 0 { continue }
+        let n: u32 = f >> 8
+        let size: u32 = f & 15
+        if size == 0 || n + size > 9 { continue }
+        let v: i32 = (((i.to_u32() << n) & 511) >> (9 - size)).to_i32()
+        let half: i32 = 1i32 << (size.to_i32() - 1)
+        if v < half { v = v - 2 * half + 1 }
+        if v >= -128 && v <= 127 { h.both[i] = (v * 256 + (((f >> 4) & 15) * 16 + n + size).to_i32()).to_i16() }
+    }
+    .Some(h)
+}
+
+@overflow(wrap)
+fn jpeg_fill(mut b: JpegBits, d: [u8]) {
+    while b.have <= 56 {
+        let v: u64 = 0
+        if !b.done && b.at < d.len() {
+            v = d[b.at].to_u64()
+            if v != 0xff {
+                b.at += 1
+            } else if b.at + 1 < d.len() && d[b.at + 1] == 0 {
+                b.at += 2
+            } else {
+                b.done = true
+                v = 0
+            }
+        }
+        b.next |= v << (56 - b.have)
+        b.have += 8
+    }
+}
+
+/// The next symbol, or 256 for a code there is none for. At least 16 bits have to be there.
+@overflow(wrap)
+fn jpeg_symbol(mut b: JpegBits, h: JpegHuff) -> u32 {
+    let f: u32 = h.fast[b.next >> 55].to_u32()
+    if f != 0 {
+        let n: u64 = (f >> 8).to_u64()
+        b.next <<= n
+        b.have -= n
+        return f & 255
+    }
+    let code: u32 = (b.next >> 48).to_u32()
+    for n in 10u64..17 {
+        if code < h.end[n] {
+            let at: i32 = (code >> (16 - n).to_u32()).to_i32() + h.first[n]
+            if at < 0 || at.to_u64() >= h.symbols.len() { return 256 }
+            b.next <<= n
+            b.have -= n
+            return h.symbols[at.to_u64()].to_u32()
+        }
+    }
+    256
+}
+
+/// A value of 1..15 bits as JPEG writes it: those below the half are negative.
+@overflow(wrap)
+fn jpeg_value(mut b: JpegBits, n: u64) -> i32 {
+    let v: i32 = (b.next >> (64 - n)).to_i32()
+    b.next <<= n
+    b.have -= n
+    let half: i32 = 1i32 << (n.to_i32() - 1)
+    if v < half { v - 2 * half + 1 } else { v }
+}
+
+/// Reads one block into `c`, in the order of the pixels and multiplied out. `.None`: broken. True: only the first number is not zero.
+@overflow(wrap)
+fn jpeg_block(mut b: JpegBits, d: [u8], dc: JpegHuff, ac: JpegHuff, q: [i32], mut last: i32, mut c: [i32; 64]) -> Option<bool> {
+    if b.have < 32 { jpeg_fill(mut b, d) }
+    let t: u32 = jpeg_symbol(mut b, dc)
+    if t > 15 { return .None }
+    if t > 0 { last += jpeg_value(mut b, t.to_u64()) }
+    c = [0; 64]
+    c[0] = last * q[0]
+    let flat: bool = true
+    let k: u64 = 1
+    while k < 64 {
+        if b.have < 32 { jpeg_fill(mut b, d) }
+        let r: i32 = ac.both[b.next >> 55].to_i32()
+        if r != 0 {
+            k += ((r >> 4) & 15).to_u64()
+            let n: u64 = (r & 15).to_u64()
+            b.next <<= n
+            b.have -= n
+            if k > 63 { return .None }
+            c[JPEG_ORDER[k].to_u64()] = (r >> 8) * q[k]
+        } else {
+            let s: u32 = jpeg_symbol(mut b, ac)
+            if s > 255 { return .None }
+            let n: u64 = (s & 15).to_u64()
+            if n == 0 {
+                if s != 0xf0 { break }
+                k += 16
+                continue
+            }
+            k += (s >> 4).to_u64()
+            if k > 63 { return .None }
+            c[JPEG_ORDER[k].to_u64()] = jpeg_value(mut b, n) * q[k]
+        }
+        flat = false
+        k += 1
+    }
+    .Some(flat)
+}
+
+/// Half of the transform of eight numbers: the even part in 0..3, the odd part in 4..7.
+@overflow(wrap)
+fn jpeg_half(s0: i32, s1: i32, s2: i32, s3: i32, s4: i32, s5: i32, s6: i32, s7: i32) -> [i32; 8] {
+    let p: i32 = (s2 + s6) * 2217
+    let e2: i32 = p - s6 * 7567
+    let e3: i32 = p + s2 * 3135
+    let e0: i32 = (s0 + s4) * 4096
+    let e1: i32 = (s0 - s4) * 4096
+    let p3: i32 = s7 + s3
+    let p4: i32 = s5 + s1
+    let p5: i32 = (p3 + p4) * 4816
+    let r1: i32 = p5 - (s7 + s1) * 3685
+    let r2: i32 = p5 - (s5 + s3) * 10497
+    let r3: i32 = 0 - p3 * 8034
+    let r4: i32 = 0 - p4 * 1597
+    [e0 + e3, e1 + e2, e1 - e2, e0 - e3, s7 * 1223 + r1 + r3, s5 * 8410 + r2 + r4, s3 * 12586 + r2 + r3, s1 * 6149 + r1 + r4]
+}
+
+@overflow(wrap)
+fn jpeg_clamp(v: i32) -> u8 { if v < 0 { 0 } else if v > 255 { 255 } else { v.to_u8() } }
+
+/// A block back into pixels, written at `at` into a plane that is `stride` wide.
+@overflow(wrap)
+fn jpeg_idct(c: [i32; 64], mut out: Vec<u8>, at: u64, stride: u64) {
+    let v: [i32; 64] = [0; 64]
+    for i in 0u64..8 {
+        if (c[i + 8] | c[i + 16] | c[i + 24] | c[i + 32] | c[i + 40] | c[i + 48] | c[i + 56]) == 0 {
+            let same: i32 = c[i] * 4
+            for y in 0u64..8 { v[y * 8 + i] = same }
+            continue
+        }
+        let x: [i32; 8] = jpeg_half(c[i], c[i + 8], c[i + 16], c[i + 24], c[i + 32], c[i + 40], c[i + 48], c[i + 56])
+        for n in 0u64..4 {
+            v[n * 8 + i] = (x[n] + 512 + x[7 - n]) >> 10
+            v[(7 - n) * 8 + i] = (x[n] + 512 - x[7 - n]) >> 10
+        }
+    }
+    for y in 0u64..8 {
+        let s: u64 = y * 8
+        let x: [i32; 8] = jpeg_half(v[s], v[s + 1], v[s + 2], v[s + 3], v[s + 4], v[s + 5], v[s + 6], v[s + 7])
+        let row: u64 = at + y * stride
+        for n in 0u64..4 {
+            // Rounded, and 128 up.
+            let e: i32 = x[n] + 65536 + (128 << 17)
+            out[row + n] = jpeg_clamp((e + x[7 - n]) >> 17)
+            out[row + 7 - n] = jpeg_clamp((e - x[7 - n]) >> 17)
+        }
+    }
+}
+
+fn jpeg_zeros(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(n)
+    out.resize_u8(n, 0)
+    out
+}
+
+/// The planes of the components from the scan that begins at `from`, each whole MCUs large.
+fn jpeg_scan(d: [u8], from: u64, head: JpegHead, hmax: u64, vmax: u64) -> Option<Vec<Vec<u8>>> {
+    let across: u64 = (head.w + 8 * hmax - 1) / (8 * hmax)
+    let down: u64 = (head.h + 8 * vmax - 1) / (8 * vmax)
+    let planes: Vec<Vec<u8>> = []
+    for c in head.comps { planes.push(jpeg_zeros(across * c.hs * 8 * down * c.vs * 8)) }
+    let b: JpegBits = JpegBits { at: from }
+    let last: [i32; 3] = [0; 3]
+    let c: [i32; 64] = [0; 64]
+    for mcu in 0..across * down {
+        if head.restart > 0 && mcu > 0 && mcu % head.restart == 0 {
+            let at: u64 = b.at
+            while at + 1 < d.len() && !(d[at] == 0xff && d[at + 1] >= 0xd0 && d[at + 1] <= 0xd7) { at += 1 }
+            b = JpegBits { at: at + 2 }
+            last = [0; 3]
+        }
+        let mx: u64 = mcu % across
+        let my: u64 = mcu / across
+        for n in 0..head.comps.len() {
+            let cp: JpegComp = head.comps[n]
+            let stride: u64 = across * cp.hs * 8
+            let q: [i32] = head.quant.view_of()[cp.q * 64..cp.q * 64 + 64]
+            for part in 0..cp.hs * cp.vs {
+                let .Some(flat) = jpeg_block(mut b, d, head.huffs[cp.dc], head.huffs[cp.ac], q, mut last[n], mut c) else { return .None }
+                let at: u64 = (my * cp.vs + part / cp.hs) * 8 * stride + (mx * cp.hs + part % cp.hs) * 8
+                if flat {
+                    let v: u8 = jpeg_clamp((c[0] + 1028) >> 3)
+                    for y in 0u64..8 {
+                        for x in 0u64..8 { planes[n][at + y * stride + x] = v }
+                    }
+                } else {
+                    jpeg_idct(c, mut planes[n], at, stride)
+                }
+            }
+        }
+    }
+    .Some(planes)
+}
+
+/// One row of a plane at the full width `w`. A halved plane is read linearly between its samples, three parts of the near one and
+/// one of the far one, as libjpeg's "fancy upsampling" does.
+@overflow(wrap)
+fn jpeg_row(p: [u8], stride: u64, hr: u64, vr: u64, y: u64, w: u64, h: u64, mut out: Vec<u8>) {
+    out.clear()
+    let near: u64 = y / vr
+    if hr == 1 && vr == 1 {
+        out.push_bytes(p[near * stride..near * stride + w])
+        return
+    }
+    let cw: u64 = (w + hr - 1) / hr
+    let ch: u64 = (h + vr - 1) / vr
+    let far: u64 = if vr == 1 { near } else if y % 2 == 0 { if near > 0 { near - 1 } else { 0 } } else { std.num.min(near + 1, ch - 1) }
+    for x in 0..w {
+        let i: u64 = x / hr
+        let j: u64 = if hr == 1 { i } else if x % 2 == 0 { if i > 0 { i - 1 } else { 0 } } else { std.num.min(i + 1, cw - 1) }
+        let here: u32 = 3 * p[near * stride + i].to_u32() + p[far * stride + i].to_u32()
+        let there: u32 = 3 * p[near * stride + j].to_u32() + p[far * stride + j].to_u32()
+        out.push(((3 * here + there + (if x % 2 == 0 { 8u32 } else { 7u32 })) >> 4).to_u8())
+    }
+}
+
+/// The segments up to the scan, then the picture.
+fn jpeg_read(d: [u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let .Some(size) = jpeg_size(d) else { return .None }
+    let head: JpegHead = JpegHead { w: size.0.to_u64(), h: size.1.to_u64() }
+    for _ in 0u32..256 { head.quant.push(0) }
+    for _ in 0u32..8 { head.huffs.push(JpegHuff {}) }
+    let at: u64 = 2
+    loop {
+        let .Some(s) = jpeg_segment(d, at) else { return .None }
+        at = s.2
+        let body: [u8] = d[s.1..s.2]
+        if s.0 == 0xdb {
+            let i: u64 = 0
+            while i < body.len() {
+                let wide: u64 = (body[i] >> 4).to_u64()
+                let table: u64 = (body[i] & 15).to_u64()
+                if wide > 1 || table > 3 || i + 1 + 64 * (wide + 1) > body.len() { return .None }
+                i += 1
+                for k in 0u64..64 {
+                    let v: i32 = body[i].to_i32()
+                    head.quant[table * 64 + k] = if wide == 1 { v * 256 + body[i + 1].to_i32() } else { v }
+                    i += wide + 1
+                }
+            }
+        } else if s.0 == 0xc4 {
+            let i: u64 = 0
+            while i < body.len() {
+                let kind: u64 = (body[i] >> 4).to_u64()
+                let table: u64 = (body[i] & 15).to_u64()
+                if kind > 1 || table > 3 || i + 17 > body.len() { return .None }
+                let n: u64 = 0
+                for k in 0u64..16 { n += body[i + 1 + k].to_u64() }
+                if n > 256 || i + 17 + n > body.len() { return .None }
+                let .Some(code) = jpeg_huff(body[i + 1..i + 17], body[i + 17..i + 17 + n]) else { return .None }
+                head.huffs[kind * 4 + table] = move code
+                i += 17 + n
+            }
+        } else if s.0 == 0xdd {
+            if body.len() < 2 { return .None }
+            head.restart = body[0].to_u64() << 8 | body[1].to_u64()
+        } else if s.0 == 0xc0 || s.0 == 0xc1 {
+            let n: u64 = if body.len() >= 6 { body[5].to_u64() } else { 0 }
+            if n != 1 && n != 3 || body.len() < 6 + 3 * n || head.comps.len() > 0 { return .None }
+            for k in 0..n {
+                let hs: u64 = (body[7 + 3 * k] >> 4).to_u64()
+                let vs: u64 = (body[7 + 3 * k] & 15).to_u64()
+                let q: u64 = body[8 + 3 * k].to_u64()
+                if hs < 1 || hs > 2 || vs < 1 || vs > 2 || q > 3 { return .None }
+                // A picture of one component is not interleaved: its MCU is one block.
+                head.comps.push(JpegComp { id: body[6 + 3 * k].to_u32(), hs: if n == 1 { 1 } else { hs }, vs: if n == 1 { 1 } else { vs }, q })
+            }
+        } else if s.0 == 0xda {
+            let n: u64 = head.comps.len()
+            if n == 0 || body.len() < 1 + 2 * n || body[0].to_u64() != n { return .None }
+            for k in 0..n {
+                let tables: u64 = body[2 + 2 * k].to_u64()
+                if body[1 + 2 * k].to_u32() != head.comps[k].id || tables >> 4 > 3 || tables & 15 > 3 { return .None }
+                head.comps[k].dc = tables >> 4
+                head.comps[k].ac = 4 + (tables & 15)
+                if head.huffs[head.comps[k].dc].fast.len() == 0 || head.huffs[head.comps[k].ac].fast.len() == 0 { return .None }
+            }
+            break
+        } else if s.0 >= 0xc2 && s.0 <= 0xcf && s.0 != 0xc8 || s.0 == 0xd9 {
+            // Progressive, lossless or arithmetic, or no scan at all.
+            return .None
+        }
+    }
+    let hmax: u64 = 1
+    let vmax: u64 = 1
+    for c in head.comps {
+        hmax = std.num.max(hmax, c.hs)
+        vmax = std.num.max(vmax, c.vs)
+    }
+    let .Some(planes) = jpeg_scan(d, at, head, hmax, vmax) else { return .None }
+    .Some((size.0, size.1, jpeg_colours(planes, head, hmax, vmax)))
+}
+
+/// RGBA from the planes, alpha 0.
+@overflow(wrap)
+fn jpeg_colours(planes: Vec<Vec<u8>>, head: JpegHead, hmax: u64, vmax: u64) -> Vec<u8> {
+    let w: u64 = head.w
+    let h: u64 = head.h
+    let out: Vec<u8> = jpeg_zeros(w * h * 4)
+    let rows: Vec<Vec<u8>> = []
+    for _ in 0..planes.len() { rows.push(Vec.with_capacity(w)) }
+    let across: u64 = (w + 8 * hmax - 1) / (8 * hmax)
+    for y in 0..h {
+        for n in 0..planes.len() {
+            let c: JpegComp = head.comps[n]
+            jpeg_row(planes[n].view_of(), across * c.hs * 8, hmax / c.hs, vmax / c.vs, y, w, h, mut rows[n])
+        }
+        let at: u64 = y * w * 4
+        if planes.len() == 1 {
+            for x in 0..w {
+                let v: u8 = rows[0][x]
+                out[at + x * 4] = v
+                out[at + x * 4 + 1] = v
+                out[at + x * 4 + 2] = v
+            }
+            continue
+        }
+        for x in 0..w {
+            let l: i32 = rows[0][x].to_i32()
+            let u: i32 = rows[1][x].to_i32() - 128
+            let v: i32 = rows[2][x].to_i32() - 128
+            out[at + x * 4] = jpeg_clamp(l + ((91881 * v + 32768) >> 16))
+            out[at + x * 4 + 1] = jpeg_clamp(l + ((32768 - 22554 * u - 46802 * v) >> 16))
+            out[at + x * 4 + 2] = jpeg_clamp(l + ((116130 * u + 32768) >> 16))
+        }
+    }
+    out
+}
+
+/// RGBA from the top row on of a baseline .jpg, or `.None` if it is broken or of another kind. A JPEG has no alpha: it is 0.
+pub fn read_jpeg(d: [u8]) -> Option<(u32, u32, Vec<u8>)> { jpeg_read(d) }
