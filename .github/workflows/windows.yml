@@ -85,7 +85,10 @@ jobs:
           git diff --stat
           blood build qooked.main --release -o dist/qooked.exe
           if ($LASTEXITCODE) { exit 1 }
-          Get-ChildItem dist | Format-Table Name, Length
+          # A player without a window, for the trials of network games.
+          blood build qooked.mp.main --release -o player/mp.exe
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem dist, player | Format-Table Name, Length
       - name: What the program asks of Windows
         run: |
           $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find '**\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
@@ -96,6 +99,8 @@ jobs:
           "runtime=$([bool]($all -match 'VCRUNTIME140'))" | Tee-Object dist/runtime.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: program, path: dist, if-no-files-found: error, retention-days: 7 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: player, path: player, if-no-files-found: error, retention-days: 7 }
 
   test:
     name: Test
@@ -163,14 +168,16 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: { part: [play, title, mode, window, errors, measure] }
+      matrix: { part: [play, title, mode, net, server, window, errors, measure] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: zip, path: zip }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: player, path: player }
       - shell: pwsh
-        run: tools/release/windows/try.ps1 -Part ${{ matrix.part }} -Zip (Get-ChildItem zip/*.zip).FullName -Out pictures
+        run: tools/release/windows/try.ps1 -Part ${{ matrix.part }} -Zip (Get-ChildItem zip/*.zip).FullName -Out pictures -Player player/mp.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: "try-${{ matrix.part }}", path: pictures, if-no-files-found: ignore, retention-days: 7 }
