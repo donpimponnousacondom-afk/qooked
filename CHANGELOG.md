@@ -17,7 +17,8 @@ A trial version, for Linux and Windows 11. Games with others on Windows end as t
 
 - Windows: marked text in the window of a server, or the key Pause there, stopped the game for all its players, and the X then ended it without a goodbye. Now the game goes on.
 - Windows: whoever signs out, or shuts the computer down, while others play on his server or in his game no longer leaves them waiting: they are told at once.
-- Windows: a server lost its text when PowerShell led it into a file. Letters that Quake's font does not have, as ü, arrive as question marks when they are typed in the window of a server.
+- Windows: started from PowerShell with `> server.txt`, a server had no window and its text was lost. Now it has its window and `server.log`. The file itself stays empty, because PowerShell gives a program with windows nothing to write to: `| Out-File server.txt` fills it.
+- Windows: letters that Quake's font does not have, as ü, arrive as question marks when they are typed in the window of a server.
 - ULTRAQOOKED: whoever jumps down onto a lift that sinks keeps his health in more cases. In the mode a lift goes half as fast again, and the landing did not count that.
 - Linux: on a desktop with Wayland, two sizes of the window within a moment made it go to and fro between them without end.
 
