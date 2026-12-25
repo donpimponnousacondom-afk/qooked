@@ -23,11 +23,18 @@ pub fn Mixer.mix(mut m: Mixer, mut out: [f32]) {
 
 priv fn Mixer.block(mut m: Mixer, mut out: [f32], n: u64) {
     std.slice.fill(mut out, 0.0)
+    m.duck.hear(m.music, n)
     for i in 0..m.total {
         if m.chans[i].sfx < 0 { continue }
         let s: u64 = m.chans[i].sfx.to_u64()
-        paint_channel(mut m.chans[i], m.sfx[s].data.view_of(), m.sfx[s].loopstart, m.painted, mut out, n)
+        if m.chans[i].ent == EARS {
+            paint_channel(mut m.chans[i], m.sfx[s].data.view_of(), m.sfx[s].loopstart, m.painted, mut m.duck.loops[0..n * 2], n)
+            m.duck.used = true
+        } else {
+            paint_channel(mut m.chans[i], m.sfx[s].data.view_of(), m.sfx[s].loopstart, m.painted, mut out, n)
+        }
     }
+    m.duck.pour(mut out, n)
     m.sfx_tail.paint(mut out, n)
     m.reverb.apply(mut out, n)
     m.water.apply(mut out, n)
@@ -92,6 +99,60 @@ priv fn paint_ramp(mut out: [f32], src: [f32], l: f32, r: f32, dl: f32, dr: f32)
         out[i * 2] += src[i] * (l + dl * t)
         out[i * 2 + 1] += src[i] * (r + dr * t)
     }
+}
+
+/// Every kick of the music pushes the loops at the player's ears down for a moment, so that both are heard: the wind roars between the beats.
+/// A kick is what is suddenly much louder around 200 Hz than the last second was. A bass that goes on is none.
+pub struct Duck {
+    priv low: f32 = 0.0
+    priv lower: f32 = 0.0
+    /// How loud it is there on average, and the last kick: it fades from 1 to 0.
+    priv mean: f32 = 0.0
+    priv kick: f32 = 0.0
+    /// One round of the loops, whether there is any, and their gain at the end of the last round.
+    priv loops: Vec<f32>
+    priv used: bool = false
+    priv gain: f32 = 1.0
+}
+
+/// At a hard kick the loops keep this much: 6 dB less.
+priv const DUCKED: f32 = 0.5
+
+pub fn Duck.new() -> Duck { Duck { loops: Vec.filled(BLOCK * 2, 0.0) } }
+
+/// Listens to the `n` samples of music that come next.
+priv fn Duck.hear(mut d: Duck, u: Music, n: u64) {
+    let loud: f32 = 0.0
+    if u.playing && u.gain > 0.0 {
+        let per: f64 = -2.0 * std.f64.PI / u.rate.to_f64()
+        let a: f32 = (1.0 - std.f64.exp(350.0 * per)).to_f32()
+        let b: f32 = (1.0 - std.f64.exp(100.0 * per)).to_f32()
+        for i in 0..std.num.min(n, u.fill) {
+            let j: u64 = ((u.head + i) & (u.size - 1)) * 2
+            let x: f32 = u.ring[j] + u.ring[j + 1]
+            d.low += a * (x - d.low)
+            d.lower += b * (x - d.lower)
+            loud = std.f32.max(loud, std.f32.abs(d.low - d.lower))
+        }
+    }
+    let dt: f64 = n.to_f64() / u.rate.to_f64()
+    d.mean += (loud - d.mean) * (1.0 - std.f64.exp(dt / -0.7)).to_f32()
+    let hit: f32 = std.f32.clamp((loud / std.f32.max(d.mean, 0.01) - 1.4) / 0.8, 0.0, 1.0)
+    d.kick = std.f32.max(hit, d.kick * std.f64.exp(dt / -0.09).to_f32())
+}
+
+/// Adds the loops of this round to `out`. The gain glides, so that nothing steps.
+priv fn Duck.pour(mut d: Duck, mut out: [f32], n: u64) {
+    let to: f32 = 1.0 - (1.0 - DUCKED) * d.kick
+    if d.used {
+        let step: f32 = (to - d.gain) / n.to_f32()
+        for i in 0..n * 2 {
+            out[i] += d.loops[i] * (d.gain + step * (i / 2 + 1).to_f32())
+            d.loops[i] = 0.0
+        }
+    }
+    d.used = false
+    d.gain = to
 }
 
 /// The last moments of sounds that were cut off, already mixed: a ring of stereo samples.

@@ -135,12 +135,14 @@ pub fn in_body(org: Vec3, p: Vec3) -> bool {
     std.f32.abs(d.x) < 24.0 && std.f32.abs(d.y) < 24.0 && d.z > -24.0 && d.z < 40.0
 }
 
-/// A picture for the 2D layer: 8-bit palette indices, 255 is see-through.
+/// A picture for the 2D layer: 8-bit palette indices, 255 is see-through. In a `mask` they say instead how much of each place is
+/// covered, 0 to 255, and the colour comes from the piece that shows it: letters with smooth edges, shadows.
 pub struct Pic {
     pub name: str
     pub w: u32
     pub h: u32
     pub pixels: Vec<u8>
+    pub mask: bool = false
 }
 
 /// A piece of the 2D layer, in window pixels, top left first. `pic` counts into the picture table of
@@ -176,7 +178,12 @@ pub enum SndCmd {
     Precache { name: str }
     /// CD track or music file number, and whether it loops. Track 0 stops the music.
     Music { track: i32, looping: bool }
+    /// A song of an ULTRAQOOKED game, over and over. If it plays already it goes on. Without its file `track` plays.
+    Song { song: Song, track: i32 }
     MusicPause { on: bool }
+    /// A loop at the player's ears, with a loudness for each side, 1 = full, at most 2: the wind of speed. It plays as long as this command comes in every
+    /// frame. `slot` tells one loop from another; `at` 0..1 is where in the file it begins, so that one file can give two sides.
+    Ears { slot: i32, name: str, left: f32, right: f32, at: f32 }
 }
 
 /// A message between server and client, or to and from the network.

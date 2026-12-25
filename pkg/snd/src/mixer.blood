@@ -67,10 +67,14 @@ pub struct Channel {
     pub ramp: u32 = 0
     /// `mix` has not reached this sound yet: if it is cut off now, nobody has heard any of it.
     pub fresh: bool = true
+    /// Of a loop at the ears: this frame asked for it.
+    pub told: bool = false
 }
 
 /// The owner of the sounds of the menu.
 const LOCAL: i32 = -2
+/// The owner of the loops at the player's ears (q.SndCmd.Ears).
+const EARS: i32 = -3
 
 pub struct Mixer {
     /// Samples per second and side.
@@ -95,7 +99,10 @@ pub struct Mixer {
     priv reverb: Reverb
     priv water: Water = Water {}
     priv limiter: Limiter = Limiter {}
+    priv duck: Duck
     pub music: Music
+    /// Songs whose file is missing and which the console has named.
+    priv missed: Vec<q.Song> = []
     /// Entity numbers for the `play` and `playvol` commands.
     priv play_ent: i32 = 345
     priv playvol_ent: i32 = 543
@@ -110,6 +117,7 @@ pub fn Mixer.new(rate: u32) -> Mixer {
         sfx_tail: Tail.new(r)
         music_tail: Tail.new(r)
         limiter: Limiter.new(r)
+        duck: Duck.new()
         reverb: Reverb.new(r)
         water: Water.new(r)
         music: Music.new(r)
@@ -137,6 +145,7 @@ pub fn Mixer.stop_all(mut m: Mixer) {
 pub fn Mixer.forget_files(mut m: Mixer) {
     m.stop_all()
     m.music.stop(mut m.music_tail)
+    m.missed.clear()
     for i in 0..m.sfx.len() {
         m.sfx[i].loaded = false
         m.sfx[i].failed = false
@@ -286,6 +295,8 @@ priv fn Mixer.silence(mut m: Mixer, i: u64) {
 
 /// SND_Spatialize: the volumes of a channel, 0..255, for a listener.
 pub fn Channel.spatialize(mut c: Channel, at: Listener) {
+    // Each side is as loud as the last command said.
+    if c.ent == EARS { return }
     // Anything coming from the view entity will always be full volume.
     if c.ent == at.ent || c.ent == LOCAL {
         c.left = c.master
@@ -381,6 +392,26 @@ pub fn Mixer.local(mut m: Mixer, mut cx: q.Ctx, name: str) {
     m.start(mut cx, LOCAL, 0 - 1, i, q.Vec3 {}, 1.0, 1.0)
 }
 
+/// A loop at the player's ears: begins, goes on or gets another loudness. It rises from silence within a ramp of the mixer.
+priv fn Mixer.ears(mut m: Mixer, mut cx: q.Ctx, slot: i32, name: str, left: f32, right: f32, at: f32) {
+    let l: i32 = (std.f32.clamp(left, 0.0, 2.0) * 255.0).to_i32()
+    let r: i32 = (std.f32.clamp(right, 0.0, 2.0) * 255.0).to_i32()
+    for i in NUM_AMBIENTS..FIRST_STATIC {
+        if m.chans[i].ent != EARS || m.chans[i].channel != slot || m.chans[i].sfx < 0 { continue }
+        m.chans[i].left = l
+        m.chans[i].right = r
+        m.chans[i].told = true
+        return
+    }
+    if l == 0 && r == 0 { return }
+    let .Some(s) = m.precache(mut cx, name) else { return }
+    if !m.load(mut cx, s) || m.sfx[s].loopstart < 0 { return }
+    let .Some(i) = m.pick_channel(EARS, slot) else { return }
+    let len: u64 = m.sfx[s].data.len()
+    let pos: u64 = std.num.min((std.f32.clamp(at, 0.0, 1.0).to_f64() * len.to_f64()).to_u64(), len - 1)
+    m.chans[i] = Channel { sfx: s.to_i32(), left: l, right: r, pos, end: m.painted + (len - pos).to_i64(), ent: EARS, channel: slot, told: true }
+}
+
 /// S_Update and BGM_Update, once per game frame. `dt` is the length of the frame (host_frametime),
 /// `still` says that a menu or a pause holds the game.
 pub fn Mixer.frame(mut m: Mixer, mut cx: q.Ctx, cmds: [q.SndCmd], at: Listener, dt: f64, still: bool = false) {
@@ -388,9 +419,12 @@ pub fn Mixer.frame(mut m: Mixer, mut cx: q.Ctx, cmds: [q.SndCmd], at: Listener, 
     m.volume = std.f32.clamp(cx.cv.f(.Volume), 0.0, 2.0)
     if !m.ambients_known { m.find_ambients(mut cx) }
     // Only the last tune is heard, and each is read from its file: a server that names thousands at once must not stop the picture.
+    // And a song goes on when a new game first ends the music and then asks for it again.
     let last: u64 = 0
-    for i in 0..cmds.len() { if cmds[i] is .Music { .. } { last = i } }
-    for i in 0..cmds.len() { if i >= last || !(cmds[i] is .Music { .. }) { m.run(mut cx, cmds[i]) } }
+    for i in 0..cmds.len() { if is_tune(cmds[i]) { last = i } }
+    for i in NUM_AMBIENTS..FIRST_STATIC { m.chans[i].told = false }
+    for i in 0..cmds.len() { if i >= last || !is_tune(cmds[i]) { m.run(mut cx, cmds[i]) } }
+    for i in NUM_AMBIENTS..FIRST_STATIC { if m.chans[i].ent == EARS && !m.chans[i].told { m.silence(i) } }
     m.update_ambients(mut cx, dt)
     m.respatialize()
     for i in 0..m.total {
@@ -407,6 +441,8 @@ pub fn Mixer.frame(mut m: Mixer, mut cx: q.Ctx, cmds: [q.SndCmd], at: Listener, 
     if cx.cv.on(.SndShow) { cx.print("----(${m.active()})----\n") }
 }
 
+priv fn is_tune(cmd: q.SndCmd) -> bool { cmd is .Music { .. } | .Song { .. } }
+
 /// Carries out one command. `frame` does this for a whole list.
 pub fn Mixer.run(mut m: Mixer, mut cx: q.Ctx, cmd: q.SndCmd) {
     match cmd {
@@ -421,7 +457,9 @@ pub fn Mixer.run(mut m: Mixer, mut cx: q.Ctx, cmd: q.SndCmd) {
         .StopAll => m.stop_all()
         .Precache(name) => { let _ = m.precache(mut cx, name) }
         .Music { track, looping } => m.play_track(mut cx, track, looping)
+        .Song { song, track } => m.play_song(mut cx, song, track)
         .MusicPause(on) => m.music.pause(on)
+        .Ears { slot, name, left, right, at } => m.ears(mut cx, slot, name, left, right, at)
     }
 }
 

@@ -79,6 +79,7 @@ menu_quit|menu page: quit
 menu_save|menu page: save the game
 menu_setup|menu page: name and colours
 menu_singleplayer|menu page: single player
+menu_ultraqooked|menu page: settings of the mode ULTRAQOOKED
 menu_video|menu page: video
 messagemode|write to everybody
 messagemode2|write to your team

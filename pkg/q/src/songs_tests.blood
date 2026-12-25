@@ -1,0 +1,170 @@
+namespace q
+
+/// Every map of LibreQuake that is played: its name, the number in its worldspawn, and its song.
+priv const PLAYED: [(str, i32, Song); 54] = [
+    ("start", 0, .Theme)
+    ("lq_e0m1", 6, .Preheat)
+    ("lq_e0m2", 9, .CastIron)
+    ("lq_e0m3", 5, .Overcooked)
+    ("lq_e0m4", 11, .Flambe)
+    ("lq_e0m5", 4, .RocketJump)
+    ("lq_e0m6", 10, .PressureCooker)
+    ("lq_e0m7", 7, .Flambe)
+    ("lq_e0m8", 5, .Overcooked)
+    ("lq_e1m1", 6, .Preheat)
+    ("lq_e1m2", 5, .Overcooked)
+    ("lq_e1m3", 5, .AcidBath)
+    ("lq_e1m4", 7, .Flambe)
+    ("lq_e1m5", 9, .CastIron)
+    ("lq_e1m6", 0, .PressureCooker)
+    ("lq_e1m7", 7, .Flambe)
+    ("lq_e1m8", 4, .RocketJump)
+    ("lq_e2m1", 0, .Preheat)
+    ("lq_e2m2", 4, .RocketJump)
+    ("lq_e2m3", 8, .AcidBath)
+    ("lq_e2m4", 5, .Overcooked)
+    ("lq_e2m5", 4, .RocketJump)
+    ("lq_e2m6", 0, .Flambe)
+    ("lq_e2m7", 0, .CastIron)
+    ("lq_e3m1", 6, .Preheat)
+    ("lq_e3m2", 8, .AcidBath)
+    ("lq_e3m3", 4, .RocketJump)
+    ("lq_e3m4", 8, .AcidBath)
+    ("lq_e3m5", 0, .CastIron)
+    ("lq_e3m6", 10, .Flambe)
+    ("lq_e3m7", 0, .Overcooked)
+    ("lq_e4m1", 6, .Preheat)
+    ("lq_e4m2", 0, .Overcooked)
+    ("lq_e4m3", 10, .PressureCooker)
+    ("lq_e4m4", 7, .Flambe)
+    ("lq_e4m5", 10, .PressureCooker)
+    ("lq_e4m6", 0, .AcidBath)
+    ("lq_e4m7", 0, .Flambe)
+    ("lq_e4m8", 0, .CastIron)
+    ("lq_end", 0, .Flambe)
+    ("lqdm1", 8, .AcidBath)
+    ("lqdm2", 5, .Overcooked)
+    ("lqdm3", 8, .AcidBath)
+    ("lqdm4", 9, .CastIron)
+    ("lqdm5", 11, .Flambe)
+    ("lqdm6", 10, .PressureCooker)
+    ("lqdm7", 7, .Flambe)
+    ("lqdm8", 11, .Flambe)
+    ("lqdm9", 8, .AcidBath)
+    ("lqdm10", 7, .Flambe)
+    ("lqdm11", 0, .RocketJump)
+    ("lqdm12", 8, .AcidBath)
+    ("lqdm13", 0, .Flambe)
+    ("dev", 0, .Flambe)
+]
+
+test "every map of LibreQuake has its song" {
+    let story: Vec<Song> = []
+    for row in PLAYED {
+        assert Song.for_map(row.0, row.1) == row.2
+        if row.0.starts_with("lq_") { story.push(row.2) }
+    }
+    // Every fighting song is heard on the way through the episodes.
+    for s in FIGHT { assert story.contains(s) }
+    assert !story.contains(.Theme) && !story.contains(.WellDone)
+}
+
+/// The value of a key in the first `{ }` of an entity text, and all values of it in all of them.
+priv fn values(entities: str, key: str, first: bool) -> Vec<str> {
+    let p: Parser = Parser { src: to_bytes(entities) }
+    let out: Vec<str> = []
+    while p.next() is .Some(word) {
+        if word == "}" && !p.quoted && first { break }
+        if word == "{" || word == "}" { continue }
+        let .Some(value) = p.next() else { break }
+        if word == key { out.push(value) }
+    }
+    out
+}
+
+test "the maps have the numbers of this list, and two that follow each other have different songs" {
+    provide { std.sys.Host } {
+        let ways: u64 = 0
+        for row in PLAYED {
+            let dir: str = if row.0.starts_with("lqdm") { "data/../full/id1/maps" } else { "data/maps" }
+            let b: Vec<u8> = std.sys.Fs.read("$dir/${row.0}.bsp")?
+            let at: u64 = std.bytes.load_u32_le(b, 4).to_u64()
+            let entities: str = cstr(b, at)
+            let number: Vec<str> = values(entities, "sounds", true)
+            assert (if number.is_empty() { 0 } else { atoi(number[0]) }) == row.1
+            // From one arena to the next nothing changes: without an exit it is the same map again.
+            for next in values(entities, "map", false) {
+                for other in PLAYED {
+                    if other.0 != next { continue }
+                    ways += 1
+                    assert other.2 != row.2
+                }
+            }
+        }
+        assert ways > 45
+    }
+}
+
+test "the numbers of the game logic: the scores, the end of an episode, silence, a song, the map's own" {
+    assert Song.for_track(3, "lq_e1m1", false) == .Some(.WellDone)
+    assert Song.for_track(2, "lq_e1m7", false) == .Some(.Theme)
+    // LibreQuake's last map shows its text first and asks for 3 then.
+    assert Song.for_track(3, "lq_end", true) == .Some(.Theme)
+    assert Song.for_track(2, "lq_e1m7", true) == .Some(.Theme)
+    assert Song.for_track(0, "lq_e1m1", false) == .None
+    let all: Vec<Song> = [.RocketJump, .Overcooked, .Preheat, .Flambe, .AcidBath, .CastIron, .PressureCooker, .Flambe]
+    for i in 0..8 {
+        let n: i32 = i.to_i32() + 4
+        // The number counts, whatever the map would have.
+        assert Song.for_track(n, "start", false) == .Some(all[i])
+        assert Song.for_map("a_mod", n) == all[i]
+    }
+    for n in [1i32, 12, 99, 255, 0 - 1] {
+        assert Song.for_track(n, "lq_e1m6", false) == .Some(.PressureCooker)
+        assert Song.for_track(n, "a_mod", false) == .Some(Song.for_map("a_mod", 0))
+    }
+}
+
+priv fn fights(s: Song) -> bool {
+    for f in FIGHT { if f == s { return true } }
+    false
+}
+
+test "a map keeps its song however it is written, and the original has the same ones where the story does" {
+    for pair in [("start", Song.Theme), ("e1m1", Song.Preheat), ("e1m7", Song.Flambe), ("e2m6", Song.Flambe), ("e3m6", Song.Flambe), ("e4m7", Song.Flambe), ("end", Song.Flambe)] {
+        // Whatever number it has.
+        for n in 0i32..13 { assert Song.for_map(pair.0, n) == pair.1 && Song.for_map("lq_${pair.0}", n) == pair.1 }
+    }
+    // The rows for LibreQuake alone leave the original its numbers.
+    assert Song.for_map("e1m3", 9) == .CastIron && Song.for_map("lq_e1m3", 9) == .AcidBath
+    assert Song.for_map("LQ_E1M3", 5) == .AcidBath && Song.for_map("Some_Mod", 0) == Song.for_map("some_mod", 0)
+    // Maps of others without a number: a song for a fight, and not the same one for all.
+    let seen: Vec<Song> = []
+    for i in 0..60 {
+        let s: Song = Song.for_map("mod_map$i", 0)
+        assert fights(s)
+        if !seen.contains(s) { seen.push(s) }
+    }
+    assert seen.len() == 7
+}
+
+test "every song has a file and a title of its own" {
+    let all = std.Variants.values<Song>()
+    let files: Vec<str> = [s.file() for s in all]
+    assert all.len() == SONGS.len()
+    assert Song.Theme.file() == "music/ultraqooked.ogg" && Song.Theme.title() == "ULTRAQOOKED"
+    assert Song.PressureCooker.file() == "music/pressure_cooker.ogg" && Song.PressureCooker.title() == "Pressure Cooker"
+    assert Song.WellDone.file() == "music/well_done.ogg" && Song.WellDone.title() == "Well Done"
+    assert Song.Theme.announce() == "ULTRAQOOKED" && Song.Overcooked.announce() == "ULTRAQOOKED: Overcooked"
+    for i in 0..all.len() {
+        assert !all[i].title().is_empty()
+        for c in all[i].title().chars() { assert c >= ' ' && c < 127 }
+        for j in 0..i { assert files[i] != files[j] && all[i].title() != all[j].title() }
+    }
+    provide { std.sys.Host } {
+        // Nothing to look at as long as this folder has none.
+        if !std.sys.Fs.exists("assets/qooked/music")? { return }
+        for f in files { assert std.sys.Fs.exists("assets/qooked/$f")? }
+        for d in std.sys.Fs.list("assets/qooked/music")? { if d.name.ends_with(".ogg") { assert files.contains("music/${d.name}") } }
+    }
+}

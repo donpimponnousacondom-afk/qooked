@@ -1,0 +1,177 @@
+// The songs of ULTRAQOOKED in the mixer.
+namespace snd
+
+/// A shop with two songs, a broken one and the tracks 5 and 6. The console says what developers want to know.
+fn shop() -> q.Ctx needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cx: q.Ctx = q.Ctx.new()
+    cx.files.add_file(q.Song.Preheat.file(), loop_file("loop")?)
+    cx.files.add_file(q.Song.Overcooked.file(), loop_file("cut")?)
+    cx.files.add_file(q.Song.CastIron.file(), std.bytes.of_str("OggS and nothing more"))
+    for t in [5u64, 6] { cx.files.add_file("music/track0$t.wav", make_wav(sine(4000, 100.0, 4000, 0.5), 4000, 16, 0 - 1)) }
+    cx.cv.set(.Bgmvolume, "1")
+    cx.cv.set(.Developer, "1")
+    // Not the music's business.
+    cx.cv.set(.Nosound, "1")
+    cx
+}
+/// A command of the console, and a moment to listen.
+fn say(mut m: Mixer, mut cx: q.Ctx, line: str) {
+    assert m.command(mut cx, q.tokenize(line))
+    let _ = listen(mut m, mut cx, 4000)
+}
+fn play(mut m: Mixer, mut cx: q.Ctx, song: q.Song) { m.frame(mut cx, [.Song { song, track: 6 }], Listener {}, 0.016) }
+
+test "a song that is asked for again goes on where it is, another one begins" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = shop()?
+        let straight: Mixer = Mixer.new(48000)
+        play(mut straight, mut cx, .Preheat)
+        let want: Vec<f32> = listen(mut straight, mut cx, 80000)
+        let m: Mixer = Mixer.new(48000)
+        let all: Vec<f32> = []
+        // Ten deaths, and what a new map does besides.
+        for _ in 0..10 {
+            m.frame(mut cx, [.StopAll, .Music { track: 0, looping: false }, .Song { song: .Preheat, track: 6 }, .Precache("a.wav")], Listener {}, 0.016)
+            assert m.music.name == "music/preheat.ogg"
+            all.append_copy(listen(mut m, mut cx, 8000))
+        }
+        assert all == want
+        // A pause ends with the map in which it was, as it does for a track.
+        m.run(mut cx, .MusicPause(true))
+        let _ = listen(mut m, mut cx, 4000)
+        let stood: u64 = m.music.played
+        let _ = listen(mut m, mut cx, 4000)
+        assert m.music.played == stood
+        play(mut m, mut cx, .Preheat)
+        let _ = listen(mut m, mut cx, 4000)
+        assert m.music.played == stood + 4000
+
+        play(mut m, mut cx, .Overcooked)
+        assert m.music.name == "music/overcooked.ogg" && m.music.played == 0
+        let _ = listen(mut m, mut cx, 100)
+        // The tracks of a normal game begin anew each time, and so does a song after one of them or after silence.
+        for _ in 0..2 {
+            m.frame(mut cx, [.Music { track: 6, looping: true }], Listener {}, 0.016)
+            assert m.music.name == "music/track06.wav" && m.music.played == 0
+            let _ = listen(mut m, mut cx, 100)
+        }
+        for end in [6i32, 0] {
+            m.frame(mut cx, [.Music { track: end, looping: true }], Listener {}, 0.016)
+            play(mut m, mut cx, .Preheat)
+            assert m.music.name == "music/preheat.ogg" && m.music.played == 0
+            let _ = listen(mut m, mut cx, 100)
+        }
+        // Of several tunes in a frame only the last one is heard.
+        m.frame(mut cx, [.Song { song: .Overcooked, track: 5 }, .Music { track: 5, looping: true }], Listener {}, 0.016)
+        assert m.music.name == "music/track05.wav"
+        assert !cx.take_out().contains("music")
+    }
+}
+
+test "without its file the track of the map plays, and the console says so once to developers" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = shop()?
+        let m: Mixer = Mixer.new(48000)
+        cx.cv.set(.Developer, "0")
+        play(mut m, mut cx, .Flambe)
+        assert m.music.name == "music/track06.wav" && cx.take_out() == ""
+        cx.cv.set(.Developer, "1")
+        for _ in 0..3 { play(mut m, mut cx, .Flambe) }
+        assert cx.take_out() == "music/flambe.ogg is not there, music track 6 plays instead\n"
+        play(mut m, mut cx, .AcidBath)
+        play(mut m, mut cx, .Flambe)
+        assert cx.take_out() == "music/acid_bath.ogg is not there, music track 6 plays instead\n"
+        // Another game may have it, or not.
+        m.forget_files()
+        play(mut m, mut cx, .Flambe)
+        assert cx.take_out() == "music/flambe.ogg is not there, music track 6 plays instead\n"
+        let _ = listen(mut m, mut cx, 100)
+        assert m.music.take_news().is_none()
+        // A file that is no music.
+        play(mut m, mut cx, .CastIron)
+        assert m.music.name == "music/track06.wav" && cx.take_out() == "Couldn't handle music file music/cast_iron.ogg: not an Ogg Vorbis file\n"
+        // Neither the song nor the track.
+        m.frame(mut cx, [.Song { song: .Flambe, track: 9 }], Listener {}, 0.016)
+        assert !m.music.playing && cx.take_out() == "Couldn't find a cdrip for track 9\n"
+    }
+}
+
+test "a song is news once, when it is heard for the first time" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = shop()?
+        let m: Mixer = Mixer.new(48000)
+        play(mut m, mut cx, .Preheat)
+        assert m.music.take_news().is_none()
+        let _ = listen(mut m, mut cx, 1)
+        assert m.music.take_news() == .Some(q.Song.Preheat)
+        play(mut m, mut cx, .Preheat)
+        let _ = listen(mut m, mut cx, 100)
+        assert m.music.take_news().is_none()
+        // One that ends before anybody has heard it is none, and tracks have no title.
+        play(mut m, mut cx, .Overcooked)
+        m.frame(mut cx, [.Music { track: 6, looping: true }], Listener {}, 0.016)
+        let _ = listen(mut m, mut cx, 100)
+        assert m.music.take_news().is_none()
+        // Without volume it stands still, and is news when the player turns it up.
+        cx.cv.set(.Bgmvolume, "0")
+        play(mut m, mut cx, .Overcooked)
+        let _ = listen(mut m, mut cx, 4000)
+        assert m.music.take_news().is_none()
+        cx.cv.set(.Bgmvolume, "0.5")
+        let _ = listen(mut m, mut cx, 4000)
+        assert m.music.take_news() == .Some(q.Song.Overcooked)
+    }
+}
+
+/// Lets a file play and says how strong it is, after what played before has ended.
+fn strength(mut m: Mixer, mut cx: q.Ctx, name: str) -> f64 {
+    assert m.command(mut cx, q.tokenize("music $name"))
+    let _ = listen(mut m, mut cx, 4000)
+    let sum: f64 = 0.0
+    for x in listen(mut m, mut cx, 16000) { sum += (x * x).to_f64() }
+    std.f64.sqrt(sum)
+}
+
+test "a song is 3 dB louder than a track" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = shop()?
+        cx.files.add_file("music/track07.ogg", loop_file("loop")?)
+        let m: Mixer = Mixer.new(48000)
+        let track: f64 = strength(mut m, mut cx, "track07")
+        for _ in 0..2 {
+            assert std.f64.abs(strength(mut m, mut cx, "preheat") / track - 1.4) < 0.001
+            assert std.f64.abs(strength(mut m, mut cx, "track07") / track - 1.0) < 0.001
+        }
+    }
+}
+
+test "the console's commands for music know the songs" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = shop()?
+        let m: Mixer = Mixer.new(48000)
+        say(mut m, mut cx, "music preheat")
+        assert m.music.name == "music/preheat.ogg"
+        // The map that begins has the same one.
+        play(mut m, mut cx, .Preheat)
+        assert m.music.played == 4000
+        cx.take_out()
+        say(mut m, mut cx, "soundinfo")
+        assert cx.take_out().ends_with("music: music/preheat.ogg\n")
+        say(mut m, mut cx, "music_pause")
+        let stood: u64 = m.music.played
+        say(mut m, mut cx, "music_pause")
+        assert m.music.played == stood
+        say(mut m, mut cx, "music_resume")
+        assert m.music.played == stood + 4000
+        // To its end and no further. Rounds that are decoded already still play. A new map brings it back.
+        say(mut m, mut cx, "music_loop off")
+        let _ = listen(mut m, mut cx, ROUND * 3)
+        assert !m.music.playing
+        play(mut m, mut cx, .Preheat)
+        assert m.music.playing && m.music.played == 0
+        say(mut m, mut cx, "music_stop")
+        assert !m.music.playing
+        play(mut m, mut cx, .Preheat)
+        assert m.music.playing
+    }
+}
