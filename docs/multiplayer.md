@@ -31,20 +31,25 @@ The two programs are `app/src/mp.blood` and `tools/mpcheck/mpref.c`; the first d
 
 Besides the comparison these rules hold in every game (`check.py`):
 
-- Whom the server has let in comes into every map within five seconds. From then on until he leaves he hears of the game at least once a
-  second. Over a bad line he has more time.
-- Every message shows him himself and whoever touches him.
-- What a player says arrives at the server and at all others, once and in the right order.
+- Whom the server has let in comes into every map within two seconds. From then on he hears of the game at least once a second, until the
+  map ends or he leaves, and he goes along into the next map. Over a bad line he has more time.
+- Messages come in the right order. Each of them shows him himself and whoever touches him.
+- His screen shows the players of the last message, on their way to where it has them, and nobody else.
+- What a player says arrives at the server and at all others, once and in the right order. Only what he says in the last two seconds of a
+  map may get lost on the way to the server.
 - In a tour through several maps the planned changes of map happen, and no others.
+- No program stands still for more than five seconds, and ours never computes for more than three without a break.
 
-A rule that has gone blind looks like a good game. So `spoil.py` puts faults into copies of the reports of one good game, and the
-comparison has to find each of them.
+A rule that has gone blind looks like a good game. So `spoil.py` puts faults into copies of the reports of some good games, at least one for
+every rule, and the comparison has to find each of them. It also makes changes that do no harm, such as a lost message, and there it has to
+find nothing.
 
 No game may fail by chance. A script does not count on a fast machine: its clock starts when everybody is in the game and stands still at
 every change of map until everybody has arrived (`players 3 lq_e1m1`). When a busy machine stops a program for a while, its report says
-so, and that time does not count. What a test needs happens on purpose: the relay loses the messages of joining by plan, and somebody walks
-into the chainsaw. `STOPS=2 tools/mpcheck.sh` puts that to the test: it stops the programs again and again for up to two seconds, and every
-game has to be good. If one fails now and then all the same, its logs have the reason. CI plays it once more and keeps the logs.
+so, and that time does not count, nor does the second until a message comes again that got lost meanwhile. The time that the program
+computes does count. What a test needs happens on purpose: the relay loses the messages of joining by plan, and somebody walks into the
+chainsaw. `STOPS=2 tools/mpcheck.sh` puts that to the test: it stops the programs again and again for up to two seconds, and every game has
+to be good. If one fails now and then all the same, its logs have the reason. CI plays it once more and keeps the logs.
 
 The copy of QuakeSpasm for these games differs from the original in two places (`build.sh`). The original takes everybody with the same
 address for one player who comes back; the copy looks at the port too. And while a player loads a map, the original sends a sign of life

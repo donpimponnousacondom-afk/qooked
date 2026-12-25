@@ -6,8 +6,12 @@
 #include <signal.h>
 
 static double	speed = 1, begun;
-static FILE	*report;
-static qboolean	smooth, aiming, serving, paused;
+static FILE	*file, *report;			/* the report, and the lines of this turn of the program, which wait in `turn` */
+static char	*turn;
+static size_t	turn_size;
+static float	before = -1;			/* when this turn began: the last time that a line was written for ... */
+static double	computed;			/* ... and for how long the program had computed */
+static qboolean	aiming, serving, paused;
 static float	last_s = -1, last_c = -1;
 static double	heard;				/* when the last message came */
 static char	map_now[64];
@@ -24,15 +28,42 @@ double Sys_DoubleTime (void)
 }
 void Sys_Sleep (unsigned long ms) { usleep (ms * 1000 / speed); }
 void Parity_Commands (void) {}
-void Parity_Close (void) { if (report) fclose (report); report = NULL; }
 void S_Update (vec3_t origin, vec3_t forward, vec3_t right, vec3_t up) {}
 
 static unsigned bits (float f) { unsigned u; memcpy (&u, &f, 4); return u; }
 static void vec (const float *v) { fprintf (report, " %08x %08x %08x", bits (v[0]), bits (v[1]), bits (v[2])); }
 
+/* The turn of the program that is over took so many seconds. If that was long, the report says so before it says what happened in the turn:
+   some of that came only after the program had stood still. */
+static void end_turn (double seconds)
+{
+	struct timespec t;
+	double was = computed;
+	if (!report) return;
+	clock_gettime (CLOCK_PROCESS_CPUTIME_ID, &t);
+	computed = (t.tv_sec + t.tv_nsec * 1e-9) * speed;
+	if (seconds > 0.25) fprintf (file, "H %08x %d %d\n", bits (before), (int)(seconds * 1000), (int)((computed - was) * 1000));
+	fflush (report);
+	fwrite (turn, 1, turn_size, file);
+	rewind (report);
+	before = serving ? last_s : last_c;
+}
+/* Whatever ends this program comes by here. */
+void Parity_Close (void)
+{
+	if (!report) return;
+	if (serving) fprintf (report, "Q %08x 0\n", bits (last_s));
+	end_turn (0);
+	fclose (report);
+	fclose (file);
+	report = NULL;
+}
+
+static void new_map (float t, int protocol, int maxclients, const char *name);
 void Parity_Sound (const char *kind, const char *name, int ent, int chan, const float *org, float vol, float atten)
 {
 	if (!report || cls.signon != SIGNONS || strcmp (kind, "start")) return;
+	if (!map_now[0]) new_map (cl.mtime[0], cl.protocol, cl.maxclients, cl.mapname);
 	fprintf (report, "N %08x %d %d", bits (cl.mtime[0]), ent, chan);
 	vec (org);
 	fprintf (report, " %s\n", name);
@@ -116,20 +147,10 @@ void __wrap_SV_SendClientMessages (void)
 	last_s = t;
 }
 
-static void note_client (void)
+static void note_message (void)
 {
 	int i, k;
 	float t = cl.mtime[0];
-	if (cls.signon != SIGNONS) { if (!serving) map_now[0] = 0; return; }
-	if (smooth)
-		for (i = 1; i <= cl.maxclients && i < cl.num_entities; i++)
-		{
-			if (!cl_entities[i].model) continue;
-			fprintf (report, "F %.5f %.5f %d", realtime, cl.time, i);
-			vec (cl_entities[i].origin);
-			fputc ('\n', report);
-		}
-	if (serving) return;
 	if (!map_now[0]) new_map (t, cl.protocol, cl.maxclients, cl.mapname);
 	if (t == last_c) return;
 	last_c = t;
@@ -150,10 +171,25 @@ static void note_client (void)
 	}
 }
 
+static void note_client (void)
+{
+	int i;
+	if (cls.signon != SIGNONS) { map_now[0] = 0; return; }
+	note_message ();
+	fprintf (report, "F %.5f", realtime);
+	for (i = 1; i <= cl.maxclients && i < cl.num_entities; i++)
+	{
+		if (!cl_entities[i].model) continue;
+		fprintf (report, " %d", i);
+		vec (cl_entities[i].origin);
+	}
+	fputc ('\n', report);
+}
+
 /* The player goes. */
 static void leave (void)
 {
-	if (report && !serving && map_now[0]) fprintf (report, "Q %08x %d\n", bits (last_c), (int)((Sys_DoubleTime () - heard) * 1000));
+	if (report && !serving && cls.state == ca_connected) fprintf (report, "Q %08x %d\n", bits (last_c), (int)((Sys_DoubleTime () - heard) * 1000));
 }
 
 /* Whether the script can go on after a line that waits, `gone` or `players N MAP`. */
@@ -219,7 +255,7 @@ int main (int argc, char **argv)
 {
 	static quakeparms_t parms;
 	static byte heap[512 << 20] __attribute__ ((aligned (64)));
-	double limit, step, now, last = 0, held = 0;
+	double limit, step, now, last, held = 0;
 	int asked = -1;
 	qboolean once, played = false;
 	const char *s;
@@ -231,14 +267,17 @@ int main (int argc, char **argv)
 	begun = Sys_DoubleTime ();
 	isDedicated = COM_CheckParm ("-dedicated") != 0;
 	serving = isDedicated || COM_CheckParm ("-listen");
-	smooth = COM_CheckParm ("-smooth") != 0;
 	once = COM_CheckParm ("-once") != 0;
 	parms.argc = argc;
 	parms.argv = argv;
 	parms.basedir = parms.userdir = arg ("-basedir", ".");
 	parms.memsize = sizeof (heap);
 	parms.membase = heap;
-	if ((s = arg ("-report", NULL)) && !(report = fopen (s, "w"))) Sys_Error ("cannot write %s", s);
+	if ((s = arg ("-report", NULL)))
+	{
+		if (!(file = fopen (s, "w"))) Sys_Error ("cannot write %s", s);
+		report = open_memstream (&turn, &turn_size);
+	}
 	if ((s = arg ("-script", NULL))) read_script (s);
 	srand (atoi (arg ("-seed", "1")));
 	limit = atof (arg ("-time", "10"));
@@ -247,10 +286,11 @@ int main (int argc, char **argv)
 	Host_Init ();
 	cls.demonum = -1;
 
+	last = Sys_DoubleTime ();
 	for (;;)
 	{
 		now = Sys_DoubleTime ();
-		if (report && now - last > 0.25) fprintf (report, "H %08x %d\n", bits (serving ? last_s : last_c), (int)((now - last) * 1000));
+		if (now - last >= step) end_turn (now - last);
 		if (now >= limit + held && (script_at == script_n || script[script_at].at > limit)) break;
 		if (now - last < step) { usleep (1 + (step - (now - last)) / speed * 1e6); continue; }
 		for (; script_at < script_n && script[script_at].at + held <= now; script_at++)
@@ -266,13 +306,15 @@ int main (int argc, char **argv)
 			if (!strcmp (s, "die")) { Parity_Close (); _exit (0); }
 			if (!strncmp (s, "hang ", 5)) { usleep (atof (s + 5) / speed * 1e6); continue; }
 			if (!strncmp (s, "aim ", 4)) { aiming = strcmp (s, "aim 0") != 0; continue; }
+			if (!strncmp (s, "say ", 4) && report && !isDedicated && cls.state == ca_connected)
+				fprintf (report, "I %08x %s\n", bits (serving ? last_s : last_c), s + 4);
 			Cbuf_AddText (va ("%s\n", s));
 			asked = host_framecount;
 		}
 		if (aiming) aim ();
 		Host_Frame (now - last);
 		last = now;
-		if (report && !isDedicated) note_client ();
+		if (report && !serving) note_client ();
 		if (cls.signon == SIGNONS) played = true;
 		if (once && played && cls.state != ca_connected) break;
 	}

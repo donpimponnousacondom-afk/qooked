@@ -2,7 +2,7 @@
 // QuakeSpasm's code, and both write the same report, so that tools/mpcheck/check.py can compare every pair of them.
 //
 //   mp -basedir DIR [-game NAME] [-dedicated N | -listen N] [-port P] [-time SECONDS] [-speed X] [-fps N] [-script FILE] [-report FILE]
-//      [-smooth] [-once] [+command ...]
+//      [-once] [+command ...]
 //
 // -once: a player whose server has said goodbye ends too.
 // A script has lines "seconds command", counted from the start of the program. Some of its commands belong to this program: `aim 1`
@@ -17,12 +17,14 @@
 //   E t entity model frame skin effects colormap x y z ax ay
 //   P t slot frags colors name             whenever it changes; a line break in a damaged name is a blank here
 //   N t entity channel x y z name          a sound begins (client)
-//   Q t milliseconds                       the player goes, so long after his last message (client); his goodbye to the server may get lost
+//   I t text                               the script lets a player with a connection say this
+//   Q t milliseconds                       a player goes, so long after his last message; his goodbye may get lost. Or the server ends.
 //   W t slot                               somebody is connected and not in the game yet (server)
 //   T t text                               a line on the console (server)
 //   Z t                                    a pause: the clock stands still, and more messages with this time follow (server)
-//   H t milliseconds                       this program stood still for so long, because the script said so or the machine was busy
-//   F realtime cltime entity x y z         where a player is shown, for every frame (-smooth)
+//   H t milliseconds computed              a turn of the program took so long: the script wanted it, the machine was busy, or it computed for
+//                                          so many milliseconds. t is the time before that turn, and what else happened in it comes next
+//   F realtime [entity x y z]...           where players are shown, for every frame (client)
 // The muzzle flash is left out of the effects, because the server forgets it as soon as it was sent.
 namespace qooked.mp
 
@@ -30,9 +32,15 @@ priv struct Line { at: f64, text: str }
 
 priv struct Run {
     g: host.Game
-    out: std.bytes.Bytes
     server: bool
-    smooth: bool
+    /// How fast the clock of the script runs.
+    speed: f64
+    /// The report, and the lines of this turn of the program.
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    turn: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// When this turn began: the last time that a line was written for, and for how many milliseconds the program had computed.
+    before: f32 = -1.0
+    computed: i64 = 0
     aim: bool = false
     /// The last time a line was written for.
     st: f32 = -1.0
@@ -77,25 +85,25 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let games: Vec<str> = if args.contains("-game") { [get(args, "-game", "")] } else { [] }
     let setup: qooked.gamedir.Setup = qooked.gamedir.Setup { base: base.clone(), games, save: get(args, "-savedir", "") }
     let files: q.Files = qooked.gamedir.load(setup)?
-    let r: Run = Run { g: host.Game.new(files, args), out: std.bytes.Bytes.new(), server: false, smooth: args.contains("-smooth") }
-    r.server = r.g.dedicated || args.contains("-listen")
+    let speed: f64 = q.atof(get(args, "-speed", "1"))
+    let r: Run = Run { g: host.Game.new(files, args), server: args.contains("-listen"), speed }
+    if r.g.dedicated { r.server = true }
     r.g.cl.cls.demonum = -1
     let script: Vec<Line> = if args.contains("-script") { read_script(q.from_bytes(std.sys.Fs.read(get(args, "-script", ""))?)) } else { [] }
     r.g.cx.rng.seed = q.atoi(get(args, "-seed", "1")).to_u32()
     let limit: f64 = q.atof(get(args, "-time", "10"))
-    let speed: f64 = q.atof(get(args, "-speed", "1"))
     let step: f64 = 1.0 / q.atof(get(args, "-fps", "72"))
     let report: str = get(args, "-report", "")
     let s: net.Socket = net.Socket.new()
     let begun: u64 = std.sys.Clock.now()
-    let last: f64 = 0.0
     let next: u64 = 0
     let slowest: f64 = 0.0
     let held: f64 = 0.0
     let played: bool = false
+    let last: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e9 * speed
     while !r.g.quit {
         let now: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e9 * speed
-        if now - last > 0.25 { r.stood_still(now - last) }
+        if now - last >= step { r.end_turn(now - last) }
         // If the machine stopped this program near its end, the script still gets its turn.
         if now >= limit + held && (next == script.len() || script[next].at > limit) { break }
         if now - last < step {
@@ -112,9 +120,10 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
             next += 1
             if waits { continue }
             if text == "die" || text == "disconnect" { r.leave(now) }
-            if text == "die" { save(report, r.out)?; return 0 }
+            if text == "die" { r.save(report)?; return 0 }
             if text.starts_with("hang ") { std.sys.Clock.sleep(std.time.millis((q.atof(text[5..]) / speed * 1000.0).to_i64())); continue }
             if text.starts_with("aim ") { r.aim = text != "aim 0"; continue }
+            if text.starts_with("say ") { r.says(text[4..].clone()) }
             r.g.cx.cmd.add("$text\n")
         }
         if r.aim { aim(mut r.g) }
@@ -123,7 +132,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         last = now
         net.pump(mut r.g.net, mut s, r.g.cx.realtime)
         if ran {
-            r.note(now)
+            r.note((std.sys.Clock.now() - begun).to_f64() / 1.0e9 * speed)
             if r.g.log.len() > 0 {
                 let text: str = plain(r.g.log)
                 if r.server { r.note_console(text) }
@@ -140,15 +149,36 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     r.g.shutdown()
     net.pump(mut r.g.net, mut s, r.g.cx.realtime)
     s.close()
-    save(report, r.out)?
+    r.save(report)?
     std.sys.Stdio.write_out("\n${r.g.net.stats_text()}errors ${r.g.errors} slowest frame ${(slowest * 1000.0).to_i64()} ms\n")?
     if r.g.errors > 0 { 1 } else { 0 }
 }
-priv fn save(path: str, out: std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn Run.save(mut r: Run, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if path.is_empty() { return }
-    let data: Vec<u8> = []
-    data.push_bytes(out.view_of())
-    std.sys.Fs.write(path, data)?
+    r.end_turn(0.0)
+    std.sys.Fs.write(path, std.mem.take(mut r.out).into_vec())?
+}
+
+/// The turn of the program that is over took so many seconds. If that was long, the report says so before it says what happened in the turn:
+/// some of that came only after the program had stood still.
+priv fn Run.end_turn(mut r: Run, seconds: f64) needs { std.sys.Fs } {
+    let computed: i64 = (computed() * r.speed).to_i64()
+    if seconds > 0.25 {
+        put(mut r.out, 'H', r.before, [(seconds * 1000.0).to_i32(), (computed - r.computed).to_i32()])
+        r.out.push_byte('\n')
+    }
+    r.out.push_bytes(r.turn.view_of())
+    r.turn.clear()
+    r.before = if r.server { r.st } else { r.ct }
+    r.computed = computed
+}
+
+/// For how many milliseconds this program has computed so far.
+priv fn computed() -> f64 needs { std.sys.Fs } {
+    let words: Vec<str> = try { q.from_bytes(std.sys.Fs.read("/proc/self/stat")?).split(" ") } catch { _ => [] }
+    if words.len() < 15 { return 0.0 }
+    // For itself and in the kernel, in hundredths of a second
+    (q.atoi(words[13]) + q.atoi(words[14])).to_f64() * 10.0
 }
 
 /// Whether the script can go on after a line that waits: what it said before is done, and then either this player has no connection, or so
@@ -212,18 +242,19 @@ priv fn Run.note(mut r: Run, now: f64) {
     if r.g.cl.cls.signon != 4 { return }
     for s in r.g.sounds {
         if s is .Start { ent, channel, name, org, .. } {
-            put(mut r.out, 'N', r.g.cl.st.mtime[0].to_f32(), [ent, channel])
-            place(mut r.out, org)
-            r.out.push_str(" ${name.replace("\n", " ")}\n")
+            put(mut r.turn, 'N', r.g.cl.st.mtime[0].to_f32(), [ent, channel])
+            place(mut r.turn, org)
+            r.turn.push_str(" ${name.replace("\n", " ")}\n")
         }
     }
-    if !r.smooth { return }
+    if r.server { return }
+    r.turn.push_str("F ${q.fmt_f(r.g.cx.realtime, 0, 5)}")
     for i in 1..std.num.min(r.g.cl.st.maxclients.to_u64() + 1, r.g.cl.ents.len()) {
         if r.g.cl.ents[i].model.is_none() { continue }
-        r.out.push_str("F ${q.fmt_f(r.g.cx.realtime, 0, 5)} ${q.fmt_f(r.g.cl.st.time, 0, 5)} $i")
-        place(mut r.out, r.g.cl.ents[i].origin)
-        r.out.push_byte('\n')
+        r.turn.push_str(" $i")
+        place(mut r.turn, r.g.cl.ents[i].origin)
     }
+    r.turn.push_byte('\n')
 }
 
 /// `sv.time` after the physics is what the messages of this frame said.
@@ -233,14 +264,14 @@ priv fn Run.note_server(mut r: Run) {
     if r.map != r.g.sv.name || t < r.st {
         r.map = r.g.sv.name.clone()
         r.told.clear()
-        put(mut r.out, 'M', t, [r.g.sv.protocol, r.g.sv.maxclients.to_i32()])
-        r.out.push_str(" ${r.map}\n")
+        put(mut r.turn, 'M', t, [r.g.sv.protocol, r.g.sv.maxclients.to_i32()])
+        r.turn.push_str(" ${r.map}\n")
     }
     if t != r.st { r.noted.clear(); r.paused = false }
     else if !r.paused {
         r.paused = true
-        put(mut r.out, 'Z', t, [])
-        r.out.push_byte('\n')
+        put(mut r.turn, 'Z', t, [])
+        r.turn.push_byte('\n')
     }
     r.st = t
     for i in 0..r.g.sv.clients.len() {
@@ -255,8 +286,8 @@ priv fn Run.note_server(mut r: Run) {
         r.noted[i] = now
         if now == 0 { continue }
         if now == 1 {
-            put(mut r.out, 'W', t, [c.to_i32()])
-            r.out.push_byte('\n')
+            put(mut r.turn, 'W', t, [c.to_i32()])
+            r.turn.push_byte('\n')
             continue
         }
         let v: [i32; 19] = [0; 19]
@@ -272,10 +303,10 @@ priv fn Run.note_server(mut r: Run) {
         v[14] = r.g.sv.vm.f(e, progs.E_SKIN).to_i32()
         v[15] = r.g.sv.vm.f(e, progs.E_EFFECTS).to_i32() & ~q.EF_MUZZLEFLASH
         v[16] = r.g.sv.vm.f(e, progs.E_COLORMAP).to_i32()
-        put(mut r.out, 'S', t, v[0..17])
-        place(mut r.out, r.g.sv.vm.v(e, progs.E_ORIGIN))
-        turn(mut r.out, r.g.sv.vm.v(e, progs.E_ANGLES))
-        r.out.push_str(" ${r.g.sv.vm.f(e, progs.E_DEADFLAG).to_i32()}\n")
+        put(mut r.turn, 'S', t, v[0..17])
+        place(mut r.turn, r.g.sv.vm.v(e, progs.E_ORIGIN))
+        turn(mut r.turn, r.g.sv.vm.v(e, progs.E_ANGLES))
+        r.turn.push_str(" ${r.g.sv.vm.f(e, progs.E_DEADFLAG).to_i32()}\n")
     }
 }
 
@@ -285,8 +316,8 @@ priv fn Run.note_client(mut r: Run, now: f64) {
     if r.map.is_empty() {
         r.map = r.g.cl.st.mapname.clone()
         r.told.clear()
-        put(mut r.out, 'M', t, [r.g.cl.st.protocol, r.g.cl.st.maxclients])
-        r.out.push_str(" ${r.map}\n")
+        put(mut r.turn, 'M', t, [r.g.cl.st.protocol, r.g.cl.st.maxclients])
+        r.turn.push_str(" ${r.map}\n")
     }
     if t == r.ct { return }
     r.ct = t
@@ -296,38 +327,41 @@ priv fn Run.note_client(mut r: Run, now: f64) {
         r.tell_player(t, i, r.g.cl.st.scores[i].frags, r.g.cl.st.scores[i].colors, name)
     }
     let s: [i32; 32] = r.g.cl.st.stats
-    put(mut r.out, 'C', t, [r.g.cl.st.viewentity, s[q.STAT_HEALTH.to_u64()], s[q.STAT_ARMOR.to_u64()], r.g.cl.st.items
+    put(mut r.turn, 'C', t, [r.g.cl.st.viewentity, s[q.STAT_HEALTH.to_u64()], s[q.STAT_ARMOR.to_u64()], r.g.cl.st.items
         s[q.STAT_ACTIVEWEAPON.to_u64()], s[q.STAT_AMMO.to_u64()], s[q.STAT_SHELLS.to_u64()], s[q.STAT_NAILS.to_u64()]
         s[q.STAT_ROCKETS.to_u64()], s[q.STAT_CELLS.to_u64()], s[q.STAT_WEAPON.to_u64()]])
-    r.out.push_byte('\n')
+    r.turn.push_byte('\n')
     for i in 1..std.num.min(r.g.cl.st.maxclients.to_u64() + 1, r.g.cl.ents.len()) {
         if r.g.cl.ents[i].msgtime != r.g.cl.st.mtime[0] { continue }
         let e: cl.Ent = r.g.cl.ents[i]
-        put(mut r.out, 'E', t, [i.to_i32(), e.modelindex, e.frame, e.skinnum, e.effects & ~q.EF_MUZZLEFLASH, e.colormap])
-        place(mut r.out, e.msg_origins[0])
-        turn(mut r.out, e.msg_angles[0])
-        r.out.push_byte('\n')
+        put(mut r.turn, 'E', t, [i.to_i32(), e.modelindex, e.frame, e.skinnum, e.effects & ~q.EF_MUZZLEFLASH, e.colormap])
+        place(mut r.turn, e.msg_origins[0])
+        turn(mut r.turn, e.msg_angles[0])
+        r.turn.push_byte('\n')
     }
 }
 
 /// `text` is what the console of this server has just said.
 priv fn Run.note_console(mut r: Run, text: str) {
     for line in text.lines() {
-        put(mut r.out, 'T', r.st, [])
-        r.out.push_str(" $line\n")
+        put(mut r.turn, 'T', r.st, [])
+        r.turn.push_str(" $line\n")
     }
 }
 
-/// The player goes.
+/// The player goes, or the server ends. Whom the server has sent away does not go.
 priv fn Run.leave(mut r: Run, now: f64) {
-    if r.server || r.map.is_empty() { return }
-    put(mut r.out, 'Q', r.ct, [((now - r.heard) * 1000.0).to_i32()])
-    r.out.push_byte('\n')
+    if r.server { put(mut r.turn, 'Q', r.st, [0]) }
+    else if r.g.cl.cls.state == .Connected { put(mut r.turn, 'Q', r.ct, [((now - r.heard) * 1000.0).to_i32()]) }
+    else { return }
+    r.turn.push_byte('\n')
 }
 
-priv fn Run.stood_still(mut r: Run, seconds: f64) {
-    put(mut r.out, 'H', if r.server { r.st } else { r.ct }, [(seconds * 1000.0).to_i32()])
-    r.out.push_byte('\n')
+/// The script lets the player say something.
+priv fn Run.says(mut r: Run, text: str) {
+    if r.g.dedicated || r.g.cl.cls.state != .Connected { return }
+    put(mut r.turn, 'I', if r.server { r.st } else { r.ct }, [])
+    r.turn.push_str(" $text\n")
 }
 
 priv fn Run.tell_player(mut r: Run, t: f32, slot: u64, frags: i32, colors: i32, name: str) {
@@ -335,10 +369,10 @@ priv fn Run.tell_player(mut r: Run, t: f32, slot: u64, frags: i32, colors: i32, 
     while r.told.len() <= slot { r.told.push("-") }
     if r.told[slot] == line { return }
     r.told[slot] = line.clone()
-    put(mut r.out, 'P', t, [slot.to_i32()])
-    r.out.push_byte(' ')
-    r.out.push_bytes(q.to_bytes(line))
-    r.out.push_byte('\n')
+    put(mut r.turn, 'P', t, [slot.to_i32()])
+    r.turn.push_byte(' ')
+    r.turn.push_bytes(q.to_bytes(line))
+    r.turn.push_byte('\n')
 }
 
 /// Console text for a terminal: the bronze letters become plain ones.

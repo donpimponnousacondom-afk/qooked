@@ -10,6 +10,42 @@ def f32(word):
     return struct.unpack(">f", bytes.fromhex(word))[0]
 
 
+# Whoever does not get his message confirmed sends it again after so many seconds.
+RESEND = 1.0
+
+
+class Stop:
+    """A turn of a program that took long. The messages of that turn came before the program stood still or after that, nobody can tell. So
+    the stop began at `since` or later, and it was over `idle` seconds after `until` or earlier."""
+
+    def __init__(self, since, idle, computed):
+        self.since, self.until = since, math.inf    # the last message before that turn, and the first one after its begin
+        self.idle, self.computed = idle, computed   # for how many seconds the machine stopped it, and how many it needed itself
+
+    def touches(self, a, b):
+        return self.since <= b and a < self.until + self.idle
+
+
+def excused(stops, a, b):
+    """How many of the seconds from `a` to `b` a program could not hear because the machine stopped it. When it computes, that is its own
+    fault."""
+    return sum(min(x.idle, x.until + x.idle - a) for x in stops if x.touches(a, b))
+
+
+def delay(stops):
+    """How much later something arrives at the worst because of these stops: what comes meanwhile can get lost, and then it comes again."""
+    return sum(x.idle + RESEND for x in stops)
+
+
+def settled(t, lag, stops):
+    """What was sent before this time has arrived at `t`. `lag`: how long that takes if the program does not stand still."""
+    since = t - lag
+    for x in reversed(stops):
+        if x.touches(since - RESEND, t):
+            since -= delay([x])
+    return since
+
+
 class Epoch:
     """One map from its start to the next."""
 
@@ -19,16 +55,24 @@ class Epoch:
         self.pauses = set()                             # times at which the clock stood still
         self.told = collections.defaultdict(list)       # slot: [(time, text)]
         self.own, self.ents, self.sounds = [], [], []
+        self.shown = []                                 # (time of the screen, time of the last message, {entity: place}), for every frame
         self.there = []                                 # (time, slot, whether he is in the game already)
         self.said = []                                  # (time, line on the console)
-        self.stops = []                                 # (time, for how many seconds the program stood still then)
-        self.loading = 0.0                              # for how many seconds it did between the map before and this one
+        self.says = []                                  # (time, what the script let him say)
+        self.stops = []                                 # when the machine stopped the program
+        self.early = []                                 # those in the map before that may still be felt in this one
         self.left = None                                # how many seconds after his last message he went, if he did
+        self.end = t                                    # the last time in the report
+
+    def held_up(self, a, b):
+        """The stops that may have held up something between these times at the beginning of the map."""
+        return self.early + [x for x in self.stops if x.touches(a, b)]
 
 
 def read(path):
-    """The epochs of a report, and the F lines."""
-    epochs, frames, still = [], [], 0.0
+    """The epochs of a report, and all turns of the program that took long."""
+    epochs, stops, fresh = [], [], []
+    e = Epoch(0.0, 0, 0, "")                            # before the first map
     with open(path, encoding="latin-1", newline="\n") as file:
         for line in file:
             if not line.endswith("\n"):
@@ -36,18 +80,33 @@ def read(path):
             w = line.rstrip("\n").split(" ")
             kind = w[0]
             if kind == "F":
-                frames.append((float(w[1]), float(w[2]), int(w[3]), tuple(f32(x) for x in w[4:7])))
+                e.shown.append((float(w[1]), e.own[-1][0], {int(w[i]): tuple(f32(x) for x in w[i + 1:i + 4]) for i in range(2, len(w), 4)}))
                 continue
             t = f32(w[1])
             if kind == "M":
-                epochs.append(Epoch(t, int(w[2]), int(w[3]), w[4]))
-                epochs[-1].loading = still
+                # What got lost at the end of a map holds up the next one.
+                early = [x for x in e.stops if x not in fresh and x.touches(e.end - RESEND, e.end)] + (e.early if e.end - e.t < RESEND else [])
+                e = Epoch(t, int(w[2]), int(w[3]), w[4])
+                e.early = early
+                # A player writes this line with his first message. Since the last one of the map before he may have been on his way for long.
+                fresh = [Stop(-math.inf, x.idle, x.computed) for x in fresh]
+                e.stops += fresh
+                epochs.append(e)
                 continue
             if kind == "H":
-                still += int(w[2]) / 1000
+                computed = min(int(w[3]), int(w[2])) / 1000
+                stops.append(Stop(t, int(w[2]) / 1000 - computed, computed))
+                if stops[-1].idle > 0.25:
+                    e.stops.append(stops[-1])
+                    fresh.append(stops[-1])
             if not epochs:
                 continue
-            e = epochs[-1]
+            if kind in "SWZPCQ":
+                e.end = t
+            if kind in "SWC":
+                for x in fresh:
+                    x.until = t
+                fresh = []
             if kind == "S":
                 n = [int(x) for x in w[2:19]]
                 e.states.setdefault(t, {})[n[0]] = (n, tuple(f32(x) for x in w[19:22]), tuple(f32(x) for x in w[22:24]), int(w[24]))
@@ -58,20 +117,19 @@ def read(path):
                 e.pauses.add(t)
             elif kind == "T":
                 e.said.append((t, plain(" ".join(w[2:]))))
-            elif kind == "H":
-                e.stops.append((t, int(w[2]) / 1000))
+            elif kind == "I":
+                e.says.append((t, " ".join(w[2:])))
             elif kind == "Q":
                 e.left = int(w[2]) / 1000
             elif kind == "P":
                 e.told[int(w[2])].append((t, " ".join(w[3:])))
             elif kind == "C":
                 e.own.append((t, [int(x) for x in w[2:]]))
-                still = 0.0
             elif kind == "E":
                 e.ents.append((t, [int(x) for x in w[2:8]], tuple(f32(x) for x in w[8:11]), tuple(f32(x) for x in w[11:13])))
             elif kind == "N":
                 e.sounds.append((t, int(w[2]), int(w[3]), tuple(f32(x) for x in w[4:7]), w[7]))
-    return epochs, frames
+    return epochs, stops
 
 
 def plain(line):
@@ -111,6 +169,11 @@ LOOK = ["model", "frame", "skin", "effects", "colormap"]
 AHEAD = 0.25
 
 
+def ours(text, who):
+    """Whether a P line is about somebody whose name begins like this."""
+    return text != "-" and text.split(" ", 2)[2].startswith(who)
+
+
 def compare(server, client, lag=2.0, who=""):
     """`lag`: how much later than the server a client may know scores and names, in seconds of the game.
     `who`: compare only the scores of names that begin like this; an attacker changes his own several times in a frame."""
@@ -139,8 +202,10 @@ def compare(server, client, lag=2.0, who=""):
         narrow = truth.protocol == 15
         step = 0.1005 if truth.protocol == 999 else 0.17
         degrees = 0.02 if truth.protocol == 999 else 0.72
-        for t, own in mine.own:
+        for before, (t, own) in zip(times[:1] + times, mine.own):
             out.messages += 1
+            if t < before:
+                out.error("order", f"time {t} after {before}")
             if t in truth.pauses:
                 continue        # something may have changed since, and the message does not say when it was sent
             state = truth.states.get(t, {}).get(own[0] - 1)
@@ -178,22 +243,24 @@ def compare(server, client, lag=2.0, who=""):
             if max(turn(a, b) for a, b in zip(angles, state[2])) > degrees:
                 out.error("angles", f"time {t} entity {n[0]}: {angles}, server {state[2]}")
         missing(out, truth, mine, shown)
-        # Names, colours and scores: what the client knows was true at the server not long ago. That can end whenever they change there.
+        screen(out, truth, mine)
+        # Names, colours and scores: what the client knows was true at the server not long ago. That can end whenever they change there. As
+        # long as he has not heard of anybody in a slot, he knows that nobody is there.
         for slot in range(truth.maxclients):
             there = truth.told.get(slot, [])
-            here = mine.told.get(slot, [])
+            here = [(times[0], "-")] + mine.told.get(slot, [])
             for i, (t, text) in enumerate(here):
-                if not text.split(" ")[-1].startswith(who):
-                    continue
                 until = here[i + 1][0] if i + 1 < len(here) else mine.own[-1][0]
+                if text != "-" and not ours(text, who) or i == 0 and until == t:
+                    continue
                 for when in {t, until - 1e-3} | {u + lag + 1e-3 for u, _ in there}:
                     if when != t and not t < when < until:
                         continue
-                    since = when - lag - sum(s for u, s in mine.stops if u <= when <= u + s + lag)
+                    since = settled(when, lag, mine.stops)
                     before = {value_at(there, since)} | {x for u, x in there if since <= u <= when}
                     known = before | {x for u, x in there if when < u <= when + AHEAD}
-                    if text == "0 0 unconnected" and any(x != "-" for x in known):
-                        continue        # somebody is just coming in and has not said his name
+                    if text == "-" and not all(ours(x, who) for x in known):
+                        continue        # a stranger, or nobody
                     if text not in known and not any("unconnected" in x for x in known):
                         # Name, colour and score are three messages: they may arrive one by one. Whoever has just come has zeros at first.
                         zeros = {"0 0 "} if "-" in before else set()
@@ -215,6 +282,35 @@ def missing(out, truth, mine, shown):
         for slot, (n, place, *_) in states.items():
             if n[12] and slot not in shown[t] and all(abs(a - b) < far for a, b, far in zip(here, place, (34, 34, 58))):
                 out.error("missing", f"time {t} player {own[0]}: entity {n[0] + 1} at {place} is not in the message, he is at {here}")
+
+
+def screen(out, truth, mine):
+    """A frame shows everybody who was in the last message, somewhere on his way there from the message before, and nobody else."""
+    sent = collections.defaultdict(dict)
+    for t, n, place, _ in mine.ents:
+        if n[1]:
+            sent[t][n[0]] = place
+    times = sorted(truth.states)
+    now, room = 0.0, {}
+    for _, t, players in mine.shown:
+        if t in truth.pauses:
+            continue
+        if t != now:
+            # A frame may read several messages, and only the last one is in the report. The server says where he was in the others, but not
+            # if he was just coming in: he moves already then, and nobody can tell.
+            between = [truth.states[u] for u in times[bisect.bisect_right(times, now):bisect.bisect_left(times, t)]]
+            room = {}
+            for ent, place in sent[t].items():
+                way = [place, sent[now].get(ent, place)] + [states[ent - 1][1] for states in between if ent - 1 in states]
+                room[ent] = [(min(x) - 1, max(x) + 1) for x in zip(*way)] if all(ent - 1 in states for states in between) else None
+            now = t
+        for ent in players.keys() - room.keys():
+            out.error("shown too long", f"time {t}: entity {ent} at {players[ent]}, but the last message does not have him")
+        for ent in room.keys() - players.keys():
+            out.error("not shown", f"time {t}: entity {ent}, but the last message has him at {sent[t][ent]}")
+        for ent in room.keys() & players.keys():
+            if room[ent] and not all(a <= x <= b for x, (a, b) in zip(players[ent], room[ent])):
+                out.error("shown elsewhere", f"time {t}: entity {ent} at {players[ent]}, the last message has him at {sent[t][ent]}")
 
 
 class Stay:
@@ -247,15 +343,10 @@ def stays(server):
     return out
 
 
-def excused(stops, a, b):
-    """How many of the seconds from `a` to `b` a program could not hear because it stood still. What arrives meanwhile may get lost."""
-    return sum(min(x, t + x - a) for t, x in stops if a < t + x and t <= b)
-
-
 def absent(server, stays, results, gap, patience, names=None):
     """Whom the server sent to a map and who did not come, or did not hear of it any more. `results`: what `compare` said about each player.
     `gap`: how many seconds of the game somebody may miss whom the server counts in. `patience`: how many he may need to come into a map.
-    The time when his program stood still does not count. `names`: look only at these players."""
+    What a busy machine did to his program or to the server does not count. `names`: look only at these players."""
     bad = []
     heard = collections.defaultdict(list)
     for r in results:
@@ -266,16 +357,18 @@ def absent(server, stays, results, gap, patience, names=None):
             continue
         where = f"slot {s.slot} ({s.name}) in {server[s.epoch].name}"
         his = heard[s.epoch, s.slot]
-        loading = sum(mine.loading for mine in his)
-        waited = (s.plays[0] if s.plays else s.waits[-1]) - (s.waits + s.plays)[0]
-        if waited > patience + loading:
+        begin, end = (s.waits + s.plays)[0], (s.plays or s.waits[-1:])[0]
+        waited = end - begin
+        # While the server stands still its clock does too, so only what gets lost counts.
+        late = delay(x for mine in his for x in mine.held_up(begin, end)) + RESEND * len(server[s.epoch].held_up(begin, end))
+        if waited > patience + late:
             bad.append(f"{where}: {'came into the game only after' if s.plays else 'did not come into the game in'} {waited:.1f} seconds")
         if not s.plays:
             continue
         times = sorted(t for mine in his for t, _ in mine.own if s.plays[0] <= t <= s.plays[-1])
         marks = [s.plays[0]] + times + [s.plays[-1]]
         for a, b in zip(marks, marks[1:]):
-            silent, still = b - a, sum(excused(mine.stops, a, b) for mine in his) + (loading if a == marks[0] else 0)
+            silent, still = b - a, sum(excused(mine.stops, a, b) for mine in his)
             for mine in his:
                 if b == marks[-1] and mine.left is not None and mine.own[-1][0] == a:
                     # He went. If his goodbye got lost, the server counted him in for longer.
@@ -283,6 +376,22 @@ def absent(server, stays, results, gap, patience, names=None):
             if silent > gap + still:
                 bad.append(f"{where}: the server counted him in and he heard nothing from {a:.2f} to {b:.2f}")
     return bad
+
+
+def lost(server, result, gap, patience):
+    """A player hears of a map until it ends or he goes, and he comes along into the next one. Returns the first time when it was otherwise,
+    or None. `absent` would not see that if the server has forgotten him."""
+    for k, _, mine in result.visits:
+        here, last = server[k], mine.own[-1][0]
+        silent = here.end - last
+        if mine.left is not None:
+            silent = min(silent, mine.left)
+        if silent > gap + excused(mine.stops, last, last + silent) + excused(here.stops, last, last + silent):
+            return f"heard nothing of {here.name} after {last:.2f}, and it went on until {here.end:.2f}"
+    if result.visits and mine.left is None:
+        for e in server[k + 1:]:
+            if e.end - e.t > patience:
+                return f"did not come along into {e.name}"
 
 
 # What the players of play.py say. Every line comes once.
@@ -307,7 +416,7 @@ def unheard(server, stays, result, chat, lag):
         for s in stays:
             if s.epoch == epoch and s.slot == slot and s.plays and s.plays[0] <= mine.own[0][0] <= s.plays[-1]:
                 goes_along = i + 1 < len(result.visits) and s.plays[-1] == server[epoch].there[-1][0]
-                end = s.plays[-1] if goes_along else min(s.plays[-1], mine.own[-1][0]) - lag - sum(x for _, x in mine.stops)
+                end = s.plays[-1] if goes_along else settled(min(s.plays[-1], mine.own[-1][0]), lag, mine.stops)
                 # Who is just coming in may have missed what was said in the same moment.
                 here.append((epoch, s.plays[0], end))
     n = 0
@@ -323,22 +432,21 @@ def unheard(server, stays, result, chat, lag):
         return f"heard '{chat[n]}' twice, too late or from nowhere"
 
 
-def unsaid(server, stays):
-    """What a player says arrives as well: his lines have numbers from 1 on. Between two maps some may get lost. Returns the first hole or
-    None."""
-    known = set()
-    for s in stays:
-        if not s.plays:
-            continue
-        last = None if s.name in known else 0
-        known.add(s.name)
-        for t, line in server[s.epoch].said:
-            m = TALK.fullmatch(line)
-            if not m or m[1] != s.name or not s.plays[0] < t <= s.plays[-1]:
-                continue
-            if last is not None and int(m[2]) != last + 1:
-                return f"{s.name} said number {m[2]} after number {last} in {server[s.epoch].name}"
-            last = int(m[2])
+def unsaid(server, maps, who, lag):
+    """What a player says arrives at the server, once and in order. Only what he said shortly before he left a map may be missing. `maps`:
+    (number of the map at the server, what he did there). Returns the first difference or None."""
+    heard = [m[2] for e in server for _, line in e.said if (m := TALK.fullmatch(line)) and m[1] == who]
+    n = 0
+    for k, mine in maps:
+        end = settled(min(server[k].end, mine.end), lag, mine.stops)
+        for t, text in mine.says:
+            m = TALK.fullmatch(f"{who}: {text}")
+            if m and heard[n:n + 1] == [m[2]]:
+                n += 1
+            elif m and t <= end:
+                return f"said '{text}' at {t:.2f} in {server[k].name}, and the server did not hear it"
+    if n < len(heard):
+        return f"said number {heard[n]} once, and the server heard it twice, too late or from nowhere"
 
 
 SAW = 128
@@ -381,12 +489,13 @@ def saws(out, truth, mine):
                     break
 
 
-def smoothness(frames, mine):
+def smoothness(mine):
     """How evenly players move on the screen: for each frame the step that was shown against the step of a steady motion with the
     speed of the last quarter second. Returns the share of frames that jump, the mean and the largest miss in units."""
     paths = collections.defaultdict(list)
-    for real, _, ent, place in frames:
-        paths[ent].append((real, place))
+    for real, _, players in mine.shown:
+        for ent, place in players.items():
+            paths[ent].append((real, place))
     result = {}
     for ent, path in paths.items():
         misses = []
@@ -409,5 +518,5 @@ def smoothness(frames, mine):
             misses.append((miss, fast * dt))
         if misses:
             jumps = sum(m > 3 * s + 2 for m, s in misses)
-            result["own" if ent == mine else ent] = (len(misses), jumps / len(misses), sum(m for m, _ in misses) / len(misses), max(m for m, _ in misses))
+            result["own" if ent == mine.own[-1][1][0] else ent] = (len(misses), jumps / len(misses), sum(m for m, _ in misses) / len(misses), max(m for m, _ in misses))
     return result

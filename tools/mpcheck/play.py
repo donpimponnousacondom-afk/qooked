@@ -28,6 +28,9 @@ import stranger  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(HERE))
 PROGRAMS = {"q": os.environ.get("MP", ROOT + "/build/mpcheck/mp"), "c": os.environ.get("MPREF", ROOT + "/build/mpcheck/mpref")}
 STOPS = float(os.environ.get("STOPS", 0))
+# For how many seconds a program may stand still: after five QuakeSpasm's server gives up waiting for a player. And for how many our program
+# may compute without a break.
+STILL, BUSY = 5, 3
 
 
 def bot(seed, begin, end, fight=True, saw=False):
@@ -73,20 +76,23 @@ def bot(seed, begin, end, fight=True, saw=False):
 
 class Game:
     """`server`: q or c. `players`: one letter for each, q or c. `extra`: {who: [(seconds, command)]}, who is "server" or a number; @ is the
-    address; "absent", "unchecked" and "refused" are lists of players. The seconds of a script count from the moment when everybody is in the
-    game, those of the absent and the unchecked from the start of their program. In every map that a line "players N MAP" of the server's
-    script names everybody has to arrive. `in_turn`: so many players come one after the other, each when the one before is in the game.
-    `gap`, `patience`: see check.absent. `lag`: see check.compare. `rounds`: so many maps at least. `spoil`: see spoil.py."""
+    address; "absent", "unchecked", "refused" and "lost" are lists of players, the last of those whom the server throws out. The seconds of a
+    script count from the moment when everybody is in the game, those of the absent and the unchecked from the start of their program. In
+    every map that a line "players N MAP" of the server's script names everybody has to arrive. `in_turn`: so many players come one after the
+    other, each when the one before is in the game. `gap`, `patience`: see check.absent. `lag`: see check.compare. `rounds`: so many maps at
+    least. `smooth`: print how evenly players move on the screen. `spoil`: the faults that the comparison has to find in the reports of this
+    game, and the changes that it has to accept, see spoil.py."""
 
     def __init__(self, server, players, map="lqdm1", protocol=999, seconds=12, listen=False, cvars="", extra=None, speed=1.0, fps=72,
                  late=0.0, lag=2.0, bots=True, slots=None, smooth=False, relay=None, spread=0.05, expect=None, args=None, check=True, hostile=None, direct=(), saw=False,
-                 in_turn=0, gap=1.0, patience=5.0, rounds=1, spoil=False):
+                 in_turn=0, gap=1.0, patience=2.0, rounds=1, spoil=()):
         self.__dict__.update(locals())
         self.extra = extra or {}
         self.args = args or {}
         self.slots = slots or max(len(players) + (1 if listen else 0), 2)
         self.checked = [i for i in range(len(players)) if check and i not in self.extra.get("unchecked", [])]
         self.regular = [i for i in self.checked if i not in self.extra.get("absent", [])]
+        self.lost = [f"client{i}" for i in self.extra.get("lost", [])]
         self.coming = len(self.regular) + (1 if listen else 0)
         self.script = [(0.1, f"players {self.coming} {map}")] + self.extra.get("server", [])
         # Whose script ends with "quit" ends the game for all.
@@ -225,7 +231,7 @@ def play(name, g, keep, port):
             elif i and g.hostile == "crowd":
                 wait_for(f"{folder}/hostile.log", [b"now somebody may come"], 20)
             last = g.seconds + 2 * g.speed - (0 if i in g.regular else wait * g.speed)
-            start(f"client{i}", kind, last, ["-seed", str(i + 1)] + (["-smooth"] if g.smooth else []) + (["-once"] if g.once else []) + g.args.get(i, []), script)
+            start(f"client{i}", kind, last, ["-seed", str(i + 1)] + (["-once"] if g.once else []) + g.args.get(i, []), script)
         # The scripts wait for others for 30 seconds at most.
         until, running = time.time() + total / g.speed + 55, list(started)
         while running:
@@ -290,9 +296,9 @@ def judge(name, g, folder, problems):
                 continue
             if bad in logs[who] and "config.cfg" not in logs[who].split(bad)[1][:120]:
                 problems.append(f"{who}: {logs[who][logs[who].index(bad):][:160].splitlines()[0]}")
-    server = []
+    server, still = [], {}
     if os.path.exists(f"{folder}/server.report"):
-        server, _ = check.read(f"{folder}/server.report")
+        server, still["server"] = check.read(f"{folder}/server.report")
     else:
         problems.append(f"the server ended before it wrote a report: {logs['server'][-200:]!r}")
     # When a busy machine stopped the relay, everything came later to everybody.
@@ -306,7 +312,7 @@ def judge(name, g, folder, problems):
         if not os.path.exists(f"{folder}/{who}.report"):
             problems.append(f"{who} ({kind}) ended before it wrote a report: {logs[who][-200:]!r}")
             continue
-        mine, frames = check.read(f"{folder}/{who}.report")
+        mine, still[who] = check.read(f"{folder}/{who}.report")
         got = check.compare(server, mine, lag, "bot" if g.hostile else "")
         results.append(got)
         if i in g.checked:
@@ -316,36 +322,48 @@ def judge(name, g, folder, problems):
                 problems.append(f"{who} ({kind}) never played")
             if g.saw and not got.saws:
                 problems.append(f"{who} ({kind}) heard no saw")
-            other = check.unheard(server, stays, got, check.talk(logs[who]), lag)
-            if other:
-                problems.append(f"{who} ({kind}) {other}")
+            other = [check.unheard(server, stays, got, check.talk(logs[who]), lag),
+                     check.unsaid(server, [(k, m) for k, _, m in got.visits], f"bot{i}", lag)]
+            if who not in g.lost:
+                other.append(check.lost(server, got, gap, patience))
+            problems += [f"{who} ({kind}) {x}" for x in other if x]
         deaths = len(re.findall(r"^bot\d+ (?!entered|left|renamed)", logs[who], re.M))
         kills = max(kills, deaths)
         lines.append(f"    {who} {kind}: {got.messages} messages, {got.others} views of players, worst place {got.worst_place:.3f}, maps {got.maps}"
                      + (f", {got.saws} sounds of saws" if g.saw else ""))
         if g.smooth and mine and mine[-1].own:
-            for ent, (n, share, mean, worst) in sorted(check.smoothness(frames, mine[-1].own[-1][1][0]).items(), key=str):
+            for ent, (n, share, mean, worst) in sorted(check.smoothness(mine[-1]).items(), key=str):
                 lines.append(f"      shown {ent}: {n} moving frames, {100 * share:.2f} % jump, mean miss {mean:.2f}, worst {worst:.1f}")
     if g.checked:
         # With strangers in the game only the names tell who is ours.
         ours = {f"bot{i}" for i in g.checked}
         names = ours if g.hostile or g.listen or len(g.checked) < len(g.players) else None
         problems += check.absent(server, stays, results, gap, patience, names)
-        problems += [x for x in [check.unsaid(server, stays)] if x]
+        if g.listen:
+            problems += [f"the player at the server {x}" for x in [check.unsaid(server, enumerate(server), "host", lag)] if x]
         said = {m[1] for m in (check.TALK.fullmatch(line) for e in server for _, line in e.said) if m}
         if g.bots and not ours <= said:
             problems.append(f"not a word from {sorted(ours - said)}")
         problems += travels(g, server, stays)
     if g.expect:
         problems += g.expect(folder, logs, server) or []
+    longest = {}
+    for who, stops in still.items():
+        longest[who] = max((x.idle for x in stops), default=0)
+        computed = max((x.computed for x in stops), default=0)
+        if longest[who] > STILL and who not in g.lost:
+            problems.append(f"{who} stood still for {longest[who]:.1f} seconds")
+        if computed > BUSY and "q" == (g.server if who == "server" else g.players[int(who[6:])]):
+            problems.append(f"{who} computed for {computed:.1f} seconds without a break")
     if g.spoil and not problems:
         same = copy.copy(g)
-        same.spoil = False
-        problems += spoil.unnoticed(folder, lambda spoiled: judge(name, same, spoiled, []))
+        same.spoil = ()
+        problems += spoil.unnoticed(folder, lambda spoiled: judge(name, same, spoiled, []), *g.spoil)
     for x in lines[:4] + (["    ..."] if len(lines) > 4 else []) if len(lines) > 8 and not problems else lines:
         print(x)
+    lazy = max(longest, key=longest.get, default="nobody")
     print(f"{'BAD ' if problems else 'good'} {name}: server {g.server}{' listening' if g.listen else ''}, players {g.players}, protocol {g.protocol}, "
-          f"{g.map}, {kills} deaths")
+          f"{g.map}, {kills} deaths, longest standstill {longest.get(lazy, 0):.1f} s ({lazy})")
     for p in problems:
         print("     !", p)
     sys.stdout.flush()

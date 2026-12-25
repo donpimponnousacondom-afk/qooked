@@ -6,7 +6,7 @@ crowd: as soon as the server has a player, connections that never say anything t
 the server has given it the place of another one, which was silent for five seconds, this says "now somebody may come": he will get one in the
 same way. After ten seconds of silence they all lose their places.
 player: connects properly, comes into the game and then sends commands that he may not use, broken messages and floods of talk, up to
-one message with thousands of the same command, before he is in the game or later.
+one message with thousands of the same command, before he is in the game or later. kicks: he also tries to throw others out.
 Prints what the server answered; ends with 0 unless the server stopped answering."""
 import random
 import socket
@@ -35,12 +35,14 @@ def noise(n):
     return bytes(r.randrange(256) for _ in range(n))
 
 
-LINES = [b"quit", b"map e1m1", b"changelevel lqdm2", b"restart", b"kick bot0", b"kick # 1", b"ban 127.0.0.1", b"ban", b"god", b"noclip", b"fly",
+LINES = [b"quit", b"map e1m1", b"changelevel lqdm2", b"restart", b"ban 127.0.0.1", b"ban", b"god", b"noclip", b"fly",
          b"notarget", b"give h 99999", b"give 9", b"give", b"setpos 0 0 0", b"setpos nan inf 1e39", b"sv_gravity 0", b"exec config.cfg", b"save x", b"load x",
          b"stuffcmds", b"name", b"name \"\"", b"name \"\n\x1b[31m\x07red\"", b"name " + b"x" * 900, b"name \"\xff\xfe\x80\x01\"", b"name ;quit", b"color", b"color 99999 -7",
          b"color nan", b"say", b"say \"", b"say \x1b]0;title\x07 \xff\xfe", b"say " + b"y" * 1900, b"say_team " + b"z" * 1900, b"tell", b"tell bot0", b"tell x " + b"w" * 1900,
          b"spawn", b"spawn 5", b"begin", b"prespawn", b"prespawn 77", b"status", b"ping", b"kill", b"pause", b"pause", b"%s%n%d", b"saysay", b"kickx", b"", b" ", b"\"",
          b"//", b";", b"kill;quit", b"rcon x", b"download maps/start.bsp"]
+if "kicks" in kinds:
+    LINES += [b"kick bot0", b"kick # 1"]
 
 
 class Player:
