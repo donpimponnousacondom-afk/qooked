@@ -68,6 +68,10 @@ class Epoch:
         """The stops that may have held up something between these times at the beginning of the map."""
         return self.early + [x for x in self.stops if x.touches(a, b)]
 
+    def afterwards(self):
+        """The stops that may still be felt when the map is over: what got lost at its end comes again in the next one."""
+        return [x for x in self.stops if x.touches(self.end - RESEND, self.end)] + (self.early if self.end - self.t < RESEND else [])
+
 
 def read(path):
     """The epochs of a report, and all turns of the program that took long."""
@@ -84,8 +88,7 @@ def read(path):
                 continue
             t = f32(w[1])
             if kind == "M":
-                # What got lost at the end of a map holds up the next one.
-                early = [x for x in e.stops if x not in fresh and x.touches(e.end - RESEND, e.end)] + (e.early if e.end - e.t < RESEND else [])
+                early = [x for x in e.afterwards() if x not in fresh]
                 e = Epoch(t, int(w[2]), int(w[3]), w[4])
                 e.early = early
                 # A player writes this line with his first message. Since the last one of the map before he may have been on his way for long.
@@ -343,24 +346,35 @@ def stays(server):
     return out
 
 
+def missed(visits, epoch):
+    """How the program of a player stood still who has seen nothing of this map of the server. `visits`: (number of a map, what he saw there),
+    in order. His report has it on the way into the next map that he saw, or at the end of the one before."""
+    after = [mine for k, mine in visits if k > epoch]
+    before = [mine for k, mine in visits if k < epoch]
+    return after[0].held_up(-math.inf, -math.inf) if after else before[-1].afterwards() if before else []
+
+
 def absent(server, stays, results, gap, patience, names=None):
     """Whom the server sent to a map and who did not come, or did not hear of it any more. `results`: what `compare` said about each player.
     `gap`: how many seconds of the game somebody may miss whom the server counts in. `patience`: how many he may need to come into a map.
     What a busy machine did to his program or to the server does not count. `names`: look only at these players."""
     bad = []
-    heard = collections.defaultdict(list)
+    visits = collections.defaultdict(list)      # slot: (number of the map, what he saw there)
     for r in results:
         for epoch, slot, mine in r.visits:
-            heard[epoch, slot].append(mine)
+            visits[slot].append((epoch, mine))
+    for x in visits.values():
+        x.sort(key=lambda visit: visit[0])
     for s in stays:
         if names is not None and s.name not in names:
             continue
         where = f"slot {s.slot} ({s.name}) in {server[s.epoch].name}"
-        his = heard[s.epoch, s.slot]
+        his = [mine for k, mine in visits[s.slot] if k == s.epoch]
+        asleep = [] if his else missed(visits[s.slot], s.epoch)
         begin, end = (s.waits + s.plays)[0], (s.plays or s.waits[-1:])[0]
         waited = end - begin
         # While the server stands still its clock does too, so only what gets lost counts.
-        late = delay(x for mine in his for x in mine.held_up(begin, end)) + RESEND * len(server[s.epoch].held_up(begin, end))
+        late = delay(asleep + [x for mine in his for x in mine.held_up(begin, end)]) + RESEND * len(server[s.epoch].held_up(begin, end))
         if waited > patience + late:
             bad.append(f"{where}: {'came into the game only after' if s.plays else 'did not come into the game in'} {waited:.1f} seconds")
         if not s.plays:
@@ -368,7 +382,7 @@ def absent(server, stays, results, gap, patience, names=None):
         times = sorted(t for mine in his for t, _ in mine.own if s.plays[0] <= t <= s.plays[-1])
         marks = [s.plays[0]] + times + [s.plays[-1]]
         for a, b in zip(marks, marks[1:]):
-            silent, still = b - a, sum(excused(mine.stops, a, b) for mine in his)
+            silent, still = b - a, sum(x.idle for x in asleep) + sum(excused(mine.stops, a, b) for mine in his)
             for mine in his:
                 if b == marks[-1] and mine.left is not None and mine.own[-1][0] == a:
                     # He went. If his goodbye got lost, the server counted him in for longer.

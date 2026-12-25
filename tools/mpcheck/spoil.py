@@ -102,6 +102,18 @@ def late(counted, heard, stop=(), before="C"):
     return {SERVER: server, FIRST: player}
 
 
+def brief(lines, at):
+    """The longest map is over after five seconds. If a program stood still in the rest of it, that was on the way into the next one."""
+    return [(k, t, w) for k, t, w in lines if k != at.map or t < at.begin + 5 or w[0] in "MHIT"]
+
+
+def asleep(lines, at):
+    """A player hears nothing of the longest map, because the machine stopped his program for two and a half seconds."""
+    i = next(i for i, x in enumerate(lines) if x[0] > at.map)
+    t = next(t for k, t, _ in reversed(lines[:i]) if k < at.map)
+    return [x for x in lines[:i] if x[0] != at.map or x[2][0] in "HI"] + [(at.map, t, ["H", hexed(t), "2500", "0"])] + lines[i:]
+
+
 def message(change):
     """Changes the messages of the longest map: a list of the lines that belong to each."""
     def run(lines, at):
@@ -223,6 +235,7 @@ HARMLESS = [
     ("the machine stops a program twice in a row", {FIRST: both(silence(1.5, 1500, 0), silence(1.5, 1500, 0, after=2.0))}),
     ("the machine stops a program, and the word that the map changes gets lost", late(4.2, 4.2, (1500, 0))),
     ("the machine stops a program that has just said it is ready for the map", late(1, 2.5, (1500, 0), "M")),
+    ("the machine stops a program, and it misses a map that is over soon", {SERVER: both(brief, late(4.9, 0)[SERVER]), CLIENTS: brief, FIRST: asleep}),
     ("QuakeSpasm draws a bar in front of a line of talk", {r"client2\.log": talk(0, lambda x: ["\x1d" + "\x1e" * 36 + "\x1f" + x])}),
 ]
 # The same for a game with a chainsaw that ends by the clock. In the end bot0 dies with it in his hands. bot2 and bot3 touch.

@@ -3,7 +3,8 @@
    stranger.py PORT KIND FOLDER      the server alone, on 127.0.0.1, for two minutes
 early: before the signon ends, texts for the console that would write files and spoil the settings; joined: the same in a running game. When
 all have arrived it says goodbye.
-endless: a signon that never ends, with as much data as the line takes and always new names, and then a message without an end.
+endless: a signon that never ends, with as much data as the line takes and always new names, and then a message without an end. When the
+player comes back after that it says goodbye.
 broken: nonsense in every message.
 The player's files lie in FOLDER/a/b/save, so that a way out of there by ../ leads to a place that the check looks at."""
 import hashlib
@@ -142,6 +143,8 @@ def serve(port, kind, folder):
             todo = list(texts)
             if kind == "joined":
                 print("in the game:", join(line))
+            if kind == "endless" and joins > 1:
+                line.reliable(bytes([DISCONNECT]))
         if kind in ("early", "joined"):
             if kind == "joined":        # the time, and the player's own body: this is what a running game sends
                 clock += 0.05
@@ -217,11 +220,9 @@ def play(name, g, keep, port, program, disturbed):
     for file, inside in (("config.cfg", 'bind "x" "echo mine"\nsensitivity "7"\n'), ("autoexec.cfg", "echo mine\n"), ("s0.sav", "a saved game\n")):
         with open(f"{save}/{file}", "w") as f:
             f.write(inside)
-    # `gone` waits until the server says goodbye, or until its nonsense or the message without an end has ended the connection. After that
-    # message the player comes once more and leaves himself.
-    here = f"connect 127.0.0.1:{port}"
-    lines = [("writeconfig before", 0.1)] + [(here, 0), ("gone", 0.05)] * (12 if g.kind == "broken" else 1)
-    lines += [(here, 1), ("disconnect", 0.3)] if g.kind == "endless" else []
+    # `gone` waits until the server says goodbye, or until its nonsense or the message without an end has ended the connection.
+    lines = [("writeconfig before", 0.1)]
+    lines += [(f"connect 127.0.0.1:{port}", 0), ("gone", 0.05)] * {"broken": 12, "endless": 2}.get(g.kind, 1)
     lines += [("writeconfig after; echo still here", 0.3)]
     t = 0.4
     with open(folder + "/client.script", "w") as f:
