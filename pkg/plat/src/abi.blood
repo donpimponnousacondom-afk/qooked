@@ -163,7 +163,9 @@ pub extern service Sdl {
 /// src/windows.c: what only Windows needs. Elsewhere there is no such function, so a call stands behind `std.os.target() is .Windows`.
 @target(os: "windows")
 pub extern service Windows {
-    fn typed(mut out: [u8]) -> i64 = "plat_typed"
+    fn typed(which: u32, mut out: [u8]) -> i64 = "plat_typed"
+    fn told_to_end() -> bool = "plat_told_to_end"
+    fn finish() = "plat_finish"
 }
 
 /// src/testkit.c: input made by software, for tests and for platdemo.

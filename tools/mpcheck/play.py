@@ -117,6 +117,7 @@ def ports():
             continue
         LOCKS.append(lock)
         yield port
+    raise OSError("no port is free for one of the games")
 
 
 def wait_for(path, texts, seconds):
@@ -179,9 +180,10 @@ def play(name, g, keep, port):
             line += ["-fps", str(g.fps)]
         if g.saw:
             line += ["-game", "qooked"]
+        t = time.monotonic()    # the program cannot have looked at its clock yet
         p = subprocess.Popen(line + words, stdin=subprocess.DEVNULL, stdout=open(path + ".log", "wb"), stderr=subprocess.STDOUT)
         ends = g.once or any(c == "die" for _, c in script)
-        started.append((who, p, time.time(), 0 if ends else seconds / g.speed))
+        started.append((who, p, t, 0 if ends else seconds / g.speed))
         programs.append(p)
 
     def helper(file, *words):
@@ -213,7 +215,7 @@ def play(name, g, keep, port):
             wait_for(f"{folder}/relay.log", [b"ready"], 20)
         if g.hostile:
             foe = helper("hostile", port, g.seconds / g.speed, *g.hostile.split())
-        begun = time.time()
+        begun = time.monotonic()
         for i, kind in enumerate(g.players):
             to = port if i in g.direct else target
             wait = g.late * i + g.spread * i
@@ -223,7 +225,7 @@ def play(name, g, keep, port):
             if g.bots:
                 script += bot(f"{name}{i}", 1.5 * g.speed, g.seconds, saw=g.saw)
             script += [(t, c.replace("@", f"127.0.0.1:{to}").replace("PORT", str(to))) for t, c in g.extra.get(i, [])]
-            time.sleep(max(0, begun + wait - time.time()))
+            time.sleep(max(0, begun + wait - time.monotonic()))
             if 0 < i <= g.in_turn:
                 wait_for(f"{folder}/server.log", [f"bot{i - 1} entered the game".encode()], 20)
             elif i and "--join" in (g.relay or ""):     # the first plan is for the first who asks
@@ -233,12 +235,12 @@ def play(name, g, keep, port):
             last = g.seconds + 2 * g.speed - (0 if i in g.regular else wait * g.speed)
             start(f"client{i}", kind, last, ["-seed", str(i + 1)] + (["-once"] if g.once else []) + g.args.get(i, []), script)
         # The scripts wait for others for 30 seconds at most.
-        until, running = time.time() + total / g.speed + 55, list(started)
+        until, running = time.monotonic() + total / g.speed + 55, list(started)
         while running:
             for x in list(running):
                 who, p, t, least = x
                 code = p.poll()
-                if code is None and time.time() > until:
+                if code is None and time.monotonic() > until:
                     p.kill()
                     p.wait()
                     code = "hang"
@@ -247,8 +249,8 @@ def play(name, g, keep, port):
                 running.remove(x)
                 if code != 0:
                     problems.append(f"{who} ended with {code}")
-                elif time.time() - t < least:
-                    problems.append(f"{who} ended after {time.time() - t:.1f} seconds, wanted {least:.1f}")
+                elif time.monotonic() - t < least:
+                    problems.append(f"{who} ended after {time.monotonic() - t:.1f} seconds, wanted {least:.1f}")
             time.sleep(0.05)
         if foe and foe.wait(30) != 0:
             problems.append("hostile.py failed")

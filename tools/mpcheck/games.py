@@ -154,14 +154,14 @@ GAMES["join-q"] = Game("q", "qcqc", relay="--delay 20 --join request answer both
 GAMES["join-c"] = Game("c", "qcqc", relay="--delay 20 --join request answer requests request", expect=expect(c0=[AGAIN], c1=[AGAIN], c2=[TWICE], c3=[AGAIN]), **LOSS)
 # Somebody walks through an exit, which takes everybody along at once, and in the next map through one with a table of results. He walks
 # when his program must have heard into which direction `setpos` has turned him. Before that bot2 stands in front of a gate, and a text comes
-# up in the middle of his screen. QuakeSpasm draws a bar around it on the console, and the talk that he hears next stands right behind that.
+# up in the middle of his screen. QuakeSpasm draws a bar around it on the console, and what bot0 says next stands right behind that.
 GAMES |= both("exit", players="qqc", map="start", cvars="coop 1;deathmatch 0", seconds=60, bots=False,
               extra={"server": [(8, "players 3 lq_e1m1"), (15, "players 3 lq_e1m2"), (17, "quit")],
-                     0: [(3, "setpos 304 -860 -20 0 270 0"), (3.2, "noclip"), (6, "+forward"), (8, "players 3 lq_e1m1"), (8.1, "-forward"),
-                         (11, "setpos -192 944 476"), (14, "+attack"), (15, "players 3 lq_e1m2"), (15.1, "-attack")],
-                     1: [(4.5, "say tick 1"), (5.5, "say tick 2"), (5.6, "+left"), (6.6, "+jump")],
-                     2: [(3, "setpos 832 -816 0 0 270 0"), (5.6, "+right"), (6.6, "+forward")]},
-              expect=expect(c1=["bot0 exited the level"], c2=[r"\x1f\x01?bot1: tick \d", "bot0 exited the level"]))
+                     0: [(1, "setpos 304 -860 -20 0 270 0"), (1.2, "noclip"), (5, "say tick 1"), (5.5, "say tick 2"), (6, "+forward"),
+                         (8, "players 3 lq_e1m1"), (8.1, "-forward"), (11, "setpos -192 944 476"), (14, "+attack"), (15, "players 3 lq_e1m2"), (15.1, "-attack")],
+                     1: [(5.6, "+left"), (6.6, "+jump")],
+                     2: [(1, "setpos 832 -816 0 0 270 0"), (5.6, "+right"), (6.6, "+forward")]},
+              expect=expect(c1=["bot0 exited the level"], c2=[r"\x1f\x01?bot0: tick \d", "bot0 exited the level"]))
 GAMES |= both("talk", players="qcq", bots=False, cvars="teamplay 1", extra=TALK, expect=TALK_HEARD)
 GAMES |= both("talk15", players="qcq", bots=False, cvars="teamplay 1", protocol=15, extra=TALK, expect=TALK_HEARD)
 # One comes late, one leaves and returns, one dies without a goodbye, one stops for less than the server waits, and in the next game two for
@@ -174,15 +174,15 @@ GAMES |= both("hang", players="qqc", slots=4, cvars="net_messagetimeout 4", seco
               expect=expect(server=["bot1 removed", "bot2 removed"], c0=["bot1 left the server"]))
 # Two places, four want in; the fourth comes when one has left. The server would notice that without a goodbye too, five seconds later.
 GAMES |= both("crowd", players="qqqcq", slots=2, seconds=20, spread=1, in_turn=2, bots=False, cvars="net_messagetimeout 5",
-              extra={1: [(7, "disconnect")], 4: [(14, "connect @")], "absent": [2, 3, 4], "refused": [2, 3, 4]},
+              extra={1: [(7, "disconnect")], 4: [(12, "connect @"), (12, "players 2 lqdm1")], "absent": [2, 3, 4], "refused": [2, 3, 4]},
               expect=expect(c0=["bot4 joined the server"], c2=["Server is full"], c3=["Server is full"], c4=["Server is full"]))
 # QuakeSpasm's server cannot say why to somebody who has not confirmed its last message, for example the one about the kick before his.
 GAMES |= both("kick", players="qqqc", slots=4, seconds=19, in_turn=4, bots=False,
               extra={"server": [(7, "kick bot1"), (11, "kick # 3 go away"), (15, "kick BOT3 bye")], 0: [(5, "kick bot3")], "lost": [1, 2, 3]},
               expect=expect(c1=["Kicked by"], c2=["Kicked by .*: go away"], c3=["no Kicked by bot0", "Kicked by .*: bye"], c0=["bot1 left the server", "bot2 left the server"]))
-GAMES |= both("ban", players="qcqc", slots=6, seconds=18, bots=False,
-              extra={"server": [(3, "ban 127.0.0.1"), (3.1, "ban"), (10, "ban off"), (10.1, "ban")], 1: [(6, "disconnect"), (6.5, "connect @"), (13.5, "connect @")],
-                     2: [(6, "disconnect"), (6.5, "connect @"), (13.5, "connect @")], "refused": [1, 2]},
+GAMES |= both("ban", players="qcqc", slots=6, seconds=20, bots=False,
+              extra={"server": [(3, "ban 127.0.0.1"), (3.1, "ban"), (12, "ban off"), (12.1, "ban")], 1: [(7, "disconnect"), (7.5, "connect @"), (16, "connect @")],
+                     2: [(7, "disconnect"), (7.5, "connect @"), (16, "connect @")], "refused": [1, 2]},
               expect=expect(server=["Banning 127.0.0.1", "Banning not active"], c1=["You have been banned"], c2=["You have been banned"]))
 # Damaged messages may throw a player out, never harm the program or somebody else. bot0 has a good line.
 SEED = int(os.environ.get("SEED", 0))     # other damage

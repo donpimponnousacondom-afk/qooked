@@ -142,26 +142,28 @@ priv struct Ended { code: u8 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, plat.Sdl, plat.Windows, gpu.Vk, render.Pod } {
-        try {
+        let code: u8 = try {
             let r: Ready = start(options(std.os.args())?)?
-            if r.o.dedicated { return qooked.dedicated.run(move r) }
-            let o: Options = r.o.clone()
-            let failed: str = ""
-            try {
-                provide { plat.Host.Sdl("Qooked", "org.qooked.Qooked", qooked.play.window_config(r)) } { failed = qooked.play.run(move r) }
-            } catch {
-                plat.HostError { why } => { failed = qooked.play.no_window(why) }
+            if r.o.dedicated { qooked.dedicated.run(move r) } else {
+                let o: Options = r.o.clone()
+                let failed: str = ""
+                try {
+                    provide { plat.Host.Sdl("Qooked", "org.qooked.Qooked", qooked.play.window_config(r)) } { failed = qooked.play.run(move r) }
+                } catch {
+                    plat.HostError { why } => { failed = qooked.play.no_window(why) }
+                }
+                if failed.is_empty() { EXIT_OK } else { refuse(o, failed, EXIT_FAILED) }
             }
-            if failed.is_empty() { EXIT_OK } else { refuse(o, failed, EXIT_FAILED) }
         } catch {
             Usage { why } => {
                 std.sys.Stdio.eprintln("qooked: $why\nTry  qooked --help")
-                // A server whose text somebody else reads shows no message. Nobody is there to click it away.
-                if std.os.target() is .Windows && (own_window() || !std.os.args().contains("-dedicated")) { let _ = plat.alert("Qooked", why) }
+                if std.os.target() is .Windows { let _ = plat.alert("Qooked", why) }
                 EXIT_USAGE
             }
             Ended { code } => code
         }
+        plat.finish()
+        code
     }
 }
 
@@ -207,12 +209,10 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
 /// Says why the program does not start, or cannot go on: on the terminal, and in a window for those who have none.
 pub fn refuse(o: Options, text: str, code: u8) -> u8 needs { std.sys.Stdio, plat.Sdl } {
     std.sys.Stdio.eprintln("qooked: $text")
-    if own_window() || (!o.dedicated && !o.bench && !std.sys.Stdio.is_tty(2)) { let _ = plat.alert("Qooked", text) }
+    // On Windows nobody has one, and `alert` knows whether somebody is there.
+    if !o.bench && (std.os.target() is .Windows || (!o.dedicated && !std.sys.Stdio.is_tty(2))) { let _ = plat.alert("Qooked", text) }
     code
 }
-
-/// Whether this is a server on Windows that has a console window of its own (pkg/plat/src/windows.c). Errors go to its server.log.
-pub fn own_window() -> bool needs { std.sys.Stdio } { std.os.target() is .Windows && std.sys.Stdio.is_tty(1) && !std.sys.Stdio.is_tty(2) }
 
 priv fn no_data(p: qooked.folders.Places, f: qooked.folders.Found) -> str {
     let out: str = "Qooked found no game data."
@@ -236,6 +236,13 @@ priv fn with_places(text: str, p: qooked.folders.Places, f: qooked.folders.Found
         for l in f.looked { out.push("\n  $l") }
     }
     out
+}
+
+/// Text of the desktop in the characters of Quake's font.
+pub fn latin(s: str) -> str {
+    let out: Vec<u8> = []
+    for c in s.chars() { if c < 127 { out.push(c.to_u8()) } else { out.push('?') } }
+    q.from_bytes(out)
 }
 
 /// Console text for a terminal or a text file: the bronze letters become plain ones.

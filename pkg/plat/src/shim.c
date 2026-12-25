@@ -233,6 +233,10 @@ bool plat_restore(void) {
 
 /* SDL drops the size without an error as long as the window is full screen or maximized. */
 bool plat_set_size(uint32_t w, uint32_t h) {
+    /* On Wayland a window gives itself its size, and Sway confirms each one a moment after the picture that shows it. If the
+     * next size came before that, SDL would take the old one for an order, and the window would go to and fro for ever. */
+    const char *driver = SDL_GetCurrentVideoDriver();
+    if (driver && SDL_strcmp(driver, "wayland") == 0) SDL_SyncWindow(g.win);
     if (!SDL_SetWindowSize(g.win, (int)SDL_clamp(w, 320u, 16384u), (int)SDL_clamp(h, 200u, 16384u)))
         return fail("window size");
     /* Only the first question waits: the game repeats it every half second, and would stand still each time. */
@@ -272,6 +276,9 @@ bool plat_set_clipboard(const uint8_t *s, size_t n) {
 /* A window with a message, for errors that end the program. Works before plat_open and after plat_close. */
 bool plat_alert(const uint8_t *title, size_t title_len, const uint8_t *text, size_t text_len) {
     char t[256], m[4096];
+#ifdef _WIN32
+    if (!plat_attended()) return false;
+#endif
     return SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, zstr(t, sizeof t, title, title_len),
                                     zstr(m, sizeof m, text, text_len), g.win);
 }
@@ -453,6 +460,9 @@ uint64_t plat_poll(HostEvent *out, size_t cap) {
     size_t n = 0;
     SDL_Event e;
     Uint64 began = SDL_GetTicksNS();
+#ifdef _WIN32
+    if (n < cap && plat_told_to_end()) out[n++] = (HostEvent){.t_ns = stamp(began), .kind = Ev_Quit};
+#endif
     while (n < cap) {
         if (g.text_at < g.text_len) { /* typed text becomes one event for each character */
             const char *at = g.text + g.text_at;

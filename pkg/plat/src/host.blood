@@ -132,23 +132,27 @@ pub layer Host.Null: Host {
 }
 
 /// A message in a window of its own, for an error that ends the program. Works without `Host`, also
-/// after its window closed. False if there is no display.
+/// after its window closed. False if there is no display, and on Windows if nobody is there to click it away.
 pub fn alert(title: str, text: str) -> bool needs { Sdl } { Sdl.alert(title, text) }
 
 /// The folder the program lies in, with `/` between the names and none at the end. Empty if the system does not say. Works without `Host`.
 pub fn program_folder() -> str needs { Sdl } { folder(sdl_text(Sdl.program_dir())) }
 /// The player's folder for `app`, written like `program_folder`. It is made if missing. On Windows %APPDATA%/app.
 pub fn save_folder(app: str) -> str needs { Sdl } { folder(sdl_text(Sdl.save_dir("", app))) }
-/// What was typed in the window of a server on Windows, or came through its pipe, since the last call. Never waits, so mostly "".
-/// `.None`: nothing will come any more. Elsewhere the program can ask the system itself.
-pub fn typed() -> Option<str> needs { Windows } {
+/// What came for a server on Windows since the last call: 0 from the file or the pipe that its commands were led from, 1 typed in its
+/// window. Never waits, so mostly "". `.None`: nothing will come any more. Elsewhere the program can ask the system itself.
+pub fn typed(which: u32) -> Option<str> needs { Windows } {
     if std.os.target() is .Windows {
         let b: [u8; 4096] = [0; 4096]
-        let n: i64 = Windows.typed(mut b)
+        let n: i64 = Windows.typed(which, mut b)
         return if n < 0 { .None } else { .Some(q.from_bytes(b[..n.to_u64()])) }
     }
     .None
 }
+/// Whether Windows wants the program to end, because somebody signs out or asks for it from outside. With a window that is a `Quit` as well.
+pub fn told_to_end() -> bool needs { Windows } { if std.os.target() is .Windows { Windows.told_to_end() } else { false } }
+/// The last thing that the program does. What a server on Windows said at its end has to arrive in the file or the pipe that its text is led to.
+pub fn finish() needs { Windows } { if std.os.target() is .Windows { Windows.finish() } }
 priv fn folder(s: str) -> str {
     if s == "none" || s == "?" { return "" }
     let out: str = s.replace("\\", "/")
