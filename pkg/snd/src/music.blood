@@ -110,7 +110,7 @@ pub fn Music.stop(mut u: Music, mut tail: Tail) {
 }
 
 /// BGM_Update: the volume, and decoding. A frame decodes at most a tenth of a second, unless little is
-/// left: then as much as it takes to have a quarter of a second.
+/// left: then as much as it takes to have 0.4 seconds. A computer that draws four pictures a second mixes almost as much at once.
 pub fn Music.update(mut u: Music, mut cx: q.Ctx, mut ks: Kernels) {
     let vol: f32 = cx.cv.f(.Bgmvolume)
     if vol < 0.0 { cx.cv.set(.Bgmvolume, "0") } else if vol > 1.0 { cx.cv.set(.Bgmvolume, "1") }
@@ -125,7 +125,7 @@ pub fn Music.update(mut u: Music, mut cx: q.Ctx, mut ks: Kernels) {
     }
     if u.goal == 0.0 && u.fill > 0 { return }
     let rate: u64 = u.rate.to_u64()
-    u.decode(mut cx, mut ks, std.num.min(rate, std.num.max(rate / 4, u.fill + rate / 10)))
+    u.decode(mut cx, mut ks, std.num.min(rate, std.num.max(rate * 2 / 5, u.fill + rate / 10)))
 }
 
 /// Decodes until `want` samples are ready, or to the end of a file that does not loop.

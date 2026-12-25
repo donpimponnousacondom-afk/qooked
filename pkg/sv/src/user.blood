@@ -259,6 +259,7 @@ fn read_client_move(mut sv: Server, c: u32, mut r: q.MsgReader) {
     if r.bad { return }
     sv.vm.set_v(e, progs.E_V_ANGLE, angle)
     sv.clients[c].cmd = q.UserCmd { viewangles: angle, forwardmove: forward, sidemove: side, upmove: up }
+    if sv.ultraqooked { bits = ultra_buttons(mut sv, c, bits) }
     sv.vm.set_f(e, progs.E_BUTTON0, (bits & 1).to_f32())
     sv.vm.set_f(e, progs.E_BUTTON2, ((bits & 2) >> 1).to_f32())
     if impulse != 0 { sv.vm.set_f(e, progs.E_IMPULSE, impulse.to_f32()) }

@@ -2,10 +2,19 @@
 
 What changed, for people who play Qooked and for those who build on it. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the numbers follow [Semantic Versioning](https://semver.org).
 
-## [0.3.0-alpha.8] - unreleased
+## [0.3.0-alpha.8] - 2026-12-25
+
+A trial version, for Linux and Windows 11: what testers found in alpha 7. Settings and saved games of 0.2.1 go on working.
+
+### Changed
+
+- ULTRAQOOKED: a door that opens by itself sees you coming, and is open when you get there. Before, most of them stopped every hop.
 
 ### Fixed
 
+- ULTRAQOOKED: whoever came to the exit of a level with the jump key held down skipped the scores, and at the end of an episode most of the story. These pages now wait until you let go of the key and press again.
+- ULTRAQOOKED: with the music off, the deep part of the wind crackled faintly.
+- On a computer that draws only a few pictures a second, the music had holes.
 - A server without a screen said "load failed." a minute after every change of map, although nothing had failed.
 
 ## [0.3.0-alpha.7] - 2026-12-25
@@ -83,6 +92,7 @@ The first version: all of Quake, for Linux.
 - You have no body of your own yet: you cast no shadow, and mirrors do not show you.
 - No replacement textures, no music as `.mp3`, `.flac` or `.opus`, no QuakeWorld.
 
+[0.3.0-alpha.8]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.8
 [0.3.0-alpha.7]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.7
 [0.2.1]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.2.1
 [0.2.0]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.2.0

@@ -22,6 +22,9 @@ Start
 @RUNTIME@
   The first start takes longer, because the graphics driver translates the shaders.
 
+  Solo, New Game is Quake as it was. Solo, ULTRAQOOKED, the red line, is a mode of its own: half as fast again, with a wide
+  view and electro and techno. Hold Space there, and you hop on and on, faster with every hop.
+
 
 Keys
 
@@ -33,6 +36,8 @@ Keys
 
   Picture quality is in the menu under Options, Graphics, Quality. "Auto" finds out in the first seconds of play what
   your card can do.
+
+  The guide for players:  https://github.com/donpimponnousacondom-afk/qooked/blob/v@VERSION@/docs/playing.md
 
 
 How fast is your card?

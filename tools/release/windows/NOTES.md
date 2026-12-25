@@ -4,26 +4,32 @@ Qooked is Quake (1996), ported to the programming language [Blood](https://blood
 
 | You have | Your file (under "Assets") |
 |---|---|
-| Windows 11 | `qooked-v0.3.0-alpha.7-windows-x64.zip` |
-| Linux | `qooked-0.3.0-alpha.7-linux-x86_64-librequake.tar.gz` |
-| Linux, and your own data of Quake | `qooked-0.3.0-alpha.7-linux-x86_64.tar.gz` |
+| Windows 11 | `qooked-v0.3.0-alpha.8-windows-x64.zip` |
+| Linux | `qooked-0.3.0-alpha.8-linux-x86_64-librequake.tar.gz` |
+| Linux, and your own data of Quake | `qooked-0.3.0-alpha.8-linux-x86_64.tar.gz` |
 
 The first two hold everything: the game and the free game data of [LibreQuake](https://github.com/lavenderdotpet/LibreQuake).
 
-### New in alpha 7: ULTRAQOOKED
+### New in alpha 8
 
-A second mode, faster than the game of 1996 ever was. The normal game stays as it is. Watch the [trailer](https://github.com/donpimponnousacondom-afk/qooked/releases/download/v0.3.0-alpha.7/ULTRAQOOKED-trailer.mp4) (56 seconds, 189 MB).
+- **Doors are open when you come.** In ULTRAQOOKED, a door that opens by itself sees you coming. In alpha 7, most of them stopped every hop.
+- At the end of a level the scores stay, also when you still hold jump. Let go of the key and press it again to go on.
+- The music has no holes any more on a computer that draws only a few pictures a second, and the wind does not crackle.
+
+### ULTRAQOOKED, the second mode
+
+It came with alpha 7 and is faster than the game of 1996 ever was. The normal game stays as it is. Watch the [trailer](https://github.com/donpimponnousacondom-afk/qooked/releases/download/v0.3.0-alpha.7/ULTRAQOOKED-trailer.mp4) (56 seconds, 189 MB).
 
 **Alone:** Solo, ULTRAQOOKED. **With others:** Online, Start Game, and there the row "Mode".
 
 - You run half as fast again. **Hold jump**, and you hop through the rooms without losing speed, a little faster with every hop. Strafe while you turn, as in Counter-Strike 1.6, and you pass 1000.
-- Stairs, door frames, low beams and slopes do not stop you. Doors, lifts and trains keep up with you.
+- Stairs, doors, low beams and slopes do not stop you. Lifts and trains keep up with you.
 - A view of 105 degrees that opens with speed, wind and hops that you hear, and a counter that shows how fast you hop. At the exit of a level it shows your highest speed.
 - Nine electro and techno songs. They go round without a seam, and go on when you die.
 - Options, ULTRAQOOKED has its settings: field of view, sound of speed, counter.
 - Saved games and demos know their mode.
 
-Also new, for both modes: the chainsaw has a deeper voice, and no more holes in it when its chain is in flesh.
+Since alpha 7, in both modes: the chainsaw has a deeper voice, and no more holes in it when its chain is in flesh.
 
 Weapons and monsters are still those of the normal game. We would like to hear from you: Is it fast enough? Where do you get stuck? Which songs do you want to hear again, and which not? They were made by measurement, and nobody has listened to all of them yet.
 

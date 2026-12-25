@@ -31,6 +31,12 @@ const ULTRA_LIFT: f32 = 240.0
 /// The way after which a fast player touches the triggers around him again, in the middle of a frame. His box is 32 wide, so that he cannot
 /// slip past a thin teleporter between two frames of a slow server.
 const ULTRA_TOUCH: f32 = 30.0
+/// A fast player is seen by the doors on his way this many seconds before he is there. Nearly all of them need less to open.
+const ULTRA_SIGHT: f32 = 1.0
+/// A door that would not be open in time goes up to this many times as fast as it usually does in the mode.
+const ULTRA_HURRY: f32 = 3.0
+/// Doors that started open, and doors that each touch turns round: they would close in front of him. Both are bits of `spawnflags`.
+const ODD_DOORS: i32 = 1 | 32
 
 /// The time that passes in this frame for doors, lifts and trains. They keep up with the players: half as fast again, and as much sooner back,
 /// so that whoever had to hurry through a door has to hurry as much as in the normal game.
@@ -38,10 +44,73 @@ fn door_time(cx: q.Ctx, sv: Server) -> f64 {
     if sv.ultraqooked { cx.frametime * ULTRA_SPEED.to_f64() } else { cx.frametime }
 }
 
+/// Opens the door that he will be at in a moment. One that opens by itself does so for whoever comes within 60 units, and for who hops that is an
+/// eighth of a second before he flies into it. So it notices him as early as it takes to be out of his way. All else stays as the game program
+/// has it: doors that want a key, a button or a shot do not open for speed.
+fn ultra_doors(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    let speed: f32 = flat_speed(vel)
+    let org = sv.vm.v(e, progs.E_ORIGIN)
+    let there = org.ma(ULTRA_SIGHT, q.v3(vel.x, vel.y, 0.0))
+    let tr = move_box(sv, org, q.Vec3 {}, q.Vec3 {}, there, q.MOVE_NOMONSTERS, e)
+    let door: u32 = tr.ent ?? 0
+    if door == 0 { return }
+    let .Some(field) = sv.vm.field("trigger_field") else { return }
+    let .Some(shut) = sv.vm.field("pos1") else { return }
+    let .Some(open) = sv.vm.field("pos2") else { return }
+    let .Some(pace) = sv.vm.field("speed") else { return }
+    let first: u32 = ent_in(sv, door, progs.E_OWNER)
+    let trigger: u32 = ent_in(sv, first, field)
+    if first == 0 || trigger == 0 || sv.vm.free[trigger] || int_of(sv.vm.f(first, progs.E_SPAWNFLAGS)) & ODD_DOORS != 0 { return }
+    let func = sv.vm.u(trigger, progs.E_TOUCH)
+    // Seconds until his box is at the door, and what the door needs.
+    let left: f32 = tr.fraction * ULTRA_SIGHT - 16.0 / speed
+    let takes: f32 = sv.vm.v(door, open).sub(sv.vm.v(door, shut)).length() / (std.f32.max(sv.vm.f(door, pace), 1.0) * ULTRA_SPEED)
+    if func == 0 || left > takes + 0.1 { return }
+    let old_self = sv.vm.gu(progs.G_SELF)
+    let old_other = sv.vm.gu(progs.G_OTHER)
+    sv.vm.set_gu(progs.G_SELF, trigger)
+    sv.vm.set_gu(progs.G_OTHER, e)
+    sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
+    execute(mut cx, mut sv, func)?
+    sv.vm.set_gu(progs.G_SELF, old_self)
+    sv.vm.set_gu(progs.G_OTHER, old_other)
+
+    // From round a corner, or very fast, he is there sooner than that. Then all parts of the door hurry.
+    let part: u32 = first
+    for _ in 0..16 {
+        let rest: f32 = sv.vm.f(part, progs.E_NEXTTHINK) - sv.vm.f(part, progs.E_LTIME)
+        let moves = sv.vm.v(part, progs.E_VELOCITY)
+        if rest > 0.0 && moves.dot(sv.vm.v(part, open).sub(sv.vm.v(part, shut))) > 0.0 {
+            let k: f32 = std.f32.min(rest / (std.f32.max(left - 0.02, 0.01) * ULTRA_SPEED), sv.vm.f(part, pace) * ULTRA_HURRY / moves.length())
+            if k > 1.0 {
+                sv.vm.set_v(part, progs.E_VELOCITY, moves.scale(k))
+                sv.vm.set_f(part, progs.E_NEXTTHINK, sv.vm.f(part, progs.E_LTIME) + rest / k)
+            }
+        }
+        part = ent_in(sv, part, progs.E_ENEMY)
+        if part == 0 || part == first { break }
+    }
+}
+
 /// How fast a player may want to go.
 fn max_speed(cx: q.Ctx, sv: Server) -> f32 {
     let top: f32 = cx.cv.f(.SvMaxspeed)
     if sv.ultraqooked { top * ULTRA_SPEED } else { top }
+}
+
+/// The buttons that count, of those that client `c` holds. Who holds jump to hop still does so at the exit of a level, and there the game program
+/// takes a held button for a press: the scores would be gone before he has read them, and so would the story at the end of an episode. So on
+/// each of these pages a button counts only once it was up.
+fn ultra_buttons(mut sv: Server, c: u32, bits: i32) -> i32 {
+    let .Some(at) = sv.vm.global("intermission_running") else { return bits }
+    let page: f32 = sv.vm.gf(at)
+    if page != sv.clients[c].page {
+        sv.clients[c].page = page
+        sv.clients[c].held = if page > 0.0 { bits } else { 0 }
+    }
+    sv.clients[c].held &= bits
+    bits & ~sv.clients[c].held
 }
 
 /// The keys of client `c`, as strong as this game makes them.
