@@ -459,13 +459,14 @@ test "the normal game slides as in C, with its flaws" {
 
 test "an edge pushes nobody off a ledge" {
     provide { std.sys.Host } {
-        // Above slime, above lava, above a pit, and where the floor ends behind the edge.
+        // Above slime, above lava, above a pit, where the floor ends behind the edge, and in a hop where it ends beside it.
         for (map, org, vel, yaw, jump, frames) in [
             ("lq_e2m4", q.v3(558.86475, 574.23267, 184.03125), q.v3(-411.44214, 80.86178, 0.0), 182.23903f32, false, 216i32),
             ("lq_e2m4", q.v3(558.86475, 574.23267, 184.03125), q.v3(-411.44214, 80.86178, 0.0), 182.23903, true, 60),
             ("lq_e1m7", q.v3(368.43384, 55.308105, -1087.9688), q.v3(874.19464, 6.4927325, 0.0), 7.056339, true, 144),
             ("lq_e0m6", q.v3(1643.0859, 179.20532, 56.03125), q.v3(699.6241, 398.77582, 0.0), 23.89925, false, 144)
             ("lq_e0m4", q.v3(862.00586, -2098.0798, 152.03125), q.v3(139.0925, -440.86325, 0.0), 291.25317, false, 144)
+            ("lq_e2m4", q.v3(-1846.0, -896.04, -455.96875), q.v3(-480.0, 0.0, 0.0), 180.0, true, 144)
         ] {
             let cx = q.Ctx.new()
             let sv = thrown(mut cx, map, org, vel, yaw, true)?

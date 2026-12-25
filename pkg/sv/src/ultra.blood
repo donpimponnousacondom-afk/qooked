@@ -23,6 +23,10 @@ const ULTRA_STEP: f32 = 24.0
 /// The edge of a door frame or of a pillar that covers no more of a player than this does not stop him: he slips round it. It is half of his
 /// box, so whoever flies at a door gets through if his eyes do.
 const ULTRA_EDGE: f32 = 16.0
+/// A floor so little below him is the one that he runs on or hops over (no hop is higher than 46), and so much lower it may be beside an edge.
+const ULTRA_NEAR: f32 = 64.0
+/// Where there is no floor in this depth, there is none.
+const ULTRA_DEEP: f32 = 1000.0
 /// A fast player moves in parts of at most this length, so that every step of a stair is a step of its own. But never in more than eight: on
 /// a slow server, a very fast one takes longer parts.
 const ULTRA_PART: f32 = 8.0
@@ -233,10 +237,14 @@ fn ultra_walk(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
     if !was_on_ground {
         sv.clients[c].landed_at = sv.time
         // The game program measures a fall by the speed of the player alone. On a lift that sinks, every hop ends deeper than it began, and the
-        // last one perhaps when the lift already stands: a hop there is no fall that hurts.
-        let sinks: bool = sv.vm.v(floor, progs.E_VELOCITY).z < 0.0
-        let sank: bool = floor == sv.clients[c].floor && height < sv.clients[c].floor_at
-        if (sinks || sank) && sv.vm.field("jump_flag") is .Some(fall) { sv.vm.set_f(e, fall, std.f32.max(sv.vm.f(e, fall), HARMLESS)) }
+        // last one perhaps when the lift already stands: a hop there is no fall that hurts. Whoever comes from elsewhere meets a floor that
+        // gives way by its own speed. For a lift that is a lot, for a button that sinks under his feet almost nothing.
+        let sinks: f32 = std.f32.min(sv.vm.v(floor, progs.E_VELOCITY).z, 0.0)
+        let hop: bool = floor == sv.clients[c].floor && (sinks < 0.0 || height < sv.clients[c].floor_at)
+        if sv.vm.field("jump_flag") is .Some(fall) {
+            let speed: f32 = sv.vm.f(e, fall)
+            sv.vm.set_f(e, fall, if hop { std.f32.max(speed, HARMLESS) } else { speed - sinks })
+        }
     }
     sv.clients[c].floor = floor
     sv.clients[c].floor_at = height
@@ -359,12 +367,11 @@ fn ultra_clear(mut cx: q.Ctx, mut sv: Server, e: u32, from: q.Vec3, ahead: q.Vec
 /// How far along `ahead` he has come, and will come in the next part of the way.
 fn ultra_gain(old: Stance, now: Stance, ahead: q.Vec3, dt: f32) -> f32 { now.org.sub(old.org).dot(ahead) + now.vel.dot(ahead) * dt }
 
-/// Whether there is a floor for him below `at`. For a runner a near one, so that no edge pushes him off a ledge. Whoever flies through a window
-/// wants down there, but not into lava or slime.
-fn ultra_floor(sv: Server, e: u32, at: q.Vec3, foot: bool) -> bool {
-    let low = move_ent(sv, e, at, at.sub(q.v3(0.0, 0.0, if foot { 64.0 } else { 1000.0 })), q.MOVE_NORMAL)
+/// How far below his feet the floor is when he is at `at`. Lava and slime are no floor.
+fn ultra_depth(sv: Server, e: u32, at: q.Vec3) -> f32 {
+    let low = move_ent(sv, e, at, at.sub(q.v3(0.0, 0.0, ULTRA_DEEP)), q.MOVE_NORMAL)
     let c: i32 = point_contents(sv, low.endpos.sub(q.v3(0.0, 0.0, 20.0)))
-    low.fraction < 1.0 && c != q.CONTENTS_LAVA && c != q.CONTENTS_SLIME
+    if low.fraction == 1.0 || c == q.CONTENTS_LAVA || c == q.CONTENTS_SLIME { ULTRA_DEEP * 2.0 } else { at.z - low.endpos.z }
 }
 
 /// He has lost a good part of his speed on the way from `old`. If it was only an edge, and beside it there is room for his whole box, he is put
@@ -376,17 +383,20 @@ fn ultra_edge(mut cx: q.Ctx, mut sv: Server, e: u32, old: Stance) -> bool fails 
     let slid = stance(sv, e)
     let ahead = q.v3(old.vel.x, old.vel.y, 0.0).scale(1.0 / speed)
     let left = q.v3(-old.vel.y, old.vel.x, 0.0).scale(ULTRA_EDGE / speed)
-    let foot: bool = int_of(old.flags) & q.FL_ONGROUND != 0
-    let floor: bool = ultra_floor(sv, e, old.org, foot)
+    let below: f32 = ultra_depth(sv, e, old.org)
+    // Behind the edge a runner needs a near floor. Whoever flies through a window wants down there, but not into lava or slime.
+    let most: f32 = if int_of(old.flags) & q.FL_ONGROUND != 0 { ULTRA_NEAR } else { ULTRA_DEEP }
     for i in 1..9 {
         for side in [left, left.scale(-1.0)] {
             let _ = ultra_try(mut cx, mut sv, e, old.org, side.scale(i.to_f32() / 8.0), 1.0)?
             let there = sv.vm.v(e, progs.E_ORIGIN)
-            // Behind the edge there may be a step. And if there is a floor below him, there has to be one behind the edge.
+            // Nobody is put off the walkway that he runs or hops along.
+            if below <= ULTRA_NEAR && ultra_depth(sv, e, there) > below + ULTRA_NEAR { continue }
+            // Behind the edge there may be a step.
             for up in [0.0f32, ULTRA_STEP] {
                 let from = move_ent(sv, e, there, q.v3(there.x, there.y, there.z + up), q.MOVE_NORMAL).endpos
                 if !ultra_clear(mut cx, mut sv, e, from, ahead, there.sub(from))? { continue }
-                if floor && !ultra_floor(sv, e, sv.vm.v(e, progs.E_ORIGIN), foot) { continue }
+                if below <= most && ultra_depth(sv, e, sv.vm.v(e, progs.E_ORIGIN)) > most { continue }
                 set_stance(mut sv, e, Stance { org: there, vel: old.vel, flags: old.flags, floor: old.floor })
                 return true
             }

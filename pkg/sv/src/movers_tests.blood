@@ -112,6 +112,23 @@ test "a fall is a fall, also from a lift" {
             let now: f32 = sv.vm.f(1, progs.E_HEALTH)
             std.test.assert_msg(now == left, "at $speed, from $from: $now")
         }
+        // A button in the floor sinks because he falls on it, but it does not catch him.
+        for (speed, left) in [(-600.0f32, 100.0f32), (-1050.0, 95.0)] {
+            sv = runner(mut cx, "lq_e1m4", true, q.Vec3 {}, 0.0)?
+            clear_flag(mut sv, 1, q.FL_GODMODE)
+            let m: u32 = mover(sv, "*46")
+            let low = sv.vm.v(m, progs.E_ABSMIN)
+            let high = sv.vm.v(m, progs.E_ABSMAX)
+            sv.vm.set_f(1, progs.E_HEALTH, 100.0)
+            throw(mut sv, q.v3((low.x + high.x) / 2.0, (low.y + high.y) / 2.0, high.z + 54.0), q.v3(0.0, 0.0, speed), false)
+            let sinks: bool = false
+            for _ in 0..10 {
+                step(mut cx, mut sv, 0.0, 0.0, false)?
+                if sv.vm.u(1, progs.E_GROUNDENTITY) == m && sv.vm.v(m, progs.E_VELOCITY).z < 0.0 { sinks = true }
+            }
+            let now: f32 = sv.vm.f(1, progs.E_HEALTH)
+            std.test.assert_msg(sinks && now == left, "at $speed onto a button that sinks ($sinks): $now")
+        }
     }
 }
 

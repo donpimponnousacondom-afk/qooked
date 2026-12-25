@@ -32,6 +32,7 @@ A trial version, for Linux and Windows 11: playing together, lifts and ferries t
 - A screenshot of a very large picture, or a save on a slow disk, could make a short hole in the music.
 - When somebody left a network game, the others read half a sentence too many, and whoever his last rocket still hit was killed by nobody. Now it was someone.
 - ULTRAQOOKED: a jump through a window ended at its edge if it was deep behind it. You also slip round an edge now when the wall beside you is near, or when a bevelled step begins behind it.
+- ULTRAQOOKED: slipping round an edge no longer puts you off the walkway that you hop along.
 - ULTRAQOOKED: steep rocks are steep again. You glided up along them while you fell.
 - ULTRAQOOKED: the view goes down in time before a beam that you reach while you still rise.
 - ULTRAQOOKED: whoever held jump on a lift that goes down lost health with every hop.

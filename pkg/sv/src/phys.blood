@@ -135,6 +135,8 @@ fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -
     let numplanes: u32 = 0
     let last = q.Vec3 {}
     let time_left: f32 = time
+    let from = sv.vm.v(e, progs.E_ORIGIN)
+    let pushed: bool = false
 
     for _ in 0..4 {
         let vel = sv.vm.v(e, progs.E_VELOCITY)
@@ -174,6 +176,7 @@ fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -
         // He moves along this wall already, but floats are not exact at one that stands at an angle. A little away from it, as in Quake 3.
         if sv.ultraqooked && tr.normal == last {
             sv.vm.set_v(e, progs.E_VELOCITY, sv.vm.v(e, progs.E_VELOCITY).add(tr.normal))
+            pushed = true
             continue
         }
         last = tr.normal
@@ -222,6 +225,8 @@ fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -
             return blocked
         }
     }
+    // Between two rocks not even that helps. With the speed that he does not have he would hang there for ever, instead of turning away.
+    if pushed && !sv.vm.free[e] && sv.vm.v(e, progs.E_ORIGIN) == from { sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {}) }
     blocked
 }
 

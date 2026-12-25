@@ -202,8 +202,9 @@ fn Rig.check(mut r: Rig) needs { std.sys.Stdio } {
     if ready {
         // The hull of a player who walks may touch a wall for some frames when a door or a lift pushes, never for seconds.
         let mt: i32 = r.g.sv.vm.f(ME, progs.E_MOVETYPE).to_i32()
-        // Not a head that was torn off and then healed by a cheat: it has another box.
-        let alive: bool = r.g.sv.vm.f(ME, progs.E_HEALTH) > 0.0 && r.g.sv.vm.v(ME, progs.E_MINS).z == -24.0
+        // Not a head that was torn off and then healed by a cheat: it has another box. Nor a corpse that cheats have healed and made to walk:
+        // it is not solid, so it gets into monsters, and from in there every wall is open.
+        let alive: bool = r.g.sv.vm.f(ME, progs.E_HEALTH) > 0.0 && r.g.sv.vm.v(ME, progs.E_MINS).z == -24.0 && r.g.sv.vm.f(ME, progs.E_DEADFLAG) == 0.0
         let org: q.Vec3 = r.g.sv.vm.v(ME, progs.E_ORIGIN)
         if mt == q.MOVETYPE_WALK && alive && sv.point_contents(r.g.sv, org) == q.CONTENTS_SOLID {
             r.in_wall += 1
