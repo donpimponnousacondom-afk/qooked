@@ -1,6 +1,6 @@
 # What every push and every pull request must pass. The jobs run side by side and wait for nobody, so the slowest decides how long it takes:
-# the long checks are cut into parts, and what a job needs is installed and built side by side. There are 20 jobs because GitHub promises
-# a free account no more at once. tools/ci/complete.sh, which lint.sh calls, makes sure that no part of a check is forgotten.
+# the long checks are cut into parts, and what a job needs is installed and built side by side. There are 20 jobs, for GitHub promises a
+# free account no more at once. tools/ci/complete.sh, which lint.sh calls, makes sure that no part of a check is forgotten.
 # The same commands work on your computer, see docs/development.md. This is all for Linux; Windows is on the roadmap, and
 # windows.yml runs the tests there and builds trial versions.
 name: CI

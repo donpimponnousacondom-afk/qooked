@@ -15,10 +15,10 @@ runs:
       run: echo "key=packages-${SETS// /-}-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/qooked-packages
+        path: ~/.cache/qooked-packages/${{ inputs.sets }}
         key: ${{ steps.image.outputs.key }}-${{ hashFiles('tools/ci/apt.sh') }}
     - shell: bash
       env: { SETS: "${{ inputs.sets }}" }
       run: |
         read -ra sets <<< "$SETS"
-        PACKAGES=~/.cache/qooked-packages tools/ci/apt.sh begin "${sets[@]}"
+        PACKAGES=~/.cache/qooked-packages/"$SETS" tools/ci/apt.sh begin "${sets[@]}"

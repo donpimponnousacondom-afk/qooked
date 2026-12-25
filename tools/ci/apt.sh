@@ -29,7 +29,7 @@ install() {
   # Nobody reads manuals here, and no program has to start again after an update.
   sudo rm -f /var/lib/man-db/auto-update
   kept=("${PACKAGES:-/nowhere}"/*.deb)
-  if [ -f "${kept[0]}" ] && apt install "${kept[@]}"; then return; fi
+  if [ -f "${kept[0]}" ] && apt install "${kept[@]}" && dpkg-query -W "${packages[@]}" > /dev/null; then return; fi
   # Every line says what follows a fault: here `set -e` does nothing, because somebody asks how this function ended.
   sudo apt-get -q update || return
   sudo apt-get clean || return
