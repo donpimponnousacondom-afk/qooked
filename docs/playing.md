@@ -28,7 +28,7 @@ cd qooked-*-linux-x86_64-librequake
 
 Then choose Solo and New Game. The first map is a hall: three gates set the skill, the gates behind them lead to the episodes. The red line below New Game starts the same game as [ULTRAQOOKED](#ultraqooked).
 
-The words of the big menus are pictures of the game data. With the original it says Single Player instead of Solo, Multiplayer instead of Online, and Help instead of Manual.
+The words of the big menus are pictures of the game data. With the original it says Single Player instead of Solo, Multiplayer instead of Online, and Help instead of Manual. There, Start Game is New Game, and Join Game is Join a Game.
 
 **Manual**, or F1, shows this page in short: your keys as you have set them, the mode ULTRAQOOKED, playing together, and what to do if something is not right. The help pages of the game data follow, as far as they show something.
 
@@ -63,7 +63,7 @@ You run at 480 units a second instead of 320. That is only where it starts:
 - **Strafe for more.** Let go of forward, hold left, and turn the view slowly to the left while you fly; then the same to the right. This is the bunny hopping of Quake and of Counter-Strike 1.6, with twice as much room for the angle. On a long way it takes you past 1000 units a second, and further with a rocket under your feet.
 - **Steer in the air.** Forward alone bends the flight to where you look, without making you slower.
 - **Stairs do not stop you.** You glide over whatever is no higher than 24 units, on the ground and in the air, and it costs no speed. Slopes do not brake you either, not even when you land on them, and lift you a little.
-- **Doors do not stop you.** A door that opens by itself sees you coming and is open when you get there. Where your eyes get through at full speed, your shoulders do too: you slip round the frame of a door or a pillar. In a hop you also duck under a beam. Doors, lifts and trains keep up with you: they move half as fast again as well, and close as much sooner. Only those that carry a gun keep their old pace. Only a door that wants a key, a button or a shot still makes you wait.
+- **Doors do not stop you.** A door that opens by itself sees you coming and is open when you get there. Where your eyes get through at full speed, your shoulders do too: you slip round the frame of a door or a pillar. In a hop you also duck under a beam. Doors, lifts and trains keep up with you: they move half as fast again as well, and close as much sooner. Lifts and trains that carry a gun keep their old pace. You still have to wait for a door that wants a key, a button or a shot.
 - **A late jump counts.** For a tenth of a second after a landing the floor does not brake.
 
 The view is 105 degrees wide and opens by up to 8 more when you are fast. It leans into the curves, and follows steps, edges and beams softly. If that is too much for your stomach, turn "Speed opens view" and "View roll" down to 0 under Options, ULTRAQOOKED.
@@ -381,6 +381,7 @@ Up to 16 players, over a local network or the internet, together against the mon
 **Start a game:** Online, Start Game. The row "Mode" there chooses between the normal game and [ULTRAQOOKED](#ultraqooked). Or in the console:
 
 ```
+disconnect          // if a game is running
 maxplayers 8        // this also sets deathmatch to 1; for coop: deathmatch 0, then coop 1
 map lqdm1
 ```

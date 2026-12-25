@@ -73,7 +73,7 @@ These are the keys that LibreQuake sets. The original has keys of its own: Ctrl 
 - **A chainsaw.** You have it from the start, next to the axe. [This page](docs/chainsaw.md) tells what it can do.
 - **Rooms you can hear.** Halls echo, tunnels boom, and under water everything sounds dull.
 - **Network games** for up to 16 players, together or against each other, also with QuakeSpasm at the other end, and a server that needs no window.
-- **Almost all of it is Blood:** about 60,000 lines, a third of them tests. C appears in two places, where the program talks to SDL and to Vulkan. [What the port says about the language](docs/blood.md) is a result of its own.
+- **Almost all of it is Blood:** about 73,000 lines, more than a third of them tests. C appears in two places, where the program talks to SDL and to Vulkan. [What the port says about the language](docs/blood.md) is a result of its own.
 
 ## What your computer needs
 

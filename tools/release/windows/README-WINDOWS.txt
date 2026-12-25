@@ -50,9 +50,9 @@ Playing together
   The others in your network:  Online, Join Game, "Search for local games...". They are not asked anything. If the search
   finds nothing, they type your address under "Join game at:". Your page Start Game shows it.
 
-  Friends elsewhere need the address that your house has on the Internet, not the one on that page. In the menu of your
-  router, send UDP port 26000 on to the computer with the game first; most call that "port forwarding". We have not tried
-  that yet.
+  Friends elsewhere need the address that your house has on the Internet, not the one on that page. Before they
+  join, send UDP port 26000 on to the computer with the game, in the menu of your router; most call that "port
+  forwarding". We have not tried that yet.
 
   A server that shows no picture and needs no player: put this line into a file server.bat in this folder and double click it.
 
