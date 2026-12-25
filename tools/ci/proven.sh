@@ -9,8 +9,9 @@
 # of a branch that was up to date has the same files as the branch, and the same TREE.
 #
 # The artifact only says which run to ask about. It proves nothing, because anybody can open a pull request whose workflow leaves one with
-# this name. What counts is what GitHub says about the run: it ran in this repository and for no fork, it was this workflow (or one that
-# calls it), it has ended, and every job of it has passed. When in doubt, the answer is nothing, and everything runs.
+# this name. What counts is what GitHub says about the run: it ran in this repository and for no fork, its commit has the same TREE, it was
+# this workflow (or one that calls it), it has ended, and every job of it has passed. When in doubt, the answer is nothing, and everything
+# runs.
 # Needs the program gh, GH_TOKEN with the permission `actions: read`, and GITHUB_REPOSITORY.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -19,7 +20,8 @@ usage() { sed -n '2,/^set /s/^# \{0,1\}//p' "$0" | sed '$d' >&2; exit 64; }
 what=$1 workflow=$2
 shift 2
 [ -f ".github/workflows/$workflow.yml" ] || { echo "proven.sh: there is no workflow $workflow" >&2; exit 64; }
-name=$workflow-$(git rev-parse 'HEAD^{tree}')
+tree=$(git rev-parse 'HEAD^{tree}')
+name=$workflow-$tree
 case $what in
   name) echo "$name"; exit 0 ;;
   find) ;;
@@ -31,7 +33,7 @@ passed() { # RUN [JOB ...]: is it a proof?
   local run=$1 job missing=
   shift
   [ "$(api "runs/$run" --jq "
-    (.repository.id == .head_repository.id) and .status == \"completed\" and .conclusion == \"success\" and
+    (.repository.id == .head_repository.id) and .head_commit.tree_id == \"$tree\" and .status == \"completed\" and .conclusion == \"success\" and
     ([.path, (.referenced_workflows[]?.path)] | any(test(\"(^|/)[.]github/workflows/${workflow}[.]yml(@|\$)\")))")" = true ] || return 1
   while IFS= read -r job; do
     case $'\n'$(printf '%s\n' "$@")$'\n' in *$'\n'"$job"$'\n'*) ;; *) missing+=" \"$job\"" ;; esac
