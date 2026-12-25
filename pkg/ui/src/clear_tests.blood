@@ -41,6 +41,53 @@ test "the frame rate and the clock stand clear of the classic bar at every size 
     }
 }
 
+test "the frame rate and the clock lie on no piece of the status bar, in every style of it, with the scores and without them" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        cx.cv.set(.ScrShowfps, "1")
+        cx.cv.set(.ScrClock, "1")
+        u.fps = 143.0
+        let wrong: str = ""
+        let seen: u32 = 0
+        for others in [false, true] {
+            let c = rich_client()
+            c.st.time = 754.0
+            if others { with_players(mut c); c.st.scores[2].name = "a very long name" }
+            for (w, h) in [(640.0f32, 480.0f32), (1280.0, 720.0), (1280.0, 1024.0), (1920.0, 1080.0), (3440.0, 1440.0)] {
+                resize(mut cx, mut u, w, h)
+                let most: i32 = std.f32.min(w / 320.0, h / 200.0).to_i32()
+                for scale in 0..=most {
+                    for id in [q.Cv.ScrMenuscale, q.Cv.ScrConscale, q.Cv.ScrSbarscale] { cx.cv.set(id, "$scale") }
+                    for size in ["90", "100", "110", "120"] {
+                        for style in ["0", "1", "2"] {
+                            for (tab, health) in [(false, 76i32), (true, 76), (false, 0)] {
+                                cx.cv.set(.Viewsize, size)
+                                cx.cv.set(.ScrHudstyle, style)
+                                u.con.showscores = tab
+                                c.st.stats[q.STAT_HEALTH.to_u64()] = health
+                                let out: Vec<q.Quad> = []
+                                draw_corner(cx, u, c, mut out)
+                                assert out.len() == 11
+                                let on: Option<str> = .None
+                                for o in bar(mut cx, mut u, c) {
+                                    // Beside the bar there is only its floor.
+                                    let name: str = if o.pic == q.NO_PIC { "a rectangle" } else { u.pics[o.pic.to_u64()].name.clone() }
+                                    if name == "backtile" { continue }
+                                    for d in out { if touch(d, o) { on = .Some(name.clone()) } }
+                                }
+                                seen += 1
+                                if on is .Some(name) { wrong.push("$w x $h, menu size $scale, viewsize $size, style $style, tab $tab, health $health, others $others: on $name\n") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty() && seen == 1872, "$seen\n$wrong")
+    }
+}
+
 test "the marks of a page that goes on touch nothing, and come and go with the cursor" {
     provide { std.sys.Host } {
         let cx = test_ctx()?
