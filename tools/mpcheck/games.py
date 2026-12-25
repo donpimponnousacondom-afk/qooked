@@ -99,7 +99,7 @@ GAMES = {
     # every deathmatch map and the large maps of the campaign, everybody stays connected
     "maps-dm-q": Game("q", "qqc", map="lqdm1", seconds=60, extra={"server": tour(3, LQDM)}),
     "maps-dm-c": Game("c", "qqc", map="lqdm1", seconds=60, extra={"server": tour(3, LQDM)}),
-    "maps-coop-q": Game("q", "qqc", map="start", cvars=COOP, seconds=60, extra={"server": tour(3, CAMPAIGN, 3.6)}),
+    "maps-coop-q": Game("q", "qqc", map="start", cvars=COOP, seconds=60, extra={"server": tour(3, CAMPAIGN, 3.6)}, spoil=True),
     "maps-coop-666": Game("q", "qqc", map="start", cvars=COOP + ";skill 3", protocol=666, seconds=60, extra={"server": tour(3, CAMPAIGN, 3.6)}),
     "maps-coop-c": Game("c", "qqc", map="start", cvars=COOP, protocol=666, seconds=60, extra={"server": tour(3, CAMPAIGN, 3.6)}),
     # The map changes again while players are on their way into it. A server of QuakeSpasm throws its own kind out of the game then, if

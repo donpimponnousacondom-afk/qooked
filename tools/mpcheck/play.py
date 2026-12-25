@@ -2,6 +2,7 @@
 """Runs network games between Qooked and QuakeSpasm on 127.0.0.1 and compares what every player saw with the server.
 Use it through tools/mpcheck.sh; `play.py --list` names the games."""
 import argparse
+import copy
 import os
 import random
 import re
@@ -17,6 +18,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check  # noqa: E402
+import spoil  # noqa: E402
 import stranger  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -69,11 +71,11 @@ class Game:
     address; "absent", "unchecked" and "refused" are lists of players. The seconds of a script count from the moment when everybody is in the
     game, those of the absent and the unchecked from the start of their program. In every map that a line "players N MAP" of the server's
     script names everybody has to arrive. `in_turn`: so many players come one after the other, each when the one before is in the game.
-    `gap`, `patience`: see check.absent. `lag`: see check.compare. `rounds`: so many maps at least."""
+    `gap`, `patience`: see check.absent. `lag`: see check.compare. `rounds`: so many maps at least. `spoil`: see spoil.py."""
 
     def __init__(self, server, players, map="lqdm1", protocol=999, seconds=12, listen=False, cvars="", extra=None, speed=1.0, fps=72,
                  late=0.0, lag=2.0, bots=True, slots=None, smooth=False, relay=None, spread=0.05, expect=None, args=None, check=True, hostile=None, direct=(), saw=False,
-                 in_turn=0, gap=1.0, patience=5.0, rounds=1):
+                 in_turn=0, gap=1.0, patience=5.0, rounds=1, spoil=False):
         self.__dict__.update(locals())
         self.extra = extra or {}
         self.args = args or {}
@@ -297,6 +299,10 @@ def judge(name, g, folder, problems):
         problems += travels(g, server, stays)
     if g.expect:
         problems += g.expect(folder, logs, server) or []
+    if g.spoil and not problems:
+        same = copy.copy(g)
+        same.spoil = False
+        problems += spoil.unnoticed(folder, lambda spoiled: judge(name, same, spoiled, []))
     for x in lines[:4] + (["    ..."] if len(lines) > 4 else []) if len(lines) > 8 and not problems else lines:
         print(x)
     print(f"{'BAD ' if problems else 'good'} {name}: server {g.server}{' listening' if g.listen else ''}, players {g.players}, protocol {g.protocol}, "
