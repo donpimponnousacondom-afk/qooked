@@ -142,17 +142,18 @@ priv struct Ended { code: u8 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, plat.Sdl, plat.Windows, gpu.Vk, render.Pod } {
-        try {
+        let code: u8 = try {
             let r: Ready = start(options(std.os.args())?)?
-            if r.o.dedicated { return qooked.dedicated.run(move r) }
-            let o: Options = r.o.clone()
-            let failed: str = ""
-            try {
-                provide { plat.Host.Sdl("Qooked", "org.qooked.Qooked", qooked.play.window_config(r)) } { failed = qooked.play.run(move r) }
-            } catch {
-                plat.HostError { why } => { failed = qooked.play.no_window(why) }
+            if r.o.dedicated { qooked.dedicated.run(move r) } else {
+                let o: Options = r.o.clone()
+                let failed: str = ""
+                try {
+                    provide { plat.Host.Sdl("Qooked", "org.qooked.Qooked", qooked.play.window_config(r)) } { failed = qooked.play.run(move r) }
+                } catch {
+                    plat.HostError { why } => { failed = qooked.play.no_window(why) }
+                }
+                if failed.is_empty() { EXIT_OK } else { refuse(o, failed, EXIT_FAILED) }
             }
-            if failed.is_empty() { EXIT_OK } else { refuse(o, failed, EXIT_FAILED) }
         } catch {
             Usage { why } => {
                 std.sys.Stdio.eprintln("qooked: $why\nTry  qooked --help")
@@ -161,6 +162,8 @@ pub fn main() -> u8 {
             }
             Ended { code } => code
         }
+        plat.finish()
+        code
     }
 }
 

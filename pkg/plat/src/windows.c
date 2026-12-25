@@ -114,8 +114,10 @@ static HANDLE copy_to(HANDLE to) {
     return NULL;
 }
 
-/* What the server said last still has to arrive in the file or the pipe. */
-static void finish(void) {
+/* What the server said last still has to arrive in the file or the pipe. The program calls this at its end, for a program in Blood ends on
+ * Windows without the functions that atexit() was given. */
+void plat_finish(void) {
+    if (!ending) return;
     SetEvent(ending);
     if (copying) WaitForSingleObject(copying, 1000);
 }
@@ -192,7 +194,6 @@ static void before_server(void) {
     if (out) copying = copy_to(out);
     if (errors) SetStdHandle(STD_ERROR_HANDLE, errors);
     SetStdHandle(STD_INPUT_HANDLE, typing[1].from); /* so that the server knows whether it has the window */
-    atexit(finish);
 }
 
 /* The end ------------------------------------------------------------------------------------- */
@@ -238,7 +239,7 @@ static LONG WINAPI crashed(EXCEPTION_POINTERS *e) {
     SDL_snprintf(text, sizeof text, "Qooked crashed: exception %08lx in %s at %llx.\n", (unsigned long)e->ExceptionRecord->ExceptionCode,
                  name ? name + 1 : path, (unsigned long long)((uintptr_t)at - (uintptr_t)m));
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, (DWORD)SDL_strlen(text), &done, NULL);
-    finish();
+    plat_finish();
     size_t end = SDL_strlen(text);
     SDL_snprintf(text + end, sizeof text - end, "\nPlease report it with the file %s.log. It is in the folder\n%%APPDATA%%\\qooked", log_name);
     if (plat_attended()) MessageBoxA(NULL, text, "Qooked", MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);

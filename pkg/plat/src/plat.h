@@ -56,5 +56,6 @@ const char *plat_error(void);
 #ifdef _WIN32 /* windows.c */
 bool plat_attended(void);
 bool plat_told_to_end(void);
+void plat_finish(void);
 #endif
 #endif

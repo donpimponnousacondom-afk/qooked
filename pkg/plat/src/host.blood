@@ -151,6 +151,8 @@ pub fn typed(which: u32) -> Option<str> needs { Windows } {
 }
 /// Whether Windows wants the program to end, because somebody signs out or asks for it from outside. With a window that is a `Quit` as well.
 pub fn told_to_end() -> bool needs { Windows } { if std.os.target() is .Windows { Windows.told_to_end() } else { false } }
+/// The last thing that the program does. What a server on Windows said at its end has to arrive in the file or the pipe that its text is led to.
+pub fn finish() needs { Windows } { if std.os.target() is .Windows { Windows.finish() } }
 priv fn folder(s: str) -> str {
     if s == "none" || s == "?" { return "" }
     let out: str = s.replace("\\", "/")
