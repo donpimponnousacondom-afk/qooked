@@ -13,11 +13,11 @@ The first two hold everything: the game and the free game data of [LibreQuake](h
 ### New in alpha 9
 
 - **Playing together.** The page Start Game shows the address that your friends can type, if their search does not find you. In coop, eight of them can come into any map in the same moment. Before, some died on arrival. In ULTRAQOOKED you hear the others hop. A server without a picture has a window on Windows now, for its text and your commands.
-- **Lifts, ferries, beams.** They no longer cost health by accident, also when you hold jump on them. You come through deep windows and round close corners without a stop, and steep rocks are steep again.
+- **Lifts and ferries** no longer cost health by accident, also when you hold jump on them. In ULTRAQOOKED you come through deep windows and round close corners without a stop, the view goes down in time before a low beam, and steep rocks are steep again.
 - **A manual**: press F1. It shows your keys as you have set them, how ULTRAQOOKED is played, how to play together, and what to do if something is not right.
 - The frame rate, the clock and the speed counter no longer lie on other things. All changes are in the [changelog](https://github.com/donpimponnousacondom-afk/qooked/blob/v0.3.0-alpha.9/CHANGELOG.md).
 
-New since alpha 8: a door that opens by itself sees you coming in ULTRAQOOKED, and the scores at the end of a level wait until you let go of the jump key.
+Alpha 8 brought: a door that opens by itself sees you coming in ULTRAQOOKED, and the scores at the end of a level wait until you let go of the jump key.
 
 ### ULTRAQOOKED, the second mode
 

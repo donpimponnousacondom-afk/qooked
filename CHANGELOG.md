@@ -25,12 +25,12 @@ A trial version, for Linux and Windows 11: playing together, lifts and ferries t
 - A thunderbolt fired under water with quad damage, beside a secret door that was still shut, ended the game with "Program error". Now it opens the door, also in games that you saved before.
 - The ferry of lq_e1m8 stopped under its passenger now and then, and cost him up to a quarter of his health. Quake itself does that too, at 60 pictures a second for example.
 - The frame rate and the clock lay on the rows of an open menu. They also lay on the ammunition of the status bar with the largest menu size, and in the styles "corners" and "minimal" on the bar that comes with the scores.
-- Options, Graphics: one step to the left of "auto" was "ultra", the slowest quality. Now "auto" is the end of the row.
-- The signs that a page of the menu goes on lay on the values of its rows.
+- Options, Graphics: one step to the left of "auto" was "insane", the slowest quality. Now "auto" is the end of the row.
+- The marks that show that a page of the menu has more rows covered the values of some of them.
 - After playing with the mouse, the menu opened with its cursor on any row. Now it stays where you left it.
 - `condump` did not say where it had put the text of the console.
 - A screenshot of a very large picture, or a save on a slow disk, could make a short hole in the music.
-- When somebody left a network game, the others read half a sentence too many, and whoever his last rocket still hit was killed by nobody. Now it was someone.
+- When somebody left a network game, the others read half a sentence too many. If a last rocket of that player still hit somebody, the message named no killer. Now it says "someone".
 - ULTRAQOOKED: a jump through a window ended at its edge if it was deep behind it. You also slip round an edge now when the wall beside you is near, or when a bevelled step begins behind it.
 - ULTRAQOOKED: slipping round an edge no longer puts you off the walkway that you hop along.
 - ULTRAQOOKED: steep rocks are steep again. You glided up along them while you fell.
@@ -41,7 +41,7 @@ A trial version, for Linux and Windows 11: playing together, lifts and ferries t
 - ULTRAQOOKED: the speed counter can be read over lava too.
 - ULTRAQOOKED: Online, Start Game begins with the mode and the number of players of the game that you are in.
 - Network games: what a server says right before two quick changes of map still arrives.
-- "Apply" in the video menu asks a desktop that keeps the window maximized only once, and your next pull at the window counts. When the desktop does not give the whole screen, or does not take it back, the console says so.
+- When a desktop keeps the window maximized, "Apply" in the video menu soon gives up, and your next pull at the window counts. When the desktop does not give the whole screen, or does not take it back, the console says so.
 - Windows: a server that another program had started, with its commands through a pipe, stood still until a command came. And a server sent its messages to the players at uneven intervals.
 
 ## [0.3.0-alpha.8] - 2026-12-25
