@@ -70,17 +70,23 @@ priv fn rush_precache(mut c: Client) {
     for name in rush_files() { c.sounds.push(.Precache { name: name.clone() }) }
 }
 
-/// Whether the mode lets a sound of the server be heard. Whoever hops all the time would grunt all the time.
-priv fn rush_allows(mut c: Client, ent: i32, name: str) -> bool {
-    if !c.st.ultraqooked || !name.starts_with("player/") { return true }
-    if name == OLD_BOOTS { return ent != c.st.viewentity }
-    if name != GRUNT { return true }
-    if ent == c.st.viewentity { return c.v.ears.stood >= RESTED }
-    if ent < 1 || ent > 16 { return true }
-    // Of the others only the time of the last jump is known. A hop takes about 0.7 seconds.
-    let last: f64 = c.v.ears.grunts[ent.to_u64()]
+/// What this mode makes of a sound of the server, and how loud. Whoever hops all the time would grunt all the time: in place of another
+/// player's grunt comes the sound of his hop, while one's own hops are heard by `boots`.
+priv fn rush_hears(mut c: Client, ent: i32, name: str) -> Option<(str, f32)> {
+    let as_it_is: Option<(str, f32)> = .Some((name.clone(), 1.0f32))
+    if !c.st.ultraqooked || ent < 1 || ent > 16 { return as_it_is }
+    let own: bool = ent == c.st.viewentity
+    if own && name == OLD_BOOTS { return .None }
+    if name != GRUNT { return as_it_is }
+    let since: f64 = c.st.mtime[0] - c.v.ears.grunts[ent.to_u64()]
     c.v.ears.grunts[ent.to_u64()] = c.st.mtime[0]
-    c.st.mtime[0] < last || c.st.mtime[0] - last > 0.7 + RESTED.to_f64()
+    // A demo or a saved game can go back in time.
+    if since < 0.0 { return as_it_is }
+    // Of the others only the time of the last jump is known. A hop takes about 0.7 seconds, and the message about one may be lost.
+    if since > (if own { 0.0 } else { 2.0 * 0.7 }) + RESTED.to_f64() && (!own || c.v.ears.stood >= RESTED) { return as_it_is }
+    // Under a leaning wall somebody who holds jump leaves the floor with every step of the server, and comes nowhere.
+    if own || since < 0.1 { return .None }
+    .Some((a_hop(mut c, his_speed(c, ent)), HIS_HOP))
 }
 
 /// The hop that a speed sounds like, in one of its variations.
@@ -90,15 +96,12 @@ priv fn a_hop(mut c: Client, flat: f32) -> str {
     "ultra/hop_$kind${k + 1}.wav"
 }
 
-/// What is heard in place of a grunt that `rush_allows` has refused: the hop of another player. One's own is made by `boots`.
-priv fn his_hop(mut c: Client, ent: i32, name: str) -> Option<str> {
-    if name != GRUNT || ent == c.st.viewentity || ent < 1 || ent.to_u64() >= c.ents.len() { return .None }
-    // How fast he is, if this message and the one before say where he was.
-    let e: Ent = c.ents[ent.to_u64()]
-    let gone: q.Vec3 = e.msg_origins[0].sub(e.msg_origins[1])
+/// How fast another player is, if this message and the one before say where he was. The server tells it only of those that may be seen.
+priv fn his_speed(c: Client, ent: i32) -> f32 {
     let dt: f64 = c.st.mtime[0] - c.st.mtime[1]
-    let speed: f32 = if e.msgtime == c.st.mtime[0] && dt > 0.0 { (q.v3(gone.x, gone.y, 0.0).length().to_f64() / dt).to_f32() } else { 0.0 }
-    .Some(a_hop(mut c, speed))
+    if ent.to_u64() >= c.ents.len() || c.ents[ent.to_u64()].msgtime != c.st.mtime[0] || dt <= 0.0 { return 0.0 }
+    let gone: q.Vec3 = c.ents[ent.to_u64()].msg_origins[0].sub(c.ents[ent.to_u64()].msg_origins[1])
+    (q.v3(gone.x, gone.y, 0.0).length().to_f64() / dt).to_f32()
 }
 
 /// One of `n` variations, never the one before.

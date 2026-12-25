@@ -24,6 +24,14 @@ fn fly(mut f: Flight, speed: f32, up: f32, ground: bool) -> Vec<q.SndCmd> {
     std.mem.take(mut f.c.sounds)
 }
 
+/// A sound of the server is heard as it is: "same", or not at all: "", or as this one.
+fn heard_as(mut f: Flight, ent: i32, name: str) -> str {
+    let .Some((now, loud)) = rush_hears(mut f.c, ent, name) else { return "" }
+    if now == name && loud == 1.0 { return "same" }
+    if loud != HIS_HOP { return "$now at $loud" }
+    now
+}
+
 /// The sounds that begin.
 fn begun(list: [q.SndCmd]) -> str {
     let out: str = ""
@@ -64,7 +72,7 @@ test "rush: without the mode nothing new is heard, and every grunt is" {
     for speed in [0.0f32, 480.0, 800.0, 1100.0, 1500.0, 200.0, 1500.0] {
         assert hop_once(mut f, speed) == ""
         assert fly(mut f, speed, 0.0, true).is_empty()
-        for name in [GRUNT, OLD_BOOTS, "player/land2.wav", "weapons/saw_idle.wav"] { assert rush_allows(mut f.c, 1, name) && rush_allows(mut f.c, 2, name) }
+        for name in [GRUNT, OLD_BOOTS, "player/land2.wav", "weapons/saw_idle.wav"] { assert heard_as(mut f, 1, name) == "same" && heard_as(mut f, 2, name) == "same" }
     }
 }
 
@@ -208,23 +216,42 @@ test "rush: a hard landing is louder" {
 }
 
 test "rush: the old grunt is heard after half a second on the ground, not at every hop" {
-    let f: Flight = flight(true)
-    for _ in 0..20 { let _ = fly(mut f, 480.0, 0.0, true) }
-    assert !rush_allows(mut f.c, 1, GRUNT)
-    for _ in 0..12 { let _ = fly(mut f, 480.0, 0.0, true) }
-    assert rush_allows(mut f.c, 1, GRUNT)
-    for _ in 0..5 { let _ = hop_once(mut f, 700.0); assert !rush_allows(mut f.c, 1, GRUNT) }
-    for _ in 0..32 { let _ = fly(mut f, 480.0, 0.0, true) }
-    assert rush_allows(mut f.c, 1, GRUNT) && !rush_allows(mut f.c, 1, OLD_BOOTS)
-    assert rush_allows(mut f.c, 1, "player/land2.wav") && rush_allows(mut f.c, 2, OLD_BOOTS) && rush_allows(mut f.c, 1, "weapons/rocket1i.wav")
-    // Another player who hops.
-    let heard: i32 = 0
-    for i in 0..10 {
-        f.c.st.mtime[0] = 100.0 + i.to_f64() * 0.7
-        if rush_allows(mut f.c, 2, GRUNT) { heard += 1 }
+    for (frames, what) in [(20i32, ""), (32, "same")] {
+        let f: Flight = flight(true)
+        for _ in 0..frames { let _ = fly(mut f, 480.0, 0.0, true) }
+        assert heard_as(mut f, 1, GRUNT) == what
     }
-    f.c.st.mtime[0] += 1.4
-    assert heard == 1 && rush_allows(mut f.c, 2, GRUNT) && rush_allows(mut f.c, 3, GRUNT)
+    let f: Flight = flight(true)
+    for _ in 0..5 { let _ = hop_once(mut f, 700.0); assert heard_as(mut f, 1, GRUNT) == "" }
+    for _ in 0..32 { let _ = fly(mut f, 480.0, 0.0, true) }
+    assert heard_as(mut f, 1, GRUNT) == "same" && heard_as(mut f, 1, OLD_BOOTS) == ""
+    for (ent, name) in [(1i32, "player/land2.wav"), (2, OLD_BOOTS), (1, "weapons/rocket1i.wav")] { assert heard_as(mut f, ent, name) == "same" }
+    // Another player who hops: the first time he grunts, and again after a rest. A message about one hop that got lost is no rest.
+    let out: str = ""
+    for wait in [0.7f64, 0.7, 0.7, 1.4, 0.7, 2.0, 0.7] {
+        f.c.st.mtime[0] += wait
+        let now: str = heard_as(mut f, 2, GRUNT)
+        out.push(if now == "same" { "grunt " } else if now.starts_with("ultra/hop_a") { "hop " } else { "$now? " })
+    }
+    std.test.assert_msg(out == "grunt hop hop hop hop grunt hop ", out)
+    assert heard_as(mut f, 3, GRUNT) == "same"
+    // A saved game takes everybody back in time.
+    f.c.st.mtime[0] = 1.0
+    assert heard_as(mut f, 2, GRUNT) == "same" && heard_as(mut f, 1, GRUNT) == "same"
+}
+
+test "rush: who holds jump under a leaning wall leaves the floor with every step, and buzzes in nobody's ears" {
+    for ent in [1i32, 2] {
+        let f: Flight = flight(true)
+        for _ in 0..32 { let _ = fly(mut f, 0.0, 0.0, true) }
+        let count: u32 = 0
+        for _ in 0..240 {
+            // He comes nowhere, and the messages say that he stands.
+            let _ = fly(mut f, 0.0, 0.0, true)
+            if heard_as(mut f, ent, GRUNT) != "" { count += 1 }
+        }
+        std.test.assert_msg(count == 1, "$count sounds in four seconds")
+    }
 }
 
 test "rush: who hops by is heard from where he is, softer than one's own hops, and faster ones sound faster" {
