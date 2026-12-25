@@ -108,11 +108,11 @@ What only Linux checks: `pkg/gpu` and `pkg/render`, nine games and every map aga
 4. At once ask for the zip of the same tag, beside the archives: `gh workflow run windows.yml --ref v0.3.0-alpha.7 -f publish=true`. It takes the zip of the rehearsal, or builds and tries one if no run has passed with these files. Then it waits for the draft, adds the zip and replaces the text, which names the commit that the zip was built from.
 5. Read the text, download everything, compare the checksums, and publish the draft as the latest release: `gh release edit v0.3.0-alpha.7 --draft=false --prerelease=false --latest`.
 
-An alpha for Windows alone needs no tag, only a new number in `VERSION`. Push a commit whose message holds `[publish]` to `project/windows`, and the zip becomes a pre-release of its own, with a new tag.
+An alpha for Windows alone needs no tag, only a new number in `VERSION`. Push a commit whose message holds `[publish]` to `project/windows`, and the zip becomes a pre-release of its own, with a new tag. It is a draft until zip and checksum are in it. If the run fails in between, repeat it and it goes on with that draft. If you give the number up instead, delete the draft: `gh release delete v0.3.0-alpha.7 --yes`.
 
 ## When something goes wrong
 
-- **A step fails.** If only a download or a machine of GitHub's failed, repeat that step: "Re-run failed jobs" on the page of the run, or `gh run rerun RUN --failed` with the number of the run. The steps that waited for it follow. If the fault is ours, take the tag back, for nothing is published yet: `git push --delete origin v0.1.0`, then `git tag -d v0.1.0`. If the draft is there already, delete it too: `gh release delete v0.1.0 --yes`. Repair `main` and tag again.
+- **A step fails.** If only a download or a machine of GitHub's failed, repeat that step: "Re-run failed jobs" on the page of the run, or `gh run rerun RUN --failed` with the number of the run. The steps that waited for it follow. The steps that fill a release may run as often as you like: what is there stays, and what is missing is added. If the fault is ours, take the tag back, for nothing is published yet: `git push --delete origin v0.1.0`, then `git tag -d v0.1.0`. If the draft is there already, delete it too: `gh release delete v0.1.0 --yes`. Repair `main` and tag again.
 - **A fault shows after the release.** A published archive never changes, not even for a small thing, and the workflows refuse to replace one. Release the next number, and add a sentence to the text of the old one.
 - **It is a security hole.** Follow [SECURITY.md](../SECURITY.md): prepare the new version in private, publish it, then the advisory.
 
