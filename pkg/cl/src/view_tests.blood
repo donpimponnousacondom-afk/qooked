@@ -928,6 +928,12 @@ test "in a pause the player's own body stands still, and time in one step is no 
         tick(mut g, mut s)
         let there: q.Vec3 = own_body(s).org
         assert back_of(g, s).y > 1.0 && back_of(g, s).y < 13.0
+        // Behind the menu and the console, if he plays alone, only the clock stands: there are pictures as ever, and nobody calls it a pause.
+        for _ in 0..30 {
+            g.c.st.time -= g.cx.frametime
+            tick(mut g, mut s)
+            assert own_body(s).org == there && !s.paused
+        }
         // The clock of a paused game stands. That of a demo creeps on and jumps back.
         g.c.st.paused = true
         for step in [0.0f64, 0.001] {
@@ -968,6 +974,12 @@ test "in a pause the keys do not turn the player's own body" {
             let held: q.DrawEnt = s.body_saw ?? body
             assert own_body(s).org == body.org && own_body(s).angles == body.angles && held.org == saw.org && held.angles == saw.angles
         }
+        // Nor when he looks from behind for a moment: that is a cut, and the body takes its place anew.
+        for on in ["1", "0"] {
+            g.cx.cv.set(.ChaseActive, on)
+            tick(mut g, mut s)
+        }
+        assert s.cut && own_body(s).org == body.org && own_body(s).angles == body.angles
     }
 }
 
