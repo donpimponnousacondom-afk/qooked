@@ -373,7 +373,7 @@ public static class Con {
     $s = Start-Server
     Enter-Line $s "status"; $null = Await $s "^players: 0 active \(8 max\)" 10; Desktop "server-1-status"
     $text = Shown $s; $text
-    foreach ($t in "The server runs: 8 places, map lqdm1, UDP port 26000", "players: 0 active \(8 max\)") { if ($text -match $t) { "ok  its window shows: $($Matches[0])" } else { Wrong "the window of the server does not show: $t" } }
+    foreach ($t in "The server runs: 8 places, map lqdm1, UDP port 26000", "Others in your network can join at [0-9.]+", "Type commands here", "players: 0 active \(8 max\)") { if ($text -match $t) { "ok  its window shows: $($Matches[0])" } else { Wrong "the window of the server does not show: $t" } }
     $s.P.Refresh(); $ms = $s.P.TotalProcessorTime.TotalMilliseconds; Start-Sleep 5; $s.P.Refresh(); $ms = $s.P.TotalProcessorTime.TotalMilliseconds - $ms
     if ($ms -lt 1000) { "ok  without players it needs $ms ms of a processor in 5 s" } else { Wrong "without players it needs $ms ms of a processor in 5 s" }
 
@@ -387,8 +387,10 @@ public static class Con {
     # The clock begins anew with every map.
     $t = @(Get-Content "$Out\Stays.report" | Where-Object { $_ -match "^C \w{8} " } | ForEach-Object { Number $_.Substring(2, 8) })
     $gaps = @(for ($i = 1; $i -lt $t.Count; $i++) { if ($t[$i] -gt $t[$i - 1]) { [int](1000 * ($t[$i] - $t[$i - 1])) } }) | Sort-Object
-    $text = "$($t.Count) messages, half of them $($gaps[$gaps.Count / 4]) to $($gaps[$gaps.Count * 3 / 4]) ms apart, all $($gaps[0]) to $($gaps[-1])"
-    if ($t.Count -gt 100 -and $gaps[$gaps.Count / 4] -ge 45 -and $gaps[$gaps.Count * 3 / 4] -le 55) { "ok  $text" } else { Wrong "the pace of the server: $text" }
+    # Windows waits in steps of 16 ms. With such a wait one gap in seven or so is too long, so the middle half alone would look good.
+    $low = $gaps[[int]($gaps.Count * 0.1)]; $high = $gaps[[int]($gaps.Count * 0.9)]
+    $text = "$($t.Count) messages, 8 of 10 of them $low to $high ms apart, all $($gaps[0]) to $($gaps[-1])"
+    if ($t.Count -gt 100 -and $low -ge 45 -and $high -le 55) { "ok  $text" } else { Wrong "the pace of the server: $text" }
     Copy-Item "$home_\server.log" "$Out\server-1.log"
 
     # A slip in the name of the map: the server says so and takes the map `start`. Another one can be typed.
@@ -403,6 +405,9 @@ public static class Con {
     # With its text in a file it opens no window and shows no message, or it would not end by itself.
     $p = Start-Process $exe -WorkingDirectory $game -ArgumentList "-dedicated" -PassThru -RedirectStandardOutput "$Out\led.txt"; $null = $p.Handle
     Ends $p 15 1 "port in use, text in a file"; if (!(Select-String -Quiet "port 26000 is in use" "$Out\led.txt")) { Wrong "port in use: the file does not say so" }
+    # So does one with a slip in its options.
+    $p = Start-Process $exe -WorkingDirectory $game -ArgumentList "-dedicated", "-nosuch" -PassThru -RedirectStandardOutput "$Out\led-2.txt" -RedirectStandardError "$Out\led-2-errors.txt"; $null = $p.Handle
+    Ends $p 15 2 "a wrong option, text in files"; if (!(Select-String -Quiet 'unknown option "-nosuch"' "$Out\led-2-errors.txt")) { Wrong "a wrong option: the file does not say so" }
     Answers "lqdm1 1/8" 10
     $s.P.Refresh(); $null = $s.P.CloseMainWindow(); Ends $s.P 30 0 "the X of the window"; Ends $a.P 30 0 "Hears"; $null = Await $a "^Server disconnected" 5
 

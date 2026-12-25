@@ -156,7 +156,8 @@ pub fn main() -> u8 {
         } catch {
             Usage { why } => {
                 std.sys.Stdio.eprintln("qooked: $why\nTry  qooked --help")
-                if std.os.target() is .Windows { let _ = plat.alert("Qooked", why) }
+                // A server whose text somebody else reads shows no message. Nobody is there to click it away.
+                if std.os.target() is .Windows && (own_window() || !std.os.args().contains("-dedicated")) { let _ = plat.alert("Qooked", why) }
                 EXIT_USAGE
             }
             Ended { code } => code

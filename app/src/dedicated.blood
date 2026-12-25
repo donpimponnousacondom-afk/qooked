@@ -65,7 +65,11 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
         net.pump(mut g.net, mut sock, g.cx.realtime)
         if first && g.sv.active && !g.quit && qooked.own_window() {
             // Otherwise it is almost empty, and nobody knows whether the server runs.
-            g.log.push("The server runs: ${g.sv.maxclients} places, map ${g.sv.name}, UDP port ${sock.port(net.VIA_SERVER)}.\nType commands here, for example  status  or  quit\n")
+            g.log.push("The server runs: ${g.sv.maxclients} places, map ${g.sv.name}, UDP port ${sock.port(net.VIA_SERVER)}.\n")
+            let at: Vec<str> = g.net.reached_at()
+            if !at.is_empty() { g.log.push("Others in your network can join at ${std.text.join(at, " or ")}\n") }
+            // Commands may come from a file or another program instead.
+            if std.sys.Stdio.is_tty(0) { g.log.push("Type commands here, for example  status  or  quit\n") }
         }
         first = false
         say(g.log, log)
