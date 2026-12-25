@@ -44,6 +44,9 @@ Both sides must follow these, or the first line already differs.
    one frame until the server's greeting arrives, and beams draw random numbers meanwhile. The
    reference also draws no picture under the loading plaque, because that moves view, tints and particles by an extra step.
 10. **One known difference**: the port's eye does not climb out of the floor when a map starts (`v_oldz`). Seen on `lqdm11`, frame 3.
+11. **Another one, which no run here reaches**: in C a rider is in the way of his lift if his feet are in it by a rounding error, and the
+    lift goes back and hurts him. The ferry of `lq_e1m8` does so at 57, 60 and 72 steps a second, among others. Here `push_move` looks a
+    second time 1/32 unit higher, and if he is free there, he goes along, as in Ironwail. `sv_gameplayfix_elevators 0` turns that off.
 
 ## The trace
 

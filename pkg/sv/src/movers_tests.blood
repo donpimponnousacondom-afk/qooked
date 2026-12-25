@@ -25,10 +25,12 @@ priv fn board(mut cx: q.Ctx, mut sv: Server, m: u32) fails { q.Stop } {
 
 test "a ferry where gravity is low takes its rider along, however fast the steps come" {
     provide { std.sys.Host } {
-        // 80 steps a second is what a screen of 240 Hz gets, and the worst of all. In ULTRAQOOKED 64 are bad, too.
+        // Those that hurt without help: 60, 65, 72, 80.5, 84.5 in the normal game, 64 and 82.5 in ULTRAQOOKED.
         for on in [false, true] {
-            for fps in [60.0f64, 64.0, 75.0, 80.0, 82.5, 100.0] {
+            for fps in [60.0f64, 64.0, 65.0, 72.0, 75.0, 80.0, 80.5, 82.5, 84.5, 100.0] {
                 let cx = q.Ctx.new()
+                // For players it is enough. The rest of the world stays as it was in the original.
+                if fps > 75.0 { cx.cv.set(.SvGameplayfixElevators, "1") }
                 let sv = runner(mut cx, "lq_e1m8", on, q.Vec3 {}, 0.0)?
                 cx.frametime = 1.0 / fps
                 assert cx.cv.f(.SvGravity) == 100.0
@@ -41,8 +43,7 @@ test "a ferry where gravity is low takes its rider along, however fast the steps
                     up = std.f32.max(up, sv.vm.v(m, progs.E_ORIGIN).z - from)
                 }
                 let left: f32 = sv.vm.f(1, progs.E_HEALTH)
-                // At the pace of the original it stays as it was there: with luck.
-                std.test.assert_msg((left == 100.0 && up > 100.0) || (fps < 72.5 && !on), "$fps steps a second, ultraqooked $on: health $left, up by $up")
+                std.test.assert_msg(left == 100.0 && up > 100.0, "$fps steps a second, ultraqooked $on: health $left, up by $up")
             }
         }
     }
