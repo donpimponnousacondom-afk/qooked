@@ -31,18 +31,22 @@ esac
 
 api() { gh api "repos/$GITHUB_REPOSITORY/actions/$1" "${@:2}"; }
 passed() { # RUN [JOB ...]: is it a proof?
-  local run=$1 job result left missing=
+  local run=$1 jobs job result left missing=
   shift
   [ "$(api "runs/$run" --jq "
     (.repository.id == .head_repository.id) and .head_commit.tree_id == \"$tree\" and .status == \"completed\" and .conclusion == \"success\" and
     ([.path, (.referenced_workflows[]?.path)] | any(test(\"(^|/)[.]github/workflows/${workflow}[.]yml(@|\$)\")))")" = true ] || return 1
+  # All jobs, also the good ones: then no answer cannot look like a run in which nothing has failed.
+  jobs=$(api "runs/$run/jobs?per_page=100" --paginate --jq '.jobs[] | [.conclusion // "unfinished", .name] | @tsv') || return 1
+  [ -n "$jobs" ] || return 1
   while IFS=$'\t' read -r result job; do
+    [ "$result" != success ] || continue
     if [ "$result" = skipped ]; then
       # shellcheck disable=SC2254 # it is a pattern
       for left; do case $job in $left) continue 2 ;; esac; done
     fi
     missing+=" \"$job\" ($result)"
-  done < <(api "runs/$run/jobs?per_page=100" --paginate --jq '.jobs[] | select(.conclusion != "success") | [.conclusion, .name] | @tsv')
+  done <<< "$jobs"
   [ -z "$missing" ] || { echo "proven.sh: run $run is no proof, for want of$missing" >&2; return 1; }
 }
 runs=$(api "artifacts?name=$name&per_page=100" --jq '.artifacts[] | select(.expired | not) | .workflow_run.id' | sort -rnu) || runs=

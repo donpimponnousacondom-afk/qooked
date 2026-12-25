@@ -47,7 +47,8 @@ jobs:
         id: find
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          run=$(tools/ci/proven.sh find ci "Has it passed already?")
+          # A rehearsal of a release counts as well, if it has run all of these tests itself. It always leaves out the last two.
+          run=$(tools/ci/proven.sh find ci "Has it passed already?" "Draft the release" "Pack and window differ")
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then
             echo "These files have passed all tests in [run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run)." >> "$GITHUB_STEP_SUMMARY"
