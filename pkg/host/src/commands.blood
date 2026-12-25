@@ -249,6 +249,7 @@ priv fn line_of(a: q.Args) -> str { if a.args.is_empty() { a.at(0) } else { "${a
 /// status and kick work at the console of the machine that runs the server.
 priv fn Game.at_server(mut g: Game, a: q.Args) fails { q.Stop } {
     if !g.sv.active { g.forward(a)?; return }
+    if a.at(0) == "status" { g.sv.reached_at = g.net.reached_at() }
     let _ = sv.console_command(mut g.cx, mut g.sv, line_of(a))?
 }
 

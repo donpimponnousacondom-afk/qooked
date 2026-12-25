@@ -97,6 +97,8 @@ pub struct Server {
 
     pub maxclients: u32 = 1
     pub clients: Vec<Client> = []
+    /// What others type to join, for `status`. Whoever has the network fills it in.
+    pub reached_at: Vec<str> = []
     /// Episode completion, survives a change of map.
     pub serverflags: i32 = 0
     pub changelevel_issued: bool = false

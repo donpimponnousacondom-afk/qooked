@@ -27,8 +27,12 @@ test "hosting and joining by keys: new game, search, address, setup, and why it 
             lan.games[i].cl.cls.demonum = -1
         }
         lan.run(1)
-        // The host: three players at most, then "begin game".
+        // The host: three players at most, then "begin game". The page says where the others have to go.
+        lan.games[0].net.own = [0xac11_0001, 0x0a00_0000]
         lan.page(0, "menu_newgame", 2)
+        lan.run(1)
+        assert lan.games[0].ui.addresses == ["10.0.0.0"]
+        assert lan.games[1].ui.addresses.is_empty()
         lan.tap(0, [q.K_LEFTARROW, q.K_LEFTARROW, q.K_LEFTARROW, q.K_LEFTARROW, q.K_LEFTARROW, q.K_HOME, q.K_ENTER])
         lan.run(40)
         assert lan.games[0].sv.active && lan.games[0].sv.maxclients == 3 && lan.games[0].net.is_listening() && lan.games[0].cl.cls.signon == 4
@@ -40,11 +44,25 @@ test "hosting and joining by keys: new game, search, address, setup, and why it 
         lan.run(10)
         assert lan.games[1].ui.menu.page == .Servers && lan.games[1].ui.servers.len() == 1
         assert lan.games[1].ui.servers[0][1] == "start" && lan.games[1].ui.servers[0][2] == "1/3" && lan.games[1].ui.servers[0][3] == "10.0.0.0:26000"
+        // Nobody finds the game that runs in his own program: he could not join it, and trying would end it.
+        lan.page(0, "menu_join", 1)
+        lan.tap(0, [q.K_ENTER])
+        for _ in 0u32..3 * 72 { lan.run(1); assert lan.games[0].ui.servers.is_empty() }
+        assert lan.games[0].ui.menu.page == .Search
+        lan.tap(0, [q.K_ESCAPE, q.K_ESCAPE, q.K_ESCAPE, q.K_ESCAPE])
+        assert lan.games[0].ui.dest == .Game && lan.games[0].sv.active
+        lan.say(0, "status")
+        lan.run(2)
+        assert lan.said[0].contains("tcp/ip:  10.0.0.0\nmap:     start\n")
         lan.tap(1, [q.K_ENTER])
         lan.run(60)
         assert lan.playing() == 2 && lan.games[1].ui.dest == .Game && !lan.games[1].ui.loading
 
         lan.run(60)
+        // Who only plays here learns nothing about the network of the other.
+        lan.say(1, "status")
+        lan.run(20)
+        assert lan.said[1].contains("players: 2 active (3 max)") && !lan.said[1].contains("tcp/ip")
         lan.say(1, "slist")
         lan.run(120)
         assert lan.said[1].contains("start            2/ 3\n== end list ==")

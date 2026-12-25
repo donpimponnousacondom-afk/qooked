@@ -177,8 +177,9 @@ test "multiplayer: setup, join, search and new game" {
         assert page_text(mut cx, mut u, c).contains("No Quake servers found")
         cx.realtime += 3.1
         let _ = page_text(mut cx, mut u, c)
-        assert u.menu.page == .Join
-        keys(mut cx, mut u, c, [q.K_ENTER])
+        // The next that somebody does is to type where the game is.
+        assert u.menu.page == .Join && at(u) == 2 && menu_wants_text(u)
+        keys(mut cx, mut u, c, [q.K_UPARROW, q.K_ENTER])
         u.servers = [["Qooked", "lq_e1m1", "2/ 8", "192.168.1.5:26000"], ["Another one with a long name", "start", "1/ 4", "10.0.0.9:26000"]]
         u.wants_servers = false
         let _ = page_text(mut cx, mut u, c)
@@ -187,8 +188,21 @@ test "multiplayer: setup, join, search and new game" {
         keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_ENTER])
         assert commands(mut cx) == "connect \"10.0.0.9:26000\"\n"
 
-        // New game: groups of maps in the order of their numbers.
-        assert menu_open(mut cx, mut u, c, "menu_newgame")
+        // New game: where the others have to go, once the host has told. A page that was open before has asked for it anew.
+        assert menu_open(mut cx, mut u, c, "menu_newgame") && u.wants_addresses
+        assert !page_text(mut cx, mut u, c).contains("address")
+        // Of the last two only one fits.
+        for (addresses, line) in [
+            ("192.168.1.5", "192.168.1.5\n")
+            ("192.168.1.5 100.101.102.103 10.0.0.3", "192.168.1.5 or 100.101.102.103\n")
+            ("192.168.100.105:27000 100.101.102.103:27000", "192.168.100.105:27000\n")
+        ] {
+            u.addresses.clear()
+            for a in addresses.split(" ") { u.addresses.push(a.clone()) }
+            let page: str = page_text(mut cx, mut u, c)
+            std.test.assert_msg(page.contains("Others search, or type this address:\n$line"), page)
+        }
+        // Groups of maps in the order of their numbers.
         assert u.menu.episodes.len() == 4
         assert u.menu.episodes[0].name == "start"
         assert u.menu.level_name.len() > 0

@@ -155,6 +155,13 @@ test "the addresses of this machine are known before the first name is typed" {
         b.search(1.0)
         pump(mut b, mut sb, 1.0)
         if near != 0 { assert b.own[0] == near }
+        // So does the page of a new game.
+        b.own = [0x0102_0304]
+        pump(mut b, mut sb, 9.0)
+        assert b.own == [0x0102_0304]
+        b.look_again()
+        pump(mut b, mut sb, 9.1)
+        if near != 0 { assert b.own[0] == near }
         sb.close()
     }
 }

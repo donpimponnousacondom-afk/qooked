@@ -8,7 +8,6 @@ pub struct Socket {
     /// Listening failed on this port. It is tried again every few seconds, because the program that has it may end.
     priv refused: u16 = 0
     priv try_again: f64 = 0.0
-    priv started: bool = false
     priv buffer: std.bytes.Bytes
 }
 @derive(Copy)
@@ -30,7 +29,7 @@ pub fn pump(mut n: Net, mut s: Socket, now: f64) needs { std.sys.Net, std.sys.Dn
         n.resolved(now, c, look_up(name))
     }
     // The first name can be typed before there is any socket, and "connect 7" means a neighbour.
-    if !s.started { s.started = true; n.look_around() }
+    if n.look { n.look_around() }
     s.open_wanted(mut n, now)
     s.flush(mut n)
     s.close_unwanted(n.wants(now))
@@ -66,6 +65,7 @@ priv fn look_up(name: str) -> Option<u32> needs { std.sys.Dns } {
 
 /// Which addresses this machine has.
 priv fn Net.look_around(mut n: Net) needs { std.sys.Net } {
+    n.look = false
     let all: Vec<std.sys.Ipv4Addr> = std.sys.Net.local_addrs() catch { _ => return }
     n.own.clear()
     for a in all { if a.bits() >> 24 != 127 && a.bits() != 0 { n.own.push(a.bits()) } }
@@ -157,11 +157,6 @@ priv fn sweep(fd: i32, n: Net, d: Datagram) needs { std.sys.Net } {
         }
     }
 }
-/// The address ranges of local networks. Neighbours on the open internet are left alone.
-priv fn is_private(ip: u32) -> bool {
-    ip >> 24 == 10 || ip >> 20 == 0xac1 || ip >> 16 == 0xc0a8 || ip >> 16 == 0xa9fe
-}
-
 /// UDP_Write. What cannot be sent is lost, as on the wire.
 priv fn send_to(raw: i32, to: Addr, data: [u8]) -> bool needs { std.sys.Net } {
     let fd: std.os.Fd = std.os.from_raw(raw)
