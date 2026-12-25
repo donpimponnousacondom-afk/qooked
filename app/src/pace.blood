@@ -35,11 +35,11 @@ pub struct Stock {
     slowest: f64 = 0.0
 }
 
-/// Samples per side to mix now when `queued` still wait and the last frame took `past` seconds: about 50 ms, and more where frames
+/// Samples per side to mix now when `queued` still wait and the last frame took `past` seconds: `least` seconds, and more where frames
 /// take longer than 25 ms, so that it lasts until the next one.
-pub fn Stock.missing(mut s: Stock, queued: u64, past: f64) -> u64 {
+pub fn Stock.missing(mut s: Stock, queued: u64, past: f64, least: f64) -> u64 {
     s.slowest = std.num.max(std.num.min(past, 0.25), s.slowest * 0.98)
-    let want: u64 = (std.num.max(0.05, s.slowest * 1.4 + 0.015) * s.hz.to_f64()).to_u64()
+    let want: u64 = (std.num.max(least, s.slowest * 1.4 + 0.015) * s.hz.to_f64()).to_u64()
     if queued >= want { 0 } else { want - queued }
 }
 

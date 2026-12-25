@@ -17,6 +17,7 @@ What changed, for people who play Qooked and for those who build on it. The form
 - The frame rate and the clock lay on the ammunition of the status bar with the largest menu size, and in the styles "corners" and "minimal" on the bar that comes with the scores.
 - The signs that a page of the menu goes on lay on the values of its rows.
 - After playing with the mouse, the menu opened with its cursor on any row. Now it stays where you left it.
+- A screenshot of a very large picture, or a save on a slow disk, could make a short hole in the music.
 - When somebody left a network game, the others read half a sentence too many, and whoever his last rocket still hit was killed by nobody. Now it was someone.
 - ULTRAQOOKED: a jump through a window ended at its edge if it was deep behind it. You also slip round an edge now when the wall beside you is near, or when a bevelled step begins behind it.
 - ULTRAQOOKED: steep rocks are steep again. You glided up along them while you fell.
