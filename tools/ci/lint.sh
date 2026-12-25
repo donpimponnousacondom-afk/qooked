@@ -9,7 +9,7 @@ bin=.deps/lint
 get() { # PROGRAM SHA256 URL: the program out of an archive
   [ -x "$bin/$1" ] && return
   mkdir -p "$bin/new"
-  curl -fsSL --proto '=https' --retry 3 -o "$bin/new/a" "$3"
+  curl -fsSL --proto '=https' --retry 6 -o "$bin/new/a" "$3"
   echo "$2  $bin/new/a" | sha256sum -c --quiet -
   tar -xf "$bin/new/a" -C "$bin/new"
   find "$bin/new" -name "$1" -type f -exec mv {} "$bin/$1" \;

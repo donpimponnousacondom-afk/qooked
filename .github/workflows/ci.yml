@@ -108,6 +108,11 @@ jobs:
           git diff --exit-code --stat -- pkg/gpu/test
       - name: C without a single warning
         run: tools/ci/c-warnings.sh
+      # The server with these 28 files is sometimes too busy. The script checks them also when they come out of the cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/qcc/src
+          key: qcc-source-${{ hashFiles('tools/deps/qcc.sh') }}
       # The compiled game code is part of the repository, so nobody needs the compiler. It has to belong to its sources.
       - name: The game code in the repository is what qc/ gives
         run: |
