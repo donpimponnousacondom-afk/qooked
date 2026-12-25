@@ -3,8 +3,9 @@
 # players, in every protocol, with every rule, and over bad lines. A script compares what each player saw with the server.
 #   tools/mpcheck.sh [game or group ...]      default: all; --list names them
 # DATA=<game folder with id1>, QS=<QuakeSpasm source> (default build/quakespasm), JOBS=<games at once> (default 3),
-# KEEP=<folder for reports and logs>, SEED=<number> (other damaged messages).
-# Needs a C compiler and Python 3. Everything takes about five minutes.
+# KEEP=<folder for reports and logs>, SEED=<number> (other damaged messages), STOPS=<seconds> (stops the programs again and again for
+# up to so long, as a very busy machine would; no game may fail with 2).
+# Needs a C compiler and Python 3. Everything takes about five minutes with JOBS=8 and eleven with three.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"

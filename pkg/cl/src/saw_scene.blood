@@ -163,8 +163,8 @@ priv fn show_saws(mut c: Client, chase: bool, mut out: q.Scene) {
         let s: q.Saw = c.v.saw.all[at].now
         // Before the chest, the bar ahead and a little to the left; it shakes with the engine.
         let fast: f32 = 0.05 + 0.25 * s.rev + 0.35 * s.load
-        let look: q.Vec3 = if mine { q.v3(0.0, c.st.viewangles.y, 0.0) } else { q.v3(0.0, e.angles.y, 0.0) }
-        let up: f32 = if mine { 0.0 - c.st.viewangles.x } else { e.angles.x * 3.0 }
+        let look: q.Vec3 = if mine { q.v3(0.0, c.v.aim.y, 0.0) } else { q.v3(0.0, e.angles.y, 0.0) }
+        let up: f32 = if mine { 0.0 - c.v.aim.x } else { e.angles.x * 3.0 }
         let body: q.Axes = q.angle_vectors(look)
         let turn: q.Vec3 = q.v3(up * 0.7 + 4.0 + 3.0 * s.load * hum(time, 9.0, i.to_u32() + 40), look.y + 5.0 + 2.0 * fast * hum(time, 21.0, i.to_u32() + 50), 12.0 + 6.0 * fast * hum(time, 27.0, i.to_u32() + 60))
         let where: q.Vec3 = e.origin.ma(15.0 + 3.0 * s.load + fast * hum(time, 23.0, i.to_u32() + 70), body.forward).ma(3.0, body.right)

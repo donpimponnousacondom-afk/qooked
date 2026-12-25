@@ -7,10 +7,13 @@
 
 static double	speed = 1, begun;
 static FILE	*report;
-static qboolean	smooth, aiming, serving;
+static qboolean	smooth, aiming, serving, paused;
 static float	last_s = -1, last_c = -1;
+static double	heard;				/* when the last message came */
 static char	map_now[64];
 static char	told[MAX_SCOREBOARD][80];
+static char	noted[MAX_SCOREBOARD];		/* what the server has written for the time last_s: nothing, W or S */
+static char	said[1 << 17];			/* the console since the last line of the report */
 
 /* ---- what null_sys.c leaves to the program ---- */
 double Sys_DoubleTime (void)
@@ -38,8 +41,9 @@ void Parity_Sound (const char *kind, const char *name, int ent, int chan, const 
 /* ---- the report ---- */
 static void tell_player (float t, int slot, int frags, int colors, const char *name)
 {
-	char line[80];
+	char line[80], *s;
 	if (*name) q_snprintf (line, sizeof (line), "%d %d %s", frags, colors, name); else strcpy (line, "-");
+	for (s = line; *s; s++) if (*s == '\n') *s = ' ';
 	if (!strcmp (line, told[slot])) return;
 	strcpy (told[slot], line);
 	fprintf (report, "P %08x %d %s\n", bits (t), slot, line);
@@ -52,17 +56,48 @@ static void new_map (float t, int protocol, int maxclients, const char *name)
 	fprintf (report, "M %08x %d %d %s\n", bits (t), protocol, maxclients, name);
 }
 
+/* What the console says is kept until the physics has run: the report wants the time after it. */
+void __real_Sys_Printf (const char *fmt, ...);
+void __wrap_Sys_Printf (const char *fmt, ...)
+{
+	char text[8192];
+	va_list ap;
+	va_start (ap, fmt);
+	q_vsnprintf (text, sizeof (text), fmt, ap);
+	va_end (ap);
+	__real_Sys_Printf ("%s", text);
+	if (serving) q_strlcat (said, text, sizeof (said));
+}
+static void note_console (float t)
+{
+	char *line, *end;
+	for (line = said; *line; line = end)
+	{
+		fprintf (report, "T %08x ", bits (t));
+		for (end = line; *end && *end != '\n'; end++) fputc ((*end & 127) < 32 ? '#' : *end & 127, report);
+		fputc ('\n', report);
+		if (*end) end++;
+	}
+	said[0] = 0;
+}
+
 void __real_SV_SendClientMessages (void);
 void __wrap_SV_SendClientMessages (void)
 {
 	int i, k;
 	float t = sv.time;
 	if (report && (strcmp (map_now, sv.name) || t < last_s)) new_map (t, sv.protocol, svs.maxclients, sv.name);
-	for (i = 0; report && t != last_s && i < svs.maxclients; i++)
+	if (t != last_s) { memset (noted, 0, sizeof (noted)); paused = false; }
+	else if (report && !paused) { paused = true; fprintf (report, "Z %08x\n", bits (t)); }
+	for (i = 0; report && i < svs.maxclients; i++)
 	{
 		client_t *c = &svs.clients[i];
 		entvars_t *v;
-		if (!c->active || !c->spawned) continue;
+		int now = !c->active ? 0 : !c->spawned ? 1 : 2;
+		if (noted[i] == now) continue;		/* players come and go in a pause too */
+		noted[i] = now;
+		if (now == 1) fprintf (report, "W %08x %d\n", bits (t), i);
+		if (now != 2) continue;
 		v = &c->edict->v;
 		for (k = 1; k < MAX_MODELS && sv.model_precache[k]; k++)
 			if (!strcmp (sv.model_precache[k], PR_GetString (v->weaponmodel))) break;
@@ -75,8 +110,9 @@ void __wrap_SV_SendClientMessages (void)
 		fprintf (report, " %08x %08x %d\n", bits (v->angles[0]), bits (v->angles[1]), (int)v->deadflag);
 	}
 	__real_SV_SendClientMessages ();
-	for (i = 0; report && t != last_s && i < svs.maxclients; i++)
+	for (i = 0; report && i < svs.maxclients; i++)
 		tell_player (t, i, svs.clients[i].old_frags, svs.clients[i].colors, svs.clients[i].active ? svs.clients[i].name : "");
+	if (report) note_console (t);
 	last_s = t;
 }
 
@@ -84,7 +120,7 @@ static void note_client (void)
 {
 	int i, k;
 	float t = cl.mtime[0];
-	if (cls.signon != SIGNONS) { map_now[0] = 0; return; }
+	if (cls.signon != SIGNONS) { if (!serving) map_now[0] = 0; return; }
 	if (smooth)
 		for (i = 1; i <= cl.maxclients && i < cl.num_entities; i++)
 		{
@@ -97,6 +133,7 @@ static void note_client (void)
 	if (!map_now[0]) new_map (t, cl.protocol, cl.maxclients, cl.mapname);
 	if (t == last_c) return;
 	last_c = t;
+	heard = Sys_DoubleTime ();
 	for (i = 0; i < cl.maxclients; i++) tell_player (t, i, cl.scores[i].frags, cl.scores[i].colors, cl.scores[i].name);
 	fprintf (report, "C %08x %d %d %d %d %d %d %d %d %d %d %d\n", bits (t), cl.viewentity, cl.stats[STAT_HEALTH], cl.stats[STAT_ARMOR],
 		cl.items, cl.stats[STAT_ACTIVEWEAPON], cl.stats[STAT_AMMO], cl.stats[STAT_SHELLS], cl.stats[STAT_NAILS], cl.stats[STAT_ROCKETS],
@@ -111,6 +148,26 @@ static void note_client (void)
 		vec (e->msg_origins[0]);
 		fprintf (report, " %08x %08x\n", bits (e->msg_angles[0][0]), bits (e->msg_angles[0][1]));
 	}
+}
+
+/* The player goes. */
+static void leave (void)
+{
+	if (report && !serving && map_now[0]) fprintf (report, "Q %08x %d\n", bits (last_c), (int)((Sys_DoubleTime () - heard) * 1000));
+}
+
+/* Whether the script can go on after a line `players N MAP`. */
+static qboolean together (const char *line)
+{
+	char map[64];
+	int i, wanted, n = 0;
+	if (sscanf (line, "players %d %63s", &wanted, map) != 2) Sys_Error ("cannot read %s", line);
+	if (serving)
+		for (i = 0; i < svs.maxclients && !strcmp (sv.name, map); i++) n += svs.clients[i].active && svs.clients[i].spawned;
+	else
+		for (i = 0; i < cl.maxclients && cls.signon == SIGNONS && !strcmp (cl.mapname, map); i++)
+			n += cl.scores[i].name[0] && strcmp (cl.scores[i].name, "unconnected");
+	return n >= wanted;
 }
 
 /* Turns to the nearest player in sight. */
@@ -161,7 +218,9 @@ int main (int argc, char **argv)
 {
 	static quakeparms_t parms;
 	static byte heap[512 << 20] __attribute__ ((aligned (64)));
-	double limit, step, now, last = 0;
+	double limit, step, now, last = 0, held = 0;
+	int asked = -1;
+	qboolean once, played = false;
 	const char *s;
 
 	setvbuf (stdout, NULL, _IOLBF, 0);
@@ -172,6 +231,7 @@ int main (int argc, char **argv)
 	isDedicated = COM_CheckParm ("-dedicated") != 0;
 	serving = isDedicated || COM_CheckParm ("-listen");
 	smooth = COM_CheckParm ("-smooth") != 0;
+	once = COM_CheckParm ("-once") != 0;
 	parms.argc = argc;
 	parms.argv = argv;
 	parms.basedir = parms.userdir = arg ("-basedir", ".");
@@ -186,22 +246,36 @@ int main (int argc, char **argv)
 	Host_Init ();
 	cls.demonum = -1;
 
-	while ((now = Sys_DoubleTime ()) < limit)
+	for (;;)
 	{
+		now = Sys_DoubleTime ();
+		if (report && now - last > 0.25) fprintf (report, "H %08x %d\n", bits (serving ? last_s : last_c), (int)((now - last) * 1000));
+		if (now >= limit + held && (script_at == script_n || script[script_at].at > limit)) break;
 		if (now - last < step) { usleep (1 + (step - (now - last)) / speed * 1e6); continue; }
-		for (; script_at < script_n && script[script_at].at <= now; script_at++)
+		for (; script_at < script_n && script[script_at].at + held <= now; script_at++)
 		{
 			s = script[script_at].text;
+			if (!strncmp (s, "players ", 8))
+			{
+				/* What the script said before has to be done: a frame has run since. */
+				if (held < 30 && (asked == host_framecount || !together (s))) { held = now - script[script_at].at; break; }
+				continue;
+			}
+			if (!strcmp (s, "die") || !strcmp (s, "disconnect")) leave ();
 			if (!strcmp (s, "die")) { Parity_Close (); _exit (0); }
 			if (!strncmp (s, "hang ", 5)) { usleep (atof (s + 5) / speed * 1e6); continue; }
 			if (!strncmp (s, "aim ", 4)) { aiming = strcmp (s, "aim 0") != 0; continue; }
 			Cbuf_AddText (va ("%s\n", s));
+			asked = host_framecount;
 		}
 		if (aiming) aim ();
 		Host_Frame (now - last);
 		last = now;
 		if (report && !isDedicated) note_client ();
+		if (cls.signon == SIGNONS) played = true;
+		if (once && played && cls.state != ca_connected) break;
 	}
+	leave ();
 	CL_Disconnect ();
 	Host_ShutdownServer (false);
 	Cmd_ExecuteString ("net_stats", src_command);

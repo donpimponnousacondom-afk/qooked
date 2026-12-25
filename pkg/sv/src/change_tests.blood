@@ -1,0 +1,145 @@
+// The map changes while players are still on their way into the one before. On this way the server asks three questions (the numbers 1 to
+// 3 of the signon), and an answer that comes after the change belongs to the old map.
+namespace sv
+
+/// A packet on its way: when it arrives, and the map that the server ran when it was sent.
+struct Flying { at: u64, packet: q.Packet, map: str = "" }
+
+/// A player on another machine, as strict as QuakeSpasm. Everything takes `way` frames to him and back. He loads a map for `load`
+/// frames, and whatever comes to him then, except for a sign of life, throws him out of the game (CL_KeepaliveMessage).
+struct Far {
+    f: FakeClient
+    way: u64
+    load: u64
+    now: u64 = 0
+    /// When he has loaded.
+    ready: u64 = 0
+    /// To him. A reliable message waits until the server knows that the one before has arrived.
+    down: Vec<Flying> = []
+    waiting: Vec<Vec<u8>> = []
+    known: u64 = 0
+    up: Vec<Flying> = []
+}
+
+/// The packets that have arrived. The others go on.
+fn landed(mut line: Vec<Flying>, now: u64) -> Vec<Flying> {
+    let here: Vec<Flying> = []
+    let left: Vec<Flying> = []
+    for x in std.mem.take(mut line) { if x.at <= now { here.push(x.clone()) } else { left.push(x.clone()) } }
+    line = move left
+    here
+}
+
+/// Puts on the line what the server has just written.
+fn Far.take(mut p: Far, mut sv: Server) {
+    for x in std.mem.take(mut sv.clients[p.f.slot].outbox) {
+        if x.reliable { p.waiting.push(x.data.clone()) }
+        else { p.down.push(Flying { at: p.now + p.way, packet: x.clone(), map: sv.modelname.clone() }) }
+    }
+    if p.now >= p.known && p.waiting.try_remove(0) is .Some(data) {
+        p.down.push(Flying { at: p.now + p.way, packet: q.Packet { reliable: true, data } })
+        p.known = p.now + 2 * p.way
+    }
+}
+
+/// What has arrived at both ends.
+fn Far.arrive(mut p: Far, mut sv: Server) fails { BadMessage } {
+    p.now += 1
+    for x in landed(mut p.down, p.now) {
+        let nop: bool = x.packet.data.len() == 1 && x.packet.data[0].to_i32() == q.SVC_NOP
+        if p.now < p.ready && !nop { fail BadMessage { why: "a message for somebody who loads" } }
+        if !x.packet.reliable && !nop && x.map != p.f.models[1] { fail BadMessage { why: "${x.map} for somebody in ${p.f.models[1]}" } }
+        let maps: u32 = p.f.loads
+        p.f.parse(x.packet.data.clone(), x.packet.reliable)?
+        if p.f.loads != maps { p.ready = p.now + p.load }
+    }
+    if p.now >= p.ready {
+        if !p.f.out.is_empty() {
+            p.up.push(Flying { at: p.now + p.way, packet: q.Packet { reliable: true, data: p.f.out.data.clone() } })
+            p.f.out.clear()
+        }
+        if p.f.signon >= 3 { p.up.push(Flying { at: p.now + p.way, packet: p.f.send_move() }) }
+    }
+    for x in landed(mut p.up, p.now) { sv.clients[p.f.slot].inbox.push(x.packet.clone()) }
+    sv.clients[p.f.slot].can_send = p.now >= p.known && p.waiting.is_empty()
+}
+
+/// `frames` frames of a 64th of a second.
+fn Far.play(mut p: Far, mut cx: q.Ctx, mut sv: Server, frames: u64) fails { q.Stop, BadMessage } {
+    for _ in 0..frames {
+        cx.realtime += 0.015625
+        cx.frametime = 0.015625
+        p.arrive(mut sv)?
+        frame(mut cx, mut sv)?
+        p.take(mut sv)
+    }
+}
+
+/// Another map, or the same one again if `map` is "". Like the host, it sends what the change has written at once.
+fn Far.change(mut p: Far, mut cx: q.Ctx, mut sv: Server, map: str) fails { q.Stop } {
+    if map == "" { restart(mut cx, mut sv)? } else { changelevel(mut cx, mut sv, map)? }
+    p.take(mut sv)
+}
+
+/// A dedicated server for a cooperative game, and one player in it.
+fn far_player(mut cx: q.Ctx, mut sv: Server, way: u64, load: u64) -> Far fails { q.Stop, BadMessage } {
+    sv.maxclients = 2
+    sv.main.dedicated = true
+    cx.cv.set(.Coop, "1")
+    spawn_server(mut cx, mut sv, "start")?
+    let p: Far = Far { f: join(mut cx, mut sv, "far", false)?, way, load }
+    p.play(mut cx, mut sv, 80)?
+    p
+}
+
+/// Two changes with `gap` frames between them.
+fn change_twice(mut cx: q.Ctx, gap: u64, map: str) -> str fails { q.Stop, BadMessage } {
+    let sv = Server.new()
+    let p: Far = far_player(mut cx, mut sv, 2, 10)?
+    if !sv.clients[0].spawned { return "he does not come into the first map" }
+    p.change(mut cx, mut sv, "lq_e0m1")?
+    p.play(mut cx, mut sv, gap)?
+    p.change(mut cx, mut sv, map)?
+    p.play(mut cx, mut sv, 80)?
+    if p.f.models[1] != sv.modelname { return "he is in ${p.f.models[1]}" }
+    if !sv.clients[0].spawned || p.f.signons != [1, 2, 3] { return "he waits at signon ${p.f.signon}" }
+    if !p.f.seen.contains(1) || std.f32.abs(p.f.time - sv.time.to_f32()) > 0.1 { return "his clock says ${p.f.time}, that of the server ${sv.time}" }
+    if sv.vm.f(1, progs.E_HEALTH) == 100.0 { "" } else { "he has no body" }
+}
+
+test "a player goes along whenever the map changes a second time" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start", "lq_e0m1"])?
+        let wrong: Vec<str> = []
+        // Every moment from the first change until he is in the game again.
+        for gap in 0..36u64 {
+            let said: str = try { change_twice(mut cx, gap, if gap % 2 == 0 { "start" } else { "" })? } catch {
+                BadMessage { why } => why
+                q.Stop.Error(text) => text
+                _ => "the server stops"
+            }
+            if said != "" { wrong.push("$gap: $said") }
+        }
+        std.test.assert_msg(wrong.len() == 0, std.text.join(wrong, "\n"))
+    }
+}
+
+test "somebody who loads slowly misses the maps that come and go meanwhile" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start", "lq_e0m1"])?
+        let sv = Server.new()
+        let p: Far = far_player(mut cx, mut sv, 1, 500)?
+        p.play(mut cx, mut sv, 600)?
+        assert sv.clients[0].spawned && p.f.loads == 1
+        for map in ["lq_e0m1", "start", "lq_e0m1", "start"] {
+            p.change(mut cx, mut sv, map)?
+            p.play(mut cx, mut sv, 100)?
+        }
+        // Signs of life every five seconds are all that he gets.
+        assert p.f.loads == 2 && p.f.models[1] == "maps/lq_e0m1.bsp" && p.f.nops > 0 && !sv.clients[0].spawned
+        p.play(mut cx, mut sv, 800)?
+        assert p.f.loads == 3 && p.f.models[1] == "maps/start.bsp" && sv.clients[0].spawned
+    }
+}

@@ -217,7 +217,7 @@ bool plat_set_icon(const uint32_t *argb, size_t n, uint32_t side) {
 }
 
 /* X11 and Wayland leave the last word to the desktop, and it may take its time: SDL_SyncWindow waits a tenth of a second
- * for a quick one. Whoever asks looks into plat_info to see what came of it. */
+ * for it on X11, and on Wayland until it answers. Whoever asks looks into plat_info to see what came of it. */
 bool plat_set_fullscreen(bool on) {
     if (!SDL_SetWindowFullscreen(g.win, on)) return fail("fullscreen");
     SDL_SyncWindow(g.win);

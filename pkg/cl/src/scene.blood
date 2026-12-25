@@ -171,15 +171,38 @@ priv fn paint(c: Client, colormap: i32, mut d: q.DrawEnt) {
 /// How far a player's body reaches ahead of its middle with a gun that fires, and with the chainsaw.
 const REACH: f32 = 30.0
 const SAW_REACH: f32 = 46.0
+/// How near a wall comes to its middle: half the player's box.
+const NEAREST: f32 = 16.0
+/// Seconds for the longest way that a wall can ask of it: back, while its gun sticks in the wall, and forward again.
+const BACK_TIME: f32 = 0.05
+const FORWARD_TIME: f32 = 0.1
+/// A turn of the view that is worth that way as well, as the distance between the two directions: 29 degrees.
+const TURN: f32 = 0.5
 
-/// Where the player's own body stands: as far back from a wall as its gun needs. A gun that sticks in the wall leaves a spot on it, and that
-/// would be right before his eyes.
-priv fn step_back(c: Client, org: q.Vec3, saw: bool) -> q.Vec3 {
-    let ahead: q.Vec3 = q.angle_vectors(q.v3(0.0, c.st.viewangles.y, 0.0)).forward
-    let reach: f32 = if saw { SAW_REACH } else { REACH }
+/// Where the player's own body stands: as far behind him as its gun needs before a wall. A gun that sticks in the wall leaves a spot on it, and
+/// that would be right before his eyes.
+///
+/// When the gun points past a corner, that changes from one frame to the next, and his shadow would jump. So the body goes evenly from where it
+/// stood in the last frame, for `dt` seconds. A turn counts like time: without that, whoever turns quickly to a wall sees his own dark outline
+/// on it, and where everything moves nobody sees a shadow jump.
+priv fn step_back(c: Client, org: q.Vec3, saw: bool, dead: bool, old: Option<Stand>, dt: f32) -> Stand {
+    let ahead: q.Vec3 = q.angle_vectors(q.v3(0.0, c.v.aim.y, 0.0)).forward
+    let now = Stand { org, ahead, back: 0.0, reach: if saw { SAW_REACH } else { REACH }, dead }
     let gun: q.Vec3 = org.add(q.v3(0.0, 0.0, 5.0))
-    let .Some(hit) = saw_touch(c, gun, gun.ma(reach, ahead)) else { return org }
-    org.ma((hit.0.part - 1.0) * reach, ahead)
+    // The dead hold no gun.
+    if !dead { if saw_touch(c, gun, gun.ma(now.reach, ahead)) is .Some(hit) { now.back = (1.0 - hit.0.part) * now.reach } }
+    let .Some(last) = old else { return now }
+    // Whoever has put the saw away before a wall still has the saw's way home.
+    let reach: f32 = std.f32.max(now.reach, last.reach)
+    let turned: f32 = ahead.sub(last.ahead).length() / TURN
+    let least: f32 = last.back - (reach - NEAREST) * (dt / FORWARD_TIME + turned)
+    // It never has to follow him towards the wall, not even when an explosion throws him.
+    let most: f32 = last.back + std.f32.max((reach - NEAREST) * (dt / BACK_TIME + turned), org.sub(last.org).dot(ahead))
+    if now.back < least || now.back > most {
+        now.back = std.f32.clamp(now.back, least, most)
+        now.reach = reach
+    }
+    now
 }
 
 /// The visible entities: those of the last message, static ones, pieces of beams.
@@ -187,6 +210,10 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
     out.ents.clear()
     out.body = .None
     out.body_saw = .None
+    let dead: bool = c.st.stats[q.STAT_HEALTH.to_u64()] <= 0
+    // Where the player's own body stood, if it goes on from there: not after a cut, and a new life begins somewhere else.
+    let old: Option<Stand> = if c.v.body is .Some(b) && !out.cut && (dead || !b.dead) { .Some(b) } else { .None }
+    c.v.body = .None
     let time: f64 = c.st.time
     let show: bool = cx.cv.on(.RDrawentities)
     let chase: bool = cx.cv.on(.ChaseActive)
@@ -203,8 +230,8 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
         if e.model is .Some(m) { turned = m.to_u64() < c.models.list.len() && (c.models.list[m.to_u64()].flags & model.MF_ROTATE) != 0 }
         if own && c.st.intermission == 0 {
             // V_CalcRefdef turns the body with the view, R_DrawEntitiesOnList tilts it less.
-            c.ents[i].angles.x = c.st.viewangles.x * -0.3
-            c.ents[i].angles.y = c.st.viewangles.y
+            c.ents[i].angles.x = c.v.aim.x * -0.3
+            c.ents[i].angles.y = c.v.aim.y
         }
         if turned { c.ents[i].angles.y = spin }
         let one: Option<q.DrawEnt> = draw_ent(cx, mut c.ents[i], c.models, look, c.eye_axes, time, i.to_u32())
@@ -219,11 +246,16 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
         paint(c, e.colormap, mut d)
         if !show { continue }
         if !own || chase { out.ents.push(d); continue }
-        // In an intermission the camera stands alone.
-        if c.st.intermission != 0 { continue }
+        // In an intermission the camera stands alone. If a rocket left only the head of him, the eye is in it, and its shadow would lie on most
+        // of what he sees.
+        if c.st.intermission != 0 || (dead && look.head) { continue }
         // On stairs it rises with the eye, or it would hop up and down in a mirror.
         d.org.z += c.v.oldz - e.origin.z
-        if c.st.stats[0] > 0 { d.org = step_back(c, d.org, (e.effects & EF_SAW) != 0) }
+        // The clock of a paused demo creeps.
+        let dt: f32 = if c.st.paused { 0.0 } else { out.dt }
+        let now: Stand = step_back(c, d.org, (e.effects & EF_SAW) != 0, dead, old, dt)
+        c.v.body = .Some(now)
+        d.org = d.org.ma(0.0 - now.back, now.ahead)
         out.body = .Some(d)
     }
     if !show { return }

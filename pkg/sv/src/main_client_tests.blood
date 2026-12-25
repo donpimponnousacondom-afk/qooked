@@ -10,6 +10,8 @@ struct FakeClient {
     maxclients: i32 = 0
     gametype: i32 = 0
     level: str = ""
+    /// How many maps it has been sent to.
+    loads: u32 = 0
     models: Vec<str> = []
     sounds: Vec<str> = []
     signon: i32 = 0
@@ -79,6 +81,7 @@ fn FakeClient.read_state(mut f: FakeClient, mut r: q.MsgReader, bits: i32) -> q.
 }
 
 fn FakeClient.serverinfo(mut f: FakeClient, mut r: q.MsgReader) fails { BadMessage } {
+    f.loads += 1
     f.protocol = r.long()
     f.flags = 0
     if f.protocol == q.PROTOCOL_RMQ { f.flags = r.long().to_u32() }
@@ -312,6 +315,7 @@ fn FakeClient.parse(mut f: FakeClient, move data: Vec<u8>, reliable: bool) fails
             q.SVC_SETPAUSE => { f.paused = r.byte() }
             q.SVC_SIGNONNUM => {
                 let n: i32 = r.byte()
+                if n <= f.signon { fail BadMessage { why: "signon $n when at ${f.signon}" } }
                 f.signons.push(n)
                 f.signon = n
                 f.reply(n)

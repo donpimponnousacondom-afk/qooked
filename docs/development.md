@@ -85,7 +85,7 @@ Larger checks play whole games. CI runs all of them except the last on every pus
 | | |
 |---|---|
 | `tools/parity/check.py build/headless` | nine games and every map [against the C program](#comparing-with-the-c-program): ten seconds |
-| `DATA=~/.cache/qooked/librequake/full tools/mpcheck.sh` | network games between Qooked and QuakeSpasm, also over bad lines and against attackers: five minutes ([multiplayer.md](multiplayer.md)). On a busy computer one can go wrong by chance: play it again alone, as CI does |
+| `DATA=~/.cache/qooked/librequake/full tools/mpcheck.sh` | network games between Qooked and QuakeSpasm, also over bad lines and against attackers: five minutes with `JOBS=8` ([multiplayer.md](multiplayer.md)). A busy computer does not make them fail: whatever goes wrong has a reason |
 | `tools/play-check.sh OUT` | starts the real program on a private display and plays it with real keys: menu, shooting, saving, the console, window sizes, a network game. Look at the pictures in the folder `OUT`. More parts have names, for example `late`: a window manager that takes two seconds for each answer. Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe |
 | `build/soak --campaign` | goes from the first hall to the end of the last episode and writes a table: two minutes |
 | `build/soak --minutes 60` | a player who presses keys at random, for an hour of game time on each map: does it crash, hang or eat memory? That takes half a minute a map. `--map lq_e1m1` plays only one |

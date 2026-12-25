@@ -292,6 +292,13 @@ pub fn Net.recv(mut n: Net, c: u32) -> Option<Packet> {
     .Some(p)
 }
 
+/// Whether a reliable message has come that nobody has read yet. The other side takes it for read.
+pub fn Net.has_mail(n: Net, c: u32) -> bool {
+    let .Some(i) = n.slot(c) else { return false }
+    for p in n.conns[i].inbox { if p.reliable { return true } }
+    false
+}
+
 /// NET_SendMessage: arrives once and in order. May be called while `can_send` is false; the message
 /// then waits for its turn.
 pub fn Net.send(mut n: Net, now: f64, c: u32, data: [u8]) {
