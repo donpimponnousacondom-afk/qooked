@@ -99,7 +99,7 @@ Larger checks play whole games. CI runs all of them except the last on every pus
 - **Long checks are cut into parts.** `PART=2/4 tools/mpcheck.sh` plays the second quarter of the network games. They run in real time, so only more computers make them faster. `tools/play-check.sh --list` names the parts of the play with real keys, and `tools/ci/tests.sh scenes` is a group of its own because it takes so long.
 - **Nothing gets lost by that.** `tools/ci/complete.sh`, which `tools/ci/lint.sh` calls, compares the lists in the workflow with what there is. A group, a game or a part that no job runs is an error, and so is one that runs twice.
 - **What a job needs comes side by side.** `tools/ci/together.sh` installs packages, compiles the shaders and builds the program at the same time. But only one Blood command at a time.
-- **Nothing that Blood compiled is ever kept**, because of the bug above. Only downloads and SDL3 come out of a cache.
+- **Nothing that Blood compiled is ever kept**, because of the bug above. Only downloads, Ubuntu's packages and SDL3 come out of a cache.
 - **Only a release may leave tests out**, and only if the same files have passed all of them before. `tools/ci/proven.sh` says what counts as a proof.
 
 ## Playing without a window
