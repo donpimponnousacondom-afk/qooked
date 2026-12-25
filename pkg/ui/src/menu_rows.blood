@@ -97,6 +97,7 @@ priv fn page_rows(page: Page) -> Vec<Row> {
         .Ultraqooked => [
             slider("Field of view", .UltraFov, 90.0, 130.0, 5.0, 0, "How wide you see in this mode, unless your own setting is wider.")
             slider("Speed opens view", .UltraFovSpeed, 0.0, 20.0, 2.0, 0, "So many degrees wider at full speed. 0 keeps the view as it is.")
+            slider("View roll", .ClRollangle, 0.0, 4.0, 0.5, 1, "How far you lean into the curves, in the normal game too. 0 is off.")
             slider("Sound of speed", .UltraRush, 0.0, 1.0, 0.1, 1, "Volume of the wind and of your own hops and landings. 0 is off.")
             switch_row("Speed display", .UltraSpeed, "Your speed in the corner while you hop faster than anybody runs.")
         ]
@@ -214,9 +215,10 @@ priv fn change_special(mut cx: q.Ctx, mut u: Ui, what: Special, dir: i32) {
             cx.cv.set_f(.MPitch, -v)
         }
         .Quality => {
-            // "auto" stands before "low".
+            // "auto" stands before "low". To the left it ends there: whoever wants less must not land on the most that there is.
             let old: i32 = if cx.cv.on(.RAutoquality) { 0 } else { std.num.clamp(cx.cv.i(.RQuality), 0, 4) + 1 }
-            let v: i32 = (old + dir + 6) % 6
+            if old == 0 && dir < 0 { return }
+            let v: i32 = (old + dir) % 6
             cx.cv.set(.RAutoquality, if v == 0 { "1" } else { "0" })
             if v == 0 {
                 // Measured again from the start.

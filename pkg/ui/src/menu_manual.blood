@@ -14,30 +14,47 @@ const MANUAL_PAGES: i32 = 5
 /// As many pages the game data can have.
 const DATA_PAGES: i32 = 6
 
-/// Names in one row: the first, and as many more as fit into `most` letters.
-priv fn in_a_row(names: Vec<str>, most: i32) -> str {
+/// Names in one row: the first, and as many more as fit into `most` letters. If `all` of them count, dots stand for the rest.
+priv fn in_a_row(names: Vec<str>, most: i32, all: bool) -> str {
     let out: str = ""
-    for name in names {
-        if !out.is_empty() && letters(out) + letters(name) + 2 > most { break }
-        if !out.is_empty() { out.push(", ") }
-        out.push(name)
+    for i in 0..names.len() {
+        let next: str = if i == 0 { names[i].clone() } else { "$out, ${names[i]}" }
+        let dots: i32 = if all && i + 1 < names.len() { 3 } else { 0 }
+        if i > 0 && letters(next) + dots > most { return if all { "$out..." } else { out } }
+        out = next
     }
     out
 }
 
-/// The keys for a command on the keyboard and the mouse, or those on a gamepad if there are no others.
+/// Whether a key does this, alone or among other things: "impulse 7; +attack".
+priv fn does(bound: str, command: str) -> bool {
+    if command.ends_with(" quick") { return quick(bound, command) is .Some(_) }
+    for part in bound.split(";") { if std.text.trim(part) == command { return true } }
+    false
+}
+
+/// The keys for a command on the keyboard and the mouse, or those on a gamepad if there are no others. Letters and keys with a name come
+/// first: "hold comma" is understood, but a comma is no use if there is an A as well.
 priv fn keys_first(u: Ui, command: str) -> Vec<i32> {
     let keys: Vec<i32> = []
+    let signs: Vec<i32> = []
     let pads: Vec<i32> = []
-    for key in keys_for(u, command) { if key >= q.K_LTHUMB && key <= q.K_RTRIGGER { pads.push(key) } else { keys.push(key) } }
+    for n in 0..q.MAX_KEYS {
+        let key: i32 = n.to_i32()
+        if !does(binding(u, key), command) { continue }
+        if on_gamepad(key) { pads.push(key) } else if is_sign(key) { signs.push(key) } else { keys.push(key) }
+    }
+    for key in signs { keys.push(key) }
     if keys.is_empty() { pads } else { keys }
 }
+priv fn on_gamepad(key: i32) -> bool { key >= q.K_LTHUMB && key <= q.K_RTRIGGER }
+priv fn is_sign(key: i32) -> bool { key > 32 && key < 127 && !(key >= '0' && key <= '9') && !(key >= 'a' && key <= 'z') }
 
 /// The keys for a command in plain words.
 priv fn key_words(u: Ui, command: str, most: i32) -> str {
     let names: Vec<str> = []
     for key in keys_first(u, command) { names.push(key_word(key)) }
-    in_a_row(names, most)
+    in_a_row(names, most, false)
 }
 
 priv fn key_word(key: i32) -> str {
@@ -49,10 +66,7 @@ priv fn key_word(key: i32) -> str {
         q.K_MOUSE5 => "mouse button 5"
         q.K_MWHEELUP => "wheel up"
         q.K_MWHEELDOWN => "wheel down"
-        _ => {
-            let name: str = q.keynum_to_string(key)
-            if key >= 'a' && key <= 'z' { std.text.ascii_upper_str(name) } else { name }
-        }
+        _ => if key >= 'a' && key <= 'z' { std.text.ascii_upper_str(q.keynum_to_string(key)) } else { key_name(key) }
     }
 }
 
@@ -62,38 +76,57 @@ priv fn one_key(u: Ui, command: str, purpose: str) -> str {
     if words.is_empty() { "\"$purpose\"" } else { words }
 }
 
+/// The first key for each of these.
+priv fn one_each(u: Ui, commands: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for command in commands { out.push(key_words(u, command, 1)) }
+    out
+}
+
+/// What to walk with, in `most` letters.
+priv fn walking(cx: q.Ctx, u: Ui, most: i32) -> str {
+    let keys: Vec<str> = one_each(u, ["+forward", "+moveleft", "+back", "+moveright"])
+    if keys == ["", "", "", ""] {
+        let gamepad: bool = false
+        for key in q.K_LTHUMB..=q.K_RTRIGGER { if !binding(u, key).is_empty() { gamepad = true } }
+        return if !gamepad { "" } else if cx.cv.on(.JoySwapmovelook) { "right stick" } else { "left stick" }
+    }
+    if keys == ["UPARROW", "LEFTARROW", "DOWNARROW", "RIGHTARROW"] { return "arrow keys" }
+    // The keys of 1996: the arrows walk and turn, and two others step aside.
+    if one_each(u, ["+forward", "+left", "+back", "+right"]) == ["UPARROW", "LEFTARROW", "DOWNARROW", "RIGHTARROW"] {
+        let aside: str = "arrows, ${keys[1]}, ${keys[3]}"
+        return if keys[1].is_empty() || keys[3].is_empty() || letters(aside) > most { "arrow keys" } else { aside }
+    }
+    let all: str = std.text.trim(std.text.join(keys, " "))
+    if letters(all) > most { key_words(u, "+forward", most) } else { all }
+}
+
 /// The first page: what a key is for, and which one it is.
 priv fn manual_keys(cx: q.Ctx, u: Ui) -> Vec<(str, str)> {
     let most: i32 = ((304.0 - MANUAL_KEYS_X) / 8.0).to_i32()
-    let walk: str = ""
-    for command in ["+forward", "+moveleft", "+back", "+moveright"] {
-        if !walk.is_empty() { walk.push(" ") }
-        walk.push(key_words(u, command, 1))
-    }
-    if walk == "UPARROW LEFTARROW DOWNARROW RIGHTARROW" { walk = "arrow keys" }
-    if letters(walk) > most { walk = key_words(u, "+forward", most) }
     let weapons: Vec<str> = []
     for n in 2..=8i32 {
         let word: str = key_words(u, "impulse $n", 1)
         if !word.is_empty() { weapons.push(word) }
     }
-    let others: str = if weapons == ["2", "3", "4", "5", "6", "7", "8"] { "2 to 8" } else { in_a_row(weapons, most) }
+    let others: str = if weapons == ["2", "3", "4", "5", "6", "7", "8"] { "2 to 8" } else { in_a_row(weapons, most, true) }
     // If these two do not fit, they are called as on the page of the controls: the buttons of a mouse have short names there.
     let quick: Vec<str> = []
     let short: Vec<str> = []
     for command in ["save quick", "load quick"] {
         let keys: Vec<i32> = keys_first(u, command)
         quick.push(if keys.is_empty() { "no key" } else { key_word(keys[0]) })
-        short.push(if keys.is_empty() { "no key" } else { q.keynum_to_string(keys[0]) })
+        short.push(if keys.is_empty() { "no key" } else { key_name(keys[0]) })
     }
     if letters(quick[0]) + letters(quick[1]) + 2 > most { quick = short }
-    let saves: str = if quick == ["no key", "no key"] { "" } else { in_a_row(quick, most) }
-    let out: Vec<(str, str)> = [("walk", if std.text.trim(walk).is_empty() { "no key yet" } else { walk })]
+    let saves: str = if quick == ["no key", "no key"] { "" } else if letters(quick[0]) + letters(quick[1]) + 1 == most { "${quick[0]} ${quick[1]}" } else { in_a_row(quick, most, true) }
+    let walk: str = walking(cx, u, most)
+    let out: Vec<(str, str)> = [("walk", if walk.is_empty() { "no key yet" } else { walk })]
     let rows: Vec<(str, str)> = [
         ("attack", "+attack")
         ("jump, swim up", "+jump")
         ("swim down", "+movedown")
-        (if cx.cv.on(.ClAlwaysrun) { "walk slowly" } else { "run" }, "+speed")
+        (speed_word(cx), "+speed")
         ("chainsaw, axe", "impulse 1")
         ("chainsaw at once", "+melee")
         ("other weapons", "")
@@ -103,7 +136,7 @@ priv fn manual_keys(cx: q.Ctx, u: Ui) -> Vec<(str, str)> {
         ("scores", "+showscores")
         ("talk", "messagemode")
         ("quick save, load", "")
-        ("picture", "screenshot")
+        ("screenshot", "screenshot")
         ("console", "toggleconsole")
     ]
     for (label, command) in rows {
@@ -126,32 +159,32 @@ priv fn manual_text(cx: q.Ctx, u: Ui, page: i32) -> (str, Vec<str>) {
     match page {
         1 => ("ULTRAQOOKED", [
             "Alone: ${if quake { "Single Player" } else { "Solo" }}, ULTRAQOOKED. With others: $online, $start, Mode."
-            "Hold $jump: you leave the floor in the moment you touch it, and every hop makes you faster."
+            "Hold $jump: you leave the floor the moment you touch it, and every hop makes you faster."
             "Faster still: let go of $ahead, hold $left and turn slowly to the left while you fly. Then $right, to the right."
             "Stairs, beams and most doors do not stop you. Your speed stands at the bottom right."
             "Too fast for your stomach? Options, ULTRAQOOKED."
         ])
         2 => ("PLAYING TOGETHER", [
-            "One of you starts the game: $online, $start. The settings there count for everybody."
+            "One of you starts the game: $online, $start. The settings there count for everybody. If Windows asks about networks, click Allow."
             "The others: $online, ${if quake { "Join a Game" } else { "Join Game" }}, Search for local games."
-            "If the list stays empty, type the address of the first computer there, for example 192.168.1.5."
-            "Over the internet, the router of the first computer has to pass UDP port 26000 on to it."
+            "If the list stays empty, type the address there that you see on the page $start of the first computer."
+            "Over the internet: type the address of the first one's router. It has to forward UDP port 26000 to that computer."
             "All of you need the same levels."
         ])
         3 => ("IF SOMETHING IS NOT RIGHT", [
-            "Slow: Options, Graphics, Quality. Each step down makes it much faster."
+            "Slow: Options, Graphics, Quality medium, or low without rays. Then a smaller Render scale."
             "Dark: Options, Video, Brightness."
-            "Small: Options, Video, Menu size."
-            "Dizzy: Options, Graphics, Motion blur, and Options, Game, View bob."
-            "Broken: tell us what you did, and what the console says. The command condump writes that into a file."
+            "Small letters: Options, Video, Menu size, a larger number."
+            "Dizzy: Options, Graphics, Motion blur, and Options, Game, View bob and View roll."
+            "Broken: tell us what you did and what the console says. The command condump writes that into a file and says where."
             "github.com/donpimponnousacondom-afk/ qooked/issues"
         ])
         _ => ("WHO COOKED THIS", [
             "Quake: id Software, 1996. The code has been free since 1999."
             "The free levels, monsters and sounds: LibreQuake, by lavenderdotpet and many others."
             "Much of the code follows QuakeSpasm, vkQuake, DarkPlaces and Quake II RTX."
-            "All of it is written in Blood, blood-lang.org."
-            "CREDITS.md names everybody. Qooked $VERSION is free software (GPL 2 or later) and comes without any warranty."
+            "Almost all of it is written in Blood, blood-lang.org."
+            "The file with the credits names everybody. Qooked $VERSION is free software (GPL 2 or later) and comes without any warranty."
         ])
     }
 }
@@ -205,9 +238,10 @@ priv fn open_manual(mut cx: q.Ctx, mut u: Ui) {
 
 priv fn manual_pages(u: Ui) -> i32 { MANUAL_PAGES + (u.menu.data_pages ?? []).len().to_i32() }
 
-/// M_Help_Key; a click turns the page too.
-priv fn manual_key(mut u: Ui, k: i32) {
+/// M_Help_Key. A click turns the page too, on the sign "<" at the bottom left back.
+priv fn manual_key(mut u: Ui, key: i32) {
     let n: i32 = u.menu.help_page
+    let k: i32 = if key == q.K_MOUSE1 { if at(u) == 1 { q.K_LEFTARROW } else { q.K_RIGHTARROW } } else { key }
     if k == q.K_ESCAPE { show(mut u, .Main); return }
     if k == q.K_UPARROW || k == q.K_RIGHTARROW || k == q.K_MWHEELDOWN || is_enter(k) { n += 1 }
     if k == q.K_DOWNARROW || k == q.K_LEFTARROW || k == q.K_MWHEELUP { n -= 1 }
@@ -221,6 +255,8 @@ priv fn manual_key(mut u: Ui, k: i32) {
 priv fn manual_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
     let n: i32 = u.menu.help_page
     let from_data: Vec<i32> = u.menu.data_pages.clone() ?? []
+    // The first place that holds the pointer counts.
+    hot(mut u, k, 80.0, MANUAL_END - 8.0, 80.0, 24.0, 1)
     hot(mut u, k, 0.0, 0.0, 320.0, 200.0, 0)
     let mark: str = "< ${n + 1} of ${manual_pages(u)} >"
     if n >= MANUAL_PAGES {

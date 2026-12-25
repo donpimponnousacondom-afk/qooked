@@ -251,7 +251,8 @@ pub fn menu_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, key: i32) {
             local_sound(mut u, "misc/menu3.wav")
             return
         }
-        k = q.K_ENTER
+        // Only the manual has two places that do different things without a line for the cursor.
+        k = if u.menu.page == .Help { q.K_MOUSE1 } else { q.K_ENTER }
     }
     match u.menu.page {
         .None => {}

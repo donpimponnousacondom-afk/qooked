@@ -85,6 +85,11 @@ priv fn speed_place(cx: q.Ctx, u: Ui, c: cl.Client, v: q.View, finished: bool) -
         if at.x - (SPEED_WIDE + 8.0) * s < bar.x { at.y = std.f32.min(at.y, bar.y - (u.h - corner.y)) }
     }
     let left: f32 = at.x - SPEED_WIDE * s
+    // Frame rate and clock can have letters that are much larger than the bar. They stand above it then, and the counter above them.
+    let big: f32 = 8.0 * con_scale(cx, u)
+    for (line, _) in corner_lines(cx, u, c) {
+        if line.x < at.x && line.y < at.y && line.y + big > at.y - SPEED_TALL * s { at.y = line.y - 4.0 * s }
+    }
     let top: f32 = at.y - SPEED_TALL * s
     // A tiny view has its crosshair there, a long text comes down that far, and the console may hang over it.
     let mark: f32 = 4.0 * crosshair_scale(cx, u)

@@ -88,6 +88,53 @@ test "the frame rate and the clock lie on no piece of the status bar, in every s
     }
 }
 
+test "the frame rate and the clock touch no line of any page of the menu, at every size of it" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        c.st.time = 754.0
+        cx.cv.set(.ScrShowfps, "1")
+        cx.cv.set(.ScrClock, "1")
+        u.fps = 143.0
+        u.saves = [.Some("LibreQuake kills: 12/ 34")]
+        let wrong: str = ""
+        let seen: u32 = 0
+        for (w, h) in [(640.0f32, 480.0f32), (1280.0, 720.0), (1280.0, 800.0), (1280.0, 1024.0), (1920.0, 1080.0), (2560.0, 1440.0), (3840.0, 2160.0)] {
+            resize(mut cx, mut u, w, h)
+            let most: i32 = std.f32.min(w / 320.0, h / 200.0).to_i32()
+            for scale in 0..=most {
+                for id in [q.Cv.ScrMenuscale, q.Cv.ScrConscale, q.Cv.ScrSbarscale] { cx.cv.set(id, "$scale") }
+                for name in ["menu_main", "menu_singleplayer", "menu_load", "menu_save", "menu_multiplayer", "menu_join", "menu_newgame", "menu_setup", "menu_options", "menu_video"
+                    "menu_graphics", "menu_sound", "menu_game", "menu_ultraqooked", "menu_mouse", "menu_keys", "menu_quit", "servers"] {
+                    menu_close(mut u)
+                    if name == "servers" {
+                        u.servers = [["Another one with a long name", "lq_e1m1", "12/16", "192.168.1.105:26000"]]
+                        show(mut u, .Servers)
+                    } else { assert menu_open(mut cx, mut u, c, name) }
+                    let mine: Vec<q.Quad> = []
+                    draw_corner(cx, u, c, mut mine)
+                    assert read_text(mine) == ["12:34", "143 fps"]
+                    let page: Vec<q.Quad> = []
+                    menu_draw(mut cx, mut u, c, mut page)
+                    seen += 1
+                    // The first one makes the world dark, the strip behind long lists has no letters.
+                    for d in mine { for o in page { if o.pic != q.NO_PIC && touch(d, o) {
+                        wrong.push("$w x $h, menu size $scale, $name: ${u.pics[o.pic.to_u64()].name} at ${o.x} ${o.y}\n")
+                        break
+                    } } }
+                }
+                // The manual fills the window.
+                assert menu_open(mut cx, mut u, c, "help")
+                let none: Vec<q.Quad> = []
+                draw_corner(cx, u, c, mut none)
+                assert none.is_empty()
+            }
+        }
+        std.test.assert_msg(wrong.is_empty() && seen > 700, "$seen pages\n$wrong")
+    }
+}
+
 test "the marks of a page that goes on touch nothing, and come and go with the cursor" {
     provide { std.sys.Host } {
         let cx = test_ctx()?

@@ -536,6 +536,40 @@ test "above the bar the counter has air under it, whatever the sizes of bar, vie
     }
 }
 
+test "the counter gives way to a frame rate and a clock whose letters are larger than the bar" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        u.fps = 143.0
+        let c = hopping_client(1888.5)
+        let wrong: str = ""
+        let seen: u32 = 0
+        for id in [q.Cv.ScrShowfps, q.Cv.ScrClock] { cx.cv.set(id, "1") }
+        // At 1024 and 1536 the counter has room beside a bar of size 2 and 3, and the large letters have not.
+        for (w, h) in [(640.0f32, 480.0f32), (1024.0, 768.0), (1280.0, 720.0), (1280.0, 1024.0), (1536.0, 864.0), (1920.0, 1080.0), (3440.0, 1440.0), (3840.0, 2160.0)] {
+            resize(mut cx, mut u, w, h)
+            for (width, scale) in [("320", "0"), ("640", "0"), ("0", "2"), ("0", "4"), ("0", "8")] {
+                for bar in ["0", "1", "2", "3"] {
+                    for style in ["0", "1"] {
+                        for size in ["90", "100", "110", "120"] {
+                            assert cx.cv.set_name("scr_conwidth", width)
+                            cx.cv.set(.ScrConscale, scale)
+                            cx.cv.set(.ScrSbarscale, bar)
+                            cx.cv.set(.ScrHudstyle, style)
+                            cx.cv.set(.Viewsize, size)
+                            // Where there is no room it stays away.
+                            let .Some(s) = next_counter(mut cx, mut u, c) else { continue }
+                            seen += 1
+                            if in_the_way(u, s, false) is .Some(what) { wrong.push("$w x $h, scr_conwidth $width, scr_conscale $scale, scr_sbarscale $bar, scr_hudstyle $style, viewsize $size: $what\n") }
+                        }
+                    }
+                }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty() && seen > 600, "$seen counters\n$wrong")
+    }
+}
+
 test "the end of a level shows the highest speed of it, and covers nothing" {
     provide { std.sys.Host } {
         let cx = test_ctx()?

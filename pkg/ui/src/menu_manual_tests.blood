@@ -47,8 +47,8 @@ test "the manual shows the keys that the player has, and all of it fits" {
         usual_keys(mut u)
         assert menu_open(mut cx, mut u, c, "help")
         let text: str = page_text(mut cx, mut u, c)
-        for line in ["W A S D", "left button", "SPACE, right button", "C, CTRL", "1", "mouse button 5", "2 to 8", "/, Q, wheel up", "wheel down", "TAB", "F6, F9", "no key yet"
-            "< 1 of 6 >"] { std.test.assert_msg(text.contains(line), "$line is missing in $text") }
+        for line in ["W A S D", "left button", "SPACE, right button", "C, CTRL", "1", "mouse button 5", "2 to 8", "Q, wheel up, /", "wheel down", "TAB", "F6, F9", "no key yet"
+            "left of 1", "< 1 of 6 >"] { std.test.assert_msg(text.contains(line), "$line is missing in $text") }
         assert text.contains(if cx.cv.on(.ClAlwaysrun) { "walk slowly" } else { "run" })
         for n in 0..MANUAL_PAGES {
             save_shot(page_shot(mut cx, mut u, c), "manual_${n + 1}")?
@@ -86,13 +86,127 @@ test "the manual shows the keys that the player has, and all of it fits" {
         assert page_text(mut cx, mut u, c).contains("no key, MOUSE5") && page_fits(mut cx, mut u, c)
         // Seven weapons on the keys with the longest names: as many as there is room for.
         for n in 2..=8i32 { set_binding(mut u, '0' + n, ""); set_binding(mut u, q.K_KP_HOME + n, "impulse $n") }
-        assert page_text(mut cx, mut u, c).contains("KP_PGUP, KP_PLUS") && page_fits(mut cx, mut u, c)
+        assert page_text(mut cx, mut u, c).contains("KP_PGUP, KP_PLUS...\n") && page_fits(mut cx, mut u, c)
+        // The two buttons with the longest names that a gamepad has.
+        set_binding(mut u, q.K_MOUSE5, "")
+        set_binding(mut u, q.K_LSHOULDER, "save quick")
+        set_binding(mut u, q.K_RSHOULDER, "load quick")
+        assert page_text(mut cx, mut u, c).contains("LSHOULDER RSHOULDER\n") && page_fits(mut cx, mut u, c)
+        set_binding(mut u, q.K_LSHOULDER, "")
+        set_binding(mut u, q.K_KP_RIGHTARROW, "save quick")
+        assert page_text(mut cx, mut u, c).contains("KP_RIGHTARROW...\n") && page_fits(mut cx, mut u, c)
         // And none at all.
         press(mut cx, mut u, c, q.K_ENTER)
         for key in 0..256i32 { set_binding(mut u, key, "") }
         assert page_text(mut cx, mut u, c).contains("Hold \"jump / swim up\":") && page_fits(mut cx, mut u, c)
         press(mut cx, mut u, c, q.K_LEFTARROW)
         assert page_text(mut cx, mut u, c).split("no key yet").len() == 17 && page_fits(mut cx, mut u, c)
+    }
+}
+
+priv fn bind_all(mut u: Ui, binds: Vec<(i32, str)>) {
+    for key in 0..256i32 { set_binding(mut u, key, "") }
+    for (key, command) in binds { set_binding(mut u, key, command) }
+}
+
+test "the manual reads well with the keys of 1996 and of 2021, with a gamepad, and with keys that do several things" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        // id's default.cfg: arrows walk and turn, comma and dot step aside.
+        bind_all(mut u, [
+            (q.K_UPARROW, "+forward"), (q.K_DOWNARROW, "+back"), (q.K_LEFTARROW, "+left"), (q.K_RIGHTARROW, "+right"), (',', "+moveleft"), ('.', "+moveright")
+            (q.K_MOUSE2, "+forward"), (q.K_CTRL, "+attack"), (q.K_MOUSE1, "+attack"), (q.K_SPACE, "+jump"), (q.K_ENTER, "+jump"), ('/', "impulse 10"), ('`', "toggleconsole")
+        ])
+        assert menu_open(mut cx, mut u, c, "help")
+        let old: str = page_text(mut cx, mut u, c)
+        for line in ["arrows, comma, dot\n", "ENTER, SPACE\n", "/\n", "left of 1\n"] { std.test.assert_msg(old.contains(line), "$line is missing in $old") }
+        assert page_fits(mut cx, mut u, c)
+        press(mut cx, mut u, c, q.K_RIGHTARROW)
+        let hop: str = page_text(mut cx, mut u, c).replace("\n", " ")
+        for line in ["Hold ENTER: you leave", "let go of UPARROW, hold comma and turn", "Then dot, to the right."] { std.test.assert_msg(hop.contains(line), "$line is missing in $hop") }
+        assert page_fits(mut cx, mut u, c)
+        // One of the two has no key.
+        set_binding(mut u, ',', "")
+        assert menu_open(mut cx, mut u, c, "help") && page_text(mut cx, mut u, c).contains("arrow keys\n")
+
+        // The version of 2021 has both the letters and the signs.
+        bind_all(mut u, [('w', "+forward"), ('a', "+moveleft"), ('s', "+back"), ('d', "+moveright"), (',', "+moveleft"), ('.', "+moveright"), (q.K_SPACE, "+jump")])
+        assert page_text(mut cx, mut u, c).contains("W A S D\n") && page_fits(mut cx, mut u, c)
+        press(mut cx, mut u, c, q.K_RIGHTARROW)
+        assert page_text(mut cx, mut u, c).replace("\n", " ").contains("let go of W, hold A and turn")
+
+        // Two commands on one key: both are named, and a longer command is not found in a shorter one.
+        bind_all(mut u, [(q.K_MOUSE1, "impulse 7; +attack"), ('x', "impulse 12 ;wait;impulse 5"), ('e', "+forward")])
+        assert menu_open(mut cx, mut u, c, "help")
+        let wanted: Vec<(str, str)> = [("attack", "left button"), ("other weapons", "X, left button"), ("previous weapon", "X"), ("walk", "E"), ("chainsaw, axe", "no key yet"), ("next weapon", "no key yet")]
+        let rows: Vec<(str, str)> = manual_keys(cx, u)
+        for (label, keys) in wanted {
+            let found: bool = false
+            for (l, k) in rows { if l == label && k == keys { found = true } }
+            std.test.assert_msg(found, "$label is not $keys")
+        }
+
+        // All the other weapons, on keys whose names do not fit into the line: dots say that there are more.
+        bind_all(mut u, [(q.K_F2, "impulse 2"), (q.K_F3, "impulse 3"), (q.K_F4, "impulse 4"), (q.K_F5, "impulse 5"), (q.K_F6, "impulse 6"), (q.K_F7, "impulse 7"), (q.K_F8, "impulse 8")])
+        let all: str = page_text(mut cx, mut u, c)
+        std.test.assert_msg(all.contains("F2, F3, F4, F5...\n"), all)
+        assert page_fits(mut cx, mut u, c)
+
+        // Only a gamepad: its stick walks, without any binding.
+        bind_all(mut u, [(q.K_RTRIGGER, "+attack"), (q.K_ABUTTON, "+jump")])
+        assert page_text(mut cx, mut u, c).contains("left stick\n") && page_fits(mut cx, mut u, c)
+        cx.cv.set(.JoySwapmovelook, "1")
+        assert page_text(mut cx, mut u, c).contains("right stick\n")
+
+        // What the key for running does depends on the setting, here and on the page of the controls.
+        for (always, word) in [("0", "\nrun  "), ("1", "\nwalk slowly  ")] {
+            cx.cv.set(.ClAlwaysrun, always)
+            for name in ["help", "menu_keys"] {
+                assert menu_open(mut cx, mut u, c, name)
+                let page: str = page_text(mut cx, mut u, c)
+                std.test.assert_msg(page.contains(word), page)
+            }
+        }
+    }
+}
+
+test "every command that the manual names has its row on the page of the controls" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        for n in 0..256i32 { set_binding(mut u, n, "") }
+        // Each of them on a key of its own: with one more binding one more row of the manual has a key.
+        let none: u64 = 0
+        for (_, keys) in manual_keys(cx, u) { if keys == "no key yet" { none += 1 } }
+        let named: u64 = 0
+        for (command, _) in bind_rows() {
+            set_binding(mut u, 'x', command)
+            for (_, keys) in manual_keys(cx, u) { if keys != "no key yet" { named += 1 } }
+            set_binding(mut u, 'x', "")
+        }
+        // Four for walking, seven for the weapons, two for saving; every other row has one command.
+        std.test.assert_msg(none == 16 && named == 4 + 7 + 2 + 13, "$none rows, $named commands")
+    }
+}
+
+test "a click turns a page of the manual, on the left of its number back" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        assert menu_open(mut cx, mut u, c, "help")
+        for (x, y, page) in [(160.0f32, 100.0f32, 1i32), (40.0, 100.0, 2), (196.0, 187.0, 3), (124.0, 187.0, 2), (124.0, 187.0, 1), (100.0, 180.0, 0), (124.0, 187.0, 5), (170.0, 187.0, 0), (124.0, 170.0, 1)] {
+            let _ = page_text(mut cx, mut u, c)
+            point(mut cx, mut u, x, y, false)
+            press(mut cx, mut u, c, q.K_MOUSE1)
+            std.test.assert_msg(u.menu.help_page == page, "a click at $x, $y leads to ${u.menu.help_page} instead of $page")
+        }
+        // The keys turn it whatever the pointer rests on.
+        point(mut cx, mut u, 124.0, 187.0, false)
+        press(mut cx, mut u, c, q.K_ENTER)
+        assert u.menu.help_page == 2
     }
 }
 

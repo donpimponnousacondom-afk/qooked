@@ -350,21 +350,29 @@ priv fn draw_icons(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>,
     if pic(mut cx, mut u, "turtle") is .Some(at) { draw_pic(u, mut out, at, v.x, v.y, s, WHITE) }
 }
 
-/// SCR_DrawFPS, SCR_DrawClock: bottom right.
+/// SCR_DrawFPS, SCR_DrawClock.
 priv fn draw_corner(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
-    let s: f32 = con_scale(cx, u)
-    let y: f32 = u.h - 8.0 * s
-    let bar: Spot = bar_corner(cx, u, c)
-    if u.w - 64.0 * s < bar.x { y = bar.y - 8.0 * s }
+    for (at, line) in corner_lines(cx, u, c) { text(mut out, at.x, at.y, con_scale(cx, u), line, WHITE) }
+}
+
+/// The clock and above it the frame rate, as far as they are switched on: bottom right, or above the bar if they would lie on it. With a
+/// menu open they stand beside its title, because the values of its lines can reach into every other corner. The manual fills the page.
+priv fn corner_lines(cx: q.Ctx, u: Ui, c: cl.Client) -> Vec<(Spot, str)> {
+    let lines: Vec<str> = []
     if cx.cv.f(.ScrClock) == 1.0 {
         let t: i64 = c.st.time.to_i64()
         let sec: i64 = t % 60
-        let now: str = "${t / 60}:${sec / 10}${sec % 10}"
-        text(mut out, u.w - now.len().to_f32() * 8.0 * s, y, s, now, WHITE)
-        y -= 8.0 * s
+        lines.push("${t / 60}:${sec / 10}${sec % 10}")
     }
-    if cx.cv.on(.ScrShowfps) {
-        let now: str = "${q.fmt_f(u.fps.to_f64(), 4, 0)} fps"
-        text(mut out, u.w - now.len().to_f32() * 8.0 * s, y, s, now, WHITE)
+    if cx.cv.on(.ScrShowfps) { lines.push("${q.fmt_f(u.fps.to_f64(), 4, 0)} fps") }
+    if u.dest == .Menu && u.menu.page == .Help { return [] }
+    let s: f32 = con_scale(cx, u)
+    let bar: Spot = bar_corner(cx, u, c)
+    let low: f32 = if u.dest == .Menu { 8.0 * s * lines.len().to_f32() } else if u.w - 64.0 * s < bar.x { bar.y } else { u.h }
+    let out: Vec<(Spot, str)> = []
+    for line in lines {
+        low -= 8.0 * s
+        out.push((Spot { x: u.w - letters(line).to_f32() * 8.0 * s, y: low }, line.clone()))
     }
+    out
 }
