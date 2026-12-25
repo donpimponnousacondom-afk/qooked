@@ -1,16 +1,20 @@
 // The rest of sbar.c: the bar without a bar (numbers in the corners of the window), scores and the end of a map.
 namespace ui
 
-/// scr_hudstyle 1 and 2: the game fills the whole window, the numbers stand in its corners. 2 leaves out weapons and items.
-priv fn draw_corners(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>, full: bool) {
+/// The right bottom corner with a little air around it. Frame rate and clock stand there too, so it begins above them.
+priv fn right_corner(cx: q.Ctx, u: Ui) -> Canvas {
     let s: f32 = sbar_scale(cx, u)
-    // Left and right bottom corner, with a little air around.
-    let l: Canvas = Canvas { x: 8.0 * s, y: u.h - 8.0 * s, s }
-    // Frame rate and clock stand in the right corner too.
     let used: f32 = 0.0
     if cx.cv.on(.ScrShowfps) { used += 8.0 * con_scale(cx, u) }
     if cx.cv.on(.ScrClock) { used += 8.0 * con_scale(cx, u) }
-    let r: Canvas = Canvas { x: u.w - 8.0 * s, y: u.h - std.f32.max(8.0 * s, used + 4.0 * s), s }
+    Canvas { x: u.w - 8.0 * s, y: u.h - std.f32.max(8.0 * s, used + 4.0 * s), s }
+}
+
+/// scr_hudstyle 1 and 2: the game fills the whole window, the numbers stand in its corners. 2 leaves out weapons and items.
+priv fn draw_corners(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>, full: bool) {
+    let s: f32 = sbar_scale(cx, u)
+    let l: Canvas = Canvas { x: 8.0 * s, y: u.h - 8.0 * s, s }
+    let r: Canvas = right_corner(cx, u)
     let health: i32 = stat(c, q.STAT_HEALTH)
     let ammo: i32 = stat(c, q.STAT_AMMO)
     draw_face(cx, u, c, mut out, l, 0.0, -24.0)
@@ -137,6 +141,17 @@ priv fn draw_mini_ranking(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>, 
         i += 1
         y += 8.0
     }
+}
+
+/// How far the classic bar reaches in the window: its right end, with the ranking beside it, and its upper edge.
+priv fn bar_corner(cx: q.Ctx, u: Ui, c: cl.Client) -> Spot {
+    let k: Canvas = sbar_canvas(cx, u, c)
+    let size: f32 = cx.cv.f(.Viewsize)
+    let wide: f32 = 320.0
+    if c.st.gametype == q.GAME_DEATHMATCH && u.w / k.s >= 512.0 {
+        for p in c.st.scores { if !p.name.is_empty() { wide = std.f32.max(wide, 372.0 + 8.0 * letters(p.name).to_f32()) } }
+    }
+    Spot { x: k.px(wide), y: if size >= 120.0 { u.h } else if size >= 110.0 { k.py(24.0) } else { k.y } }
 }
 
 /// Sbar_IntermissionPicForChar

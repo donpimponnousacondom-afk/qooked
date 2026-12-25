@@ -85,7 +85,7 @@ test "a game by menu: new, save, load, multiplayer, setup, controls, quit" {
         settle(mut g, 30)
         assert g.sv.maxclients == 1 && !g.cx.cv.on(.Deathmatch) && g.cl.cls.signon == 4
 
-        open_at(mut g, "menu_options", 7)
+        open_at(mut g, "menu_options", 8)
         tap(mut g, [q.K_ENTER])
         g.cx.cv.set(.Fov, "120")
         g.char('y')

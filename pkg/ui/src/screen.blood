@@ -1,7 +1,7 @@
 // Puts the 2D layer together (gl_screen.c).
 namespace ui
 
-pub const VERSION: str = "0.2.1"
+pub const VERSION: str = "0.3.0-alpha.7"
 
 /// Con_Init, Key_Init, M_Init, Sbar_Init, Draw_Init: reads pictures and adds the settings that only the screen knows. Keys get
 /// their commands from default.cfg.
@@ -21,6 +21,7 @@ pub fn Ui.new(mut cx: q.Ctx) -> Ui {
 pub fn reload_pics(mut cx: q.Ctx, mut u: Ui) {
     u.pics.clear()
     u.con.pic_at = Map.new()
+    u.speed = Speedometer {}
     load_first_pics(mut cx, mut u)
     sbar_init(mut cx, mut u)
 }
@@ -100,7 +101,7 @@ pub fn view_of(cx: q.Ctx, u: Ui, c: cl.Client) -> q.View {
     // Whole pixels, and never so small that the icons do not fit.
     let w: f32 = std.f32.floor(std.f32.min(std.f32.max(u.w * size, 96.0), u.w))
     let h: f32 = std.f32.max(std.f32.min(std.f32.floor(u.h * size), u.h - bar), 1.0)
-    let fov: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
+    let fov: f32 = cl.wide_view(cx, c)
     let fov_x: f32 = if cx.cv.on(.FovAdapt) { adapt_fovx(fov, u.w, u.h) } else { fov }
     q.View {
         x: std.f32.floor((u.w - w) / 2.0), y: std.f32.floor((u.h - bar - h) / 2.0), w, h
@@ -182,6 +183,7 @@ pub fn draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
     u.con.forced = is_forced(c)
     update_dest(mut u, c)
     move_console(cx, mut u)
+    speed_step(cx, mut u, c)
     // CL_ParseServerInfo: a new map may say the same again.
     if u.con.forced { u.con.last_center = "" }
     if c.st.center != u.con.seen_center || c.st.center_start != u.con.seen_center_start {
@@ -201,12 +203,14 @@ pub fn draw(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
         plaque(mut cx, mut u, mut out, "gfx/loading.lmp")
         if !u.con.forced { sbar_draw(mut cx, mut u, c, mut out) }
     } else if c.st.intermission == 1 && u.dest == .Game && !u.con.forced {
+        draw_speed(cx, mut u, c, mut out, v)
         sbar_draw(mut cx, mut u, c, mut out)
     } else if c.st.intermission == 2 && u.dest == .Game && !u.con.forced {
         sbar_draw(mut cx, mut u, c, mut out)
         draw_center_print(cx, u, c, mut out)
     } else {
         if !u.con.forced {
+            draw_speed(cx, mut u, c, mut out, v)
             draw_crosshair(cx, u, c, mut out, v)
             draw_icons(mut cx, mut u, c, mut out, v)
             if c.st.paused && cx.cv.on(.Showpause) { plaque(mut cx, mut u, mut out, "gfx/pause.lmp") }
@@ -297,17 +301,31 @@ priv fn wrap(s: str, columns: u64) -> Vec<Vec<u8>> {
     out
 }
 
-/// SCR_CheckDrawCenterString. In the finale the letters come one by one.
+/// SCR_CheckDrawCenterString: where the text in the middle begins, in units of the menu layout. `.None` if there is none to see.
+priv fn center_top(cx: q.Ctx, u: Ui, c: cl.Client) -> Option<f32> {
+    if c.st.center.is_empty() || hides_messages(cx, c) || u.dest != .Game || c.st.paused { return .None }
+    if c.st.time >= c.st.center_off && c.st.intermission == 0 { return .None }
+    let top: f32 = if wrap(c.st.center, 40).len() <= 4 { 70.0 } else { 48.0 }
+    .Some(if cx.cv.on(.Crosshair) { top - 8.0 } else { top })
+}
+/// In the finale the letters come one by one.
 priv fn draw_center_print(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
-    if c.st.center.is_empty() || hides_messages(cx, c) || u.dest != .Game || c.st.paused { return }
-    if c.st.time >= c.st.center_off && c.st.intermission == 0 { return }
+    let .Some(top) = center_top(cx, u, c) else { return }
     let letters: i64 = 1000000
     if c.st.intermission != 0 {
         letters = std.f64.clamp(cx.cv.f(.ScrPrintspeed).to_f64() * (c.st.time - c.st.center_start), 0.0, 1.0e6).to_i64() + 1
     }
-    let top: f32 = if wrap(c.st.center, 40).len() <= 4 { 70.0 } else { 48.0 }
-    if cx.cv.on(.Crosshair) { top -= 8.0 }
     draw_centered(cx, u, mut out, c.st.center, top, letters)
+}
+/// Whether that text goes further to the right and further down than this place in the window.
+priv fn center_reaches(cx: q.Ctx, u: Ui, c: cl.Client, x: f32, y: f32) -> bool {
+    let .Some(top) = center_top(cx, u, c) else { return false }
+    let m: Canvas = menu_canvas(cx, u)
+    let lines: Vec<Vec<u8>> = wrap(c.st.center, 40)
+    for i in 0..lines.len() {
+        if m.px(160.0 + 4.0 * lines[i].len().to_f32()) > x && m.py(top + 8.0 * (i + 1).to_f32()) > y { return true }
+    }
+    false
 }
 
 /// SCR_DrawCrosshair: a "+" in the middle of the view.

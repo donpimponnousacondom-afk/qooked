@@ -36,4 +36,6 @@ pub struct Ui {
     pub menu: Menu = Menu {}
     /// Private to sbar.blood.
     pub sbar: Sbar = Sbar {}
+    /// Private to speed.blood.
+    pub speed: Speedometer = Speedometer {}
 }

@@ -1,0 +1,156 @@
+// The letters of the counter in speed.blood: the narrow digits and the "U/S" of the trailer (tools/film/ultra/glyphs.py), and "TOP". They are bars with
+// cut corners, so there is no font and no file: every window gets them drawn for exactly the size that it shows, sharp at any of them.
+namespace ui
+
+/// What a letter is made of, in a box 100 high: 0 to 9, then "U/S" and "TOP". Behind "-" are the places that a bar runs along, behind "o" it closes to
+/// a ring, and "#" is a plate with these corners.
+const LETTERS: [str; 12] = [
+    "o 16.25,6.1 33.75,6.1 42.75,15.1 42.75,84.9 33.75,93.9 16.25,93.9 7.25,84.9 7.25,15.1"
+    "# 15,0 29.5,0 29.5,100 15,100;# 16,0 16,15.8 0,27.8 0,19"
+    "- 7.25,32 7.25,15.1 16.25,6.1 33.75,6.1 42.75,15.1 42.75,38;# 31.9,37.5 50,37.5 18.1,88.8 0,88.8;# 0,87.8 50,87.8 50,100 0,100"
+    "- 7.25,28 7.25,15.1 16.25,6.1 33.75,6.1 42.75,15.1 42.75,43 36.75,50 42.75,57 42.75,84.9 33.75,93.9 16.25,93.9 7.25,84.9 7.25,72;# 18,43.9 35.5,43.9 35.5,56.1 18,56.1"
+    "- 7.25,0 7.25,66 50,66;# 30.4,0 44.9,0 44.9,100 30.4,100"
+    "- 48.5,6.1 7.25,6.1 7.25,45 33.75,45 42.75,54 42.75,84.9 33.75,93.9 16.25,93.9 7.25,84.9 7.25,71"
+    "o 16.25,44 33.75,44 42.75,53 42.75,84.9 33.75,93.9 16.25,93.9 7.25,84.9 7.25,53;- 7.25,60 7.25,15.1 16.25,6.1 33.75,6.1 42.75,15.1 42.75,29"
+    "# 0,0 50,0 50,12.2 0,12.2;# 33.2,11.2 50,11.2 27.8,100 11,100"
+    "o 16.25,6.1 33.75,6.1 42.75,15.1 42.75,41 33.75,50 16.25,50 7.25,41 7.25,15.1;o 16.25,50 33.75,50 42.75,59 42.75,84.9 33.75,93.9 16.25,93.9 7.25,84.9 7.25,59"
+    "o 33.75,56 16.25,56 7.25,47 7.25,15.1 16.25,6.1 33.75,6.1 42.75,15.1 42.75,47;- 42.75,40 42.75,84.9 33.75,93.9 16.25,93.9 7.25,84.9 7.25,71"
+    "- 7.5,0 7.5,83.7 17.5,93.7 46.5,93.7 56.5,83.7 56.5,0;# 106.3,0 123.7,0 101.4,100 84,100;- 200.2,31 200.2,16.3 190.2,6.3 161.2,6.3 151.2,16.3 151.2,40 161.2,50 190.2,50 200.2,60 200.2,83.7 190.2,93.7 161.2,93.7 151.2,83.7 151.2,69"
+    "# 0,0 64,0 64,13.4 0,13.4;# 24,13 40,13 40,100 24,100;o 93.5,6.3 122.5,6.3 132.5,16.3 132.5,83.7 122.5,93.7 93.5,93.7 83.5,83.7 83.5,16.3;- 159.5,100 159.5,6.3 198.5,6.3 208.5,16.3 208.5,44 198.5,54 160,54"
+]
+/// The numbers of the two words in there.
+const UNIT: u64 = 10
+const TOP: u64 = 11
+/// How thick an upright bar is, in the digits and in the small words. Level bars are thinner, or the letters look clogged.
+const THICK: f32 = 14.5
+const THICK_UNIT: f32 = 16.0
+const LEVEL: f32 = 0.84
+/// How far the top leans over the foot.
+const SLANT: f32 = 10.0
+
+@derive(Copy)
+struct Spot { x: f32, y: f32 }
+
+/// The pieces of a letter as plates without a dent, by their corners.
+priv fn letter_plates(letter: u64) -> Vec<Vec<Spot>> {
+    let out: Vec<Vec<Spot>> = []
+    for piece in LETTERS[letter].split(";") {
+        let line: Vec<Spot> = []
+        let places: str = piece[2..].clone()
+        for at in places.split(" ") {
+            let comma: u64 = at.find(",") ?? 0
+            line.push(Spot { x: q.atof(at[..comma]).to_f32(), y: q.atof(at[comma + 1..]).to_f32() })
+        }
+        if piece.byte(0) == '#' { out.push(line) } else { bend_bar(mut out, line, piece.byte(0) == 'o', if letter >= UNIT { THICK_UNIT } else { THICK }) }
+    }
+    out
+}
+
+/// Cuts a bar along `line` into one plate for each straight stretch. They meet in the bends, halfway through the angle.
+priv fn bend_bar(mut out: Vec<Vec<Spot>>, line: Vec<Spot>, ring: bool, thick: f32) {
+    let n: u64 = line.len()
+    let parts: u64 = if ring { n } else { n - 1 }
+    // What is across each stretch, one long. Heights count more here and less when it is over: that makes level bars thinner.
+    let across: Vec<Spot> = []
+    for i in 0..parts {
+        let a: Spot = line[i]
+        let b: Spot = line[(i + 1) % n]
+        let dx: f32 = b.x - a.x
+        let dy: f32 = (b.y - a.y) / LEVEL
+        let len: f32 = std.f32.sqrt(dx * dx + dy * dy)
+        across.push(Spot { x: dy / len, y: (0.0 - dx) / len })
+    }
+    let left: Vec<Spot> = []
+    let right: Vec<Spot> = []
+    for i in 0..n {
+        let a: Spot = across[if i > 0 { i - 1 } else if ring { n - 1 } else { 0 }]
+        let b: Spot = across[std.num.min(i, parts - 1)]
+        let far: f32 = thick / 2.0 / (1.0 + a.x * b.x + a.y * b.y)
+        let to: Spot = Spot { x: (a.x + b.x) * far, y: (a.y + b.y) * far * LEVEL }
+        left.push(Spot { x: line[i].x + to.x, y: line[i].y + to.y })
+        right.push(Spot { x: line[i].x - to.x, y: line[i].y - to.y })
+    }
+    for i in 0..parts {
+        let j: u64 = (i + 1) % n
+        out.push([left[i], left[j], right[j], right[i]])
+    }
+}
+
+/// A letter `high` pixels high with `pad` free pixels around it: how much of each pixel it covers, 0 to 1, row by row, and how wide the
+/// picture is.
+priv fn letter_cover(letter: u64, high: u64, pad: u64) -> (Vec<f32>, u64) {
+    let k: f32 = high.to_f32() / 100.0
+    let plates: Vec<Vec<Spot>> = letter_plates(letter)
+    let end: f32 = 0.0
+    for p in mut plates {
+        for at in mut p {
+            end = std.f32.max(end, at.x + SLANT)
+            at = Spot { x: pad.to_f32() + (at.x + SLANT * (1.0 - at.y / 100.0)) * k, y: pad.to_f32() + at.y * k }
+        }
+    }
+    let w: u64 = std.f32.ceil(end * k).to_u64() + pad * 2
+    let out: Vec<f32> = Vec.filled(w * (high + pad * 2), 0.0)
+    // Sixteen lines through each row of pixels. Along a line the ends of the plates are known exactly.
+    for line in pad * 16..(pad + high) * 16 {
+        let y: f32 = (line.to_f32() + 0.5) / 16.0
+        let spans: Vec<Spot> = []
+        for p in plates {
+            let from: f32 = 1.0e9
+            let to: f32 = 0.0
+            for i in 0..p.len() {
+                let a: Spot = p[i]
+                let b: Spot = p[(i + 1) % p.len()]
+                if (a.y <= y) == (b.y <= y) { continue }
+                let x: f32 = a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)
+                from = std.f32.min(from, x)
+                to = std.f32.max(to, x)
+            }
+            if from < to { spans.push(Spot { x: from, y: to }) }
+        }
+        // From left to right, so that nothing counts twice where plates lie on each other.
+        spans.sort_by { a, b => if a.x < b.x { .Less } else if a.x > b.x { .Greater } else { .Equal } }
+        let done: f32 = 0.0
+        for s in spans {
+            if s.y <= done { continue }
+            let from: f32 = std.f32.max(s.x, done)
+            let i: u64 = from.to_u64()
+            while i.to_f32() < s.y {
+                out[line / 16 * w + i] += (std.f32.min(s.y, i.to_f32() + 1.0) - std.f32.max(from, i.to_f32())) / 16.0
+                i += 1
+            }
+            done = s.y
+        }
+    }
+    (out, w)
+}
+
+/// The same picture out of focus, by `blur` pixels (a Gaussian).
+priv fn letter_blur(cover: Vec<f32>, w: u64, blur: f32) -> Vec<f32> {
+    let h: u64 = cover.len() / w
+    let reach: u64 = std.f32.ceil(blur * 3.0).to_u64()
+    let share: Vec<f32> = []
+    let all: f32 = 0.0
+    for i in 0..reach * 2 + 1 {
+        let d: f32 = (i.to_f32() - reach.to_f32()) / blur
+        share.push(std.f64.exp((d * d / -2.0).to_f64()).to_f32())
+        all += share[i]
+    }
+    // First along the rows, then along the columns.
+    let one: Vec<f32> = Vec.filled(w * h, 0.0)
+    let out: Vec<f32> = Vec.filled(w * h, 0.0)
+    for y in 0..h {
+        for x in 0..w {
+            let v: f32 = cover[y * w + x] / all
+            if v == 0.0 { continue }
+            for i in 0..reach * 2 + 1 { if x + i >= reach && x + i - reach < w { one[y * w + x + i - reach] += v * share[i] } }
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let v: f32 = one[y * w + x] / all
+            if v == 0.0 { continue }
+            for i in 0..reach * 2 + 1 { if y + i >= reach && y + i - reach < h { out[(y + i - reach) * w + x] += v * share[i] } }
+        }
+    }
+    out
+}

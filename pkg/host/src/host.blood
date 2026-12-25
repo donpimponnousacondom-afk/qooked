@@ -84,6 +84,8 @@ pub struct Game {
     last_server: str = ""
     /// The game appeared in this frame (the last signon).
     arrived: bool = false
+    /// The player has read how to hop in ULTRAQOOKED, or need not.
+    pub taught: bool = false
     /// Every connection that a client of our server has.
     guests: Vec<u32> = []
     searching: bool = false

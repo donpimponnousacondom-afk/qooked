@@ -48,7 +48,7 @@ test "main, single player, load and save" {
         keys(mut cx, mut u, c, [q.K_ENTER])
         assert u.menu.page == .Single
         keys(mut cx, mut u, c, [q.K_ENTER])
-        assert commands(mut cx) == "maxplayers 1\ndeathmatch 0\ncoop 0\nmap start\n"
+        assert commands(mut cx) == "maxplayers 1\ndeathmatch 0\ncoop 0\nultraqooked 0\nmap start\n"
         assert u.dest == .Game && u.menu.page == .None
 
         // While one runs it asks, and the cursor is on "no".
@@ -61,7 +61,7 @@ test "main, single player, load and save" {
         assert u.menu.page == .Single && commands(mut cx).is_empty()
         keys(mut cx, mut u, game, [q.K_ENTER])
         type_text(mut cx, mut u, game, "y")
-        assert commands(mut cx) == "disconnect\nmaxplayers 1\ndeathmatch 0\ncoop 0\nmap start\n"
+        assert commands(mut cx) == "disconnect\nmaxplayers 1\ndeathmatch 0\ncoop 0\nultraqooked 0\nmap start\n"
         assert u.dest == .Game
 
         // Load: only slots with a game.
@@ -194,15 +194,15 @@ test "multiplayer: setup, join, search and new game" {
             if e.name == "lq_e1" { assert e.maps == ["lq_e1m1", "lq_e1m2", "lq_e1m10"] }
             if e.name == "lqdm" { assert e.maps == ["lqdm2", "lqdm10"] }
         }
-        // Down to "Max players" 9, "Skill" hard, episode 2, level 2.
+        // Past "Mode" to "Max players" 9, "Skill" hard, episode 2, level 2.
         cx.cv.set(.Skill, "1")
-        keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_ENTER, q.K_DOWNARROW, q.K_DOWNARROW, q.K_RIGHTARROW])
+        keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_DOWNARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_ENTER, q.K_DOWNARROW, q.K_DOWNARROW, q.K_RIGHTARROW])
         keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_LEFTARROW, q.K_DOWNARROW, q.K_LEFTARROW, q.K_DOWNARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_RIGHTARROW])
         assert cx.cv.on(.Coop) && cx.cv.i(.Skill) == 2 && cx.cv.i(.Fraglimit) == 100 && cx.cv.i(.Timelimit) == 60
         let shown: str = page_text(mut cx, mut u, c)
         assert shown.contains("Cooperative") && shown.contains("60 minutes") && shown.contains("Episode 1") && shown.contains("lq_e1m2")
         keys(mut cx, mut u, c, [q.K_DOWNARROW, q.K_ENTER])
-        assert commands(mut cx) == "listen 0\nmaxplayers 9\nmap \"lq_e1m2\"\n"
+        assert commands(mut cx) == "listen 0\nmaxplayers 9\nultraqooked 0\nmap \"lq_e1m2\"\n"
         assert first.len() > 0
     }
 }
@@ -212,7 +212,7 @@ test "every row of every settings page: values stay in their range and come back
         let cx = test_ctx()?
         let u = Ui.new(mut cx)
         let c = playing_client()
-        for name in ["menu_video", "menu_graphics", "menu_sound", "menu_game", "menu_mouse"] {
+        for name in ["menu_video", "menu_graphics", "menu_sound", "menu_game", "menu_ultraqooked", "menu_mouse"] {
             assert menu_open(mut cx, mut u, c, name)
             let rows: u64 = u.menu.rows.len()
             assert rows > 3
@@ -247,6 +247,91 @@ test "every row of every settings page: values stay in their range and come back
             assert u.menu.page == .Options
         }
         assert commands(mut cx).is_empty()
+    }
+}
+
+test "Options: every line is on the page, above the sentence at the bottom, and leads to its own page by key and by mouse" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        let pages: [Page; 7] = [.Video, .Graphics, .Sound, .Game, .Ultraqooked, .Mouse, .Keys]
+        for (w, h) in [(640.0f32, 480.0f32), (1366.0, 768.0), (3840.0, 2160.0)] {
+            resize(mut cx, mut u, w, h)
+            let k: Canvas = menu_canvas(cx, u)
+            assert menu_open(mut cx, mut u, c, "menu_options")
+            let shown: str = page_text(mut cx, mut u, c)
+            for r in u.menu.rows { assert shown.contains(r.label) }
+            assert u.menu.rows.len() == 9 && u.menu.hot.len() == 9
+            for i in 0u64..9 {
+                // Its place ends before the next one begins, and the last one before the dark strip.
+                let spot: Hot = u.menu.hot[i].clone()
+                assert spot.item == i.to_i32() && spot.y + spot.h <= (if i < 8 { u.menu.hot[i + 1].y } else { k.py(176.0) }) + 0.01
+            }
+            for i in 0..pages.len() {
+                assert menu_open(mut cx, mut u, c, "menu_options")
+                keys(mut cx, mut u, c, [q.K_HOME])
+                for _ in 0..i { press(mut cx, mut u, c, q.K_DOWNARROW) }
+                keys(mut cx, mut u, c, [q.K_ENTER])
+                assert u.menu.page == pages[i]
+                keys(mut cx, mut u, c, [q.K_ESCAPE])
+                assert u.menu.page == .Options && at(u) == i.to_i32()
+                // The upper and the lower edge of its letters.
+                for y in [0.0f32, 7.0] {
+                    assert menu_open(mut cx, mut u, c, "menu_options")
+                    keys(mut cx, mut u, c, [q.K_END])
+                    let _ = page_text(mut cx, mut u, c)
+                    point(mut cx, mut u, 150.0, ROW_Y + 14.0 * i.to_f32() + y, false)
+                    keys(mut cx, mut u, c, [q.K_MOUSE1])
+                    assert u.menu.page == pages[i]
+                }
+            }
+        }
+        assert commands(mut cx).is_empty()
+    }
+}
+
+test "the page ULTRAQOOKED: four settings of the mode, their steps and their ends" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        assert command(mut cx, mut u, c, q.tokenize("menu_ultraqooked")) && u.menu.page == .Ultraqooked && u.menu.rows.len() == 4
+        assert page_text(mut cx, mut u, c).contains("ULTRAQOOKED")
+        // What it is at first, one step up and one down, and the ends.
+        for (cv, first, up, down, least, most) in [
+            (q.Cv.UltraFov, "105", 110.0f32, 100.0f32, 90.0f32, 130.0f32), (q.Cv.UltraFovSpeed, "8", 10.0, 6.0, 0.0, 20.0), (q.Cv.UltraRush, "1.0", 1.0, 0.9, 0.0, 1.0)
+        ] {
+            assert page_text(mut cx, mut u, c).contains(first) && u.menu.rows[at(u).to_u64()].cv == cv
+            keys(mut cx, mut u, c, [q.K_RIGHTARROW])
+            assert std.f32.abs(cx.cv.f(cv) - up) < 0.001
+            keys(mut cx, mut u, c, [q.K_BACKSPACE, q.K_LEFTARROW])
+            assert std.f32.abs(cx.cv.f(cv) - down) < 0.001
+            for _ in 0u32..20 { press(mut cx, mut u, c, q.K_LEFTARROW) }
+            assert cx.cv.f(cv) == least
+            for _ in 0u32..20 { press(mut cx, mut u, c, q.K_RIGHTARROW) }
+            assert cx.cv.f(cv) == most
+            keys(mut cx, mut u, c, [q.K_BACKSPACE])
+            assert std.text.trim(q.fmt_f(cx.cv.f(cv).to_f64(), 0, if cv == .UltraRush { 1u64 } else { 0 })) == first
+            keys(mut cx, mut u, c, [q.K_DOWNARROW])
+        }
+        // The display of the speed has two states, whichever key it is.
+        for k in [q.K_ENTER, q.K_ENTER, q.K_LEFTARROW, q.K_RIGHTARROW] {
+            let on: bool = cx.cv.on(.UltraSpeed)
+            assert page_text(mut cx, mut u, c).contains(if on { "Speed display  on" } else { "Speed display  off" })
+            keys(mut cx, mut u, c, [k])
+            assert cx.cv.on(.UltraSpeed) != on
+        }
+        // With the mouse: the middle of the first slider, dragged to its end; then a click on the last line.
+        let _ = page_text(mut cx, mut u, c)
+        point(mut cx, mut u, VALUE_X + 4.0 + 36.0, ROW_Y + 4.0, false)
+        menu_key(mut cx, mut u, c, q.K_MOUSE1)
+        assert cx.cv.f(.UltraFov) == 110.0 && at(u) == 0
+        point(mut cx, mut u, 400.0, 10.0, true)
+        assert cx.cv.f(.UltraFov) == 130.0
+        point(mut cx, mut u, VALUE_X, ROW_Y + 3.0 * ROW_H + 4.0, false)
+        keys(mut cx, mut u, c, [q.K_MOUSE1])
+        assert at(u) == 3 && !cx.cv.on(.UltraSpeed)
     }
 }
 
@@ -401,6 +486,7 @@ test "pictures of every page" {
     provide { std.sys.Host } {
         let cx = test_ctx()?
         for map in ["start", "lq_e1m1"] { cx.files.add_file("maps/$map.bsp", std.sys.Fs.read("data/maps/$map.bsp")?) }
+        for name in ["ttl_main", "sp_ultraqooked"] { cx.files.add_file("gfx/$name.lmp", std.sys.Fs.read("assets/qooked/gfx/$name.lmp")?) }
         let u = Ui.new(mut cx)
         let c = playing_client()
         c.st.stats[4] = 100
@@ -411,7 +497,7 @@ test "pictures of every page" {
         }
         let out: Vec<q.Quad> = []
         for name in ["menu_main", "menu_singleplayer", "menu_load", "menu_save", "menu_multiplayer", "menu_join", "menu_newgame", "menu_setup"
-            "menu_options", "menu_video", "menu_graphics", "menu_sound", "menu_game", "menu_mouse", "menu_keys", "help", "menu_quit"] {
+            "menu_options", "menu_video", "menu_graphics", "menu_sound", "menu_game", "menu_ultraqooked", "menu_mouse", "menu_keys", "help", "menu_quit"] {
             assert command(mut cx, mut u, c, q.tokenize(name))
             if name == "menu_setup" { u.menu.top_color = 4; u.menu.bottom_color = 13 }
             if name == "menu_graphics" { put_at(mut u, 1) }

@@ -56,6 +56,7 @@ priv fn paint(mut rgb: Vec<u8>, w: u64, h: u64, u: Ui, pal: Vec<u8>, d: q.Quad) 
     for y in y0..y1 {
         for x in x0..x1 {
             let c: [f32; 3] = tint
+            let seen: f32 = a
             if d.pic != q.NO_PIC {
                 let i: u64 = d.pic.to_u64()
                 let s: f32 = d.u0 + (d.u1 - d.u0) * ((x.to_f32() + 0.5 - d.x) / d.w)
@@ -63,11 +64,13 @@ priv fn paint(mut rgb: Vec<u8>, w: u64, h: u64, u: Ui, pal: Vec<u8>, d: q.Quad) 
                 let px: u64 = std.num.min((s * u.pics[i].w.to_f32()).to_u64(), u.pics[i].w.to_u64() - 1)
                 let py: u64 = std.num.min((t * u.pics[i].h.to_f32()).to_u64(), u.pics[i].h.to_u64() - 1)
                 let texel: u64 = u.pics[i].pixels[py * u.pics[i].w.to_u64() + px].to_u64()
-                if texel == 255 { continue }
-                for j in 0..3 { c[j] = pal[texel * 3 + j].to_f32() * tint[j] / 255.0 }
+                if u.pics[i].mask { seen = a * texel.to_f32() / 255.0 } else {
+                    if texel == 255 { continue }
+                    for j in 0..3 { c[j] = pal[texel * 3 + j].to_f32() * tint[j] / 255.0 }
+                }
             }
             let at: u64 = (y * w + x) * 3
-            for j in 0..3 { rgb[at + j] = (rgb[at + j].to_f32() * (1.0 - a) + c[j] * a + 0.5).to_u8() }
+            for j in 0..3 { rgb[at + j] = (rgb[at + j].to_f32() * (1.0 - seen) + c[j] * seen + 0.5).to_u8() }
         }
     }
 }

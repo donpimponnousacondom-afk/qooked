@@ -18,6 +18,7 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             leads_to("Graphics", .Graphics, "Ray tracing, effects and what they cost.")
             leads_to("Sound", .Sound, "Volumes, echo and the sound under water.")
             leads_to("Game", .Game, "Running, view, crosshair and status bar.")
+            leads_to("ULTRAQOOKED", .Ultraqooked, "The fast mode: how it looks and sounds.")
             leads_to("Mouse and gamepad", .Mouse, "Speed and direction of looking around.")
             leads_to("Controls", .Keys, "Which key does what.")
             special("Go to console", .Console, "Type commands. The key left of 1 does the same.")
@@ -92,6 +93,12 @@ priv fn page_rows(page: Page) -> Vec<Row> {
             switch_row("Clock", .ScrClock, "Time spent in the map.")
             switch_row("Demos at start", .ClStartdemos, "Recorded games run behind the first menu.")
             switch_row("Demo messages", .ScrDemomessages, "Texts of the game while a demo runs.")
+        ]
+        .Ultraqooked => [
+            slider("Field of view", .UltraFov, 90.0, 130.0, 5.0, 0, "How wide you see in this mode, unless your own setting is wider.")
+            slider("Speed opens view", .UltraFovSpeed, 0.0, 20.0, 2.0, 0, "So many degrees wider at full speed. 0 keeps the view as it is.")
+            slider("Sound of speed", .UltraRush, 0.0, 1.0, 0.1, 1, "Volume of the wind, the hops and the landings. 0 is off.")
+            switch_row("Speed display", .UltraSpeed, "Your speed in the corner while you hop faster than anybody runs.")
         ]
         .Mouse => [
             slider("Mouse speed", .Sensitivity, 1.0, 11.0, 0.5, 1, "How fast the view follows the mouse.")
