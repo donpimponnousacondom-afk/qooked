@@ -156,6 +156,13 @@ fn Materials.drop_images(mut m: Materials, i: u64) needs { gpu.Vk } {
 
 fn Materials.largest(m: Materials, cx: q.Ctx) -> u32 { if m.quality > 0 { m.quality } else { quality_of(cx, true).texture_scale } }
 
+/// How many times a new skin may be larger than the old one. It costs no enlarging, and the gun in the hand fills a large part of
+/// the screen: as large as a picture may be (NEW_MOST), except on the two lowest settings.
+fn Materials.largest_new_skin(m: Materials, cx: q.Ctx) -> u32 {
+    let low: bool = if m.quality > 0 { m.quality <= 1 } else { quality_of(cx, true).level <= 1 }
+    if low { 4 } else { NEW_SCALE_MOST }
+}
+
 /// How much to enlarge a picture: at most to 512 pixels, small ones four times.
 fn scale_for(w: u32, h: u32, kind: u32, quality: u32) -> u32 {
     if kind == STUFF_SKY || kind == STUFF_PLAIN { return 1 }
