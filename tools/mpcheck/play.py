@@ -6,6 +6,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,7 @@ def bot(seed, begin, end, fight=True, saw=False):
     """A player who runs around, shoots at whoever he sees and talks."""
     r = random.Random(seed)
     t = begin
-    lines = [(t, "+forward"), (t, "aim 1" if fight else "aim 0")]
+    lines = [(t, "+forward"), (t, "aim 1" if fight else "aim 0"), (t + 0.1, "say tick 1")]
     if saw:
         lines += [(t + 0.5, "impulse 1"), (t + 1, "+attack")]
         for _ in range(int(end - begin) // 2):
@@ -47,7 +48,7 @@ def bot(seed, begin, end, fight=True, saw=False):
         elif pick == "say":
             n += 1
             if n % 3 == 0:
-                lines.append((t, f"say tick {n // 3}"))
+                lines.append((t, f"say tick {n // 3 + 1}"))
         elif pick == "aim":
             if fight:
                 lines.append((t, f"aim {r.choice([0, 1, 1, 1])}"))
@@ -64,17 +65,44 @@ def bot(seed, begin, end, fight=True, saw=False):
 
 
 class Game:
-    """`server`: q or c. `players`: one letter for each, q or c. `extra`: {who: [(seconds, command)]}, who is "server" or a number; @ is the address."""
+    """`server`: q or c. `players`: one letter for each, q or c. `extra`: {who: [(seconds, command)]}, who is "server" or a number; @ is the
+    address; "absent", "unchecked" and "refused" are lists of players. The seconds of a script count from the moment when everybody is in the
+    game, those of the absent and the unchecked from the start of their program. `in_turn`: so many players come one after the other, each
+    when the one before is in the game. `lag`: see check.compare."""
 
     def __init__(self, server, players, map="lqdm1", protocol=999, seconds=12, listen=False, cvars="", extra=None, speed=1.0, fps=72,
-                 late=0.0, lag=2.0, bots=True, slots=None, smooth=False, relay=None, spread=0.05, expect=None, args=None, check=True, hostile=None, direct=(), saw=False):
+                 late=0.0, lag=2.0, bots=True, slots=None, smooth=False, relay=None, spread=0.05, expect=None, args=None, check=True, hostile=None, direct=(), saw=False,
+                 in_turn=0):
         self.__dict__.update(locals())
         self.extra = extra or {}
         self.args = args or {}
         self.slots = slots or max(len(players) + (1 if listen else 0), 2)
+        self.checked = [i for i in range(len(players)) if check and i not in self.extra.get("unchecked", [])]
+        self.regular = [i for i in self.checked if i not in self.extra.get("absent", [])]
+        self.coming = len(self.regular) + (1 if listen else 0)
+        self.script = [(0.1, f"players {self.coming} {map}")] + self.extra.get("server", [])
+        # Whose script ends with "quit" ends the game for all.
+        self.once = any(c == "quit" for _, c in self.script)
 
 
-PORTS = iter(range(27100, 32000, 10))
+LOCKS = []
+
+
+def ports():
+    """A port for each game, with nine more behind it. Somebody else may test on this machine at the same time. The games use UDP, so a TCP
+    socket on the first port says that it is taken."""
+    for port in range(27100, 32000, 10):
+        lock = socket.socket()
+        try:
+            lock.bind(("127.0.0.1", port))
+            for p in (port, port + 5):
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    s.bind(("127.0.0.1", p))
+        except OSError:
+            lock.close()
+            continue
+        LOCKS.append(lock)
+        yield port
 
 
 def wait_for(path, texts, seconds):
@@ -90,17 +118,16 @@ def wait_for(path, texts, seconds):
     return False
 
 
-def play(name, g, keep):
+def play(name, g, keep, port):
     folder = os.path.join(keep, name)
-    os.makedirs(folder, exist_ok=True)
-    port = next(PORTS)
+    # What an earlier run left would hide what this one does.
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder)
     data = os.environ["DATA"]
     if g.saw:       # our game program, in a folder beside id1; QuakeSpasm can play it too
         base = f"{folder}/base"
-        os.makedirs(base, exist_ok=True)
-        if not os.path.exists(base + "/id1"):
-            os.symlink(data + "/id1", base + "/id1")
-        shutil.rmtree(base + "/qooked", ignore_errors=True)
+        os.makedirs(base)
+        os.symlink(data + "/id1", base + "/id1")
         shutil.copytree(ROOT + "/assets/qooked", base + "/qooked", ignore=shutil.ignore_patterns("shaders"))
         data = base
     started = []
@@ -119,26 +146,20 @@ def play(name, g, keep):
         line += words
         p = subprocess.Popen(line, stdin=subprocess.DEVNULL, stdout=open(path + ".log", "wb"), stderr=subprocess.STDOUT)
         started.append((who, p, time.time()))
-        return p
 
     total = g.seconds + 8 * g.speed
     words = ["-listen" if g.listen else "-dedicated", str(g.slots), "-port", str(port), "-time", str(total)] + g.args.get("server", [])
     first = [f"sv_protocol {g.protocol}"] + [x.strip() for x in g.cvars.split(";") if x.strip()] + [f"map {g.map}"]
-    script = list(g.extra.get("server", []))
+    script = list(g.script)
     if g.server == "c":
         script += [(0.0, x) for x in first]             # C cuts its command line after 256 characters
     else:
         words += [w for x in first for w in ("+" + x).split()]
     if g.listen and g.bots:
-        script += bot(name + "server", 3 * g.speed, g.seconds)
+        script += [(0.0, "name host")] + bot(name + "server", 3 * g.speed, g.seconds)
     start("server", g.server, words, script)
     # Players come when the server answers; loading takes a second or two.
-    ready = time.time() + 20
-    while time.time() < ready:
-        log = open(f"{folder}/server.log", "rb").read()
-        if os.path.exists(f"{folder}/server.report") or b"entered" in log or b"Quake Initialized" in log or b"Qooked Initialized" in log:
-            break
-        time.sleep(0.05)
+    wait_for(f"{folder}/server.log", [b"entered", b"Quake Initialized", b"Qooked Initialized"], 20)
     time.sleep(0.5)
     relay = None
     target = port
@@ -156,17 +177,23 @@ def play(name, g, keep):
         to = port if i in g.direct else target
         wait = g.late * i + g.spread * i
         script = [(0.0, f"name bot{i}"), (0.0, f"color {i % 14} {(i // 2) % 14}"), (0.05, f"connect 127.0.0.1:{to}")]
+        if i in g.regular:      # from here on the clocks of all scripts say the same
+            script.append((0.1, f"players {g.coming} {g.map}"))
         if g.bots:
             script += bot(f"{name}{i}", 1.5 * g.speed, g.seconds, saw=g.saw)
         script += [(t, c.replace("@", f"127.0.0.1:{to}").replace("PORT", str(to))) for t, c in g.extra.get(i, [])]
         time.sleep(max(0, begun + wait - time.time()))
-        if i and "--join" in (g.relay or ""):       # the first plan is for the first who asks
+        if 0 < i <= g.in_turn:
+            wait_for(f"{folder}/server.log", [f"bot{i - 1} entered the game".encode()], 20)
+        elif i and "--join" in (g.relay or ""):     # the first plan is for the first who asks
             wait_for(f"{folder}/relay.log", [b"player %d\n" % i], 20)
-        smooth = ["-smooth"] if g.smooth else []
-        start(f"client{i}", kind, ["-time", str(g.seconds + 2 * g.speed - wait * g.speed), "-seed", str(i + 1)] + smooth + g.args.get(i, []), script)
+        how = (["-smooth"] if g.smooth else []) + (["-once"] if g.once else [])
+        last = g.seconds + 2 * g.speed - (0 if i in g.regular else wait * g.speed)
+        start(f"client{i}", kind, ["-time", str(last), "-seed", str(i + 1)] + how + g.args.get(i, []), script)
     problems = []
     for who, p, t in started:
-        left = total / g.speed + 25 - (time.time() - t)
+        # The scripts wait for others for 30 seconds at most.
+        left = total / g.speed + 55 - (time.time() - t)
         try:
             code = p.wait(max(left, 1))
         except subprocess.TimeoutExpired:
@@ -264,8 +291,8 @@ def main():
     keep = o.keep or tempfile.mkdtemp(prefix="mpcheck.")
     ok = True
     with ThreadPoolExecutor(o.jobs) as pool:
-        running = [(n, g, pool.submit(stranger.play, n, g, keep, next(PORTS), PROGRAMS["q"]) if isinstance(g, stranger.Stranger) else pool.submit(play, n, g, keep))
-                   for n, g in chosen.items()]
+        running = [(n, g, pool.submit(stranger.play, n, g, keep, port, PROGRAMS["q"]) if isinstance(g, stranger.Stranger) else pool.submit(play, n, g, keep, port))
+                   for (n, g), port in zip(chosen.items(), ports())]
         for n, g, f in running:
             folder, problems = f.result()
             ok = (stranger.judge if isinstance(g, stranger.Stranger) else judge)(n, g, folder, problems) and ok
