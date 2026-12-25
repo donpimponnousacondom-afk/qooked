@@ -51,7 +51,13 @@ pub struct ViewState {
     pub last_time: f64 = 0.0
     pub last_mode: i32 = -1
     pub cut: bool = true
+    /// The player's own body in the last frame. `.None`: it was not there.
+    pub body: Option<Stand> = .None
 }
+
+/// How far from the player his own body stood, and whether he was dead.
+@derive(Copy)
+pub struct Stand { pub back: q.Vec3, pub dead: bool }
 
 /// V_CalcRoll: leaning into sideways movement.
 pub fn calc_roll(cx: q.Ctx, angles: q.Vec3, velocity: q.Vec3) -> f32 {

@@ -114,6 +114,19 @@ test "places and angles that are no numbers end nothing" {
                 build_scene(mut g.cx, mut g.c, q.View { fov_x: 90.0, fov_y: 59.0 }, mut s)
                 assert std.f32.is_finite(s.view.org.x) && std.f32.is_finite(s.view.org.z)
             }
+            // And back again, so fast that it is no cut: his own body, in shadows and mirrors, finds its place too.
+            let g: Rig = at_corner(AT_WALL)?
+            let s = q.Scene {}
+            let place: q.Vec3 = g.c.ents[1].origin
+            g.c.ents[1].origin = q.v3(v, v, v)
+            g.c.st.viewangles = q.v3(v, v, v)
+            g.c.st.velocity = q.v3(v, v, v)
+            for _ in 0..3 { tick(mut g, mut s) }
+            assert s.body.is_some() && std.f32.is_finite(own_body(s).angles.x) && std.f32.is_finite(own_body(s).angles.y)
+            g.c.ents[1].origin = place
+            g.c.st.viewangles = q.v3(0.0, AT_WALL, 0.0)
+            for _ in 0..10 { tick(mut g, mut s); assert !s.cut }
+            assert std.f32.abs(back_of(g, s).y - 14.0) < 0.01
         }
     }
 }

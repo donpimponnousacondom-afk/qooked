@@ -171,15 +171,30 @@ priv fn paint(c: Client, colormap: i32, mut d: q.DrawEnt) {
 /// How far a player's body reaches ahead of its middle with a gun that fires, and with the chainsaw.
 const REACH: f32 = 30.0
 const SAW_REACH: f32 = 46.0
+/// How near a wall comes to its middle: half the player's box.
+const NEAREST: f32 = 16.0
+/// Seconds for the longest way that a wall can ask of it: back, while its gun sticks in the wall, and forward again.
+const BACK_TIME: f32 = 0.05
+const FORWARD_TIME: f32 = 0.1
 
-/// Where the player's own body stands: as far back from a wall as its gun needs. A gun that sticks in the wall leaves a spot on it, and that
-/// would be right before his eyes.
-priv fn step_back(c: Client, org: q.Vec3, saw: bool) -> q.Vec3 {
+/// How far from the player his own body stands: as far back from a wall as its gun needs. A gun that sticks in the wall leaves a spot on it,
+/// and that would be right before his eyes.
+///
+/// When the gun points past a corner, that changes from one frame to the next, and his shadow would jump. So the body goes evenly from `old`,
+/// where it stood in the last frame, for `dt` seconds. That is a way in the world, not along the view: when he turns around beside a wall,
+/// the body must not end up on his other side.
+priv fn step_back(c: Client, org: q.Vec3, saw: bool, dead: bool, old: Option<q.Vec3>, dt: f32) -> q.Vec3 {
     let ahead: q.Vec3 = q.angle_vectors(q.v3(0.0, c.v.aim.y, 0.0)).forward
     let reach: f32 = if saw { SAW_REACH } else { REACH }
     let gun: q.Vec3 = org.add(q.v3(0.0, 0.0, 5.0))
-    let .Some(hit) = saw_touch(c, gun, gun.ma(reach, ahead)) else { return org }
-    org.ma((hit.0.part - 1.0) * reach, ahead)
+    let to: q.Vec3 = q.Vec3 {}
+    // The dead hold no gun.
+    if !dead { if saw_touch(c, gun, gun.ma(reach, ahead)) is .Some(hit) { to = ahead.scale((hit.0.part - 1.0) * reach) } }
+    let .Some(from) = old else { return to }
+    let way: q.Vec3 = to.sub(from)
+    let far: f32 = way.length()
+    let step: f32 = (reach - NEAREST) * dt / (if way.dot(ahead) < 0.0 { BACK_TIME } else { FORWARD_TIME })
+    if far > step { from.ma(step / far, way) } else { to }
 }
 
 /// The visible entities: those of the last message, static ones, pieces of beams.
@@ -187,6 +202,10 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
     out.ents.clear()
     out.body = .None
     out.body_saw = .None
+    let dead: bool = c.st.stats[q.STAT_HEALTH.to_u64()] <= 0
+    // Where the player's own body stood, if it goes on from there: not after a cut, and a new life begins somewhere else.
+    let old: Option<q.Vec3> = if c.v.body is .Some(b) && !out.cut && (dead || !b.dead) { .Some(b.back) } else { .None }
+    c.v.body = .None
     let time: f64 = c.st.time
     let show: bool = cx.cv.on(.RDrawentities)
     let chase: bool = cx.cv.on(.ChaseActive)
@@ -223,7 +242,11 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
         if c.st.intermission != 0 { continue }
         // On stairs it rises with the eye, or it would hop up and down in a mirror.
         d.org.z += c.v.oldz - e.origin.z
-        if c.st.stats[0] > 0 { d.org = step_back(c, d.org, (e.effects & EF_SAW) != 0) }
+        // The clock of a paused demo creeps.
+        let dt: f32 = if c.st.paused { 0.0 } else { out.dt }
+        let back: q.Vec3 = step_back(c, d.org, (e.effects & EF_SAW) != 0, dead, old, dt)
+        c.v.body = .Some(Stand { back, dead })
+        d.org = d.org.add(back)
         out.body = .Some(d)
     }
     if !show { return }
