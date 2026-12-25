@@ -6,7 +6,7 @@ place, angles, model, frame, skin, colours, health, armour, items, weapon, ammun
 
 ```sh
 # QuakeSpasm's source lies in build/quakespasm and is only read. docs/development.md says which version, and how to get it.
-DATA=<folder with LibreQuake's id1> tools/mpcheck.sh                           # everything, about five minutes
+DATA=<folder with LibreQuake's id1> tools/mpcheck.sh                           # everything; with JOBS=8 in five minutes
 DATA=... KEEP=build/mpcheck/out tools/mpcheck.sh mix saw talk-q                # groups or single games, reports are kept
 tools/mpcheck.sh --list
 tools/mpcheck/smooth.py build/mpcheck/out                                      # how evenly each client showed the players
@@ -16,9 +16,11 @@ tools/mpcheck/smooth.py build/mpcheck/out                                      #
 |---|---|
 | `mix`, `listen`, `full` | each program as server, both as players, protocols 15, 666 and 999, 15 players |
 | `maps` | all deathmatch maps, the largest campaign maps in coop, everybody stays connected |
+| `exit`, `twice` | a player walks through an exit; the map changes again while the players are on their way into it |
 | `rules`, `talk` | teamplay, time and frag limit, restart; say, say_team, tell, name, color, ping, status, pause, kill |
 | `leave`, `hang`, `crowd`, `kick`, `ban`, `ask` | leaving and coming back, dying without a goodbye, full servers, what other machines ask |
-| `line` | delay, jitter, loss, duplicates, wrong order, three seconds of nothing (`relay.py`) |
+| `line` | delay, jitter, loss, duplicates, wrong order, three seconds of nothing, changes of map over such a line (`relay.py`) |
+| `join` | what brings a player into the game gets lost: his request, the answer, both, and each of the first messages once |
 | `foes` | damaged messages, garbage, commands a client may not use, floods of data and of commands, seats taken and never used (`hostile.py`) |
 | `stranger` | a server that wants to harm its players: it types into their consoles, never ends the signon, sends nonsense (`stranger.py`) |
 | `saw` | the chainsaw: who dies, who hears it and where, and that it falls silent |
@@ -26,8 +28,29 @@ tools/mpcheck/smooth.py build/mpcheck/out                                      #
 The two programs are `app/src/mp.blood` and `tools/mpcheck/mpref.c`; the first describes the format of the reports. The games are in
 `tools/mpcheck/games.py`. A name that ends in `-q` or `-c` tells which of them is the server.
 
-QuakeSpasm takes everybody with the same address for one player who comes back, so its copy for these games looks at the port too.
-Its `slist` needs a real network and is not tested. Tests without sockets and real time: `pkg/host/src/lan_*tests.blood`.
+Besides the comparison these rules hold in every game (`check.py`):
+
+- Whom the server has let in comes into every map within five seconds. From then on until he leaves he hears of the game at least once a
+  second. Over a bad line he has more time.
+- Every message shows him himself and whoever touches him.
+- What a player says arrives at the server and at all others, once and in the right order.
+- The planned changes of map happen, and no others.
+
+A rule that has gone blind looks like a good game. So `spoil.py` puts faults into copies of the reports of one good game, and the
+comparison has to find each of them.
+
+No game may fail by chance. A script does not count on a fast machine: its clock starts when everybody is in the game and stands still at
+every change of map until everybody has arrived (`players 3 lq_e1m1`). When a busy machine stops a program for a while, its report says
+so, and that time does not count. What a test needs happens on purpose: the relay loses the messages of joining by plan, and somebody walks
+into the chainsaw. `STOPS=2 tools/mpcheck.sh` proves it: it stops the programs again and again for up to two seconds, and every game is
+good. If one fails now and then all the same, its logs have the reason. CI plays it once more and keeps the logs of both times.
+
+The copy of QuakeSpasm for these games differs from the original in two places (`build.sh`). The original takes everybody with the same
+address for one player who comes back; the copy looks at the port too. And while a player loads a map, the original sends a sign of life
+even if his last message is not confirmed yet. That takes the place of the message, and nothing he says arrives any more, on any server.
+The copy waits.
+
+QuakeSpasm's `slist` needs a real network and is not tested. Tests without sockets and real time: `pkg/host/src/lan_*tests.blood`.
 
 ## Playing with people who have QuakeSpasm
 
@@ -44,6 +67,9 @@ found": copy `assets/qooked` beside `id1` and start it with `-game qooked`. Qook
 - `connect` with an address or with a name that has a dot goes there at once. Any other name is looked for in the local network first, and
   `connect` alone takes the only server there is, both as in QuakeSpasm.
 - `changelevel` to a map that does not exist does not end a dedicated server. If the last exit leads there, the same map starts again.
+- When the map changes again while a player is still on his way into it, the server waits for the answer that he owes from the first
+  change. QuakeSpasm may take that answer for one about the second map. Then the player waits for ever or plays on in the wrong map, and
+  one with QuakeSpasm who is still loading is thrown out ("CL_KeepaliveMessage: received a message").
 - Players of a coop game cannot use `ban`.
 - What a server on another machine, or a demo, types into the player's console runs only if nothing of it lasts ([SECURITY.md](../SECURITY.md)). A
   server that wants to bind keys or save settings for its players cannot do it; `developer 1` shows what was left out.
