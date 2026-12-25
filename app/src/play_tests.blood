@@ -638,6 +638,7 @@ test "a quick desktop is asked once for each wish, and never without one" {
                     ("apply 800 600 1", "", "1920x1080 full"), ("apply 640 480 0", "window 640x480", "640x480"), ("alt", "full", "1920x1080 full")
                     ("alt", "window", "640x480"), ("maximize", "", "1920x1050 maximized"), ("apply 800 600 0", "small 800x600", "800x600")
                     ("maximize", "", "1920x1050 maximized"), ("apply 800 600 0", "small", "800x600"), ("apply 640 480 0", "640x480", "640x480")
+                    ("apply 800 480 0", "800x480", "800x480"), ("apply 800 600 0", "800x600", "800x600"), ("apply 640 480 0", "640x480", "640x480")
                 ] {
                     let (does, asked, window): (str, str, str) = step
                     let words: Vec<str> = does.split(" ")
