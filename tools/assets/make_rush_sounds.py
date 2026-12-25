@@ -251,7 +251,8 @@ def wind_low():
     x = steady(x, 0.05, 0.6, True)
     beat = storm()
     x = 0.35 * unit(x) + unit(swept(x, 160 * 2 ** (0.9 * beat), 1.3, True))
-    return blown(band(x, 85, 900, 2, True), beat, 20)
+    # Filtered once more: what is bent gets edges, and they would crackle.
+    return band(blown(band(x, 85, 900, 2, True), beat, 20), 85, 900, 4, True)
 
 
 def wind_mid():
