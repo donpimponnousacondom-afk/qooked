@@ -229,6 +229,8 @@ jobs:
       needs.pack.result == 'success' && needs.try.result == 'success' && needs.test.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    # One after the other. Two at a time would each make a draft, or take each other's files away.
+    concurrency: windows-publish
     permissions: { contents: write, actions: read }
     env:
       # The run that built the zip, and its commit.
@@ -241,28 +243,39 @@ jobs:
       - name: Publish the pre-release, or put the zip beside the archives for Linux
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
         run: |
-          tag=v$VERSION
+          tag=v$VERSION title="Qooked ${VERSION%-alpha.*} alpha ${VERSION##*.} for Windows 11"
+          sum=$(cut -d' ' -f1 zip/*.sha256)
           cat zip/*.sha256
           (cd zip && sha256sum -c ./*.sha256)
           { cat tools/release/windows/NOTES.md; printf '\nBuilt from commit %s by [this run](%s).\n' "$COMMIT" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN"
-            printf '\nSHA-256 of the zip: `%s`\n' "$(cut -d' ' -f1 zip/*.sha256)"; } > notes.md
+            printf '\nSHA-256 of the zip: `%s`\n' "$sum"; } > notes.md
           there=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
           if ! grep -qx "refs/tags/$tag" <<< "$there"; then
-            gh release create "$tag" zip/*.zip zip/*.sha256 --prerelease --target "$GITHUB_SHA" \
-              --title "Qooked ${VERSION%-alpha.*} alpha ${VERSION##*.} for Windows 11" --notes-file notes.md
+            # Nobody has tagged this version, so it is one for Windows alone. A run for a tag never makes one: then the number is wrong.
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              echo "::error::This run is for $GITHUB_REF_NAME, but VERSION in windows.yml is $VERSION"; exit 1
+            fi
+            # A command of its own publishes it. If one command did everything and only the last answer got lost, gh would delete the release, but not
+            # the tag, and a second start would wait for a draft that nobody makes.
+            there=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | .name")
+            case $there in
+              "") gh release create "$tag" zip/*.zip zip/*.sha256 --draft --prerelease --target "$GITHUB_SHA" --title "$title" --notes-file notes.md ;;
+              "$title") tools/release/upload.sh "$tag" zip/*.zip zip/*.sha256 ;; # an earlier attempt has made it and then failed
+              *) echo "::error::There is a draft for $tag, but no tag. If this version was taken back, delete the draft or take the next number"; exit 1 ;;
+            esac
+            gh release edit "$tag" --draft=false --target "$GITHUB_SHA" --notes-file notes.md
             exit
           fi
           # The tag has to stand for these very files. If nobody has changed VERSION above, it is the tag of the last release.
-          git fetch -q --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
-          if [ "$(git rev-parse "$tag^{tree}")" != "$(git rev-parse 'HEAD^{tree}')" ]; then
+          git fetch -q --depth 1 origin "refs/tags/$tag"
+          if [ "$(git rev-parse 'FETCH_HEAD^{tree}')" != "$(git rev-parse 'HEAD^{tree}')" ]; then
             echo "::error::$tag has other files than this run. Does VERSION in windows.yml name the new version?"; exit 1
           fi
           # release.yml makes a draft with the archives for Linux. It may need longer than we do, and half a release must not get out.
-          for _ in $(seq 300); do draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2> /dev/null) && break; sleep 5; done
-          case ${draft:-} in
-            true) gh release upload "$tag" zip/*.zip zip/*.sha256 --clobber ;;
-            # It is public already. Without --clobber gh adds what is missing and refuses to replace anything.
-            false) gh release upload "$tag" zip/*.zip zip/*.sha256 ;;
-            *) echo "::error::$tag has no draft"; exit 1 ;;
-          esac
-          gh release edit "$tag" --notes-file notes.md
+          found=
+          for _ in $(seq 300); do if gh release view "$tag" > /dev/null 2>&1; then found=yes; break; fi; sleep 5; done
+          [ -n "$found" ] || { echo "::error::$tag has no draft"; exit 1; }
+          tools/release/upload.sh "$tag" zip/*.zip zip/*.sha256
+          # In a public release a text with this checksum is ours already, and a person may have added a sentence to it.
+          text=$(gh release view "$tag" --json isDraft,body --jq 'select(.isDraft | not) | .body')
+          grep -qF "$sum" <<< "$text" || gh release edit "$tag" --notes-file notes.md
