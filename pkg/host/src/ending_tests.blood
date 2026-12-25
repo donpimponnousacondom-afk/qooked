@@ -50,6 +50,51 @@ test "the last map of an episode ends with its own words, and with others when a
     }
 }
 
+/// A player touches the exit to `start`.
+fn leave_level(mut g: Game) {
+    g.sv.vm.set_gi(g.sv.vm.global("nextmap") ?? 0, g.sv.vm.new_text("start"))
+    run_function(mut g, "execute_changelevel", 1)
+}
+/// What there is to read after five seconds: "scores" for the page of a level, and "" in the next map.
+fn page_after(mut g: Game) -> str {
+    let _ = frames(mut g, 5 * 72, false)
+    if g.cl.st.intermission == 0 { return "" }
+    if g.cl.st.intermission == 1 { "scores" } else { g.cl.st.center.clone() }
+}
+
+test "in ULTRAQOOKED, who comes to the exit with a held button sees each page until a new press, and hops on in the next map" {
+    provide { std.sys.Host } {
+        for button in ["jump", "attack"] {
+            let g: Game = start_as("lq_e1m7")?
+            g.cx.cmd.add("ultraqooked 1; restart\n")
+            let _ = frames(mut g, 60, false)
+            g.sv.vm.set_gf(progs.G_SERVERFLAGS, 15.0)
+            g.cx.cmd.add("+$button\n")
+            let _ = frames(mut g, 20, false)
+            leave_level(mut g)
+            for words in ["scores", "Congratulations! You have beaten Episode 1", "You have collected all of the runes"] {
+                assert page_after(mut g).starts_with(words) && page_after(mut g).starts_with(words)
+                g.cx.cmd.add("-$button\n")
+                let _ = frames(mut g, 3, false)
+                g.cx.cmd.add("+$button\n")
+            }
+            assert page_after(mut g) == "" && g.cl.st.mapname == "start" && g.sv.ultraqooked
+            // In the new map the held button counts at once.
+            assert g.sv.vm.f(1, if button == "jump" { progs.E_BUTTON2 } else { progs.E_BUTTON0 }) == 1.0 && g.errors == 0
+        }
+    }
+}
+
+test "in the normal game a held button turns the pages, as in 1996" {
+    provide { std.sys.Host } {
+        let g: Game = start_as("lq_e1m7")?
+        g.cx.cmd.add("+jump\n")
+        let _ = frames(mut g, 20, false)
+        leave_level(mut g)
+        assert page_after(mut g) == "" && g.cl.st.mapname == "start" && !g.sv.ultraqooked && g.errors == 0
+    }
+}
+
 test "the death of Shub-Niggurath ends each game with its own words" {
     provide { std.sys.Host } {
         let list: [(str, str); 2] = [("lq_end", "Thanks for playing"), ("end", "Congratulations and well done!")]

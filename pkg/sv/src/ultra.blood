@@ -44,6 +44,20 @@ fn max_speed(cx: q.Ctx, sv: Server) -> f32 {
     if sv.ultraqooked { top * ULTRA_SPEED } else { top }
 }
 
+/// The buttons that count, of those that client `c` holds. Who holds jump to hop still does so at the exit of a level, and there the game program
+/// takes a held button for a press: the scores would be gone before he has read them, and so would the story at the end of an episode. So on
+/// each of these pages a button counts only once it was up.
+fn ultra_buttons(mut sv: Server, c: u32, bits: i32) -> i32 {
+    let .Some(at) = sv.vm.global("intermission_running") else { return bits }
+    let page: f32 = sv.vm.gf(at)
+    if page != sv.clients[c].page {
+        sv.clients[c].page = page
+        sv.clients[c].held = if page > 0.0 { bits } else { 0 }
+    }
+    sv.clients[c].held &= bits
+    bits & ~sv.clients[c].held
+}
+
 /// The keys of client `c`, as strong as this game makes them.
 fn wanted_move(sv: Server, c: u32) -> q.UserCmd {
     let cmd: q.UserCmd = sv.clients[c].cmd
