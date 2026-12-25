@@ -49,8 +49,7 @@ pub service Host {
     fn set_fullscreen(on: bool) fails { HostError }
     /// Gives a maximized window the size back that it had before. The desktop has the last word here too.
     fn restore() fails { HostError }
-    /// In window units. A maximized window is restored first; one that is still fullscreen never gets the size. The desktop has the last
-    /// word here too.
+    /// In window units. A window that is fullscreen or maximized never gets the size, and there is no error then either.
     fn set_size(w: u32, h: u32) fails { HostError }
     /// Only remembered, and shown in `info`: the renderer owns the swapchain.
     fn set_vsync(vsync: i32)

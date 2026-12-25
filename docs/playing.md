@@ -219,7 +219,7 @@ These have a name, but they change nothing yet:
 
 Resolution and mode change with Options, Video, Apply, or with `vid_restart` in the console. A window that you make larger or smaller by hand keeps its size for the next start. The whole screen always has the resolution of the screen; if that is too much for your card, lower `r_renderscale`. The resolution in the settings is that of the window, and Alt+Enter brings it back.
 
-If your desktop does not grant the size that you apply, for example because the window with its title bar would be larger than the screen, the console says so, and the settings keep your choice. A desktop that lays its windows out as tiles decides itself how large they are: when a tile changes, its size becomes the resolution in the settings.
+If your desktop does not grant what you apply, for example because the window with its title bar would be larger than the screen, the console says so, and the settings keep your choice. A desktop that lays its windows out as tiles decides itself how large they are: when a tile changes, its size becomes the resolution in the settings.
 
 While you work in another window, Qooked draws 30 frames a second and is silent. A server that others play on keeps its full speed.
 
