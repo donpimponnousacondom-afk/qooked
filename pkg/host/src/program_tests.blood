@@ -1,0 +1,50 @@
+// What our game program does better than the one of LibreQuake that it comes from (qc/).
+namespace host
+
+test "a secret door that a discharge under water kills opens, and the game goes on" {
+    provide { std.sys.Host } {
+        // In the water below a secret door that nobody has opened yet, with quad damage. It has 10,000 points; this takes 14,000.
+        let g: Game = saw_game(["lq_e1m4"], [], "skill 1; map lq_e1m4")?
+        g.cx.cmd.add("god; notarget; impulse 9\n")
+        let _ = frames(mut g, 20, false)
+        let hidden: Vec<(u32, q.Vec3)> = []
+        for e in alive(g, "door") { if g.sv.vm.f(e, progs.E_HEALTH) == 10000.0 { hidden.push((e, g.sv.vm.v(e, progs.E_ORIGIN))) } }
+        g.sv.vm.set_v(1, progs.E_ORIGIN, q.v3(-144.9, -1531.4, -306.8))
+        g.cx.cmd.add("impulse 255\n")
+        let _ = frames(mut g, 20, false)
+        g.cx.cmd.add("impulse 8\n")
+        let _ = frames(mut g, 60, false)
+        assert g.sv.vm.f(1, progs.E_WATERLEVEL) == 3.0 && g.sv.vm.f(1, progs.E_WEAPON) == 64.0
+        g.sv.vm.set_f(1, progs.E_AMMO_CELLS, 100.0)
+        g.sv.vm.set_f(1, progs.E_CURRENTAMMO, 100.0)
+        g.cx.cmd.add("+attack\n")
+        let _ = frames(mut g, 10, false)
+        g.cx.cmd.add("-attack\n")
+        let _ = frames(mut g, 60, false)
+        assert g.errors == 0 && g.sv.active && g.sv.vm.f(1, progs.E_AMMO_CELLS) == 0.0
+        let moved: u32 = 0
+        for (e, from) in hidden { if g.sv.vm.v(e, progs.E_ORIGIN) != from { moved += 1 } }
+        std.test.assert_msg(moved == 1 && hidden.len() == 1, "$moved of ${hidden.len()} secret doors move")
+    }
+}
+
+/// Whether the program has this text, from its first letter to its last.
+priv fn says(program: Vec<u8>, text: str) -> bool {
+    let want: Vec<u8> = q.to_bytes(text)
+    for i in 1..program.len() - want.len() {
+        if program[i - 1] != 0 || program[i + want.len()] != 0 { continue }
+        let same: bool = true
+        for j in 0..want.len() { if program[i + j] != want[j] { same = false; break } }
+        if same { return true }
+    }
+    false
+}
+
+test "who leaves a server leaves the server, or the game, but not both" {
+    provide { std.sys.Host } {
+        let ours: Vec<u8> = std.sys.Fs.read("assets/qooked/progs.dat")?
+        assert says(ours, " left the server with ") && !says(ours, " left the server the game with ")
+        // The slip is still in theirs. When it is not, the change in qc/localized_text.qc can go.
+        assert says(std.sys.Fs.read("data/progs.dat")?, " left the server the game with ")
+    }
+}

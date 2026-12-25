@@ -76,7 +76,7 @@
 
 #define LOC_CLIENT_JOIN				" joined the server"
 #define LOC_CLIENT_EXIT_LEVEL		" exited the level"
-#define LOC_CLIENT_DISCON_A			" left the server the game with "
+#define LOC_CLIENT_DISCON_A			" left the server with "	// QOOKED: was " left the server the game with "
 #define LOC_CLIENT_DISCON_B			" frags"
 
 #else
