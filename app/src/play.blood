@@ -309,16 +309,9 @@ fn Desk.take_input(mut d: Desk) needs { plat.Host } {
         ui.release_keys(mut d.g.cx, mut d.g.ui, d.g.cl)
         d.g.release()
     }
-    if ui.take_paste(mut d.g.ui) { ui.paste(mut d.g.ui, latin(plat.Host.clipboard())) }
+    if ui.take_paste(mut d.g.ui) { ui.paste(mut d.g.ui, qooked.latin(plat.Host.clipboard())) }
     d.g.mouse(d.input.dx, d.input.dy)
     d.g.sticks(d.input.pad.lx, d.input.pad.ly, d.input.pad.rx, d.input.pad.ry)
-}
-
-/// Text of the desktop in the characters of Quake's font.
-priv fn latin(s: str) -> str {
-    let out: Vec<u8> = []
-    for c in s.chars() { if c < 127 { out.push(c.to_u8()) } else { out.push('?') } }
-    q.from_bytes(out)
 }
 
 // The window ------------------------------------------------------------------------------------------------------------------------

@@ -1,9 +1,11 @@
 // `qooked -dedicated`: a server on a terminal (the other half of main_sdl.c). No picture, no sound, no Vulkan. On Windows, where the
-// program never has a terminal, pkg/plat/src/windows.c gives it a console window instead, unless its text goes to a file.
+// program never has a terminal, pkg/plat/src/windows.c gives it a console window instead, and copies its text there from server.log.
 namespace qooked.dedicated
 
 /// Lines typed on the terminal, read without waiting for one.
 struct Typed {
+    /// On Windows there are two: 0 what comes from a file or another program, 1 what is typed in the window.
+    which: u32 = 0
     /// Standard input can be asked whether something waits. A file or /dev/null cannot, and is read at once. Not used on Windows.
     polls: bool = false
     done: bool = false
@@ -28,14 +30,15 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
         _ => return qooked.refuse(o, "signals cannot be watched", qooked.EXIT_FAILED)
     }
     let sock: net.Socket = net.Socket.new()
-    let typed: Typed = Typed {}
+    let typed: Vec<Typed> = [Typed {}]
+    if std.os.target() is .Windows { typed.push(Typed { which: 1 }) }
     let input: std.sys.Poller = std.sys.Poll.open() catch {
         _ => {
             std.sys.Signals.close(move watch) ?? ()
             return qooked.refuse(o, "the terminal cannot be watched", qooked.EXIT_FAILED)
         }
     }
-    typed.polls = (try std.sys.Poll.register(mut input, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))).is_ok()
+    typed[0].polls = (try std.sys.Poll.register(mut input, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))).is_ok()
     let last: u64 = std.sys.Clock.now()
     let pace: qooked.pace.Pace = qooked.pace.Pace {}
     let failed: str = ""
@@ -43,17 +46,21 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
     while !g.quit {
         let each: f32 = 1.0 / std.f32.clamp(g.cx.cv.f(.SysTicrate), 0.001, 0.1)
         let rest: u64 = pace.wait(std.sys.Clock.now(), qooked.pace.interval(each))
-        // A signal ends the wait. On Windows that wait goes in steps of 16 ms, too coarse for an even pace, but a sleep does not.
-        let got: Option<std.sys.Signal> = if std.os.target() is .Windows {
+        // A signal ends the wait. On Windows that wait goes in steps of 16 ms, too coarse for an even pace, but a sleep does not. And
+        // whoever signs out there sends no signal.
+        let over: bool = if std.os.target() is .Windows {
             std.sys.Clock.sleep(std.time.nanos(rest))
-            std.sys.Signals.try_recv(watch) ?? .None
-        } else { std.sys.Signals.wait(watch, .Some(rest)) ?? .None }
-        if got.is_some() {
+            plat.told_to_end() || (std.sys.Signals.try_recv(watch) ?? .None).is_some()
+        } else { (std.sys.Signals.wait(watch, .Some(rest)) ?? .None).is_some() }
+        if over {
             g.cx.print("The server ends.\n")
             break
         }
         let now: u64 = std.sys.Clock.now()
-        for line in typed.lines(typed.read(mut input)) { g.cx.cmd.add("$line\n") }
+        for i in 0..typed.len() {
+            let more: Option<str> = typed[i].read(mut input)
+            for line in typed[i].lines(more) { g.cx.cmd.add("$line\n") }
+        }
         net.pump(mut g.net, mut sock, g.cx.realtime)
         if first && sock.port(net.VIA_SERVER) == 0 {
             // Sys_Error in C: a server that nobody can reach is no use, and whoever started it has to know.
@@ -63,12 +70,12 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
         let _ = g.frame(qooked.pace.step(now - last))
         last = now
         net.pump(mut g.net, mut sock, g.cx.realtime)
-        if first && g.sv.active && !g.quit && qooked.own_window() {
-            // Otherwise it is almost empty, and nobody knows whether the server runs.
+        if first && g.sv.active && !g.quit && std.os.target() is .Windows {
+            // Otherwise its window is almost empty, and nobody knows whether the server runs.
             g.log.push("The server runs: ${g.sv.maxclients} places, map ${g.sv.name}, UDP port ${sock.port(net.VIA_SERVER)}.\n")
             let at: Vec<str> = g.net.reached_at()
             if !at.is_empty() { g.log.push("Others in your network can join at ${std.text.join(at, " or ")}\n") }
-            // Commands may come from a file or another program instead.
+            // A program that reads this text and gives the commands does without the window.
             if std.sys.Stdio.is_tty(0) { g.log.push("Type commands here, for example  status  or  quit\n") }
         }
         first = false
@@ -85,8 +92,8 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
     let code: u8 = if failed.is_empty() { qooked.EXIT_OK } else { qooked.refuse(o, failed, qooked.EXIT_FAILED) }
     if errors > 0 {
         code = qooked.EXIT_FAILED
-        // Why is the last thing that the server said, but a window of its own goes away with it.
-        if qooked.own_window() {
+        // Why is the last thing that the server said, but its window goes away with it.
+        if std.os.target() is .Windows {
             let last_words: str = qooked.plain(g.log)
             let _ = plat.alert("Qooked", last_words[last_words.find("Host_Error") ?? 0..].trim())
         }
@@ -113,15 +120,13 @@ priv fn say(text: str, log: qooked.logfile.Log) needs { std.sys.Stdio, std.sys.F
     if text.is_empty() { return }
     let out: str = qooked.plain(text)
     std.sys.Stdio.write_out(out) ?? ()
-    // A window of its own is gone when the server ends. What it said stays in server.log, where errors go.
-    if qooked.own_window() { std.sys.Stdio.write_err_bytes(std.bytes.of_str(out)) ?? () }
     log.add(out)
 }
 
 /// What has come since the last time, mostly nothing. `.None`: the end of the file, or the terminal is gone.
 priv fn Typed.read(t: Typed, mut input: std.sys.Poller) -> Option<str> needs { std.sys.Poll, std.sys.Stdio, plat.Windows } {
     if t.done { return .None }
-    if std.os.target() is .Windows { return plat.typed() }
+    if std.os.target() is .Windows { return plat.typed(t.which) }
     if t.polls {
         let events: Vec<std.sys.PollEvent> = []
         let n: u64 = std.sys.Poll.wait(mut input, mut events, .Some(0)) ?? 0
@@ -147,8 +152,11 @@ fn Typed.lines(mut t: Typed, more: Option<str>) -> Vec<str> {
         let at: u64 = t.rest.find("\n") ?? break
         // Windows ends a line with two characters.
         let end: u64 = if at > 0 && t.rest[..at].ends_with("\r") { at - 1 } else { at }
-        out.push(t.rest[..end].clone())
+        out.push(quakes(t.rest[..end].clone()))
         t.rest = t.rest[at + 1..].clone()
     }
     out
 }
+
+/// A line in the characters of Quake's font. A terminal sends UTF-8. What is none stays as it is: a file may hold the bronze letters.
+priv fn quakes(line: str) -> str { qooked.latin(std.text.from_utf8(q.to_bytes(line)) catch { _ => return line.clone() }) }

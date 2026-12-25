@@ -21,3 +21,16 @@ test "a file with commands may end without the end of a line, and the server goe
     assert t.lines(.None) == ["say bye"] && t.done
     assert t.lines(.None).is_empty()
 }
+
+test "a typed letter that Quake's font does not have becomes a question mark, also when it comes in two pieces" {
+    let t: Typed = Typed {}
+    assert t.lines(.Some(q.from_bytes(std.bytes.of_str("say Grüße, 5 €\n")))) == ["say Gr??e, 5 ?"]
+    assert t.lines(.Some(q.from_bytes([115, 0xc3]))).is_empty()
+    assert t.lines(.Some(q.from_bytes([0xbc, 10]))) == ["s?"]
+}
+
+test "the bronze letters in a file with commands stay as they are" {
+    let t: Typed = Typed {}
+    let line: str = q.from_bytes([0xc8, 0xe9, 0xa1])
+    assert t.lines(.Some("$line\n")) == [line]
+}
