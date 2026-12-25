@@ -4,12 +4,13 @@
 #   tools/ci/tests.sh GROUP...   base, server, client, front, host, scenes, vulkan or rest
 #   tools/ci/tests.sh --list     which packages are in which group
 #
-# `rest` is every package with tests that no other group names. The tests of pkg/render that draw whole maps have `@tag("scenes")` and
-# the group `scenes` for themselves, and `vulkan` is every other test of its packages. So nothing new is ever forgotten.
+# `rest` is every package that no other group names. The tests that draw whole maps have `@tag("scenes")` and the group `scenes` for
+# themselves, and `vulkan` is every other test of the same packages. So nothing new is ever forgotten.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 export BLOOD_QUERY_V2_COLD=1 BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-150000}"
 
+graphics="pkg/gpu pkg/render"
 declare -A groups=(
   [base]="pkg/q pkg/model pkg/progs pkg/net pkg/parity"
   [server]="pkg/sv --release"      # plays whole games, too slow without --release
@@ -17,15 +18,14 @@ declare -A groups=(
   [front]="pkg/ui pkg/snd"
   [host]="pkg/host pkg/plat"       # needs tools/deps/sdl3.sh
   # These two need tools/deps/vulkan.sh, tools/shaders.sh and a Vulkan 1.3 driver, lavapipe will do. They take the longest.
-  [scenes]="pkg/render --tag scenes"
-  [vulkan]="pkg/gpu pkg/render --skip-tag scenes"
+  [scenes]="$graphics --tag scenes"
+  [vulkan]="$graphics --skip-tag scenes"
 )
 names=(base server client front host scenes vulkan rest)
 rest=
 for manifest in pkg/*/package.blood app/package.blood; do
   package=$(dirname "$manifest")
-  case " ${groups[*]} " in *" $package "*) continue ;; esac
-  if grep -rqE --include='*.blood' '^[[:space:]]*test[[:space:]]' "$package"; then rest+="$package "; fi
+  case " ${groups[*]} " in *" $package "*) ;; *) rest+="$package " ;; esac
 done
 groups[rest]=${rest% }
 [ "$(printf '%s\n' "${!groups[@]}" | sort)" = "$(printf '%s\n' "${names[@]}" | sort)" ] || { echo "tests.sh: names and groups are not the same" >&2; exit 1; }

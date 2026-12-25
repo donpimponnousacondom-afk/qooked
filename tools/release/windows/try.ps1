@@ -15,7 +15,7 @@
 # -Player is app/src/mp.blood, a player without a window, who comes in a second. Only `net`, `join` and `server` need it.
 #
 # Made for GitHub's runners: it registers Mesa's software driver for the whole computer, which needs an administrator.
-param([string]$Part, [string]$Zip, [string]$Out, [string]$Player)
+param([ValidateSet("play", "title", "mode", "net", "join", "server", "window", "errors", "measure")][string]$Part, [string]$Zip, [string]$Out, [string]$Player)
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory $Out -Force | Out-Null
 $Out = (Resolve-Path $Out).Path
