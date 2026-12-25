@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
@@ -353,8 +354,13 @@ def main():
         running = [(n, g, pool.submit(stranger.play, n, g, keep, port, PROGRAMS["q"]) if isinstance(g, stranger.Stranger) else pool.submit(play, n, g, keep, port))
                    for (n, g), port in zip(chosen.items(), ports())]
         for n, g, f in running:
-            folder, problems = f.result()
-            ok = (stranger.judge if isinstance(g, stranger.Stranger) else judge)(n, g, folder, problems) and ok
+            try:
+                good = (stranger.judge if isinstance(g, stranger.Stranger) else judge)(n, g, *f.result())
+            except Exception:       # the other games still get their results
+                traceback.print_exc(file=sys.stdout)
+                print(f"BAD  {n}: a fault in these scripts")
+                good = False
+            ok = good and ok
     print("all good" if ok else f"something is wrong; reports in {keep}")
     return 0 if ok else 1
 
