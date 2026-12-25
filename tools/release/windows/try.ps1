@@ -424,16 +424,16 @@ public static class Con {
     }
     function Shown($g) { Start-Job $read -ArgumentList $g.P.Id | Receive-Job -Wait -AutoRemoveJob }
 
-    # The search asks the neighbours in the network, too, not only this computer. A second address of this computer plays one of them. It is
-    # on the card for containers, for that of the network outside would lose the address that it was given.
-    $card = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -match "vEthernet" -and $_.PrefixOrigin -eq "Manual" } | Select-Object -First 1
-    $next = $card.IPAddress -replace "\d+$", "251"; $null = New-NetIPAddress -InterfaceIndex $card.InterfaceIndex -IPAddress $next -PrefixLength $card.PrefixLength -SkipAsSource $true
-    for ($i = 0; $i -lt 100 -and (Get-NetIPAddress -IPAddress $next).AddressState -ne "Preferred"; $i++) { Start-Sleep -Milliseconds 200 }
-    $u = New-Object System.Net.Sockets.UdpClient (New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Parse($next)), 26000); $u.Client.ReceiveTimeout = 20000
+    # The search asks the neighbours in the network, too, not only this computer. So for a moment the computer is a neighbour of itself, with
+    # two more addresses. They belong to no card, for a card would lose the address that the network has given it.
+    $near = 1, 251 | ForEach-Object { "192.168.213.$_" }
+    foreach ($n in $near) { $null = New-NetIPAddress -InterfaceAlias "Loopback Pseudo-Interface 1" -IPAddress $n -PrefixLength 24 -PolicyStore ActiveStore }
+    for ($i = 0; $i -lt 100 -and @((Get-NetIPAddress -IPAddress $near).AddressState -ne "Preferred").Count; $i++) { Start-Sleep -Milliseconds 200 }
+    $u = New-Object System.Net.Sockets.UdpClient (New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Parse($near[1])), 26000); $u.Client.ReceiveTimeout = 20000
     Set-Content "$work\asks.txt" "0 slist"; $a = Start-Beside "Asks" $mp @("-basedir", "`"$game`"", "-script", "`"$work\asks.txt`"", "-time", "30")
     $from = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any), 0
-    try { $null = $u.Receive([ref]$from); "ok  the search asks $next" } catch { Wrong "the search does not ask $next" }
-    $u.Close(); $a.P.Kill(); Remove-NetIPAddress -IPAddress $next -Confirm:$false
+    try { $null = $u.Receive([ref]$from); "ok  the search asks $($near[1])" } catch { Wrong "the search does not ask $($near[1])" }
+    $u.Close(); $a.P.Kill(); Remove-NetIPAddress -IPAddress $near -Confirm:$false
 
     # The line that README-WINDOWS.txt gives for a file server.bat.
     $s = Start-Bat (Select-String "^ *(start qooked\.exe -dedicated.*)" "$game\README-WINDOWS.txt").Matches[0].Groups[1].Value; Answers "lqdm1 0/8" 60
@@ -452,10 +452,11 @@ public static class Con {
     Enter-Line $s "changelevel start"; $null = Await $a "Using protocol 999" 30; $null = Await $b "Using protocol 999" 30
     Enter-Line $s "net_messagetimeout 5"; Start-Sleep 3; $b.P.Kill(); Answers "start 1/8" 60
     if (Front $s.P) { Key 0x11, 0x43 }; Ends $s.P 30 0 "Ctrl+C"; Ends $a.P 30 0 "Stays"; $null = Await $a "^Server disconnected" 5; Sees $a 2
-    # By its own clock it has 20 turns in a second and sends as many messages. If it waits as Windows likes to, in steps of 16 ms, one in a
-    # hundred comes in time. Else it is nearly every one, and still one in ten on a computer that has more to do than it can.
-    $gaps = @(Gaps $a); $good = @($gaps | Where-Object { [Math]::Abs($_ - 50) -lt 1 }).Count; $text = "$good of $($gaps.Count) messages came 50 ms after the one before"
-    if ($gaps.Count -gt 100 -and $good -gt $gaps.Count / 20) { "ok  $text" } else { Wrong "the pace of the server: $text" }
+    # By its own clock it has 20 turns in a second and sends as many messages, so each comes 50 ms after the one before. If it waits as Windows
+    # likes to, in steps of 15.6 ms, half of them come after 47 or 62.5 ms, and few after 50. A busy computer delays them, too, but to any time.
+    $gaps = @(Gaps $a); function After($ms) { @($gaps | Where-Object { [Math]::Abs($_ - $ms) -lt 1 }).Count }
+    $good = After 50; $steps = (After 46.9) + (After 62.5); $text = "of $($gaps.Count) messages $good came 50 ms after the one before, $steps 47 or 62.5 ms"
+    if ($gaps.Count -gt 100 -and $good * 2 -gt $steps) { "ok  $text" } else { Wrong "the pace of the server: $text" }
 
     # A slip in the name of the map: the server says so and takes the map `start`. Commands come from a file, and after that from the window.
     Set-Content "$game\commands.txt" "echo This was in the file"; $s = Start-Bat "qooked.exe -dedicated 8 +map nowhere < commands.txt"
