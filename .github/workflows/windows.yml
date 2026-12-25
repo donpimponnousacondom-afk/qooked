@@ -13,7 +13,7 @@ on:
 permissions:
   contents: read
 env:
-  VERSION: 0.3.0-alpha.8
+  VERSION: 0.3.0-alpha.9
   # Nothing that was compiled before is used (anomalyco/blood#2519).
   BLOOD_QUERY_V2_COLD: 1
 
