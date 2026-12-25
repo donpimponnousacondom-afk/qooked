@@ -8,6 +8,9 @@
 #
 # The same files give the same archives, byte for byte, in a rehearsal and for a tag. A tag always builds them from nothing. If they
 # are then the ones that a rehearsal has tried, nobody waits for the same trial again.
+#
+# `overwrite` below is for a run that is repeated as a whole. Without it the artifact of the first attempt stays beside the new one, and which
+# of them a later job gets is a matter of luck.
 name: Release
 on:
   push:
@@ -76,6 +79,7 @@ jobs:
             dist
             pkg/plat/.deps/sdl3/licenses
           include-hidden-files: true
+          overwrite: true
           if-no-files-found: error
           retention-days: 7
 
@@ -101,7 +105,7 @@ jobs:
         # SDL3 picks AVX code by itself where there is a CPU for it, but this program calls nothing of SDL3 and so holds none of it.
         run: NO_AVX=1 tools/ci/check-linux-binary.sh dist/headless 2.31
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: try, path: dist, if-no-files-found: error, retention-days: 7 }
+        with: { name: try, path: dist, overwrite: true, if-no-files-found: error, retention-days: 7 }
 
   files:
     name: Shaders, skies, earlier rehearsal
@@ -127,7 +131,7 @@ jobs:
           echo "mark=$(tools/ci/proven.sh name release)" >> "$GITHUB_OUTPUT"
       # By its name a later run with the same files finds this one.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: "${{ steps.version.outputs.mark }}", path: dist/release.txt, if-no-files-found: error, retention-days: 14 }
+        with: { name: "${{ steps.version.outputs.mark }}", path: dist/release.txt, overwrite: true, if-no-files-found: error, retention-days: 14 }
       # The tag asks for the tests itself, and the last two run only for a tag and after a fault.
       - name: Has a rehearsal with the same files passed?
         id: rehearsal
@@ -150,6 +154,7 @@ jobs:
             dist
             assets/qooked/shaders
             assets/qooked/gfx/env
+          overwrite: true
           if-no-files-found: error
           retention-days: 7
 
@@ -201,10 +206,10 @@ jobs:
             echo "::warning::Run $RUN made other archives from the same files, so these are tried again"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: release, path: out, compression-level: 0, if-no-files-found: error, retention-days: 7 }
+        with: { name: release, path: out, overwrite: true, compression-level: 0, if-no-files-found: error, retention-days: 7 }
       # On its own, for the run that comes after this one.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: sums, path: dist/sums, if-no-files-found: error, retention-days: 14 }
+        with: { name: sums, path: dist/sums, overwrite: true, if-no-files-found: error, retention-days: 14 }
 
   # The longest trial, and all that needs a picture. It does not wait until everything is compressed: it plays from the tar that is
   # in the archive with LibreQuake, and `differ` compares the checksums of both.
@@ -257,7 +262,7 @@ jobs:
           docker exec -e HOME=/home/player desktop tools/release/try.sh game pictures
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.tar.outputs.tried == '' && always()
-        with: { name: window, path: pictures, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: window, path: pictures, overwrite: true, if-no-files-found: ignore, retention-days: 7 }
 
   try:
     name: Try on ${{ matrix.system }}, ${{ matrix.what }}
@@ -361,4 +366,11 @@ jobs:
           cd release
           early=()
           case $TAG in *-*) early=(--prerelease) ;; esac
-          gh release create "$TAG" --repo "$REPO" --verify-tag --draft "${early[@]}" --title "Qooked ${TAG#v}" --notes-file NOTES.md ./*.tar.gz SHA256SUMS
+          # What there is for this tag already, one line for each: `true` is a draft. gh would make a second one beside it without a word.
+          there=$(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .draft")
+          case $there in
+            "") gh release create "$TAG" --repo "$REPO" --verify-tag --draft "${early[@]}" --title "Qooked ${TAG#v}" --notes-file NOTES.md ./*.tar.gz SHA256SUMS ;;
+            # An earlier attempt has made it and then failed. The zip for Windows may be in it by now.
+            true) gh release upload "$TAG" --repo "$REPO" --clobber ./*.tar.gz SHA256SUMS ;;
+            *) echo "::error::$TAG is published already, or has more than one draft"; exit 1 ;;
+          esac
