@@ -313,7 +313,8 @@ fn Rig.watch_feet(mut r: Rig, org: q.Vec3, vel: q.Vec3, mt: i32) needs { std.sys
 
 /// Whether something may hold him on the spot: a field that pushes him against a wall, or a floor that moves the other way.
 fn Rig.held(r: Rig) -> bool {
-    let floor: q.Vec3 = r.g.sv.vm.v(r.g.sv.vm.u(ME, progs.E_GROUNDENTITY), progs.E_VELOCITY)
+    let on: u32 = r.g.sv.vm.u(ME, progs.E_GROUNDENTITY)
+    let floor: q.Vec3 = if on < r.g.sv.vm.num_edicts { r.g.sv.vm.v(on, progs.E_VELOCITY) } else { q.Vec3 {} }
     if floor.x != 0.0 || floor.y != 0.0 { return true }
     for e in 2..r.g.sv.vm.num_edicts {
         if !r.g.sv.vm.free[e] && r.class(e) == "trigger_push" && r.touching(e) { return true }

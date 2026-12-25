@@ -705,7 +705,7 @@ priv fn ink(u: Ui, pic: u32) -> (u32, u8) {
     (count, most)
 }
 
-test "a white number can be read on a white wall: right beside each digit it is more than half dark" {
+test "a white number can be read on a white wall: right beside each digit it is dark, and with large digits more than half" {
     provide { std.sys.Host } {
         let cx = test_ctx()?
         let u = game_ui(mut cx)

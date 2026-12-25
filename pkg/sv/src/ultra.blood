@@ -228,7 +228,7 @@ fn ultra_walk(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
     }
     if sv.vm.free[e] { return }
     if ent_flags(sv, e) & q.FL_ONGROUND == 0 || c >= sv.clients.len() { return }
-    let floor: u32 = sv.vm.u(e, progs.E_GROUNDENTITY)
+    let floor: u32 = ent_in(sv, e, progs.E_GROUNDENTITY)
     let height: f32 = sv.vm.v(floor, progs.E_ORIGIN).z
     if !was_on_ground {
         sv.clients[c].landed_at = sv.time

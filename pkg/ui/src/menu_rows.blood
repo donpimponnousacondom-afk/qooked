@@ -97,7 +97,7 @@ priv fn page_rows(page: Page) -> Vec<Row> {
         .Ultraqooked => [
             slider("Field of view", .UltraFov, 90.0, 130.0, 5.0, 0, "How wide you see in this mode, unless your own setting is wider.")
             slider("Speed opens view", .UltraFovSpeed, 0.0, 20.0, 2.0, 0, "So many degrees wider at full speed. 0 keeps the view as it is.")
-            slider("Sound of speed", .UltraRush, 0.0, 1.0, 0.1, 1, "Volume of the wind, the hops and the landings. 0 is off.")
+            slider("Sound of speed", .UltraRush, 0.0, 1.0, 0.1, 1, "Volume of the wind and of your own hops and landings. 0 is off.")
             switch_row("Speed display", .UltraSpeed, "Your speed in the corner while you hop faster than anybody runs.")
         ]
         .Mouse => [

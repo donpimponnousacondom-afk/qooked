@@ -12,10 +12,10 @@ What changed, for people who play Qooked and for those who build on it. The form
 ### Fixed
 
 - A thunderbolt fired under water with quad damage, beside a secret door that was still shut, ended the game with "Program error". Now it opens the door.
-- On a 240 Hz screen, the ferry of lq_e1m8 stopped under its passenger now and then, and cost him a few points of health.
-- With the largest menu size, the frame rate and the clock lay on the ammunition of the status bar.
+- The ferry of lq_e1m8 stopped under its passenger now and then, and cost him up to a quarter of his health. Quake itself does that too, at 60 pictures a second for example.
+- The frame rate and the clock lay on the ammunition of the status bar with the largest menu size, and in the styles "corners" and "minimal" on the bar that comes with the scores.
 - The signs that a page of the menu goes on lay on the values of its rows.
-- After playing with the mouse, the menu opened with its cursor on any row. Now it is the first one.
+- After playing with the mouse, the menu opened with its cursor on any row. Now it stays where you left it.
 - When somebody left a network game, the others read half a sentence too many.
 - ULTRAQOOKED: a jump through a window ended at its edge if it was deep behind it. You also slip round an edge now when the wall beside you is near, or when a bevelled step begins behind it.
 - ULTRAQOOKED: steep rocks are steep again. You glided up along them while you fell.
