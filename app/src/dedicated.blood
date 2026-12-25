@@ -98,8 +98,11 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
             let _ = plat.alert("Qooked", last_words[last_words.find("Host_Error") ?? 0..].trim())
         }
     }
-    // After the X of its window Windows ends a program as soon as it watches no longer, and calls that a failure. So this ends first.
-    if std.os.target() is .Windows { std.sys.Process.exit(code) }
+    if std.os.target() is .Windows {
+        plat.finish()
+        // After the X of its window Windows ends a program as soon as it watches no longer, and calls that a failure. So this ends first.
+        std.sys.Process.exit(code)
+    }
     std.sys.Signals.close(move watch) ?? ()
     code
 }
