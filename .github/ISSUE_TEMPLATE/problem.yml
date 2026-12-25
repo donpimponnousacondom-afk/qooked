@@ -44,5 +44,5 @@ body:
     id: log
     attributes:
       label: Text of the console
-      description: Start with `./qooked -condebug`, let it happen again and paste `~/.local/share/qooked/id1/qconsole.log`. On Windows paste `qooked.log` from `%APPDATA%\qooked`. A line with `blood trap:` is the most important one.
+      description: Start with `./qooked -condebug`, let it happen again and paste `~/.local/share/qooked/id1/qconsole.log`. On Windows paste `qooked.log` from `%APPDATA%\qooked`, or `server.log` if it was a server. A line with `blood trap:` is the most important one.
       render: text
