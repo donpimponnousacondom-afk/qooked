@@ -95,7 +95,7 @@ shaders/ (in downloads, or after tools/shaders.sh)
     DEALINGS IN THE SOFTWARE.
 
 The licence of the parts from LibreQuake (gfx/inv*_saw.lmp, gfx/ttl_main.lmp,
-gfx/sp_ultraqooked.lmp):
+gfx/sp_ultraqooked.lmp, the skins in textures/ that are made from its own):
 
     Copyright (c) 2019-2023 Contributors to the LibreQuake project.
     All rights reserved.
@@ -128,8 +128,9 @@ MDL format (tools/assets/anorms.txt, from Quake's anorms.h, GPL-2.0-or-later,
 Copyright (C) 1996-1997 Id Software, Inc.) and the compiler FTEQCC
 (https://github.com/fte-team/fteqw, GPL-2.0-or-later, only a build tool).
 
-textures/*.tga: new versions of a few walls and model skins of LibreQuake
-(https://github.com/lavenderdotpet/LibreQuake, BSD 3-Clause), made from its
-pictures with OpenAI's image model gpt-image-2.6-sunburst and then aligned and
-colour matched with the scripts in tools/textures. The files ending in _h.tga
-are height maps made the same way.
+textures/*.jpg: finer versions of the skins of the weapons that one holds and of the
+dog, made from the old skins: LibreQuake's (https://github.com/lavenderdotpet/LibreQuake,
+BSD-3-Clause, see below) and our own for the chainsaw. Each was made with OpenAI's image
+model gpt-image-2.6-sunburst and then aligned, colour matched and filled up beyond the
+edges of the model's pieces by scripts. By the contributors to Qooked; what comes from
+LibreQuake stays under its licence.

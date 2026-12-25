@@ -37,6 +37,9 @@ Keys
   Picture quality is in the menu under Options, Graphics, Quality. "Auto" finds out in the first seconds of play what
   your card can do.
 
+  This version has new, finer skins for your weapons and the dog. To see the old ones, open the console and type
+  r_newtextures 0 (1 brings the new ones back).
+
   The guide for players:  https://github.com/donpimponnousacondom-afk/qooked/blob/v@VERSION@/docs/playing.md
 
 

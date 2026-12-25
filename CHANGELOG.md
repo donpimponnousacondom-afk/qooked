@@ -4,6 +4,19 @@ What changed, for people who play Qooked and for those who build on it. The form
 
 ## [Unreleased]
 
+## [0.3.0-alpha-experimental.1] - 2026-12-25
+
+An experiment for Windows 11, not a step towards the next version: new, finer skins for the weapons that you hold and for the dog. For playing, take 0.3.0 alpha 10, whose settings and saved games go on working here.
+
+### Added
+
+- New skins for the weapons in your hand and for the dog, several times finer than the old ones. They were made from the old pictures with an image model and fitted by scripts.
+- The setting `r_newtextures`: 0 shows the old pictures, 1 (the default) the new ones.
+
+### Changed
+
+- Loading a map takes a moment longer, and the graphics card needs more memory, about 0.8 GB.
+
 ## [0.3.0-alpha.10] - 2026-12-25
 
 A trial version, for Linux and Windows 11. Games with others on Windows end as they should, and a server there goes on whatever happens in its window. Settings and saved games of 0.2.1 and of the other trial versions go on working.
@@ -154,6 +167,7 @@ The first version: all of Quake, for Linux.
 - You have no body of your own yet: you cast no shadow, and mirrors do not show you.
 - No replacement textures, no music as `.mp3`, `.flac` or `.opus`, no QuakeWorld.
 
+[0.3.0-alpha-experimental.1]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha-experimental.1
 [0.3.0-alpha.10]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.10
 [0.3.0-alpha.9]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.9
 [0.3.0-alpha.8]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.8
