@@ -156,8 +156,8 @@ jobs:
           git -C build/quakespasm checkout -q FETCH_HEAD
       - name: Both programs as server and as players
         run: DATA=~/.cache/qooked/librequake/full tools/ci/network.sh build/network
-      - name: Keep the logs
-        if: failure()
+      - name: Keep the logs, also when the second try of a game was good
+        if: failure() || hashFiles('build/network/second.txt') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: log-network, path: build/network, retention-days: 7 }
 
