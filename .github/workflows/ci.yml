@@ -127,11 +127,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - name: Begin to install packages
+        if: env.VULKAN == 'true'
+        run: tools/ci/apt.sh begin lavapipe
       - uses: ./.github/actions/setup
         with: { data: "true", sdl: "true", vulkan: "${{ env.VULKAN }}" }
       - name: Install lavapipe, compile the shaders
         if: env.VULKAN == 'true'
-        run: tools/ci/together.sh 'tools/ci/apt.sh lavapipe' tools/shaders.sh
+        run: tools/ci/together.sh 'tools/ci/apt.sh wait lavapipe' tools/shaders.sh
       - name: Test
         env: { GROUPS_HERE: "${{ matrix.groups }}" }
         run: |
@@ -182,6 +185,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - name: Begin to install packages
+        run: tools/ci/apt.sh begin gl
       - uses: ./.github/actions/setup
         with: { data: "true", sdl: "true", vulkan: "true" }
       - name: Build both programs, QuakeSpasm from its source
@@ -189,7 +194,7 @@ jobs:
           mkdir -p build/mpcheck
           # Of OpenGL only the headers: the server draws nothing.
           tools/ci/together.sh 'blood build --release qooked.mp.main -o build/mpcheck/mp' '
-            tools/ci/apt.sh gl
+            tools/ci/apt.sh wait gl
             git init -q build/quakespasm
             git -C build/quakespasm fetch -q --depth 1 https://github.com/sezero/quakespasm 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f
             git -C build/quakespasm checkout -q FETCH_HEAD
@@ -219,11 +224,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - name: Begin to install packages
+        run: tools/ci/apt.sh begin lavapipe desktop
       - uses: ./.github/actions/setup
         with: { data: "true", sdl: "true", vulkan: "true" }
       - name: Install a desktop and lavapipe, compile the shaders, build the game
         run: |
-          tools/ci/together.sh 'tools/ci/apt.sh lavapipe desktop' tools/shaders.sh \
+          tools/ci/together.sh 'tools/ci/apt.sh wait lavapipe desktop' tools/shaders.sh \
             'blood build qooked.main --release -o build/qooked'
       - name: Play
         env: { PARTS: "${{ matrix.parts }}" }
@@ -252,11 +259,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - name: Begin to install packages
+        run: tools/ci/apt.sh begin lavapipe
       - uses: ./.github/actions/setup
         with: { data: "true", sdl: "true", vulkan: "true" }
       - name: Install lavapipe, compile the shaders, build the program that draws a game into files
         run: |
-          tools/ci/together.sh 'tools/ci/apt.sh lavapipe' tools/shaders.sh \
+          tools/ci/together.sh 'tools/ci/apt.sh wait lavapipe' tools/shaders.sh \
             'blood build qooked.film.main --release -o build/film'
       # Any message of the validation layer ends it with an error, and so does a layer that is not there.
       - name: Draw, with the validation layer
