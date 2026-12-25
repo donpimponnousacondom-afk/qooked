@@ -561,8 +561,6 @@ bind F7 "vid_width $($screen.Width); vid_height $($screen.Height); vid_fullscree
 }
 if ($Part -eq "measure") {
     $report = "$home_\id1\measure\report.txt"
-    # The demo lasts 47 seconds on every computer, and how fast this driver draws is of no interest. Without its optimizer it begins sooner.
-    $env:GALLIVM_PERF = "nopt"
     $bat = Start-Process "$game\measure.bat" -ArgumentList "-window", "-width", "320", "-height", "200" -PassThru; $null = $bat.Handle
     for ($s = 0; $s -lt 300 -and !(Test-Path $report) -and !$bat.HasExited; $s += 2) { Start-Sleep 2 }
     "the first report after $s seconds"
