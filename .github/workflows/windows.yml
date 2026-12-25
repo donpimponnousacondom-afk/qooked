@@ -2,6 +2,7 @@
 #
 # Every push to project/windows builds and tries it. It is published as a pre-release only when the message of the last commit
 # holds [publish], or when somebody starts this workflow by hand with "publish". For the next version change VERSION below.
+# docs/releasing.md says how it meets the archives for Linux.
 name: Windows
 on:
   push:
@@ -144,7 +145,7 @@ jobs:
     needs: [pack, try]
     if: github.event_name == 'push' && contains(github.event.head_commit.message, '[publish]') || inputs.publish
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     permissions:
       contents: write
     steps:
@@ -160,6 +161,13 @@ jobs:
           (cd zip && sha256sum -c ./*.sha256)
           { cat tools/release/windows/NOTES.md; printf '\nBuilt from commit %s by [this run](%s).\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             printf '\nSHA-256 of the zip: `%s`\n' "$(cut -d' ' -f1 zip/*.sha256)"; } > notes.md
+          # When there is a tag, release.yml makes a draft with the archives for Linux. It may need longer than we do, and half a release
+          # must not get out.
+          there=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -qx "refs/tags/$tag" <<< "$there"; then
+            for _ in $(seq 50); do gh release view "$tag" > /dev/null 2>&1 && break; sleep 30; done
+            gh release view "$tag" > /dev/null || { echo "::error::$tag has no draft"; exit 1; }
+          fi
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" zip/*.zip zip/*.sha256 --clobber
             gh release edit "$tag" --notes-file notes.md

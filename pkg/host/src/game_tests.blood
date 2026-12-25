@@ -213,6 +213,18 @@ test "the picture that says loading goes away, also when no server answers" {
     }
 }
 
+test "a server without a screen does not say after every change of map that loading failed" {
+    provide { std.sys.Host } {
+        let g: Game = game_with(["start", "lq_e0m4"], ["-dedicated", "2"])?
+        for order in ["changelevel lq_e0m4\n", "restart\n", "map start\n"] {
+            g.cx.cmd.add(order)
+            let text: str = frames(mut g, 61 * 72, false)
+            assert g.sv.active && !g.ui.loading && !text.contains("load failed.")
+        }
+        assert g.sv.name == "start"
+    }
+}
+
 test "a server without a screen starts its map again in another game, or the one that was typed" {
     provide { std.sys.Host } {
         for typed in ["", "; map lq_e0m4"] {
