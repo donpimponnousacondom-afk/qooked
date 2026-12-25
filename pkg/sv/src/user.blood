@@ -115,7 +115,7 @@ fn water_move(cx: q.Ctx, mut sv: Server, e: u32, cmd: q.UserCmd) {
     let r = axes.right
     let wish = q.v3(f.x * cmd.forwardmove + r.x * cmd.sidemove, f.y * cmd.forwardmove + r.y * cmd.sidemove, f.z * cmd.forwardmove + r.z * cmd.sidemove)
     if cmd.forwardmove == 0.0 && cmd.sidemove == 0.0 && cmd.upmove == 0.0 { wish.z -= 60.0 } else { wish.z += cmd.upmove }
-    let maxspeed: f32 = cx.cv.f(.SvMaxspeed)
+    let maxspeed: f32 = max_speed(cx, sv)
     let wishspeed: f32 = wish.length()
     if wishspeed > maxspeed {
         wish = wish.scale(maxspeed / wishspeed)
@@ -163,7 +163,7 @@ fn noclip_move(cx: q.Ctx, mut sv: Server, e: u32, cmd: q.UserCmd) {
     let vel = q.v3(f.x * cmd.forwardmove + r.x * cmd.sidemove, f.y * cmd.forwardmove + r.y * cmd.sidemove, f.z * cmd.forwardmove + r.z * cmd.sidemove)
     // Doubled to match the speed of running.
     vel.z += cmd.upmove * 2.0
-    let maxspeed: f32 = cx.cv.f(.SvMaxspeed)
+    let maxspeed: f32 = max_speed(cx, sv)
     if vel.length() > maxspeed {
         let _ = vel.normalize()
         vel = vel.scale(maxspeed)
@@ -185,13 +185,19 @@ fn air_move(cx: q.Ctx, mut sv: Server, e: u32, cmd: q.UserCmd, onground: bool) {
     let wishvel = q.v3(f.x * fmove + r.x * smove, f.y * fmove + r.y * smove, up)
     let wishdir = wishvel
     let wishspeed: f32 = wishdir.normalize()
-    let maxspeed: f32 = cx.cv.f(.SvMaxspeed)
+    let maxspeed: f32 = max_speed(cx, sv)
     if wishspeed > maxspeed {
         wishvel = wishvel.scale(maxspeed / wishspeed)
         wishspeed = maxspeed
     }
     if movetype == q.MOVETYPE_NOCLIP.to_f32() {
         sv.vm.set_v(e, progs.E_VELOCITY, wishvel)
+    } else if sv.ultraqooked {
+        if !onground { ultra_air(cx, mut sv, e, cmd, wishspeed, wishdir) }
+        else if !ultra_hop(cx, mut sv, e, wishspeed, wishdir) {
+            if !ultra_fresh(sv, e - 1) { user_friction(cx, mut sv, e) }
+            accelerate(cx, mut sv, e, wishspeed, wishdir)
+        }
     } else if onground {
         user_friction(cx, mut sv, e)
         accelerate(cx, mut sv, e, wishspeed, wishdir)
@@ -209,7 +215,7 @@ pub fn client_think(cx: q.Ctx, mut sv: Server, c: u32) {
     drop_punch_angle(cx, mut sv, e)
     if sv.vm.f(e, progs.E_HEALTH) <= 0.0 { return }
 
-    let cmd: q.UserCmd = sv.clients[c].cmd
+    let cmd: q.UserCmd = wanted_move(sv, c)
     let v_angle = sv.vm.v(e, progs.E_V_ANGLE).add(sv.vm.v(e, progs.E_PUNCHANGLE))
     let angles = sv.vm.v(e, progs.E_ANGLES)
     angles.z = calc_roll(cx, angles, sv.vm.v(e, progs.E_VELOCITY)) * 4.0
