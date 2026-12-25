@@ -182,6 +182,7 @@ enum Mood {
     /// Everything has happened when the call returns, as on Windows.
     AtOnce
     /// SDL as it is on Wayland: it counts in units, whatever the scale of the screen. How many pixels go into one it measures, in whole pixels.
+    /// The desktop is Weston, and makes no window small that has not shown a picture since it came out of the whole screen.
     Wayland
     /// It gives only even numbers.
     Rounds
@@ -206,6 +207,8 @@ struct Invented {
     /// The size without whole screen and maximizing.
     size: [u32; 2] = [0, 0]
     maximized: bool = false
+    /// It has shown a picture since it came out of the whole screen.
+    shown: bool = true
     now: u64 = 5_000_000_000
     awake: u64 = 0
     slow: u64 = 0
@@ -259,6 +262,7 @@ fn Invented.work(mut s: Invented) {
             }
             .Leave => if s.i.fullscreen {
                 s.i.fullscreen = false
+                s.shown = false
                 // On X11 it may say only later that it is maximized as well.
                 if s.mood != .Fair { s.i.maximized = s.maximized }
                 s.then(at, .Shrink)
@@ -294,7 +298,7 @@ layer Moody: plat.Host, Desktop {
     let state: std.sync.Shared<std.sync.Mutex<Invented>> = std.sync.Shared.new_mutex<Invented>(nothing_yet())
 
     fn begin(m: Mode, scale: f32, mood: Mood) { std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| { s = desktop(m, scale, mood) }) }
-    fn pass(ms: u64) { std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| { s.now += ms * 1_000_000 }) }
+    fn pass(ms: u64) { std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| { s.now += ms * 1_000_000; s.shown = true }) }
     fn doze(ms: u64) {
         std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| {
             s.awake = s.now + ms * 1_000_000
@@ -366,7 +370,7 @@ layer Moody: plat.Host, Desktop {
         std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| {
             s.asked.push("small ")
             s.work()
-            if s.i.maximized { s.order(.Restore) }
+            if s.i.maximized && (s.shown || s.mood != .Wayland) { s.order(.Restore) }
             s.wait()
         })
     }
@@ -400,7 +404,7 @@ layer Moody: plat.Host, Desktop {
     fn set_clipboard(_text: str) {}
     fn save_dir(_org: str, _app: str) -> str { "" }
     fn program_dir() -> str { "" }
-    fn drivers() -> str { std.sync.Shared.with_mutex<Invented, str>(state, |mut s: Invented| -> str { if s.mood == .AtOnce { "windows/none" } else { "x11/none" } }) }
+    fn drivers() -> str { std.sync.Shared.with_mutex<Invented, str>(state, |mut s: Invented| -> str { match s.mood { .AtOnce => "windows/none", .Wayland => "wayland/none", _ => "x11/none" } }) }
 }
 
 fn nothing_yet() -> Invented { Invented {} }
@@ -540,7 +544,7 @@ test "a maximized window gets the size that was applied, however long the deskto
                     assert d.keeps("1920 1050 1", 1000)?
                     Desktop.doze(ms)
                     d.applies(800, 600, 0)
-                    if ms == 0 { assert d.keeps("800 600 0", 200)? && Desktop.window() == "800x600" }
+                    if ms == 0 { assert d.keeps("800 600 0", if mood == .Fair { 200u64 } else { 600 })? && Desktop.window() == "800x600" }
                     assert d.keeps("800 600 0", ms + 1000)? && Desktop.window() == "800x600"
                     // The same if the whole screen came before the desktop had made it small.
                     d.maximizes()?

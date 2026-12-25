@@ -258,8 +258,9 @@ priv fn Desk.ask(mut d: Desk) -> bool needs { plat.Host } {
     d.wish.due = now + HALF_SECOND
     if turn { if d.wish.asked <= MODE_QUESTIONS { d.turn() } }
     else if i.maximized {
-        // Once for each wish is enough, for SDL brings the window to the front with it.
-        if d.wish.asked == 1 || !d.wish.shrinks { d.wish.shrinks = true; plat.Host.restore() ?? () }
+        // On X11 once for each wish has to do, for SDL brings the window to the front with it. Weston drops the question if the window has not
+        // shown a picture since it came out of the whole screen.
+        if d.wish.asked == 1 || !d.wish.shrinks || plat.Host.drivers().starts_with("wayland/") { d.wish.shrinks = true; plat.Host.restore() ?? () }
     } else if !d.wish.answered || d.wish.sizes.is_empty() {
         // After an answer one more question is enough, and then only the time passes, for the desktop may be slow.
         if d.wish.sizes.is_empty() || !same(d.wish.sizes[d.wish.sizes.len() - 1], want) { d.wish.sizes.push(want) }
