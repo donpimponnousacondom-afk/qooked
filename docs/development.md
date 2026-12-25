@@ -225,7 +225,7 @@ Look at the pictures at full size before you call something good. `--validate` t
 
 **QuakeC**
 
-The game code is in `qc/`, LibreQuake's with our chainsaw and two repairs. `tools/assets/build_progs.sh` compiles it to `assets/qooked/progs.dat` with FTEQCC, which it fetches. Commit both together: CI compiles it again and compares. Mark every change to a file of LibreQuake with `// QOOKED`.
+The game code is in `qc/`, LibreQuake's with our chainsaw, room for a party in coop, and a few repairs. `tools/assets/build_progs.sh` compiles it to `assets/qooked/progs.dat` with FTEQCC, which it fetches. Commit both together: CI compiles it again and compares. Mark every change to a file of LibreQuake with `// QOOKED`.
 
 ## Good manners
 

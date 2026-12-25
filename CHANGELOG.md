@@ -11,16 +11,18 @@ What changed, for people who play Qooked and for those who build on it. The form
 
 ### Fixed
 
-- A thunderbolt fired under water with quad damage, beside a secret door that was still shut, ended the game with "Program error". Now it opens the door.
+- Coop: in a map with a single starting place, as lq_e0m1 is, everybody died on arrival, and again when two came back in the same moment. Whoever finds his place taken now stands beside it. Eight players have room in every map.
+- A thunderbolt fired under water with quad damage, beside a secret door that was still shut, ended the game with "Program error". Now it opens the door, also in games that you saved before.
 - The ferry of lq_e1m8 stopped under its passenger now and then, and cost him up to a quarter of his health. Quake itself does that too, at 60 pictures a second for example.
 - The frame rate and the clock lay on the ammunition of the status bar with the largest menu size, and in the styles "corners" and "minimal" on the bar that comes with the scores.
 - The signs that a page of the menu goes on lay on the values of its rows.
 - After playing with the mouse, the menu opened with its cursor on any row. Now it stays where you left it.
-- When somebody left a network game, the others read half a sentence too many.
+- When somebody left a network game, the others read half a sentence too many, and whoever his last rocket still hit was killed by nobody. Now it was someone.
 - ULTRAQOOKED: a jump through a window ended at its edge if it was deep behind it. You also slip round an edge now when the wall beside you is near, or when a bevelled step begins behind it.
 - ULTRAQOOKED: steep rocks are steep again. You glided up along them while you fell.
 - ULTRAQOOKED: the view goes down in time before a beam that you reach while you still rise.
 - ULTRAQOOKED: whoever held jump on a lift that goes down lost health with every hop.
+- ULTRAQOOKED: whoever held jump under a leaning wall grunted up to 22 times a second.
 - ULTRAQOOKED: the shots of the moving laser guns in lq_e4m1 came out of the wall beside them.
 - ULTRAQOOKED: the speed counter can be read over lava too.
 - ULTRAQOOKED: Online, Start Game begins with the mode and the number of players of the game that you are in.

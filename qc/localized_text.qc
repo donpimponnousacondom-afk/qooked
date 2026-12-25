@@ -113,7 +113,7 @@
 ==============================================================================*/
 
 #define LOC_ITEM_PICKUP_NORMAL			"You got "
-#define LOC_ITEM_PICKUP_HEALTH			"You receieve "
+#define LOC_ITEM_PICKUP_HEALTH			"You receive "	// QOOKED: was "You receieve "
 #define LOC_ITEM_PICKUP_ADD_HEALTH  	" additional health"
 
 #define LOC_ITEM_FROM_BACKPACK			" from a backpack"  // Unused..

@@ -91,7 +91,10 @@ void(entity targ, entity attacker) Killed =
 
 	if (self.movetype == MOVETYPE_PUSH || self.movetype == MOVETYPE_NONE)
 	{	// doors, triggers, etc
-		self.th_die ();
+		if (self.th_die)
+			self.th_die ();
+		else if (self.th_pain)	// QOOKED: a secret door in a game that was saved before it had a th_die
+			self.th_pain (attacker, 0);
 		self = oself;
 
 		return;
