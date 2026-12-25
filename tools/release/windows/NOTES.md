@@ -1,22 +1,37 @@
 **This is an alpha, made for testing. Expect faults.**
 
-Qooked is Quake (1996), ported to the programming language [Blood](https://blood-lang.org), with ray traced light, HDR and a chainsaw. The zip holds everything: the game and the free game data of [LibreQuake](https://github.com/lavenderdotpet/LibreQuake).
+Qooked is Quake (1996), ported to the programming language [Blood](https://blood-lang.org), with ray traced light, HDR and a chainsaw.
 
-### New in alpha 4
+| You have | Your file (under "Assets") |
+|---|---|
+| Windows 11 | `qooked-v0.3.0-alpha.7-windows-x64.zip` |
+| Linux | `qooked-0.3.0-alpha.7-linux-x86_64-librequake.tar.gz` |
+| Linux, and your own data of Quake | `qooked-0.3.0-alpha.7-linux-x86_64.tar.gz` |
 
-- More than 150 repairs from a review of the whole program: saved games, menus, key bindings, settings, demos, music, network games, mirrors and shadows after a change of settings, and the end of a program that is closed while it loads.
-- An even pace on fast screens: with 75, 144 or 240 pictures a second the game now keeps the best rhythm.
-- One sees more under water. Dark corners get more light from the walls around them, and rough metal mirrors as brightly as it should.
-- A server or a demo from a stranger can no longer change your settings, keys and files.
-- `measure.bat` now also says how long your processor needs for a frame.
-- Since alpha 3 the game starts faster: several processor cores translate the shaders, and the result is kept in `shaders.bin` for the next start.
+The first two hold everything: the game and the free game data of [LibreQuake](https://github.com/lavenderdotpet/LibreQuake).
 
-### What you need
+### New in alpha 7: ULTRAQOOKED
 
-- Windows 11, 64 bit, and a processor with AVX2
-- a graphics card with a current driver that knows Vulkan 1.3. Ray traced light needs an NVIDIA RTX, AMD Radeon RX 6000, Intel Arc or something newer. Other cards play with the original light maps.
+A second mode, faster than the game of 1996 ever was. The normal game stays as it is. Watch the [trailer](https://github.com/donpimponnousacondom-afk/qooked/releases/download/v0.3.0-alpha.7/ULTRAQOOKED-trailer.mp4) (56 seconds, 189 MB).
 
-### Start
+**Alone:** Solo, ULTRAQOOKED. **With others:** Online, Start Game, and there the row "Mode".
+
+- You run half as fast again. **Hold jump**, and you hop through the rooms without losing speed, a little faster with every hop. Strafe while you turn, as in Counter-Strike 1.6, and you pass 1000.
+- Stairs, door frames, low beams and slopes do not stop you. Doors, lifts and trains keep up with you.
+- A view of 105 degrees that opens with speed, wind and hops that you hear, and a counter that shows how fast you hop. At the exit of a level it shows your highest speed.
+- Nine electro and techno songs. They go round without a seam, and go on when you die.
+- Options, ULTRAQOOKED has its settings: field of view, sound of speed, counter.
+- Saved games and demos know their mode.
+
+Also new, for both modes: the chainsaw has a deeper voice, and no more holes in it when its chain is in flesh.
+
+Weapons and monsters are still those of the normal game. We would like to hear from you: Is it fast enough? Where do you get stuck? Which songs do you want to hear again, and which not? They were made by measurement, and nobody has listened to all of them yet.
+
+Your settings and saved games of older versions go on working.
+
+### Start on Windows
+
+You need Windows 11, 64 bit, a processor with AVX2, and a graphics card with a current driver that knows Vulkan 1.3. Ray traced light needs an NVIDIA RTX, AMD Radeon RX 6000, Intel Arc or something newer. Other cards play with the original light maps.
 
 1. Download the zip and unpack all of it into one folder.
 2. Double click `qooked.exe`.
@@ -24,16 +39,26 @@ Qooked is Quake (1996), ported to the programming language [Blood](https://blood
 
 If Windows says that `VCRUNTIME140.dll` is missing, install <https://aka.ms/vs/17/release/vc_redist.x64.exe>. The first start takes longer, because the graphics driver translates the shaders.
 
-WASD and the mouse, Escape for the menu, the key left of 1 for the console, key 1 for the chainsaw and again for the axe. The picture quality is in the menu under Options, Graphics, Quality.
+### Start on Linux
+
+You need a 64-bit system from 2020 or later and the same kind of graphics card. Unpack the archive and start `./qooked` in its folder. `README.txt` there says the rest.
+
+### Keys
+
+WASD and the mouse, Space to jump, Escape for the menu, the key left of 1 for the console, key 1 for the chainsaw and again for the axe. The picture quality is in the menu under Options, Graphics, Quality.
 
 ### How fast is your card?
 
-Update the graphics driver, double click `measure.bat` and wait about five minutes with the window in front: the game plays a demo at all five levels of quality. Then send us the folder that it opens. It holds a report, pictures and the log.
+On Windows: update the graphics driver, double click `measure.bat` and wait about five minutes with the window in front. The game plays a demo at all five levels of quality. Then send us the folder that it opens. It holds a report, pictures and the log.
 
 ### Something is wrong?
 
-Please [report it](https://github.com/donpimponnousacondom-afk/qooked/issues) with the name of your graphics card and the file `qooked.log`. Press Windows+R and open `%APPDATA%\qooked`: it is there, with your settings and saved games in the folder `id1`.
+Please [report it](https://github.com/donpimponnousacondom-afk/qooked/issues) with the name of your graphics card and the log. On Windows it is `qooked.log` in `%APPDATA%\qooked` (press Windows+R and open that); your settings and saved games are there too, in the folder `id1`.
 
 ### What was checked
 
-It was built on a Windows computer of GitHub and started there with a software driver for Vulkan, which draws on the processor: the title and its demos, a map, screenshots, a saved game, settings kept for the next start, the messages when something is missing, and the first level of `measure.bat` in a small window. Nobody listened to the sound. The renderer also ran on two rented server cards under Linux, an NVIDIA L4 and an RTX PRO 6000 (the same generation as the GeForce RTX 50 series), in all five levels of quality and without a complaint of Vulkan's validation layer. **We did not start it on a real graphics card under Windows ourselves.** The test suites were not run on Windows. Servers without a window and games over the network were not tried on Windows.
+**Linux:** all tests, the comparison with the C program of 1996 for the normal game, network games of both modes, also with players who use QuakeSpasm, and the archives on two bare systems.
+
+**Windows:** the game was built on a Windows computer of GitHub and started there with a software driver for Vulkan, which draws on the processor: the title and its demos, a map, ULTRAQOOKED from the menu with hops and its music, screenshots, saved games, settings kept for the next start, other sizes of the window and the whole screen with real keys, the messages when something is missing, and the first level of `measure.bat` in a small window. The test suites were not run on Windows. Servers without a window and games over the network were not tried there.
+
+The renderer also ran on two rented server cards under Linux, an NVIDIA L4 and an RTX PRO 6000 (the same generation as the GeForce RTX 50 series). **We did not start it on a player's graphics card ourselves,** and nobody has listened to the sound from start to end.

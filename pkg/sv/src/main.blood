@@ -126,6 +126,8 @@ pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {
     let skill: i32 = (cx.cv.f(.Skill).to_f64() + 0.5).to_i32()
     sv.skill = if skill < 0 { 0 } else if skill > 3 { 3 } else { skill }
     cx.cv.set_f(.Skill, sv.skill.to_f32())
+    sv.ultraqooked = cx.cv.on(.Ultraqooked)
+    cx.cv.set(.Ultraqooked, if sv.ultraqooked { "1" } else { "0" })
 
     clear_map(mut sv)
     fit_clients(mut sv)

@@ -171,7 +171,7 @@ priv fn rows_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
     let page: Page = u.menu.page
     m_head(mut cx, mut u, mut out, k, "gfx/p_option.lmp")
     let name: str = match page {
-        .Video => "Video", .Graphics => "Graphics", .Sound => "Sound", .Game => "Game", .Mouse => "Mouse and gamepad", _ => ""
+        .Video => "Video", .Graphics => "Graphics", .Sound => "Sound", .Game => "Game", .Ultraqooked => "ULTRAQOOKED", .Mouse => "Mouse and gamepad", _ => ""
     }
     m_mid(mut out, k, 34.0, name, true)
     let count: i32 = u.menu.rows.len().to_i32()

@@ -1,0 +1,825 @@
+// The counter of ULTRAQOOKED (speed.blood): when it is there, what it says, how it looks, and that it never stands on anything else.
+namespace ui
+
+/// A player of the mode with a bit of everything, in the air at this speed.
+priv fn hopping_client(speed: f32) -> cl.Client {
+    let c = rich_client()
+    c.st.ultraqooked = true
+    at_speed(mut c, speed)
+    c
+}
+/// Over the ground so fast, whatever he does upwards. The client also keeps the highest speed of a level (pkg/cl/src/rush.blood).
+priv fn at_speed(mut c: cl.Client, speed: f32) {
+    c.st.velocity = q.v3(speed * 0.6, speed * -0.8, 140.0)
+    c.st.top_speed = std.f32.max(c.st.top_speed, speed)
+}
+
+/// The counter as it was drawn: its letters with the dark under them in the order they came, of these the digits from the right and "U/S" or
+/// "TOP", the five pieces of the bar, and all that is not the counter.
+struct Counter {
+    letters: Vec<q.Quad> = []
+    text: str = ""
+    digits: Vec<q.Quad> = []
+    word: u64 = UNIT
+    unit: q.Quad = q.Quad { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    bar: Vec<q.Quad> = []
+    others: Vec<q.Quad> = []
+    pieces: u64 = 0
+}
+
+priv fn counter_of(u: Ui, quads: Vec<q.Quad>) -> Option<Counter> {
+    let out: Counter = Counter {}
+    let last: u64 = 0
+    for i in 0..quads.len() {
+        let d: q.Quad = quads[i]
+        if d.pic != q.NO_PIC && u.pics[d.pic.to_u64()].name == "speed" {
+            last = i
+            out.pieces += 1
+            out.letters.push(d)
+            for set in u.speed.sets {
+                for n in 0..set.letters.len() {
+                    if set.letters[n] != d.pic { continue }
+                    if n >= UNIT { out.word = n; out.unit = d } else {
+                        out.digits.push(d)
+                        out.text = "$n${out.text}"
+                    }
+                }
+            }
+        } else if out.pieces > 0 && i <= last + 5 {
+            out.bar.push(d)
+            out.pieces += 1
+        } else { out.others.push(d) }
+    }
+    if out.pieces == 0 { .None } else { .Some(out) }
+}
+/// One more picture, and the counter in it.
+priv fn next_counter(mut cx: q.Ctx, mut u: Ui, c: cl.Client) -> Option<Counter> {
+    let out: Vec<q.Quad> = []
+    frames(mut cx, mut u, c, mut out, 1)
+    counter_of(u, out)
+}
+struct NoCounter {}
+priv fn see(mut cx: q.Ctx, mut u: Ui, c: cl.Client) -> Counter fails { NoCounter } { next_counter(mut cx, mut u, c) ?? fail NoCounter {} }
+
+priv fn game_ui(mut cx: q.Ctx) -> Ui {
+    let u = Ui.new(mut cx)
+    u.dest = .Game
+    cx.frametime = 1.0 / 60.0
+    u
+}
+
+test "the counter comes with the first hop that beats running, and goes when the hopping is over" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        let c = hopping_client(480.0)
+        // Standing, running, a quick turn on the ground, a jump at the speed of running.
+        for (speed, ground) in [(0.0f32, true), (480.0, true), (590.0, true), (480.0, false), (499.0, false)] {
+            at_speed(mut c, speed)
+            c.st.onground = ground
+            for _ in 0u32..90 { assert next_counter(mut cx, mut u, c).is_none() }
+        }
+        // The first hop: 529 units a second. It is there at once and does not go between two hops.
+        at_speed(mut c, 529.0)
+        c.st.onground = false
+        let first: Counter = see(mut cx, mut u, c)?
+        assert first.text == "528" || first.text == "529"
+        assert first.digits[0].color >> 24 == 255
+        for i in 0u32..240 {
+            c.st.onground = i % 43 < 3
+            assert next_counter(mut cx, mut u, c).is_some()
+        }
+        // He runs on over the ground: it stays for a second, fades and is gone. Turns on the ground do not bring it back.
+        c.st.onground = true
+        at_speed(mut c, 590.0)
+        let there: u32 = 0
+        let whole: u32 = 0
+        for _ in 0u32..180 {
+            let .Some(s) = next_counter(mut cx, mut u, c) else { continue }
+            there += 1
+            if s.digits[0].color >> 24 == 255 { whole += 1 }
+        }
+        assert whole > 60 && whole < 80 && there > whole + 15 && there < 110
+    }
+}
+
+test "only who plays the mode sees the counter" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        let c = hopping_client(900.0)
+        assert next_counter(mut cx, mut u, c).is_some()
+        // The normal game does not even draw its letters.
+        let normal = hopping_client(900.0)
+        normal.st.ultraqooked = false
+        let fresh = game_ui(mut cx)
+        let pictures: u64 = fresh.pics.len()
+        assert next_counter(mut cx, mut fresh, normal).is_none() && fresh.pics.len() == pictures
+        cx.cv.set(.UltraSpeed, "0")
+        assert next_counter(mut cx, mut fresh, c).is_none() && fresh.pics.len() == pictures
+        assert next_counter(mut cx, mut u, c).is_none()
+        cx.cv.set(.UltraSpeed, "1")
+        assert next_counter(mut cx, mut u, c).is_some()
+        // The dead, and who has reached the exit, also with the console open.
+        c.st.stats[q.STAT_HEALTH.to_u64()] = 0
+        assert next_counter(mut cx, mut u, c).is_none()
+        c.st.stats[q.STAT_HEALTH.to_u64()] = 1
+        assert next_counter(mut cx, mut u, c).is_some()
+        // A console that he has opened himself.
+        u.con.came_alone = false
+        for kind in [1i32, 2] {
+            c.st.intermission = kind
+            for dest in [KeyDest.Game, .Console, .Message] {
+                u.dest = dest
+                // At the exit there is another number, his highest.
+                let s: Option<Counter> = next_counter(mut cx, mut u, c)
+                assert if kind == 1 && dest == .Game { s is .Some(top) && top.word == TOP } else { s.is_none() }
+            }
+        }
+        c.st.intermission = 0
+        u.dest = .Game
+        u.con.height = 0.0
+        assert next_counter(mut cx, mut u, c).is_some()
+        // Behind a menu, the scores, a question, the plaque of a map that loads, and without a world.
+        assert menu_open(mut cx, mut u, c, "menu_options") && next_counter(mut cx, mut u, c).is_none()
+        menu_close(mut u)
+        assert next_counter(mut cx, mut u, c).is_some()
+        u.con.showscores = true
+        assert next_counter(mut cx, mut u, c).is_none()
+        u.con.showscores = false
+        ask(mut u, "Are you sure?", "quit")
+        assert next_counter(mut cx, mut u, c).is_none()
+        u.con.ask_text = ""
+        u.loading = true
+        assert next_counter(mut cx, mut u, c).is_none()
+        u.loading = false
+        c.cls.signon = 2
+        assert next_counter(mut cx, mut u, c).is_none()
+        c.cls.signon = 4
+        u.con.height = 0.0
+        assert next_counter(mut cx, mut u, c).is_some()
+        // A demo knows how fast its player was, and who types a message goes on playing.
+        c.cls.playing = true
+        assert next_counter(mut cx, mut u, c).is_some()
+        c.cls.playing = false
+        u.dest = .Message
+        assert next_counter(mut cx, mut u, c).is_some()
+        // The open console leaves the lower half of the window free, and the counter with it, but it is never behind the console.
+        u.dest = .Console
+        for _ in 0u32..100 { let _ = next_counter(mut cx, mut u, c) }
+        assert u.con.height == u.h / 2.0 && next_counter(mut cx, mut u, c).is_some()
+        resize(mut cx, mut u, 1280.0, 240.0)
+        cx.cv.set(.ScrSbarscale, "4")
+        cx.cv.set(.Viewsize, "120")
+        for _ in 0u32..100 { let _ = next_counter(mut cx, mut u, c) }
+        assert next_counter(mut cx, mut u, c).is_none()
+        u.dest = .Game
+        for _ in 0u32..100 { let _ = next_counter(mut cx, mut u, c) }
+        assert next_counter(mut cx, mut u, c).is_some()
+    }
+}
+
+test "no number of an old hop stands in the next level, in a loaded game or in a new life" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        for what in ["a demo goes on in the next level", "a saved game", "a gate", "a question", "the scores", "the end", "a death"] {
+            for wait in [0u32, 1, 10, 90] {
+                // Everything but a demo has at least one picture in between.
+                if (wait == 0) != what.starts_with("a demo") { continue }
+                let c = hopping_client(900.0)
+                for _ in 0u32..30 { assert next_counter(mut cx, mut u, c) is .Some(s) && s.word == UNIT }
+                if what == "a saved game" || what == "a gate" { u.loading = true }
+                if what == "a gate" { c.cls.signon = 0 }
+                if what == "a question" { ask(mut u, "Are you sure?", "load quick") }
+                if what == "the scores" { c.st.intermission = 1 }
+                if what == "the end" { c.st.intermission = 2 }
+                if what == "a death" { c.st.stats[q.STAT_HEALTH.to_u64()] = 0 }
+                for _ in 0..wait { if next_counter(mut cx, mut u, c) is .Some(s) { assert what == "the scores" && s.word == TOP } }
+                u.loading = false
+                u.con.ask_text = ""
+                // He stands and looks around.
+                let next = hopping_client(0.0)
+                next.st.onground = true
+                if what == "a death" { next.st.top_speed = c.st.top_speed }
+                let old: u32 = 0
+                for _ in 0u32..120 { if next_counter(mut cx, mut u, next).is_some() { old += 1 } }
+                std.test.assert_msg(old == 0, "$what, $wait pictures: after it a number stands there for $old more")
+                // His first hop there is a new run.
+                at_speed(mut next, 640.5)
+                next.st.onground = false
+                let first: Counter = see(mut cx, mut u, next)?
+                assert first.text == "640" && first.digits[0].w > pic_size(u, first.digits[0].pic).0 * 1.1
+            }
+        }
+    }
+}
+
+test "behind the menu, the scores and a question the hop goes on" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        for what in ["menu", "scores", "question"] {
+            let c = hopping_client(640.5)
+            for _ in 0u32..30 { let _ = see(mut cx, mut u, c)? }
+            match what {
+                "menu" => u.dest = .Menu
+                "scores" => u.con.showscores = true
+                _ => ask(mut u, "Are you sure?", "quit")
+            }
+            at_speed(mut c, 850.5)
+            for _ in 0u32..30 { assert next_counter(mut cx, mut u, c).is_none() }
+            u.dest = .Game
+            u.con.showscores = false
+            u.con.ask_text = ""
+            // The number of now, and no jump at a hundred that is long past.
+            let s: Counter = see(mut cx, mut u, c)?
+            let grown: f32 = s.digits[0].w / pic_size(u, s.digits[0].pic).0
+            std.test.assert_msg(s.text == "850" && grown == 1.0, "after the $what: ${s.text}, $grown times its size")
+            // Who stands still behind it for a while finds no number afterwards.
+            c.st.onground = true
+            for _ in 0u32..120 { let _ = next_counter(mut cx, mut u, c) }
+            assert next_counter(mut cx, mut u, c).is_none()
+        }
+    }
+}
+
+test "white below 700, orange from there, red from 1000" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        for (speed, text, color) in [
+            (640.0f32, "640", 0xfff0_f4f4u32), (699.9, "699", 0xfff0_f4f4), (700.1, "700", 0xff1a_96ff), (999.9, "999", 0xff1a_96ff)
+            (1000.1, "1000", 0xff1a_28ff), (1700.5, "1700", 0xff1a_28ff)
+        ] {
+            let c = hopping_client(speed)
+            cx.realtime += 1.0
+            let s: Counter = see(mut cx, mut u, c)?
+            assert s.text == text && s.word == UNIT && s.unit.color == color && s.bar[2].color == color
+            for d in s.digits { assert d.color == color }
+            // The bar is full at 1500; the marks stand at 500 and 1000, whatever the speed.
+            let part: f32 = std.f32.min(speed / 1500.0, 1.0)
+            assert std.f32.abs(s.bar[2].w - s.bar[1].w * part) <= 0.5
+            assert std.f32.abs(s.bar[3].x - s.bar[1].x - s.bar[1].w / 3.0) <= 0.5 && std.f32.abs(s.bar[4].x - s.bar[1].x - s.bar[1].w * 2.0 / 3.0) <= 0.5
+        }
+    }
+}
+
+test "the last digit stands above the end of the bar, and every digit in a place of its own" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        for (w, h) in [(640.0f32, 480.0f32), (1280.0, 720.0), (1920.0, 1080.0), (3840.0, 2160.0)] {
+            resize(mut cx, mut u, w, h)
+            let high: f32 = std.f32.round(20.0 * sbar_scale(cx, u))
+            let step: f32 = std.f32.round(63.0 * high / 104.0)
+            let ends: f32 = -1.0
+            for speed in [507.2f32, 511.2, 640.2, 777.2, 999.2, 1000.2, 1111.2, 1482.2, 2045.2] {
+                let c = hopping_client(speed)
+                // Long after the jump at the hundred.
+                for _ in 0u32..60 { let _ = next_counter(mut cx, mut u, c) }
+                let s: Counter = see(mut cx, mut u, c)?
+                assert s.text == "${speed.to_i32()}"
+                let end: f32 = s.bar[1].x + s.bar[1].w
+                if ends < 0.0 { ends = end }
+                assert end == ends
+                for i in 0..s.digits.len() {
+                    let d: q.Quad = s.digits[i]
+                    // In the middle of its place, on whole pixels and at the size it was drawn in: that is what makes it sharp.
+                    assert std.f32.abs(d.x + d.w / 2.0 - (end - (i.to_f32() + 0.5) * step)) <= 0.5
+                    assert d.x == std.f32.round(d.x) && d.y == std.f32.round(d.y) && (d.w, d.h) == pic_size(u, d.pic)
+                    assert d.y == s.digits[0].y
+                }
+                let unit: q.Quad = s.unit
+                assert (unit.w, unit.h) == pic_size(u, unit.pic) && unit.x == std.f32.round(unit.x) && unit.y == std.f32.round(unit.y)
+            }
+        }
+    }
+}
+
+/// From where to where a letter reaches on this row of the window.
+priv fn reach_on(u: Ui, d: q.Quad, y: f32) -> Option<(f32, f32)> {
+    let (w, h) = pic_size(u, d.pic)
+    let row: f32 = std.f32.floor((y + 0.5 - d.y) * h / d.h)
+    if row < 0.0 || row >= h { return .None }
+    let from: Option<f32> = .None
+    let to: f32 = 0.0
+    for i in 0..w.to_u64() {
+        if u.pics[d.pic.to_u64()].pixels[row.to_u64() * w.to_u64() + i] < 64 { continue }
+        if from.is_none() { from = .Some(i.to_f32()) }
+        to = i.to_f32() + 1.0
+    }
+    if from is .Some(first) { .Some((d.x + first * d.w / w, d.x + to * d.w / w)) } else { .None }
+}
+/// How many pixels are free between a letter and the next one to the right, on the row where they are nearest.
+priv fn free_between(u: Ui, a: q.Quad, b: q.Quad) -> f32 {
+    let least: f32 = 1.0e9
+    for i in 0..a.h.to_u64() {
+        let y: f32 = std.f32.floor(a.y) + i.to_f32()
+        let .Some(left) = reach_on(u, a, y) else { continue }
+        let .Some(right) = reach_on(u, b, y) else { continue }
+        least = std.f32.min(least, right.0 - left.1)
+    }
+    least
+}
+
+test "no letter touches the next one, also in a small window and in a jump, and all have the room that was looked for" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        resize(mut cx, mut u, 3840.0, 2160.0)
+        cx.cv.set(.ScrHudstyle, "2")
+        for scale in ["1", "1.15", "1.5", "2", "3", "5", "7"] {
+            cx.cv.set(.ScrSbarscale, scale)
+            let s: f32 = sbar_scale(cx, u)
+            let high: f32 = std.f32.round(20.0 * s)
+            for speed in [888.5f32, 1048.5, 1777.5, 2045.5, 2888.5] {
+                u.speed.lit = 0.0
+                let c = hopping_client(speed)
+                for picture in 0u32..16 {
+                    let n: Counter = see(mut cx, mut u, c)?
+                    let where: str = "scr_sbarscale $scale, ${n.text}, picture $picture"
+                    let gap: f32 = free_between(u, n.unit, n.digits[n.digits.len() - 1])
+                    std.test.assert_msg(gap >= std.f32.max(high / 12.0, 2.0), "$where: $gap pixels between the word and the number")
+                    for i in 1..n.digits.len() {
+                        let gap: f32 = free_between(u, n.digits[i], n.digits[i - 1])
+                        std.test.assert_msg(gap >= std.f32.max(high / 25.0, 1.0), "$where: $gap pixels between two digits")
+                    }
+                    let bar: q.Quad = n.bar[1]
+                    let word: q.Quad = bare(u, n.unit)
+                    let mine: Vec<q.Quad> = [n.bar[0], word]
+                    for d in n.digits { mine.push(bare(u, d)) }
+                    for d in mine {
+                        let fits: bool = bar.x + bar.w - d.x <= SPEED_WIDE * s && bar.y + bar.h - d.y <= SPEED_TALL * s
+                        std.test.assert_msg(fits, "$where: it takes more room than that")
+                    }
+                    // The word never hangs over the left end of the bar. From 30 pixels on both are as in the trailer.
+                    assert word.x >= bar.x && bar.w < high * 3.4
+                    if high < 30.0 { continue }
+                    assert bar.w == std.f32.round(high * 330.0 / 104.0) && std.f32.abs(word.x + word.w / 2.0 - bar.x - high * 36.0 / 104.0) <= 1.0
+                }
+            }
+        }
+    }
+}
+
+test "twenty new numbers a second, however many pictures there are" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        for fps in [10u32, 30, 60, 72, 144, 250] {
+            cx.frametime = 1.0 / fps.to_f64()
+            let c = hopping_client(600.0)
+            let last: str = see(mut cx, mut u, c)?.text
+            let changes: u32 = 0
+            for i in 0..fps * 5 {
+                // Every picture has another speed.
+                at_speed(mut c, 601.5 + (i % 90).to_f32())
+                let s: Counter = see(mut cx, mut u, c)?
+                if s.text != last { changes += 1 }
+                last = s.text
+                // The bar does not wait for the number.
+                assert std.f32.abs(s.bar[2].w - s.bar[1].w * (601.5 + (i % 90).to_f32()) / 1500.0) <= 0.51
+            }
+            let want: u32 = std.num.min(fps, 20) * 5
+            std.test.assert_msg(changes + 2 >= want && changes <= want + 1, "$changes numbers in five seconds at $fps pictures a second")
+        }
+    }
+}
+
+test "the number jumps at every new hundred, once in a run of hops" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        let c = hopping_client(640.5)
+        // It comes with a jump.
+        let calm: q.Quad = see(mut cx, mut u, c)?.digits[0]
+        assert calm.w > pic_size(u, calm.pic).0 * 1.1
+        for _ in 0u32..30 { let _ = see(mut cx, mut u, c)? }
+        calm = see(mut cx, mut u, c)?.digits[0]
+        assert (calm.w, calm.h) == pic_size(u, calm.pic)
+        // The speeds of a run one after the other, and at which of them the number jumps.
+        for (speed, jumps) in [
+            (690.5f32, false), (705.5, true), (650.5, false), (720.5, false), (799.5, false), (801.5, true), (1010.5, true), (930.5, false), (1090.5, false)
+            // As slow as that, and everything begins again.
+            (399.5, false), (530.5, true), (610.5, true), (450.5, false), (620.5, false)
+        ] {
+            at_speed(mut c, speed)
+            let highest: f32 = 1.0e9
+            let largest: f32 = 0.0
+            let whole: f32 = 0.0
+            for _ in 0u32..30 {
+                let d: q.Quad = see(mut cx, mut u, c)?.digits[0]
+                highest = std.f32.min(highest, d.y + d.h / 2.0)
+                largest = std.f32.max(largest, d.w / pic_size(u, d.pic).0)
+                whole = d.w / pic_size(u, d.pic).0
+            }
+            // Up by a tenth of its height, and an eighth larger. After half a second it is where it was, to the pixel.
+            std.test.assert_msg((highest < calm.y + calm.h / 2.0 - 3.0) == jumps && (largest > 1.12) == jumps, "at $speed the number goes up to $highest and grows to $largest")
+            assert whole == 1.0 && largest < 1.14
+        }
+        // A new run after a rest, too.
+        c.st.onground = true
+        for _ in 0u32..120 { let _ = next_counter(mut cx, mut u, c) }
+        c.st.onground = false
+        let again: q.Quad = see(mut cx, mut u, c)?.digits[0]
+        assert again.w > pic_size(u, again.pic).0 * 1.1
+    }
+}
+
+priv fn touch(a: q.Quad, b: q.Quad) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+
+/// A letter without the free pixels around it, which grow with it.
+priv fn bare(u: Ui, d: q.Quad) -> q.Quad {
+    let free: f32 = 0.0
+    for set in u.speed.sets { if set.letters.contains(d.pic) { free = set.pad * d.w / pic_size(u, d.pic).0 } }
+    q.Quad { x: d.x + free, y: d.y + free, w: d.w - 2.0 * free, h: d.h - 2.0 * free }
+}
+
+/// What stands in the way of the counter: a piece of something else that lies on a letter or on the bar, or the edge of the window.
+/// The dark around the letters is only a shade, and whatever comes later lies over it.
+priv fn in_the_way(u: Ui, s: Counter, solid: bool) -> Option<str> {
+    let mine: Vec<q.Quad> = s.bar.clone()
+    for d in s.digits { mine.push(bare(u, d)) }
+    mine.push(bare(u, s.unit))
+    for d in mine {
+        if d.x < 0.0 || d.y < 0.0 || d.x + d.w > u.w || d.y + d.h > u.h { return .Some("the edge of the window") }
+        for o in s.others {
+            let name: str = if o.pic == q.NO_PIC { "a rectangle" } else { u.pics[o.pic.to_u64()].name.clone() }
+            // The frame around a small view belongs to the window; the numbers of the corners stand on it as well.
+            if name == "backtile" && !solid { continue }
+            if touch(d, o) { return .Some("$name at ${o.x} ${o.y}") }
+        }
+    }
+    .None
+}
+
+test "the counter covers nothing, and nothing covers it" {
+    provide { std.sys.Host } {
+        let wrong: str = ""
+        let seen: u32 = 0
+        let windows: [(f32, f32); 11] = [
+            (640.0, 480.0), (800.0, 600.0), (1024.0, 768.0), (1280.0, 720.0), (1280.0, 1024.0), (1600.0, 900.0), (1920.0, 1080.0), (1920.0, 1200.0)
+            (3440.0, 1440.0), (3840.0, 2160.0), (400.0, 300.0)
+        ]
+        let cx = test_ctx()?
+        for name in ["inv_saw", "inv2_saw"] { cx.files.add_file("gfx/$name.lmp", std.sys.Fs.read("assets/qooked/gfx/$name.lmp")?) }
+        let u = game_ui(mut cx)
+        u.fps = 143.0
+        for others in [false, true] {
+            // Everything a player can have, and the widest numbers.
+            let c = hopping_client(1888.5)
+            c.st.items = c.st.items | 0x7f | q.IT_KEY1 | q.IT_KEY2 | q.IT_INVISIBILITY | q.IT_SUIT | q.IT_SIGIL2 | q.IT_SIGIL4 | IT_CHAINSAW
+            c.st.stats[q.STAT_AMMO.to_u64()] = 200
+            if others { with_players(mut c); c.st.scores[2].name = "a very long name" }
+            for (w, h) in windows {
+                resize(mut cx, mut u, w, h)
+                for style in ["0", "1", "2"] {
+                    for size in ["30", "60", "90", "100", "110", "120"] {
+                        for alpha in ["0.75", "1"] {
+                            for corner in ["0", "1"] {
+                                cx.cv.set(.ScrHudstyle, style)
+                                cx.cv.set(.Viewsize, size)
+                                cx.cv.set(.ScrSbaralpha, alpha)
+                                cx.cv.set(.ScrShowfps, corner)
+                                cx.cv.set(.ScrClock, corner)
+                                // The moment of the jump, when it is largest.
+                                u.speed.lit = 0.0
+                                let where: str = "$w x $h, scr_hudstyle $style, viewsize $size, scr_sbaralpha $alpha, clock $corner, with others $others"
+                                let .Some(s) = next_counter(mut cx, mut u, c) else { wrong.push("$where: there is no counter\n"); continue }
+                                seen += 1
+                                if in_the_way(u, s, style == "0" || size == "120") is .Some(what) { wrong.push("$where: $what\n") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty() && seen == 2 * 11 * 3 * 6 * 2 * 2, wrong)
+    }
+}
+
+test "above the bar the counter has air under it, whatever the sizes of bar, view and window" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        u.fps = 143.0
+        let c = hopping_client(1888.5)
+        let wrong: str = ""
+        let seen: u32 = 0
+        for (w, h) in [(320.0f32, 200.0f32), (640.0, 400.0), (800.0, 600.0), (1280.0, 800.0), (1920.0, 1080.0), (3840.0, 2160.0)] {
+            resize(mut cx, mut u, w, h)
+            for scale in ["0", "1.5", "2", "3", "4", "8"] {
+                for size in ["60", "70", "80", "100", "110"] {
+                    for alpha in ["0.75", "1"] {
+                        for corner in ["0", "1"] {
+                            cx.cv.set(.ScrSbarscale, scale)
+                            cx.cv.set(.Viewsize, size)
+                            cx.cv.set(.ScrSbaralpha, alpha)
+                            cx.cv.set(.ScrShowfps, corner)
+                            cx.cv.set(.ScrClock, corner)
+                            cx.cv.set(.ScrConscale, if corner == "1" { "3" } else { "0" })
+                            let .Some(s) = next_counter(mut cx, mut u, c) else { continue }
+                            seen += 1
+                            let bar: Spot = bar_corner(cx, u, c)
+                            // The marks go further down than the frame.
+                            let air: f32 = (bar.y - s.bar[3].y - s.bar[3].h) / sbar_scale(cx, u)
+                            if (s.bar[0].x < bar.x && air < 6.0) || in_the_way(u, s, true).is_some() {
+                                wrong.push("$w x $h, scr_sbarscale $scale, viewsize $size, scr_sbaralpha $alpha, clock $corner: $air units of air\n")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty() && seen > 600, "$seen counters\n$wrong")
+    }
+}
+
+test "the end of a level shows the highest speed of it, and covers nothing" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        let c = hopping_client(640.0)
+        assert see(mut cx, mut u, c)?.word == UNIT
+        c.st.intermission = 1
+        c.st.completed_time = 754
+        // Who never hopped faster than one runs has nothing to show.
+        c.st.top_speed = 499.9
+        assert next_counter(mut cx, mut u, c).is_none()
+        for _ in 0u32..60 { let _ = next_counter(mut cx, mut u, c) }
+        c.st.top_speed = 1312.7
+        let wrong: str = ""
+        for (w, h) in [(640.0f32, 480.0f32), (1280.0, 720.0), (1280.0, 1024.0), (1920.0, 1080.0), (3440.0, 1440.0), (3840.0, 2160.0), (400.0, 300.0)] {
+            resize(mut cx, mut u, w, h)
+            for style in ["0", "1", "2"] {
+                for size in ["30", "100", "120"] {
+                    cx.cv.set(.ScrHudstyle, style)
+                    cx.cv.set(.Viewsize, size)
+                    let .Some(s) = next_counter(mut cx, mut u, c) else { wrong.push("$w x $h, scr_hudstyle $style, viewsize $size: not there\n"); continue }
+                    assert s.text == "1312" && s.word == TOP && s.unit.color == 0xff1a_28ffu32 && s.others.len() > 0
+                    // It does not move any more, and its bar shows the same speed.
+                    assert (s.digits[0].w, s.digits[0].h) == pic_size(u, s.digits[0].pic) && std.f32.abs(s.bar[2].w - s.bar[1].w * 1312.7 / 1500.0) <= 0.5
+                    if in_the_way(u, s, false) is .Some(what) { wrong.push("$w x $h, scr_hudstyle $style, viewsize $size: $what\n") }
+                }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty(), wrong)
+        // The smallest window has no room for both.
+        resize(mut cx, mut u, 320.0, 200.0)
+        assert next_counter(mut cx, mut u, c).is_none()
+        resize(mut cx, mut u, 1280.0, 720.0)
+        // Not over the scores of a deathmatch, not at the end of an episode, not behind the menu or the console.
+        c.st.gametype = q.GAME_DEATHMATCH
+        assert next_counter(mut cx, mut u, c).is_none()
+        c.st.gametype = q.GAME_COOP
+        assert next_counter(mut cx, mut u, c).is_some()
+        c.st.intermission = 2
+        assert next_counter(mut cx, mut u, c).is_none()
+        c.st.intermission = 1
+        for dest in [KeyDest.Menu, .Console] {
+            u.dest = dest
+            assert next_counter(mut cx, mut u, c).is_none()
+        }
+        u.dest = .Game
+        cx.cv.set(.UltraSpeed, "0")
+        assert next_counter(mut cx, mut u, c).is_none()
+        cx.cv.set(.UltraSpeed, "1")
+        assert next_counter(mut cx, mut u, c).is_some()
+        // The next level begins without a number.
+        c.st.intermission = 0
+        c.st.top_speed = 0.0
+        c.st.onground = true
+        at_speed(mut c, 0.0)
+        assert next_counter(mut cx, mut u, c).is_none()
+    }
+}
+
+test "a tiny view with a large counter in it: the crosshair stays free" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        resize(mut cx, mut u, 640.0, 480.0)
+        cx.cv.set(.ScrSbarscale, "2")
+        // There is no room for both in the smallest view.
+        for (size, there) in [("30", false), ("40", true), ("50", true), ("60", true)] {
+            cx.cv.set(.Viewsize, size)
+            let s: Option<Counter> = next_counter(mut cx, mut u, hopping_client(900.0))
+            assert s.is_some() == there
+            if s is .Some(counter) { assert in_the_way(u, counter, true).is_none() }
+        }
+    }
+}
+
+test "a text in the middle of the screen and the counter keep apart, however long it is" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        let c = hopping_client(1000.5)
+        c.st.center_start = c.st.time
+        c.st.center_off = c.st.time + 2.0
+        let hidden: u32 = 0
+        for (w, h) in [(640.0f32, 480.0f32), (1280.0, 720.0), (1280.0, 1024.0), (3440.0, 1440.0)] {
+            resize(mut cx, mut u, w, h)
+            for style in ["0", "1"] {
+                for alpha in ["0.75", "1"] {
+                    for lines in 1u32..26 {
+                        cx.cv.set(.ScrHudstyle, style)
+                        cx.cv.set(.ScrSbaralpha, alpha)
+                        c.st.center = "This line of the text is forty letters."
+                        for _ in 1..lines { c.st.center.push("\nThis line of the text is forty letters.") }
+                        u.speed.lit = 0.0
+                        // No text of the game has more than ten lines. A longer one may take the place of the counter.
+                        let .Some(s) = next_counter(mut cx, mut u, c) else { assert lines > 10; hidden += 1; continue }
+                        std.test.assert_msg(in_the_way(u, s, true).is_none(), "$w x $h, style $style, $lines lines")
+                    }
+                }
+            }
+        }
+        assert hidden > 0
+        // When the text is over, the counter is back.
+        c.st.time = c.st.center_off
+        assert next_counter(mut cx, mut u, c).is_some()
+    }
+}
+
+test "a letter covers the same share of its box at every size" {
+    for letter in 0..LETTERS.len() {
+        let shares: Vec<f32> = []
+        for size in [140u64, 80, 60, 40, 33, 20] {
+            // The words are a third as high as the digits in the smallest window.
+            let high: u64 = if letter >= UNIT { size * 7 / 20 } else { size }
+            let (cover, w) = letter_cover(letter, high, 4)
+            assert cover.len() == w * (high + 8)
+            let sum: f32 = 0.0
+            for v in cover {
+                assert v >= 0.0 && v <= 1.0001
+                sum += v
+            }
+            shares.push(sum / (high * high).to_f32())
+            let last: f32 = shares[shares.len() - 1]
+            std.test.assert_msg(std.f32.abs(last / shares[0] - 1.0) < 0.2 / high.to_f32(), "letter $letter, $high high: $last and not ${shares[0]}")
+            // Nothing is cut off: the pixels around the letter are free.
+            for i in 0..cover.len() { if i < w * 4 || i >= w * (high + 4) || i % w < 4 || i % w >= w - 4 { assert cover[i] == 0.0 } }
+        }
+    }
+}
+
+test "no digit has a thin spot where its bars meet" {
+    for letter in 0..UNIT {
+        for high in [20u64, 27, 40, 60, 80, 140] {
+            let (cover, w) = letter_cover(letter, high, 4)
+            for i in 1..cover.len() - 1 {
+                // Between two bars there is always more than one pixel.
+                let inside: bool = cover[i - 1] > 0.99 && cover[i + 1] > 0.99
+                std.test.assert_msg(!inside || cover[i] > 0.99, "$letter, $high high: ${cover[i]} at ${i % w}, ${i / w}")
+            }
+        }
+    }
+}
+
+test "the dark around a letter is as much as the letter, only wider" {
+    let (cover, w) = letter_cover(8, 60, 9)
+    let soft: Vec<f32> = letter_blur(cover, w, 2.9)
+    let before: f32 = 0.0
+    let after: f32 = 0.0
+    let covered: u32 = 0
+    let shaded: u32 = 0
+    for i in 0..cover.len() {
+        before += cover[i]
+        after += soft[i]
+        if cover[i] > 0.02 { covered += 1 }
+        if soft[i] > 0.02 { shaded += 1 }
+    }
+    assert std.f32.abs(after / before - 1.0) < 0.01 && shaded.to_f32() > covered.to_f32() * 1.3
+}
+
+/// How many texels of a mask are more than nothing, and the strongest of them.
+priv fn ink(u: Ui, pic: u32) -> (u32, u8) {
+    let count: u32 = 0
+    let most: u8 = 0
+    for v in u.pics[pic.to_u64()].pixels {
+        if v > 0 { count += 1 }
+        most = std.num.max(most, v)
+    }
+    (count, most)
+}
+
+test "a white number can be read on a white wall: right beside each letter it is almost half dark" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        for (high, want) in [(20.0f32, 55u32), (40.0, 110), (60.0, 110), (80.0, 110), (140.0, 110)] {
+            let n: u64 = speed_set(mut u, high)
+            for letter in [1u64, 4, 7] {
+                let ink: q.Pic = u.pics[u.speed.sets[n].letters[letter].to_u64()].clone()
+                let dark: q.Pic = u.pics[u.speed.sets[n].shades[letter].to_u64()].clone()
+                // From the left to the first bar, a little above the foot; then the two pixels before it.
+                let at: u64 = (ink.h * 7 / 10).to_u64() * ink.w.to_u64()
+                while ink.pixels[at] < 128 { at += 1 }
+                let beside: u32 = (dark.pixels[at - 1].to_u32() + dark.pixels[at - 2].to_u32()) / 2
+                std.test.assert_msg(beside > want, "$letter, $high high: $beside of 255")
+            }
+        }
+    }
+}
+
+test "under every letter lies its own dark, as strong as the letter, and the bar has a dark frame" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        let c = hopping_client(1048.5)
+        let faded: u32 = 0
+        for i in 0u32..200 {
+            // It jumps, stands still, fades when the hop is over, and at the exit it is there once more.
+            if i == 40 { c.st.onground = true }
+            if i == 190 { c.st.intermission = 1 }
+            let .Some(s) = next_counter(mut cx, mut u, c) else { continue }
+            let alpha: u32 = s.unit.color >> 24
+            if alpha < 255 { faded += 1 }
+            // All the dark comes first, so that no letter stands in the shade of its neighbour.
+            let n: u64 = s.text.len() + 1
+            assert s.text == "1048" && s.letters.len() == 2 * n
+            for j in 0..n {
+                let dark: q.Quad = s.letters[j]
+                let bright: q.Quad = s.letters[n + j]
+                assert dark.color == alpha << 24 && bright.color == s.unit.color
+                assert (dark.x, dark.y, dark.w, dark.h) == (bright.x, bright.y, bright.w, bright.h)
+                let own: bool = false
+                for set in u.speed.sets { for m in 0..LETTERS.len() { if set.letters[m] == bright.pic { own = set.shades[m] == dark.pic } } }
+                assert own
+            }
+            // The frame, the empty bar and the two marks.
+            for (piece, tone, share) in [(0u64, 0u32, 0.47f32), (1, 0xff_ffff, 0.18), (3, 0xff_ffff, 0.51), (4, 0xff_ffff, 0.51)] {
+                let color: u32 = s.bar[piece].color
+                assert color & 0xff_ffff == tone && std.f32.abs((color >> 24).to_f32() - alpha.to_f32() * share) <= 1.0
+            }
+            let frame: q.Quad = s.bar[0]
+            let bar: q.Quad = s.bar[1]
+            assert frame.x < bar.x && frame.y < bar.y && frame.x + frame.w > bar.x + bar.w && frame.y + frame.h > bar.y + bar.h
+        }
+        assert faded > 15
+    }
+}
+
+test "the pictures of the letters are made once for each size" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        let c = hopping_client(0.0)
+        // Before the first hop already, so that it does not have to wait.
+        let none: u64 = u.pics.len()
+        assert next_counter(mut cx, mut u, c).is_none()
+        let some: u64 = u.pics.len()
+        assert some == none + 2 * LETTERS.len()
+        for speed in 0u32..200 {
+            at_speed(mut c, (speed * 10).to_f32())
+            let _ = next_counter(mut cx, mut u, c)
+        }
+        assert u.pics.len() == some
+        for (w, h, high) in [(1920.0f32, 1080.0f32, 60.0f32), (640.0, 480.0, 20.0), (3840.0, 2160.0, 140.0), (1280.0, 720.0, 40.0), (1920.0, 1080.0, 60.0)] {
+            resize(mut cx, mut u, w, h)
+            let s: Counter = see(mut cx, mut u, c)?
+            assert pic_size(u, s.digits[0].pic).1 == high + 2.0 * std.f32.round(20.0 * high / 104.0) && s.pieces <= 15
+        }
+        assert u.pics.len() == some + 3 * 2 * LETTERS.len()
+        // The dark is wider than its letter, and never quite black.
+        for set in u.speed.sets {
+            for n in 0..LETTERS.len() {
+                let (bright, most) = ink(u, set.letters[n])
+                let (dark, darkest) = ink(u, set.shades[n])
+                assert dark * 5 > bright * 6 && most == 255 && darkest > 120 && darkest <= 166
+            }
+        }
+        // The size of the status bar in the menu is the size of the counter.
+        cx.cv.set(.ScrSbarscale, "2.5")
+        assert pic_size(u, see(mut cx, mut u, c)?.digits[0].pic).1 == 50.0 + 20.0
+        // Another game has other pictures, and these are made again.
+        reload_pics(mut cx, mut u)
+        let fresh: Counter = see(mut cx, mut u, c)?
+        for d in fresh.digits { assert u.pics[d.pic.to_u64()].mask }
+        assert u.pics.len() == none + 2 * LETTERS.len()
+    }
+}
+
+test "pictures of the counter" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = game_ui(mut cx)
+        u.fps = 143.0
+        cx.cv.set(.ScrShowfps, "1")
+        cx.cv.set(.ScrClock, "1")
+        for (w, h) in [(640.0f32, 480.0f32), (1280.0, 720.0), (1920.0, 1080.0)] {
+            resize(mut cx, mut u, w, h)
+            for style in ["0", "1", "2"] {
+                cx.cv.set(.ScrHudstyle, style)
+                for speed in [612.5f32, 961.5, 1048.5] {
+                    let c = hopping_client(speed)
+                    let out: Vec<q.Quad> = []
+                    frames(mut cx, mut u, c, mut out, 60)
+                    save_shot(render(cx, u, out), "speed_${h.to_i32()}_${style}_${speed.to_i32()}")?
+                }
+            }
+        }
+    }
+}

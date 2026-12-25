@@ -107,6 +107,13 @@ pub fn Button.take(mut b: Button) -> f32 {
 
 @inline
 priv fn held(c: Client, b: u64) -> bool { (c.v.inp.buttons[b].state & 1) != 0 }
+/// The keys that are down, as films show them: forward, left, back, right, jump, attack. A "-" stands for one that is up.
+pub fn held_keys(c: Client) -> str {
+    let all: [u64; 6] = [B_FORWARD, B_MOVELEFT, B_BACK, B_MOVERIGHT, B_JUMP, B_ATTACK]
+    let out: str = ""
+    for i in 0..6u64 { out.push(if held(c, all[i]) { "wasdjf"[i..i + 1] } else { "-" }) }
+    out
+}
 /// How much `b` was down, CL_KeyState.
 @inline
 priv fn amount(mut c: Client, b: u64) -> f32 { c.v.inp.buttons[b].take() }

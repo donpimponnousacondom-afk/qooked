@@ -344,10 +344,21 @@ test "post: the 2D layer is exact" {
             p.resize(mut s.cx, mut s.fr)?
             gpu.Vk.img_clear(s.fr.d.img.result, [0.0, 0.0, 0.0, 1.0])
             // 2 x 2 texels, one of them see-through, six times as large; then a white rectangle at half opacity.
-            let pics: Vec<q.Pic> = [q.Pic { name: "a", w: 2, h: 2, pixels: [15, 79, 255, 208] }]
+            let pics: Vec<q.Pic> = [
+                q.Pic { name: "a", w: 2, h: 2, pixels: [15, 79, 255, 208] }
+                // A mask of four strengths, the last one all: no hole, as 255 is in a palette picture.
+                q.Pic { name: "m", w: 4, h: 1, pixels: [0, 64, 128, 255], mask: true }
+            ]
             let quads: Vec<q.Quad> = [
                 q.Quad { x: 4.0, y: 4.0, w: 12.0, h: 12.0, pic: 0 }, q.Quad { x: 20.0, y: 4.0, w: 10.0, h: 10.0, color: 0xffff_ffff },
                 q.Quad { x: 20.0, y: 4.0, w: 5.0, h: 10.0, color: 0x8000_0000 }, q.Quad { x: 40.0, y: 4.0, w: 5.0, h: 10.0, pic: 7 },
+                q.Quad { x: 50.0, y: 4.0, w: 10.0, h: 10.0, color: 0x40ff_ffff }
+                // The mask in orange on black, in black on white, and white at half opacity with one pixel for each of its texels.
+                q.Quad { x: 0.0, y: 24.0, w: 32.0, h: 4.0, color: 0xff1a_96ff, pic: 1 }
+                q.Quad { x: 0.0, y: 20.0, w: 32.0, h: 4.0, color: 0xffff_ffff }, q.Quad { x: 0.0, y: 20.0, w: 32.0, h: 4.0, color: 0xff00_0000, pic: 1 }
+                q.Quad { x: 40.0, y: 20.0, w: 4.0, h: 1.0, color: 0x80ff_ffff, pic: 1 }
+                // The usual brown of the status bar, see-through as it is by default, on a white wall.
+                q.Quad { x: 50.0, y: 20.0, w: 8.0, h: 8.0, color: 0xffff_ffff }, q.Quad { x: 50.0, y: 20.0, w: 8.0, h: 8.0, color: 0xbf0c_1623 }
             ]
             o.draw(mut s.cx, s.fr, quads, pics)?
             let pic: (u32, u32, Vec<u8>) = p.picture(s.fr)?
@@ -362,7 +373,27 @@ test "post: the 2D layer is exact" {
             for x in [3u64, 16, 42] { assert pic.2[(12 * 64 + x) * 4] == 0 }
             assert pic.2[(12 * 64 + 5) * 4] == 0
             assert pic.2[(5 * 64 + 28) * 4] >= 254
-            assert std.i32.abs(pic.2[(5 * 64 + 22) * 4].to_i32() - 127) <= 2
+            // Half black on white, and a quarter of white on black.
+            assert std.i32.abs(pic.2[(5 * 64 + 22) * 4].to_i32() - 127) <= 2 && std.i32.abs(pic.2[(5 * 64 + 55) * 4].to_i32() - 64) <= 2
+            // A mask lets through as much of the colour as it says. On every kind of screen that looks the same: bright on black, dark on white.
+            let orange: [i32; 3] = [255, 150, 26]
+            for (x, part) in [(3u64, 0i32), (11, 64), (19, 128), (27, 255)] {
+                for c in 0u64..3 {
+                    let on_black: i32 = pic.2[(26 * 64 + x) * 4 + c].to_i32()
+                    let on_white: i32 = pic.2[(21 * 64 + x) * 4 + c].to_i32()
+                    // PQ is no power: what is darker than the brightest of the three gets a little brighter.
+                    let wide: i32 = if screen == 2 && c > 0 { 14 } else { 3 }
+                    std.test.assert_msg(std.i32.abs(on_black - orange[c] * part / 255) <= wide && std.i32.abs(on_white - 255 + part) <= 3
+                        "screen $screen, a mask of $part, colour $c: $on_black on black and $on_white on white")
+                }
+            }
+            for (x, part) in [(40u64, 0i32), (41, 32), (42, 64), (43, 128), (44, 0)] {
+                assert std.i32.abs(pic.2[(20 * 64 + x) * 4 + 1].to_i32() - part) <= 3 && pic.2[(21 * 64 + x) * 4 + 1] == 0
+            }
+            // One opacity for three colours cannot be exact, but the bar is neither paler nor darker.
+            let off: i32 = 0
+            for (c, want) in [(0u64, 90i32), (1, 80), (2, 73)] { off += pic.2[(23 * 64 + 53) * 4 + c].to_i32() - want }
+            std.test.assert_msg(std.i32.abs(off) <= 3 * 6, "screen $screen: the see-through brown on white is off by ${off / 3} in the mean")
         }
         post_stage_end()
     }

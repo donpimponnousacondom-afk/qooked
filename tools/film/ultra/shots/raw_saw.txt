@@ -1,0 +1,12 @@
+# The chainsaw at the foot of the stairs, exactly where raw_stairs ends, view included: pitch 11.92 (the hidden cut: he pulls the rope there once, and here again).
+# The first picture that is seen is 112, on a beat: at 113 one hears the rope, at 126 again, then the engine catches; it roars loudest at 135, on the next beat.
+# At 160, on beat 4, he looks up the stairs.
+10 god
+12 notarget
+14 @speed
+16 @put 1 264.15 768 48 180
+17 +lookdown
+19 -lookdown
+20 @look 11.923 180 100
+100 impulse 1
+157 @look -7 180 6

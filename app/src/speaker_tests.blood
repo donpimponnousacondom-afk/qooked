@@ -1,6 +1,81 @@
 namespace qooked.speaker
 
 test "sound is mixed ahead for commands that load, not for words that look like them" {
-    for line in ["map start", "wait; changelevel e1m2", "LOAD s0", "echo Quickloading...; load quick", "\"map\" start", "exec a\nplaydemo b"] { assert waits_for_slow(line) }
+    for line in ["map start", "wait; changelevel e1m2", "LOAD s0", "echo Quickloading...; load quick", "\"map\" start", "exec a\nplaydemo b", "record demo9 e1m1"] { assert waits_for_slow(line) }
     for line in ["", "maps", "say the demo is on that map", "bind F9 \"echo x; load quick\"", "reload", "record demo9", "gamecfg 1", "mapname; wait"] { assert !waits_for_slow(line) }
+}
+
+/// `n` samples per side as the game asks for them, behind what was heard already.
+priv fn listen(mut g: host.Game, mut heard: Vec<f32>, n: u64) {
+    let out: Vec<f32> = Vec.filled(1600, 0.0)
+    for _ in 0..n / 800 {
+        g.mixer.frame(mut g.cx, [], snd.Listener {}, 0.016)
+        g.mixer.mix(mut out)
+        heard.append_copy(out)
+    }
+}
+priv fn shop() -> host.Game needs { std.sys.Fs } fails { std.sys.IoError } {
+    let g: host.Game = host.Game.new(q.Files.new(), [])
+    g.mixer = snd.Mixer.new(48000)
+    g.cx.cv.set(.Bgmvolume, "1")
+    // A tone. As a song it goes on, as a track it begins again.
+    for name in [q.Song.Preheat.file(), "music/track06.ogg"] { g.cx.files.add_file(name, std.sys.Fs.read("pkg/snd/testdata/loop.ogg")?) }
+    g
+}
+
+test "a song that goes on while a map loads has no gap and no jump, a track of the normal game begins again" {
+    provide { std.sys.Host } {
+        for song in [true, false] {
+            let tune: q.SndCmd = if song { .Song { song: .Preheat, track: 6 } } else { .Music { track: 6, looping: true } }
+            let straight: host.Game = shop()?
+            let want: Vec<f32> = []
+            straight.mixer.frame(mut straight.cx, [tune.clone()], snd.Listener {}, 0.016)
+            let most: u64 = (48000 * snd.AHEAD).to_u64()
+            listen(mut straight, mut want, most + 48000 * 3)
+            // The map was there at once, soon, late, or not before the card had nothing left.
+            for left in [most + 2400, most + 1, most, most - 1000, 30000, 1, 0] {
+                let g: host.Game = shop()?
+                let s: Speaker = Speaker.new(48000)
+                let heard: Vec<f32> = []
+                g.mixer.frame(mut g.cx, [tune.clone()], snd.Listener {}, 0.016)
+                listen(mut g, mut heard, 48000)
+                s.last = heard.clone()
+                s.look_ahead(mut g)
+                assert s.ahead.len() == most * 2 && s.music == most
+                g.mixer.frame(mut g.cx, [.StopAll, tune.clone()], snd.Listener {}, 0.016)
+                s.go_over(mut g.mixer, left)
+                // So much still waited from before.
+                let rest: u64 = if left > most { left - most } else { 0 }
+                heard.truncate(heard.len() - rest * 2)
+                s.ahead.truncate((most + rest - left) * 2)
+                heard.append_copy(s.ahead)
+                let from: u64 = heard.len() + rest * 2
+                heard.append_copy(s.pcm)
+                listen(mut g, mut heard, 48000)
+                assert g.mixer.music.played == if song { 48000 + most + rest - left + 2400 + 48000 } else { 2400 + 48000 }
+                for i in 0..heard.len() {
+                    // Rounding of the cross-fade.
+                    if song || i < from { assert std.f32.abs(heard[i] - want[i]) < 0.000001 }
+                    else if i >= from + 4800 { assert heard[i] == want[i - from] }
+                }
+            }
+        }
+    }
+}
+
+test "music that stood still goes back no further than it has played" {
+    provide { std.sys.Host } {
+        let g: host.Game = shop()?
+        let s: Speaker = Speaker.new(48000)
+        let heard: Vec<f32> = []
+        g.mixer.frame(mut g.cx, [.Song { song: .Preheat, track: 6 }], snd.Listener {}, 0.016)
+        listen(mut g, mut heard, 8000)
+        g.mixer.run(mut g.cx, .MusicPause(true))
+        listen(mut g, mut heard, 8000)
+        let stood: u64 = g.mixer.music.played
+        s.look_ahead(mut g)
+        assert s.music == 0
+        s.go_over(mut g.mixer, 96000)
+        assert g.mixer.music.played == stood
+    }
 }

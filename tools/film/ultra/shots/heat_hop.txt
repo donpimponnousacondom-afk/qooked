@@ -1,0 +1,14 @@
+10 god
+12 notarget
+18 impulse 9
+20 @put 1 1140 422 600 180
+22 @look 9 180 60
+24 @speed
+26 impulse 2
+40 +forward
+63 +jump
+60 @look 9 192 4
+84 @look 9 184 4
+103 @look 9 172 4
+124 @look 9 178 4
+143 @look 9 188 4

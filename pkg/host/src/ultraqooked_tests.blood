@@ -1,0 +1,237 @@
+// The mode ULTRAQOOKED in a whole game: what plays, what the console says of it, and what saved games, demos and other players know.
+namespace host
+
+/// Gives a game its songs and tracks, all of them the same short tone, and somebody who listens.
+priv fn Game.tune_in(mut g: Game) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tone: Vec<u8> = std.sys.Fs.read("pkg/snd/testdata/loop.ogg")?
+    for song in std.Variants.values<q.Song>() { g.cx.files.add_file(song.file(), tone.clone()) }
+    for track in ["02", "03", "05", "06"] { g.cx.files.add_file("music/track$track.ogg", tone.clone()) }
+    g.audible = true
+}
+priv fn jukebox(maps: Vec<str>) -> Game needs { std.sys.Fs } fails { std.sys.IoError } {
+    let g: Game = game_with(maps, [])?
+    g.tune_in()?
+    g.cx.cmd.text = ""
+    g.cl.cls.demonum = -1
+    g
+}
+
+/// What a sound card takes in a turn of the server.
+const PER_TURN: u64 = 600
+/// A fast screen shows more than one picture for each turn of the server.
+priv fn Game.pictures(g: Game) -> u64 { if g.apart() { 2 } else { 1 } }
+
+/// One picture, and what a sound card takes meanwhile. Returns what the console says of the mode.
+priv fn Game.picture(mut g: Game, mut saved: Map<str, Vec<u8>>) -> str {
+    let out: str = ""
+    let _ = g.frame(1.0 / (72 * g.pictures()).to_f64())
+    for l in g.log.split("\n") { if l.contains("QOOKED") { out.push("$l;") } }
+    answer(mut g, mut saved)
+    let pcm: Vec<f32> = Vec.filled(PER_TURN / g.pictures() * 2, 0.0)
+    g.mixer.mix(mut pcm)
+    assert g.errors == 0
+    out
+}
+/// Runs a line, or lets the player die, and then `n` turns of the server. Returns what the console says of the mode.
+priv fn Game.hear(mut g: Game, line: str, n: u64, mut saved: Map<str, Vec<u8>>) -> str {
+    let out: str = ""
+    // The line comes in a picture without a turn, if there is one.
+    while g.accum > 0.0 { out.push(g.picture(mut saved)) }
+    if line == "die" { g.sv.vm.set_f(1, progs.E_HEALTH, -99.0); run_function(mut g, "PlayerDie", 1) } else { g.cx.cmd.add("$line\n") }
+    for _ in 0..n * g.pictures() { out.push(g.picture(mut saved)) }
+    out
+}
+
+/// The lines at the top of the screen.
+priv fn Game.at_the_top(g: Game) -> str {
+    let out: str = ""
+    for i in 0..4 {
+        if g.ui.con.note_time[i] == 0.0 || g.cx.realtime - g.ui.con.note_time[i] > 3.0 { continue }
+        let from: u64 = g.ui.con.note_line[i] % g.ui.con.total * g.ui.con.width
+        out.push("${q.from_bytes(g.ui.con.cells.view_of()[from..from + g.ui.con.width]).trim()};")
+    }
+    out
+}
+
+/// What starts a map again or another one: the line, the map, and whether it is loaded.
+const WAYS: [(str, str, bool); 9] = [
+    // A player is torn apart, and a key brings him back.
+    ("die", "lq_e1m1", false)
+    ("+attack", "lq_e1m1", true)
+    ("-attack; kill", "lq_e1m1", true)
+    ("restart", "lq_e1m1", true)
+    ("save here", "lq_e1m1", false)
+    ("load here", "lq_e1m1", true)
+    // Another map with the same song, `map` typed by hand, and a new game with the words of the menu.
+    ("changelevel lq_e2m1", "lq_e2m1", true)
+    ("map lq_e1m1", "lq_e1m1", true)
+    ("disconnect; maxplayers 1; map lq_e2m1", "lq_e2m1", true)
+]
+/// How many maps the server has begun.
+priv fn Game.begun(g: Game) -> u32 { g.cl.p.counts[q.SVC_SERVERINFO.to_u64()] }
+
+test "in the mode a song goes on over death, a new map and a loaded game, and its title comes once" {
+    provide { std.sys.Host } {
+        for fast in [false, true] {
+            let saved: Map<str, Vec<u8>> = Map.new()
+            let g: Game = jukebox(["lq_e1m1", "lq_e1m2", "lq_e2m1"])?
+            g.exact = !fast
+            // The title waits until the map is there.
+            assert g.hear("ultraqooked 1; map lq_e1m1", 60, mut saved) == "ULTRAQOOKED: Preheat;" && g.at_the_top() == "ULTRAQOOKED: Preheat;"
+            assert g.mixer.music.name == "music/preheat.ogg" && g.cl.cls.signon == 4 && g.apart() == fast
+            let start: u64 = g.mixer.painted.to_u64() - g.mixer.music.played
+            for (line, map, loads) in WAYS {
+                let before: u32 = g.begun()
+                assert g.hear(line, 100, mut saved) == ""
+                assert g.cl.st.mapname == map && g.cl.cls.signon == 4 && g.begun() == (if loads { before + 1 } else { before })
+                // Not a sample was lost or came again.
+                assert g.mixer.music.name == "music/preheat.ogg" && g.mixer.painted.to_u64() - g.mixer.music.played == start
+            }
+            assert g.hear("changelevel lq_e1m2", 60, mut saved) == "ULTRAQOOKED: Overcooked;" && g.mixer.music.name == "music/overcooked.ogg"
+
+            // The scores after the level have a song of their own.
+            run_function(mut g, "execute_changelevel", 1)
+            assert g.hear("", 30, mut saved) == "ULTRAQOOKED: Well Done;" && g.cl.st.intermission == 1
+            assert g.mixer.music.name == "music/well_done.ogg"
+
+            assert g.hear("disconnect", 5, mut saved) == "" && !g.mixer.music.playing
+            // After silence it begins again.
+            assert g.hear("map lq_e1m1", 60, mut saved) == "ULTRAQOOKED: Preheat;" && g.mixer.music.played <= 60 * PER_TURN
+            // An error ends the music as well.
+            g.cx.cmd.add("changelevel nowhere\n")
+            let _ = frames(mut g, 5, false)
+            assert g.errors == 1 && !g.mixer.music.playing
+        }
+    }
+}
+
+test "a normal game plays its tracks as it always has: each map begins them again, and nobody hears of a title" {
+    provide { std.sys.Host } {
+        for fast in [false, true] {
+            let saved: Map<str, Vec<u8>> = Map.new()
+            let g: Game = jukebox(["lq_e1m1", "lq_e2m1"])?
+            g.exact = !fast
+            assert g.hear("map lq_e1m1", 60, mut saved) == "" && g.mixer.music.name == "music/track06.ogg" && g.apart() == fast
+            for (line, map, loads) in WAYS {
+                assert g.hear(line, 100, mut saved) == "" && g.cl.st.mapname == map && g.cl.cls.signon == 4
+                // The second map names no track.
+                assert g.mixer.music.name == if map == "lq_e1m1" { "music/track06.ogg" } else { "" }
+                if loads && g.mixer.music.playing { assert g.mixer.music.played <= 100 * PER_TURN }
+            }
+        }
+    }
+}
+
+test "the mode begins and ends with the next map, and a saved game says itself which one it is" {
+    provide { std.sys.Host } {
+        let saved: Map<str, Vec<u8>> = Map.new()
+        let g: Game = jukebox(["lq_e1m1"])?
+        let _ = g.hear("map lq_e1m1", 40, mut saved)
+        // Nothing changes in the middle of a level.
+        assert g.hear("save normal; ultraqooked 1", 40, mut saved) == "" && !g.sv.ultraqooked && g.mixer.music.name == "music/track06.ogg"
+        assert g.hear("restart", 40, mut saved) == "ULTRAQOOKED: Preheat;" && g.sv.ultraqooked && g.cl.st.ultraqooked
+        let _ = g.hear("save ultra; ultraqooked 0", 40, mut saved)
+        assert g.sv.ultraqooked && g.mixer.music.name == "music/preheat.ogg"
+        // Each of the two brings its mode back, with the setting, and a new life in it keeps the mode.
+        for (name, on) in [("ultra", true), ("normal", false), ("ultra", true), ("normal", false)] {
+            for line in ["load $name", "restart"] {
+                let _ = g.hear(line, 40, mut saved)
+                assert g.sv.ultraqooked == on && g.cl.st.ultraqooked == on && g.cx.cv.on(.Ultraqooked) == on && g.cl.cls.signon == 4
+                assert g.mixer.music.name == if on { "music/preheat.ogg" } else { "music/track06.ogg" }
+            }
+        }
+        // Nothing of it goes into the settings.
+        assert !g.config().contains("ultraqooked")
+    }
+}
+
+test "the menus begin a game of either mode, alone and with others, whatever was played before" {
+    provide { std.sys.Host } {
+        let g: Game = jukebox(["start"])?
+        g.cx.cv.set(.Bgmvolume, "1")
+        for (alone, on) in [(true, true), (true, false), (false, true), (false, false), (true, true), (false, false)] {
+            if alone {
+                // Only the first time nobody plays yet.
+                let asks: bool = g.sv.active
+                open_at(mut g, "menu_singleplayer", if on { 1 } else { 0 })
+                tap(mut g, [q.K_ENTER])
+                if asks { assert g.ui.menu.page == .Confirm; g.char('y') }
+            } else {
+                open_at(mut g, "menu_newgame", 1)
+                if g.ui.menu.ultraqooked != on { tap(mut g, [q.K_RIGHTARROW]) }
+                tap(mut g, [q.K_HOME, q.K_ENTER])
+            }
+            settle(mut g, 40)
+            assert g.sv.active && g.cl.cls.signon == 4 && g.cl.st.mapname == "start" && g.sv.maxclients == if alone { 1 } else { 8 }
+            assert g.sv.ultraqooked == on && g.cl.st.ultraqooked == on && g.cx.cv.on(.Ultraqooked) == on && g.errors == 0
+            assert g.mixer.music.name == if on { "music/ultraqooked.ogg" } else { "" }
+        }
+    }
+}
+
+test "a demo of the mode plays its songs, whenever its recording began, and changes nothing else" {
+    provide { std.sys.Host } {
+        let saved: Map<str, Vec<u8>> = Map.new()
+        let g: Game = jukebox(["lq_e1m1"])?
+        let _ = g.hear("ultraqooked 1; record whole lq_e1m1", 60, mut saved)
+        let _ = g.hear("stop; record middle", 60, mut saved)
+        let _ = g.hear("stop; disconnect; ultraqooked 0; developer 1", 10, mut saved)
+        for name in ["whole", "middle"] {
+            let .Some(demo) = saved.lookup("$name.dem") else { assert name == ""; return }
+            g.cx.files.add_file("$name.dem", demo)
+            assert !g.mixer.music.playing
+            assert g.hear("playdemo $name", 40, mut saved) == "ULTRAQOOKED: Preheat;"
+            assert g.cl.cls.playing && g.cl.st.ultraqooked && !g.sv.active && !g.cx.cv.on(.Ultraqooked)
+            // The music ends with it.
+            assert g.hear("", 200, mut saved) == "" && !g.cl.cls.playing && !g.mixer.music.playing
+        }
+    }
+}
+
+test "a guest hears the songs of a server that plays the mode, and keeps his own settings" {
+    provide { std.sys.Host } {
+        for on in [true, false] {
+            let lan: Lan = Lan.new("start", 0, ["-dedicated", "2", "+ultraqooked", if on { "1" } else { "0" }])?
+            let files: q.Files = game_files("start")?
+            lan.join(files)
+            lan.games[1].tune_in()?
+            lan.say(1, "developer 1")
+            lan.run(100)
+            assert lan.playing() == 1 && lan.games[0].sv.ultraqooked == on
+            let pcm: Vec<f32> = Vec.filled(PER_TURN * 2, 0.0)
+            lan.games[1].mixer.mix(mut pcm)
+            lan.run(2)
+            let g: Game = lan.games[1].clone()
+            assert g.cl.st.ultraqooked == on && !g.cx.cv.on(.Ultraqooked) && g.errors == 0
+            assert g.mixer.music.name == if on { "music/ultraqooked.ogg" } else { "" }
+            // Of the server's line there is nothing to read, only the title.
+            assert !lan.said[1].contains("//") && !lan.said[1].contains("Not run") && lan.said[1].contains("ULTRAQOOKED\n") == on
+            // The server alone decides, whatever the guest wants. When it begins the map again, his song goes on.
+            assert !on || g.mixer.music.played == PER_TURN
+            lan.say(1, "ultraqooked ${if on { "0" } else { "1" }}")
+            lan.games[0].cx.cmd.add("restart\n")
+            lan.run(60)
+            assert lan.games[1].begun() == g.begun() + 1 && lan.playing() == 1
+            assert lan.games[1].cl.st.ultraqooked == on && lan.games[1].mixer.music.name == g.mixer.music.name
+            assert lan.games[1].mixer.music.played == g.mixer.music.played
+        }
+    }
+}
+
+test "whoever runs in the mode for the first time reads that holding jump makes him faster, and then never again" {
+    provide { std.sys.Host } {
+        let saved: Map<str, Vec<u8>> = Map.new()
+        let g: Game = jukebox(["lq_e1m1"])?
+        let hint = "Hold SPACE: every hop is faster;"
+        // Not in a normal game, and not before he runs.
+        let _ = g.hear("unbindall; bind SPACE \"+jump \"; bind MOUSE2 +jump; map lq_e1m1", 60, mut saved)
+        let _ = g.hear("sv_maxspeed 900; cl_forwardspeed 900; +forward", 9, mut saved)
+        assert g.cl.st.velocity.length() > 400.0 && !g.at_the_top().contains("Hold")
+        let _ = g.hear("-forward; reset sv_maxspeed; reset cl_forwardspeed; ultraqooked 1; restart", 60, mut saved)
+        assert !g.at_the_top().contains("Hold")
+        let _ = g.hear("+forward", 60, mut saved)
+        assert g.at_the_top().contains(hint)
+        let _ = g.hear("restart", 300, mut saved)
+        assert !g.at_the_top().contains("Hold") && g.sv.ultraqooked
+    }
+}

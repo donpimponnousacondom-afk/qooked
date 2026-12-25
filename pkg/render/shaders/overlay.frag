@@ -9,11 +9,18 @@ layout(location = 0) in vec2 at;
 layout(location = 1) flat in uint number;
 layout(location = 0) out vec4 color;
 
-// Colour times opacity, and opacity: 255 is see-through.
+// Colour times opacity, and opacity. In a palette picture 255 is see-through; a mask is white, and its texels are the opacity.
 vec4 texel(Pic p, ivec2 t) {
   uint i = p.first + uint(t.y) * p.w + uint(t.x);
   uint n = (pc.texels.at[i >> 2] >> ((i & 3u) * 8u)) & 255u;
+  if (p.mask != 0u) return vec4(float(n) / 255.0);
   return n == 255u ? vec4(0) : vec4(unpackUnorm4x8(pc.palette.at[n]).rgb, 1.0);
+}
+
+// How much of the window's number for paper white looks like `x` of it on an SDR screen.
+float share(float x) {
+  x = pow(x, 2.2);
+  return pc.screen == HDR_10 ? pq(vec3(x * pc.white)).x / pq(vec3(pc.white)).x : x;
 }
 
 void main() {
@@ -34,10 +41,12 @@ void main() {
   }
   if (pc.gamma != 1.0) c.rgb = pow(c.rgb, vec3(pc.gamma));
   if (pc.screen != 0u) {
+    // The window mixes in light or in PQ. Choose the opacity with which dark on paper white, and bright on black, look as they do on an SDR
+    // screen: otherwise the edges of white letters get fat, and a faint white glares. In light, what is in between counts more as dark, or
+    // the see-through status bar is pale on a bright wall.
+    float bright = pow(max3(c.rgb), pc.screen == HDR_10 ? 1.0 : 1.25);
+    c.a = mix(1.0 - share(1.0 - c.a), share(c.a), bright);
     c.rgb = encode_screen(c.rgb, pc.screen, pc.white);
-    // The window mixes in light or in PQ. Choose the opacity that darkens paper white as much as it does on an SDR screen.
-    float left = pow(1.0 - c.a, 2.2);
-    c.a = 1.0 - (pc.screen == HDR_10 ? pq(vec3(left * pc.white)).x / pq(vec3(pc.white)).x : left);
   }
   color = c;
 }

@@ -69,7 +69,19 @@ A tag is the number with a `v` in front: `v0.1.0`.
 
 Nothing that was compiled earlier gets into an archive; only the tests take SDL3 from a cache. Every download has its checksum in the script that fetches it, `apt` checks its packages itself, and the actions of others are named by commit, not by tag.
 
-All of this is for Linux on x86-64. Windows is on the [roadmap](roadmap.md). Its alphas come from a workflow of their own, `.github/workflows/windows.yml`: a push to the branch `project/windows` builds and tries one, and publishes it as a pre-release if the message of the commit holds `[publish]`. The number of the next one is `VERSION` in that file.
+All of this is for Linux on x86-64. Windows is on the [roadmap](roadmap.md), but it already gets the alphas.
+
+## Alphas
+
+An alpha is a version for testers. It has a number like `0.3.0-alpha.7`, and GitHub shows it as a pre-release. For Linux it is made like every other version: number, changelog and tag as above.
+
+The zip for Windows comes from a workflow of its own, `.github/workflows/windows.yml`, on the branch `project/windows`:
+
+1. Wait until the draft with the archives for Linux is there. An alpha for Windows alone needs no draft.
+2. Merge `main` into `project/windows`. Put the number into `VERSION` in that file, and what is new into `tools/release/windows/NOTES.md`: it becomes the text of the release.
+3. Push. The workflow builds the game on Windows, packs it, and tries it there with real keys, on a software driver for Vulkan. That is a rehearsal: nothing is published.
+4. Look at the pictures of the trials. Then push a commit whose message holds `[publish]`. When all trials pass, the zip joins the draft of the same number. If there is none, it becomes a pre-release of its own.
+5. Read the text, download the zip, compare its checksum, and publish the draft.
 
 ## When something goes wrong
 

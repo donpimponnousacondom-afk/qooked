@@ -1,0 +1,45 @@
+// The numbers of the movement, for a player of the program's own who plans his way (app/src/stunt.blood).
+namespace sv
+
+@derive(Copy)
+pub struct Moves {
+    /// ULTRAQOOKED: he hops in the picture of the landing, without friction.
+    pub ultra: bool
+    /// The keys count so many times, and he runs so fast at most.
+    pub keys: f32
+    pub top: f32
+    /// Up to here the air raises the speed along the wished direction in one frame, and with so much at most.
+    pub air: f32
+    pub push: f32
+    /// Below running speed the air pushes at least so much in one frame.
+    pub low: f32
+    /// Forward alone bends the flight by so much in one frame.
+    pub steer: f32
+    /// What a hop makes of the speed: `speed * share + more`, up to `hop_top`.
+    pub share: f32
+    pub more: f32
+    pub hop_top: f32
+    /// The highest step that does not stop him in the air.
+    pub step: f32
+}
+
+/// The movement of this game with frames of `dt` seconds.
+pub fn moves(cx: q.Ctx, sv: Server, dt: f64) -> Moves {
+    let top: f32 = max_speed(cx, sv)
+    let t: f32 = dt.to_f32()
+    let push: f32 = cx.cv.f(.SvAccelerate) * top * t
+    if !sv.ultraqooked { return Moves { ultra: false, keys: 1.0, top, air: 30.0, push, low: 0.0, steer: 0.0, share: 1.0, more: 0.0, hop_top: 0.0, step: 0.0 } }
+    Moves {
+        ultra: true
+        keys: ULTRA_SPEED
+        top
+        air: ULTRA_AIR * std.f64.sqrt(dt * 60.0).to_f32()
+        push
+        low: ULTRA_PUSH * top * t
+        steer: ULTRA_STEER * t
+        share: ULTRA_HOP_SHARE
+        more: ULTRA_HOP_MORE
+        hop_top: ULTRA_HOP_TOP
+        step: ULTRA_STEP
+    }
+}

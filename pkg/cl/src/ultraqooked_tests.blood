@@ -1,0 +1,146 @@
+// The mode ULTRAQOOKED at the client: the server says it, svc_cdtrack then picks a song.
+namespace cl
+
+const HINT: str = "//ultraqooked 1\n"
+
+/// The first message of a server on lq_e1m1. An empty hint: none.
+priv fn hello(hint: str, track: i32) -> q.Msg {
+    let m: q.Msg = q.Msg.new(1000)
+    m.byte(q.SVC_SERVERINFO); m.long(q.PROTOCOL_FITZQUAKE); m.byte(1); m.byte(0); m.string("A level")
+    m.string("maps/lq_e1m1.bsp"); m.string("")
+    m.string("weapons/shotgn2.wav"); m.string("")
+    if hint != "" { m.byte(q.SVC_STUFFTEXT); m.string(hint) }
+    m.byte(q.SVC_CDTRACK); m.byte(track); m.byte(track)
+    m.byte(q.SVC_SETVIEW); m.short(1)
+    m.byte(q.SVC_SIGNONNUM); m.byte(1)
+    m
+}
+priv fn track(n: i32) -> q.Msg {
+    let m: q.Msg = q.Msg.new(100)
+    m.byte(q.SVC_CDTRACK); m.byte(n); m.byte(n)
+    m
+}
+/// What the mixer was told about music, and forgets it.
+priv fn tunes(mut g: Rig) -> str {
+    let out: str = ""
+    for s in g.c.sounds {
+        match s {
+            .Music { track, looping } => out.push("track $track $looping;")
+            .Song { song, track } => out.push("${song.title()} $track;")
+            _ => {}
+        }
+    }
+    g.c.sounds.clear()
+    out
+}
+
+test "the server's line makes svc_cdtrack pick a song until the next svc_serverinfo, and nobody else hears of it" {
+    provide { std.sys.Host } {
+        for own in [true, false] {
+            let g: Rig = rig("lq_e1m1", "demo1.dem")?
+            begin(mut g.cx, mut g.c, 1)
+            g.c.cls.own_server = own
+            for (hint, says) in [("", "track 6 true;"), (HINT, "Preheat 6;"), (HINT, "Preheat 6;"), ("", "track 6 true;")] {
+                g.cx.out = ""
+                assert arrive(mut g, hello(hint, 6), 0.0) == ""
+                assert g.c.cls.signon == 1 && g.c.st.ultraqooked == (hint != "")
+                assert tunes(mut g) == says
+                // Not in the console, neither as a command nor as a text.
+                assert g.cx.cmd.text.is_empty() && g.cx.cmd.foreign.is_empty() && !g.cx.take_out().contains("ultraqooked")
+            }
+            assert arrive(mut g, hello(HINT, 6), 0.0) == "" && g.c.st.ultraqooked
+            disconnect(mut g.cx, mut g.c)
+            assert tunes(mut g) == "Preheat 6;track 0 false;"
+            clear_state(mut g.c)
+            assert !g.c.st.ultraqooked
+        }
+    }
+}
+
+test "no other text switches the songs on" {
+    provide { std.sys.Host } {
+        let g: Rig = rig("lq_e1m1", "demo1.dem")?
+        begin(mut g.cx, mut g.c, 1)
+        for hint in ["//ultraqooked 0\n", "//ultraqooked 1", "//ultraqooked 11\n", "ultraqooked 1\n", " //ultraqooked 1\n", "bf\n//ultraqooked 1\n"] {
+            assert arrive(mut g, hello(hint, 6), 0.0) == ""
+            assert !g.c.st.ultraqooked && tunes(mut g) == "track 6 true;"
+        }
+    }
+}
+
+test "the map names its song first, then the game logic asks for others" {
+    provide { std.sys.Host } {
+        let g: Rig = rig("lq_e1m1", "demo1.dem")?
+        begin(mut g.cx, mut g.c, 1)
+        // As the number of a map, 3 is no pause and 0 no silence.
+        for n in [0i32, 2, 3, 6, 9] {
+            assert arrive(mut g, hello(HINT, n), 0.0) == "" && tunes(mut g) == "Preheat $n;"
+        }
+        // The scores after the level, something for the way, silence, the end of an episode.
+        for (n, says) in [(3i32, "Well Done 3;"), (5, "Overcooked 5;"), (0, "track 0 false;"), (2, "ULTRAQOOKED 2;"), (99, "Preheat 99;")] {
+            assert arrive(mut g, track(n), 0.0) == "" && tunes(mut g) == says
+        }
+        // After the last monster the text comes first, and then the music of the scores.
+        let m: q.Msg = q.Msg.new(100)
+        m.byte(q.SVC_FINALE); m.string("The end")
+        m.byte(q.SVC_CDTRACK); m.byte(3); m.byte(3)
+        assert arrive(mut g, m, 0.0) == "" && tunes(mut g) == "ULTRAQOOKED 3;"
+    }
+}
+
+test "a recording keeps the mode, also one that begins later, and another map in it is what its server says" {
+    provide { std.sys.Host } {
+        let g: Rig = two_maps()?
+        let (line, list): (str, Vec<DemoMsg>) = split_demo(std.sys.Fs.read("pkg/cl/testdata/multi.dem")?)
+        // The first server says it, as it does in its first message, before the track.
+        let first: Vec<u8> = list[0].data.clone()
+        let at: u64 = first.len() - 8
+        assert first[at] == 32 && first[at + 6] == 25
+        let hinted: Vec<u8> = []
+        hinted.push_bytes(first.view_of()[0..at])
+        hinted.push(9)
+        hinted.push_bytes(HINT)
+        hinted.push(0)
+        hinted.push_bytes(first.view_of()[at..])
+        list[0].data = hinted
+
+        begin(mut g.cx, mut g.c, 1)
+        start_recording(mut g.cx, mut g.c, "whole", 0 - 1)
+        feed(mut g, list, 0, 100)
+        assert g.c.cls.signon == 4 && g.c.st.ultraqooked
+        command(mut g, "stop")?
+        command(mut g, "record middle")?
+        feed(mut g, list, 100, 201)
+        g.c.cls.signon = 0
+        feed(mut g, list, 201, 300)
+        assert g.c.st.mapname == "lq_e1m2" && !g.c.st.ultraqooked
+        command(mut g, "stop")?
+        for (name, maps) in [("whole", 1u64), ("middle", 2)] {
+            let .Some(done) = take_recording(mut g.c) else { assert false; return }
+            assert done.0 == "$name.dem"
+            for forced in [false, true] {
+                let bytes: Vec<u8> = done.1.clone()
+                if forced {
+                    // "record name map 5": nothing but 5 from beginning to end.
+                    assert bytes[0] == '-' && bytes[1] == '1'
+                    bytes[0] = '0'
+                    bytes[1] = '5'
+                }
+                g.cx.files.add_file("$name.dem", bytes)
+                command(mut g, "playdemo $name")?
+                g.c.sounds.clear()
+                let heard: str = ""
+                for _ in 0..20000 {
+                    g.cx.frametime = 1.0 / 72.0
+                    g.cx.realtime += g.cx.frametime
+                    g.cx.framecount += 1
+                    if (try read_from_server(mut g.cx, mut g.c)).is_err() { break }
+                    heard.push(tunes(mut g))
+                }
+                let want: str = if forced { "Overcooked 5;" } else { "Preheat 6;" }
+                if maps == 2 { want.push("track 5 true;") }
+                assert heard == want
+            }
+        }
+    }
+}

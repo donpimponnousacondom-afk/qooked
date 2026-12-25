@@ -72,6 +72,15 @@ pub fn add_pic(mut u: Ui, name: str, w: u32, h: u32, move pixels: Vec<u8>) -> u3
     at
 }
 
+/// A picture that says how much of each place is covered, 0 to 1 and row by row. `color` gives it its colour when it is drawn.
+priv fn add_mask(mut u: Ui, name: str, w: u64, cover: Vec<f32>) -> u32 {
+    let pixels: Vec<u8> = []
+    for v in cover { pixels.push((v * 255.0 + 0.5).to_u8()) }
+    let at: u32 = add_pic(mut u, name, w.to_u32(), (cover.len() / w).to_u32(), pixels)
+    u.pics[at.to_u64()].mask = true
+    at
+}
+
 /// Width and height of a picture in units.
 pub fn pic_size(u: Ui, at: u32) -> (f32, f32) {
     let i: u64 = at.to_u64()

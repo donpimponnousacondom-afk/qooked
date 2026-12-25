@@ -1,0 +1,231 @@
+// ULTRAQOOKED through the eyes of a player, without a map.
+namespace cl
+
+/// The eye of a player who goes from place to place, 60 a second: how far from its own place it is in each of them. He starts at the first.
+priv fn eyes(places: Vec<q.Vec3>, vel: q.Vec3, ground: bool) -> Vec<q.Vec3> {
+    let c = Client {}
+    c.st.velocity = vel
+    c.st.onground = ground
+    c.v.was = places[0]
+    let out: Vec<q.Vec3> = []
+    for i in 1..places.len() {
+        c.st.oldtime = c.st.time
+        c.st.time += 1.0 / 60.0
+        out.push(soft_eye(mut c, places[i]))
+    }
+    out
+}
+/// At 600 units a second along x, with a jump of the place by `x` `y` `z` in the first frame.
+priv fn jolt(y: f32, z: f32, ground: bool) -> Vec<q.Vec3> {
+    let places: Vec<q.Vec3> = [q.Vec3 {}]
+    for i in 1..10 { places.push(q.v3(i.to_f32() * 10.0, y, z)) }
+    eyes(places, q.v3(600.0, 0.0, 0.0), ground)
+}
+priv fn heights(z: Vec<f32>, vz: f32, ground: bool) -> Vec<q.Vec3> {
+    let places: Vec<q.Vec3> = []
+    for i in 0..z.len() { places.push(q.v3(i.to_f32() * 10.0, 0.0, z[i])) }
+    eyes(places, q.v3(600.0, 0.0, vz), ground)
+}
+priv fn at_rest(eye: Vec<q.Vec3>) -> bool {
+    for e in eye { if e.length() != 0.0 { return false } }
+    true
+}
+
+test "the eye climbs a step within a tenth of a second" {
+    for ground in [true, false] {
+        let eye: Vec<q.Vec3> = jolt(0.0, 16.0, ground)
+        assert eye[0].z < -8.0 && eye[0].z > -16.0
+        for i in 1..eye.len() { assert eye[i].z > eye[i - 1].z && eye[i].z < 0.0 && eye[i].x == 0.0 && eye[i].y == 0.0 }
+        assert eye[6].z > -2.0
+    }
+    // A whole stair never leaves it further behind than one high step.
+    for e in heights([0.0, 24.0, 48.0, 72.0, 96.0], 0.0, true) { assert e.z < 0.0 && e.z > -12.0 }
+}
+
+test "the eye does not jump down when the head ducks, and never looks into the beam" {
+    let eye: Vec<q.Vec3> = jolt(0.0, -14.0, false)
+    // The top of the player's box is 10 above the eye.
+    assert eye[0].z > 3.0 && eye[0].z <= 6.0
+    for i in 1..eye.len() { assert eye[i].z < eye[i - 1].z && eye[i].z > 0.0 }
+    assert eye[6].z < 1.2
+}
+
+test "the eye goes down before the beam that the head will duck under" {
+    provide { std.sys.Host } {
+        let g: Rig = stage()?
+        g.cx.frametime = 1.0 / 60.0
+        // Flights to two beams. In the eleventh picture he is below it, and lower by as much as he had to duck.
+        for (org, vel, low) in [
+            (q.v3(943.97, 652.37, 17.3), q.v3(0.0, -600.0, 0.0), -0.03f32),
+            (q.v3(-852.86, -1146.35, 285.36), q.v3(-330.0, 500.0, 0.0), 267.83)
+        ] {
+            for (ground, health) in [(false, 100i32), (true, 100), (false, 0)] {
+                g.c.st.velocity = vel
+                g.c.st.onground = ground
+                g.c.st.stats[0] = health
+                let last: f32 = org.z
+                for i in 0..20 {
+                    let at = org.ma(i.to_f32() / 60.0, vel)
+                    if i > 10 { at.z = low }
+                    g.c.st.oldtime = g.c.st.time
+                    g.c.st.time += g.cx.frametime
+                    let eye: f32 = at.z + soft_eye(mut g.c, at).z
+                    if ground || health == 0 {
+                        // Neither on foot nor dead does he duck.
+                        assert i > 10 || eye == org.z
+                    } else { assert last - eye < 4.0 }
+                    last = eye
+                }
+                assert std.f32.abs(last - low) < 1.0
+            }
+        }
+        // A ceiling and a wall are no beams.
+        for (org, vel) in [(q.v3(943.97, 500.0, -0.03), q.v3(0.0, -600.0, 270.0)), (q.v3(970.0, 580.0, 17.0), q.v3(600.0, 0.0, 0.0))] {
+            g.c.st.velocity = vel
+            assert beam_ahead(g.c, org) == 0.0
+        }
+    }
+}
+
+test "the eye glides round an edge, and has passed it before he has" {
+    // Half of him is the most that an edge puts him aside.
+    for (side, most) in [(12.0f32, 8.5f32), (-12.0, 8.5), (16.0, 9.5)] {
+        let eye: Vec<q.Vec3> = jolt(side, 0.0, false)
+        let left: f32 = std.f32.abs(eye[0].y)
+        assert left > 6.0 && left < most && eye[0].y * side < 0.0
+        for i in 1..eye.len() { assert std.f32.abs(eye[i].y) < std.f32.abs(eye[i - 1].y) && eye[i].z == 0.0 }
+        // The edge is 16 ahead of his middle: two frames later his eyes are clear of it.
+        assert std.f32.abs(eye[1].y) < 7.0
+        assert std.f32.abs(eye[6].y) < 2.0
+    }
+}
+
+test "flying, falling, lifts and teleporters move the eye at once" {
+    // 300 units a second up and down are 5 a frame.
+    assert at_rest(heights([0.0, 5.0, 10.0, 15.0], 300.0, false))
+    assert at_rest(heights([0.0, -5.0, -10.0, -15.0], -300.0, false))
+    // A lift that goes down.
+    assert at_rest(heights([0.0, -4.0, -8.0, -12.0], 0.0, true))
+    for there in [500.0f32, -500.0] {
+        assert at_rest(heights([0.0, there, there], 0.0, false))
+        assert at_rest(jolt(there, 0.0, true))
+    }
+    // Something pushes him aside. He is too slow to slip round an edge.
+    assert at_rest(eyes([q.Vec3 {}, q.v3(2.0, 12.0, 0.0), q.v3(4.0, 24.0, 0.0)], q.v3(120.0, 0.0, 0.0), true))
+}
+
+test "no lift shakes the eye, whatever its speed" {
+    for speed in [150.0f64, 225.0, 300.0, 450.0] {
+        for fps in [45i32, 60, 80, 120, 144, 200] {
+            let c = Client {}
+            c.st.onground = true
+            let last: f32 = 0.0
+            for i in 0..fps * 2 {
+                c.st.oldtime = c.st.time
+                // No picture takes quite as long as the one before.
+                c.st.time += (if i % 3 == 0 { 1.05 } else { 0.95 }) / fps.to_f64()
+                let lag: f32 = soft_eye(mut c, q.v3(0.0, 0.0, (c.st.time * speed).to_f32())).z
+                assert lag <= 0.0 && lag >= -1.0 * BELOW
+                if i > fps { assert std.f32.abs(lag - last) < 0.4 }
+                last = lag
+            }
+        }
+    }
+}
+
+/// How far the view leans after `pictures` at 60 a second in which he runs to his right.
+priv fn leaning(mut cx: q.Ctx, mut c: Client, speed: f32, pictures: i32) -> f32 {
+    cx.frametime = 1.0 / 60.0
+    c.st.velocity = q.v3(0.0, -1.0 * speed, 0.0)
+    for _ in 0..pictures {
+        c.v.angles = q.Vec3 {}
+        view_roll(cx, mut c, q.Vec3 {})
+    }
+    c.v.angles.z
+}
+
+test "the view leans further than in the normal game, and at a wall it comes upright softly" {
+    let cx = q.Ctx.new()
+    let c = Client {}
+    c.st.stats[q.STAT_HEALTH.to_u64()] = 100
+    let normal: f32 = leaning(mut cx, mut c, 480.0, 1)
+    assert normal == 2.0
+    c.st.ultraqooked = true
+    // From full speed on it leans no further.
+    let run: f32 = leaning(mut cx, mut c, 480.0, 60)
+    let fast: f32 = leaning(mut cx, mut c, 800.0, 60)
+    assert run > normal * 1.5 && fast > run * 1.2 && std.f32.abs(leaning(mut cx, mut c, 1100.0, 60) - fast) < 0.01
+    let last: f32 = leaning(mut cx, mut c, 800.0, 60)
+    for _ in 0..6 {
+        let now: f32 = leaning(mut cx, mut c, 0.0, 1)
+        assert now < last && last - now < fast * 0.3
+        last = now
+    }
+    assert last < fast * 0.3
+}
+
+test "the view is wide, and speed opens it further, up to a limit" {
+    let cx = q.Ctx.new()
+    cx.frametime = 1.0 / 60.0
+    let c = Client {}
+    assert wide_view(cx, c) == 90.0
+    c.st.ultraqooked = true
+    for (speed, wide) in [(480.0f32, 105.0f32), (800.0, 109.13), (1100.0, 113.0), (2000.0, 113.0)] {
+        c.st.velocity = q.v3(speed, 0.0, 0.0)
+        for _ in 0..300 { feel_speed(cx, mut c) }
+        assert std.f32.abs(wide_view(cx, c) - wide) < 0.05
+    }
+    // It opens within half a second, and closes half as fast.
+    c.v.rush = 0.0
+    for (speed, least, most) in [(1100.0f32, 0.9f32, 0.95f32), (0.0, 0.2, 0.3)] {
+        c.st.velocity = q.v3(speed, 0.0, 0.0)
+        for _ in 0..30 { feel_speed(cx, mut c) }
+        assert c.v.rush > least && c.v.rush < most
+    }
+    c.st.intermission = 1
+    feel_speed(cx, mut c)
+    assert c.v.rush == 0.0
+    // A player who wants to see more keeps his own width, and so does one with strange settings.
+    cx.cv.set(.Fov, "130")
+    assert wide_view(cx, c) == 130.0
+    cx.cv.set(.UltraFov, "500")
+    assert wide_view(cx, c) == 170.0
+    c.v.rush = std.f32.sqrt(-1.0)
+    assert wide_view(cx, c) == 130.0
+}
+
+test "eye, gun and body move together, and a teleporter moves them at once" {
+    provide { std.sys.Host } {
+        let g: Rig = stage()?
+        g.c.st.ultraqooked = true
+        g.cx.cv.set(.ClBob, "0")
+        let s = q.Scene {}
+        tick(mut g, mut s)
+        let gun: q.Vec3 = gun_place(s).sub(s.view.org)
+        // A step, and an edge that he slips round.
+        g.c.st.velocity = q.v3(600.0, 0.0, 0.0)
+        g.c.ents[1].origin = g.c.ents[1].origin.add(q.v3(600.0 / 72.0, 10.0, 16.0))
+        tick(mut g, mut s)
+        let off: q.Vec3 = s.view.org.sub(g.c.ents[1].origin)
+        assert off.y < -6.0 && off.y > -10.0 && off.z < 22.0 - 8.0 && off.z > 22.0 - 16.0
+        assert gun_place(s).sub(s.view.org).sub(gun).length() < 0.01
+        let body: q.Vec3 = own_body(s).org.sub(g.c.ents[1].origin)
+        assert std.f32.abs(body.y - off.y) < 0.05 && std.f32.abs(body.z + 22.0 - off.z) < 0.05
+        g.c.ents[1].origin.x += 300.0
+        tick(mut g, mut s)
+        assert s.view.org.sub(g.c.ents[1].origin).sub(q.v3(0.0, 0.0, 22.0)).length() < 0.1
+        assert own_body(s).org.z == g.c.ents[1].origin.z
+        // Whoever flies through walls feels no steps.
+        g.c.v.noclip = true
+        g.c.ents[1].origin.z += 16.0
+        tick(mut g, mut s)
+        assert g.c.v.lag.is_zero()
+        // A new map knows nothing of all this.
+        g.c.v.lag.z = 5.0
+        g.c.v.lean = 5.0
+        assert g.c.v.rush > 0.0
+        new_map(mut g.c)
+        assert g.c.v.lag.is_zero() && g.c.v.lean == 0.0 && g.c.v.rush == 0.0
+    }
+}
+priv fn gun_place(s: q.Scene) -> q.Vec3 { if s.gun is .Some(d) { d.org } else { q.Vec3 {} } }
