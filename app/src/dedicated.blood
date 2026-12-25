@@ -1,16 +1,17 @@
-// `qooked -dedicated`: a server on a terminal (the other half of main_sdl.c). No window, no sound, no Vulkan.
+// `qooked -dedicated`: a server on a terminal (the other half of main_sdl.c). No picture, no sound, no Vulkan. On Windows, where the
+// program never has a terminal, pkg/plat/src/windows.c gives it a console window instead, unless its text goes to a file.
 namespace qooked.dedicated
 
 /// Lines typed on the terminal, read without waiting for one.
-priv struct Typed {
-    /// Standard input can be asked whether something waits. A file or /dev/null cannot, and is read at once.
+struct Typed {
+    /// Standard input can be asked whether something waits. A file or /dev/null cannot, and is read at once. Not used on Windows.
     polls: bool = false
     done: bool = false
     /// The start of a line that is not finished.
     rest: str = ""
 }
 
-pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
+pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Windows } {
     let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
     let base: str = r.setup.base.clone()
     let qooked.Ready { o, setup, files } = move r
@@ -21,45 +22,52 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
     // Without this a signal would end the program in the middle of a frame, and nobody would say goodbye to the players.
     let signals: Vec<std.sys.Signal> = [.Int, .Term]
     if !ignores_hangup(q.from_bytes(std.sys.Fs.read("/proc/self/status") ?? [])) { signals.push(.Hup) }
+    // Ctrl+Break ends a program there. Elsewhere it is Ctrl+\, for those who want to see where a program hangs.
+    if std.os.target() is .Windows { signals.push(.Quit) }
     let watch: std.sys.SignalWatcher = std.sys.Signals.open(signals) catch {
-        _ => { std.sys.Stdio.eprintln("qooked: signals cannot be watched"); return qooked.EXIT_FAILED }
+        _ => return qooked.refuse(o, "signals cannot be watched", qooked.EXIT_FAILED)
     }
     let sock: net.Socket = net.Socket.new()
     let typed: Typed = Typed {}
     let input: std.sys.Poller = std.sys.Poll.open() catch {
         _ => {
-            std.sys.Stdio.eprintln("qooked: the terminal cannot be watched")
             std.sys.Signals.close(move watch) ?? ()
-            return qooked.EXIT_FAILED
+            return qooked.refuse(o, "the terminal cannot be watched", qooked.EXIT_FAILED)
         }
     }
     typed.polls = (try std.sys.Poll.register(mut input, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))).is_ok()
     let last: u64 = std.sys.Clock.now()
     let pace: qooked.pace.Pace = qooked.pace.Pace {}
-    let failed: bool = false
+    let failed: str = ""
     let first: bool = true
     while !g.quit {
         let each: f32 = 1.0 / std.f32.clamp(g.cx.cv.f(.SysTicrate), 0.001, 0.1)
         let rest: u64 = pace.wait(std.sys.Clock.now(), qooked.pace.interval(each))
-        // A signal ends the wait.
-        let got: Option<std.sys.Signal> = std.sys.Signals.wait(watch, .Some(rest)) ?? .None
+        // A signal ends the wait. On Windows that wait goes in steps of 16 ms, too coarse for an even pace, but a sleep does not.
+        let got: Option<std.sys.Signal> = if std.os.target() is .Windows {
+            std.sys.Clock.sleep(std.time.nanos(rest))
+            std.sys.Signals.try_recv(watch) ?? .None
+        } else { std.sys.Signals.wait(watch, .Some(rest)) ?? .None }
         if got.is_some() {
             g.cx.print("The server ends.\n")
             break
         }
         let now: u64 = std.sys.Clock.now()
-        for line in typed.lines(mut input) { g.cx.cmd.add("$line\n") }
+        for line in typed.lines(typed.read(mut input)) { g.cx.cmd.add("$line\n") }
         net.pump(mut g.net, mut sock, g.cx.realtime)
         if first && sock.port(net.VIA_SERVER) == 0 {
             // Sys_Error in C: a server that nobody can reach is no use, and whoever started it has to know.
-            std.sys.Stdio.eprintln("qooked: port ${g.net.port()} is in use, perhaps by another server. -port N takes another one.")
-            failed = true
+            failed = "port ${g.net.port()} is in use, perhaps by another server. -port N takes another one."
             break
         }
-        first = false
         let _ = g.frame(qooked.pace.step(now - last))
         last = now
         net.pump(mut g.net, mut sock, g.cx.realtime)
+        if first && g.sv.active && !g.quit && qooked.own_window() {
+            // Otherwise it is almost empty, and nobody knows whether the server runs.
+            g.log.push("The server runs: ${g.sv.maxclients} places, map ${g.sv.name}, UDP port ${sock.port(net.VIA_SERVER)}.\nType commands here, for example  status  or  quit\n")
+        }
+        first = false
         say(g.log, log)
         let _ = qooked.gamedir.serve(mut g, mut setup)
     }
@@ -70,8 +78,19 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host } {
     let _ = qooked.gamedir.serve(mut g, mut setup)
     say(g.cx.take_out(), log)
     std.sys.Poll.close(mut input) ?? ()
+    let code: u8 = if failed.is_empty() { qooked.EXIT_OK } else { qooked.refuse(o, failed, qooked.EXIT_FAILED) }
+    if errors > 0 {
+        code = qooked.EXIT_FAILED
+        // Why is the last thing that the server said, but a window of its own goes away with it.
+        if qooked.own_window() {
+            let last_words: str = qooked.plain(g.log)
+            let _ = plat.alert("Qooked", last_words[last_words.find("Host_Error") ?? 0..].trim())
+        }
+    }
+    // After the X of its window Windows ends a program as soon as it watches no longer, and calls that a failure. So this ends first.
+    if std.os.target() is .Windows { std.sys.Process.exit(code) }
     std.sys.Signals.close(move watch) ?? ()
-    if failed || errors > 0 { qooked.EXIT_FAILED } else { qooked.EXIT_OK }
+    code
 }
 
 /// Whether this program was started with nohup, by what the system says about it (/proc/self/status). The server goes on then when
@@ -90,31 +109,41 @@ priv fn say(text: str, log: qooked.logfile.Log) needs { std.sys.Stdio, std.sys.F
     if text.is_empty() { return }
     let out: str = qooked.plain(text)
     std.sys.Stdio.write_out(out) ?? ()
+    // A window of its own is gone when the server ends. What it said stays in server.log, where errors go.
+    if qooked.own_window() { std.sys.Stdio.write_err_bytes(std.bytes.of_str(out)) ?? () }
     log.add(out)
 }
 
-/// The lines that are complete by now.
-priv fn Typed.lines(mut t: Typed, mut input: std.sys.Poller) -> Vec<str> needs { std.sys.Poll, std.sys.Stdio } {
-    let out: Vec<str> = []
-    if t.done { return out }
+/// What has come since the last time, mostly nothing. `.None`: the end of the file, or the terminal is gone.
+priv fn Typed.read(t: Typed, mut input: std.sys.Poller) -> Option<str> needs { std.sys.Poll, std.sys.Stdio, plat.Windows } {
+    if t.done { return .None }
+    if std.os.target() is .Windows { return plat.typed() }
     if t.polls {
         let events: Vec<std.sys.PollEvent> = []
         let n: u64 = std.sys.Poll.wait(mut input, mut events, .Some(0)) ?? 0
-        if n == 0 { return out }
+        if n == 0 { return .Some("") }
     }
     let bytes: std.bytes.Bytes = std.bytes.Bytes.new()
     let n: u64 = std.sys.Stdio.read_in_max(mut bytes, 4096) ?? 0
-    if n == 0 {
-        // The end of the file, or the terminal is gone: the server goes on without.
-        t.done = true
-        if t.polls { std.sys.Poll.deregister(mut input, 0) ?? () }
-        if t.rest.len() > 0 { out.push(std.mem.take(mut t.rest)) }
-        return out
+    if n == 0 { .None } else { .Some(q.from_bytes(bytes.view_of())) }
+}
+
+/// The lines that are complete now that `more` has come.
+fn Typed.lines(mut t: Typed, more: Option<str>) -> Vec<str> {
+    match more {
+        .Some(text) => t.rest.push(text)
+        .None => {
+            // The server goes on without. The last line of a file may have no end.
+            t.done = true
+            if t.rest.len() > 0 { t.rest.push("\n") }
+        }
     }
-    t.rest.push(q.from_bytes(bytes.view_of()))
+    let out: Vec<str> = []
     while t.rest.contains("\n") {
         let at: u64 = t.rest.find("\n") ?? break
-        out.push(t.rest[..at].clone())
+        // Windows ends a line with two characters.
+        let end: u64 = if at > 0 && t.rest[..at].ends_with("\r") { at - 1 } else { at }
+        out.push(t.rest[..end].clone())
         t.rest = t.rest[at + 1..].clone()
     }
     out

@@ -159,6 +159,12 @@ pub extern service Sdl {
     fn program_dir() -> Option<std.ffi.CStr> = "plat_program_dir"
 }
 
+/// src/windows.c: what only Windows needs. Elsewhere there is no such function, so a call stands behind `std.os.target() is .Windows`.
+@target(os: "windows")
+pub extern service Windows {
+    fn typed(mut out: [u8]) -> i64 = "plat_typed"
+}
+
 /// src/testkit.c: input made by software, for tests and for platdemo.
 pub extern service TestKit {
     fn fill(mut e: HostEvent, mut i: HostInfo, mut p: PadState) = "plat_test_fill"

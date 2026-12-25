@@ -6,3 +6,18 @@ test "a server that was started with nohup does not end with its terminal" {
     assert !ignores_hangup("SigBlk:\t0000000000000001\nSigIgn:\t0000000000001006\nSigCgt:\t0000000000000001\n")
     assert !ignores_hangup("")
 }
+
+test "typed lines are taken when they are complete, with the ends of Linux and of Windows" {
+    let t: Typed = Typed {}
+    assert t.lines(.Some("")).is_empty() && t.lines(.Some("sta")).is_empty()
+    assert t.lines(.Some("tus\nsay hello\r\n\r\n\nmap lq")) == ["status", "say hello", "", ""]
+    assert t.lines(.Some("dm1\r")).is_empty() && !t.done
+    assert t.lines(.Some("\n")) == ["map lqdm1"]
+}
+
+test "a file with commands may end without the end of a line, and the server goes on without it" {
+    let t: Typed = Typed {}
+    assert t.lines(.Some("status\nsay bye")) == ["status"] && !t.done
+    assert t.lines(.None) == ["say bye"] && t.done
+    assert t.lines(.None).is_empty()
+}
