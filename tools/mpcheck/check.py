@@ -2,6 +2,7 @@
 import bisect
 import collections
 import math
+import re
 import struct
 
 
@@ -15,14 +16,20 @@ class Epoch:
     def __init__(self, t, protocol, maxclients, name):
         self.t, self.protocol, self.maxclients, self.name = t, protocol, maxclients, name
         self.states = {}                                # time: {slot: [numbers], place, angles}
+        self.pauses = set()                             # times at which the clock stood still
         self.told = collections.defaultdict(list)       # slot: [(time, text)]
         self.own, self.ents, self.sounds = [], [], []
+        self.there = []                                 # (time, slot, whether he is in the game already)
+        self.said = []                                  # (time, line on the console)
+        self.stops = []                                 # (time, for how many seconds the program stood still then)
+        self.loading = 0.0                              # for how many seconds it did between the map before and this one
+        self.left = None                                # how many seconds after his last message he went, if he did
 
 
 def read(path):
     """The epochs of a report, and the F lines."""
-    epochs, frames = [], []
-    with open(path, encoding="latin-1") as file:
+    epochs, frames, still = [], [], 0.0
+    with open(path, encoding="latin-1", newline="\n") as file:
         for line in file:
             if not line.endswith("\n"):
                 break                                   # the program was killed while it wrote
@@ -34,22 +41,42 @@ def read(path):
             t = f32(w[1])
             if kind == "M":
                 epochs.append(Epoch(t, int(w[2]), int(w[3]), w[4]))
+                epochs[-1].loading = still
                 continue
+            if kind == "H":
+                still += int(w[2]) / 1000
             if not epochs:
                 continue
             e = epochs[-1]
             if kind == "S":
                 n = [int(x) for x in w[2:19]]
                 e.states.setdefault(t, {})[n[0]] = (n, tuple(f32(x) for x in w[19:22]), tuple(f32(x) for x in w[22:24]), int(w[24]))
+                e.there.append((t, n[0], True))
+            elif kind == "W":
+                e.there.append((t, int(w[2]), False))
+            elif kind == "Z":
+                e.pauses.add(t)
+            elif kind == "T":
+                e.said.append((t, plain(" ".join(w[2:]))))
+            elif kind == "H":
+                e.stops.append((t, int(w[2]) / 1000))
+            elif kind == "Q":
+                e.left = int(w[2]) / 1000
             elif kind == "P":
                 e.told[int(w[2])].append((t, " ".join(w[3:])))
             elif kind == "C":
                 e.own.append((t, [int(x) for x in w[2:]]))
+                still = 0.0
             elif kind == "E":
                 e.ents.append((t, [int(x) for x in w[2:8]], tuple(f32(x) for x in w[8:11]), tuple(f32(x) for x in w[11:13])))
             elif kind == "N":
                 e.sounds.append((t, int(w[2]), int(w[3]), tuple(f32(x) for x in w[4:7]), w[7]))
     return epochs, frames
+
+
+def plain(line):
+    """A line on a console. Talk begins with a character that makes a player beep, and Qooked prints that as #."""
+    return line.lstrip("#\1")
 
 
 def turn(a, b):
@@ -68,6 +95,7 @@ class Result:
         self.messages = self.states = self.others = self.saws = 0
         self.worst_place = 0.0
         self.maps = []
+        self.visits = []        # (number of the map at the server, slot, what he saw there)
 
     def error(self, kind, text):
         self.errors[kind] += 1
@@ -104,18 +132,17 @@ def compare(server, client, lag=2.0, who=""):
         at = best
         truth = server[best]
         out.maps.append(mine.name)
+        out.visits.append((best, mine.own[0][1][0] - 1, mine))
         if (mine.protocol, mine.maxclients) != (truth.protocol, truth.maxclients):
             out.error("serverinfo", f"{mine.protocol} {mine.maxclients}, server {truth.protocol} {truth.maxclients}")
         narrow = truth.protocol == 15
         step = 0.1005 if truth.protocol == 999 else 0.17
         degrees = 0.02 if truth.protocol == 999 else 0.72
-        early = None
         for t, own in mine.own:
             out.messages += 1
+            if t in truth.pauses:
+                continue        # something may have changed since, and the message does not say when it was sent
             state = truth.states.get(t, {}).get(own[0] - 1)
-            if state is None and t == times[0]:
-                early = t       # the clock of the signon: the server counts him as a player from the next message on
-                continue
             if state is None:
                 out.error("time", f"client says time {t}, player {own[0]}: the server has no such state")
                 continue
@@ -129,9 +156,11 @@ def compare(server, client, lag=2.0, who=""):
                     a, b = a & 255, b & 255
                 if a != b:
                     out.error(name, f"time {t} player {own[0]}: {a}, server {b}")
+        shown = collections.defaultdict(set)
         for t, n, place, angles in mine.ents:
+            shown[t].add(n[0] - 1)
             state = truth.states.get(t, {}).get(n[0] - 1)
-            if state is None or t == early:
+            if state is None or t in truth.pauses:
                 # Somebody who has left stays as a body, or he is about to enter.
                 continue
             out.others += 1
@@ -147,8 +176,8 @@ def compare(server, client, lag=2.0, who=""):
                 out.error("place", f"time {t} entity {n[0]}: {place}, server {state[1]}")
             if max(turn(a, b) for a, b in zip(angles, state[2])) > degrees:
                 out.error("angles", f"time {t} entity {n[0]}: {angles}, server {state[2]}")
-        # Names, colours and scores: what the client knows was true at the server not long ago.
-        first = mine.own[0][0]
+        missing(out, truth, mine, shown)
+        # Names, colours and scores: what the client knows was true at the server not long ago. That can end whenever they change there.
         for slot in range(truth.maxclients):
             there = truth.told.get(slot, [])
             here = mine.told.get(slot, [])
@@ -156,21 +185,159 @@ def compare(server, client, lag=2.0, who=""):
                 if not text.split(" ")[-1].startswith(who):
                     continue
                 until = here[i + 1][0] if i + 1 < len(here) else mine.own[-1][0]
-                for when in {t, until - 1e-3}:
-                    if when < t:
+                for when in {t, until - 1e-3} | {u + lag + 1e-3 for u, _ in there}:
+                    if when != t and not t < when < until:
                         continue
-                    known = {value_at(there, when)} | {x for u, x in there if when - lag <= u <= when + AHEAD} | {value_at(there, when - lag)}
+                    since = when - lag - sum(s for u, s in mine.stops if u <= when <= u + s + lag)
+                    before = {value_at(there, since)} | {x for u, x in there if since <= u <= when}
+                    known = before | {x for u, x in there if when < u <= when + AHEAD}
                     if text == "0 0 unconnected" and any(x != "-" for x in known):
                         continue        # somebody is just coming in and has not said his name
                     if text not in known and not any("unconnected" in x for x in known):
-                        # Name, colour and score are three messages: they may arrive one by one.
-                        parts = [set(z) for z in zip(*[(x.split(" ", 2) + ["", ""])[:3] for x in known | {"0 0 "}])]
+                        # Name, colour and score are three messages: they may arrive one by one. Whoever has just come has zeros at first.
+                        zeros = {"0 0 "} if "-" in before else set()
+                        parts = [set(z) for z in zip(*[(x.split(" ", 2) + ["", ""])[:3] for x in known | zeros])]
                         got = (text.split(" ", 2) + ["", ""])[:3]
                         if not all(g in p for g, p in zip(got, parts)):
                             out.error("scores", f"time {when} slot {slot}: '{text}', server {sorted(known)}")
-        del first
         saws(out, truth, mine)
     return out
+
+
+def missing(out, truth, mine, shown):
+    """Every message shows the player himself and whoever touches him: no wall fits between their boxes."""
+    for t, own in mine.own:
+        states = truth.states.get(t, {})
+        if own[0] - 1 not in states or t in truth.pauses:
+            continue
+        here = states[own[0] - 1][1]
+        for slot, (n, place, *_) in states.items():
+            if n[12] and slot not in shown[t] and all(abs(a - b) < far for a, b, far in zip(here, place, (34, 34, 58))):
+                out.error("missing", f"time {t} player {own[0]}: entity {n[0] + 1} at {place} is not in the message, he is at {here}")
+
+
+class Stay:
+    """One player in one map, as the server saw it."""
+
+    def __init__(self, epoch, slot):
+        self.epoch, self.slot = epoch, slot
+        self.waits, self.plays = [], []         # when he was connected and not in the game yet, and when he was in it
+        self.name = "?"
+
+
+def stays(server):
+    out = []
+    for k, e in enumerate(server):
+        last = {}
+        left = {slot: [t for t, x in told if x == "-"] for slot, told in e.told.items()}
+        for t, slot, plays in e.there:
+            s = last.get(slot)
+            new = s is None or s.plays and not plays
+            while left.get(slot) and left[slot][0] <= t:
+                left[slot].pop(0)
+                new = True
+            if new:
+                s = last[slot] = Stay(k, slot)
+                out.append(s)
+            (s.plays if plays else s.waits).append(t)
+        for s in out:
+            if s.epoch == k:
+                s.name = value_at(e.told[s.slot], (s.plays or s.waits)[-1]).split(" ", 2)[-1]
+    return out
+
+
+def excused(stops, a, b):
+    """How many of the seconds from `a` to `b` a program could not hear because it stood still. What arrives meanwhile may get lost."""
+    return sum(min(x, t + x - a) for t, x in stops if a < t + x and t <= b)
+
+
+def absent(server, stays, results, gap, patience, names=None):
+    """Whom the server sent to a map and who did not come, or did not hear of it any more. `results`: what `compare` said about each player.
+    `gap`: how many seconds of the game somebody may miss whom the server counts in. `patience`: how many he may need to come into a map.
+    The time when his program stood still does not count. `names`: look only at these players."""
+    bad = []
+    heard = collections.defaultdict(list)
+    for r in results:
+        for epoch, slot, mine in r.visits:
+            heard[epoch, slot].append(mine)
+    for s in stays:
+        if names is not None and s.name not in names:
+            continue
+        where = f"slot {s.slot} ({s.name}) in {server[s.epoch].name}"
+        his = heard[s.epoch, s.slot]
+        loading = sum(mine.loading for mine in his)
+        waited = (s.plays[0] if s.plays else s.waits[-1]) - (s.waits + s.plays)[0]
+        if waited > patience + loading:
+            bad.append(f"{where}: {'came into the game only after' if s.plays else 'did not come into the game in'} {waited:.1f} seconds")
+        if not s.plays:
+            continue
+        times = sorted(t for mine in his for t, _ in mine.own if s.plays[0] <= t <= s.plays[-1])
+        marks = [s.plays[0]] + times + [s.plays[-1]]
+        for a, b in zip(marks, marks[1:]):
+            silent, still = b - a, sum(excused(mine.stops, a, b) for mine in his) + (loading if a == marks[0] else 0)
+            for mine in his:
+                if b == marks[-1] and mine.left is not None and mine.own[-1][0] == a:
+                    # He went. If his goodbye got lost, the server counted him in for longer.
+                    silent, still = min(silent, mine.left), still + excused(server[s.epoch].stops, a, b)
+            if silent > gap + still:
+                bad.append(f"{where}: the server counted him in and he heard nothing from {a:.2f} to {b:.2f}")
+    return bad
+
+
+# What the players of play.py say. Every line comes once.
+TALK = re.compile(r"(bot\d+|host): tick (\d+)")
+
+
+def talk(log):
+    """The lines of talk on the console of a player."""
+    return [x for x in map(plain, log.split("\n")) if TALK.fullmatch(x)]
+
+
+def flooded(epoch, t):
+    """Whether so much was said lately that the server left out talk for somebody whose line was full. It does that from 32000 letters on."""
+    return sum(len(line) for u, line in epoch.said if t - 3 < u <= t) > 32000
+
+
+def unheard(server, stays, result, chat, lag):
+    """Reliable messages arrive once and in order. So what a player heard of the others' talk (`chat`) is what they said while the server
+    counted him in. Only what they said shortly before he left or died may be missing. Returns the first difference or None."""
+    here = []
+    for i, (epoch, slot, mine) in enumerate(result.visits):
+        for s in stays:
+            if s.epoch == epoch and s.slot == slot and s.plays and s.plays[0] <= mine.own[0][0] <= s.plays[-1]:
+                goes_along = i + 1 < len(result.visits) and s.plays[-1] == server[epoch].there[-1][0]
+                end = s.plays[-1] if goes_along else min(s.plays[-1], mine.own[-1][0]) - lag - sum(x for _, x in mine.stops)
+                # Who is just coming in may have missed what was said in the same moment.
+                here.append((epoch, s.plays[0], end))
+    n = 0
+    for epoch, e in enumerate(server):
+        for t, line in e.said:
+            if not TALK.fullmatch(line):
+                continue
+            if n < len(chat) and chat[n] == line:
+                n += 1
+            elif any(epoch == k and a < t <= b for k, a, b in here) and not flooded(e, t):
+                return f"did not hear '{line}', said at {t:.2f} in {e.name}" + (f", but '{chat[n]}'" if n < len(chat) else "")
+    if n < len(chat):
+        return f"heard '{chat[n]}' twice, too late or from nowhere"
+
+
+def unsaid(server, stays):
+    """What a player says arrives as well: his lines have numbers from 1 on. Between two maps some may get lost. Returns the first hole or
+    None."""
+    known = set()
+    for s in stays:
+        if not s.plays:
+            continue
+        last = None if s.name in known else 0
+        known.add(s.name)
+        for t, line in server[s.epoch].said:
+            m = TALK.fullmatch(line)
+            if not m or m[1] != s.name or not s.plays[0] < t <= s.plays[-1]:
+                continue
+            if last is not None and int(m[2]) != last + 1:
+                return f"{s.name} said number {m[2]} after number {last} in {server[s.epoch].name}"
+            last = int(m[2])
 
 
 SAW = 128
@@ -180,6 +347,8 @@ LOOPS = tuple(f"weapons/saw_{x}.wav" for x in ("idle", "rev", "load", "back", "w
 def saws(out, truth, mine):
     """The noise of chainsaws: it comes from the player who holds one, and it is over soon after he put it away or died."""
     events = collections.defaultdict(list)
+    times = sorted(truth.states)
+    heard = [t for t, _ in mine.own]
     for t, ent, channel, place, name in mine.sounds:
         if not 0 < ent <= truth.maxclients:
             continue
@@ -188,9 +357,12 @@ def saws(out, truth, mine):
         state = truth.states.get(t, {}).get(ent - 1)
         if "saw" in name and state:
             out.saws += 1
-            if state[3] == 0 and math.dist(place, state[1]) > 60:
+            # Several messages may arrive in one frame. The time is that of the last one, the noise may belong to any of them.
+            i = bisect.bisect_left(heard, t)
+            since = bisect.bisect_left(times, heard[i - 1] if i else t)
+            path = [truth.states[u][ent - 1][1] for u in times[since:bisect.bisect_right(times, t)] if ent - 1 in truth.states[u]]
+            if state[3] == 0 and min(math.dist(place, x) for x in path) > 60:
                 out.error("sound place", f"time {t} player {ent}: {name} at {place}, he is at {state[1]}")
-    times = sorted(truth.states)
     for ent, list_ in events.items():
         for i, (t, name) in enumerate(list_):
             if name not in LOOPS:

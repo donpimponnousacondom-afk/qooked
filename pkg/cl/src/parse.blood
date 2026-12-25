@@ -99,6 +99,8 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
         }
         q.SVC_STUFFTEXT => {
             let s: str = r.string()
+            // The map changes again on the way into it. The answer that waits here is about the old one.
+            if s == RECONNECT && c.cls.signon < SIGNONS { c.cls.message.clear() }
             stuff_text(mut cx, c, s)
         }
         q.SVC_DAMAGE => {
@@ -247,11 +249,14 @@ fn intermission(mut c: Client, kind: i32) {
     if n < c.ents.len() { c.ents[n].angles = c.ents[n].msg_angles[0] }
 }
 
+/// SV_SendReconnect: a new signon is on its way.
+const RECONNECT: str = "reconnect\n"
+
 /// Text from the server for the command buffer; that of a stranger stays apart from what the player types.
 fn stuff_text(mut cx: q.Ctx, c: Client, s: str) {
     let own: bool = c.cls.own_server && !c.cls.playing
-    // SV_SendReconnect: a new signon is on its way. `reconnect` typed by hand is something else (pkg/host).
-    let text: str = if s == "reconnect\n" { "reconnect_now\n" }
+    // `reconnect` typed by hand is something else (pkg/host).
+    let text: str = if s == RECONNECT { "reconnect_now\n" }
         else if !s.contains("//") { s.clone() }
         else { without_hints(s, if own { ends_line(cx.cmd.text) } else { ends_line(cx.cmd.foreign) }) }
     if own { cx.cmd.add(text) } else { cx.cmd.add_foreign(text) }
