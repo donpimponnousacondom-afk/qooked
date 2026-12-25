@@ -34,7 +34,7 @@ Besides the comparison these rules hold in every game (`check.py`):
   second. Over a bad line he has more time.
 - Every message shows him himself and whoever touches him.
 - What a player says arrives at the server and at all others, once and in the right order.
-- The planned changes of map happen, and no others.
+- In a tour through several maps the planned changes of map happen, and no others.
 
 A rule that has gone blind looks like a good game. So `spoil.py` puts faults into copies of the reports of one good game, and the
 comparison has to find each of them.
@@ -42,8 +42,8 @@ comparison has to find each of them.
 No game may fail by chance. A script does not count on a fast machine: its clock starts when everybody is in the game and stands still at
 every change of map until everybody has arrived (`players 3 lq_e1m1`). When a busy machine stops a program for a while, its report says
 so, and that time does not count. What a test needs happens on purpose: the relay loses the messages of joining by plan, and somebody walks
-into the chainsaw. `STOPS=2 tools/mpcheck.sh` proves it: it stops the programs again and again for up to two seconds, and every game is
-good. If one fails now and then all the same, its logs have the reason. CI plays it once more and keeps the logs of both times.
+into the chainsaw. `STOPS=2 tools/mpcheck.sh` puts that to the test: it stops the programs again and again for up to two seconds, and every
+game has to be good. If one fails now and then all the same, its logs have the reason. CI plays it once more and keeps the logs.
 
 The copy of QuakeSpasm for these games differs from the original in two places (`build.sh`). The original takes everybody with the same
 address for one player who comes back; the copy looks at the port too. And while a player loads a map, the original sends a sign of life
