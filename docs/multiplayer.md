@@ -20,7 +20,7 @@ tools/mpcheck/smooth.py build/mpcheck/out                                      #
 | `rules`, `talk` | teamplay, time and frag limit, restart; say, say_team, tell, name, color, ping, status, pause, kill |
 | `leave`, `hang`, `crowd`, `kick`, `ban`, `ask` | leaving and coming back, dying without a goodbye, full servers, what other machines ask |
 | `line` | delay, jitter, loss, duplicates, wrong order, three seconds of nothing, changes of map over such a line (`relay.py`) |
-| `join` | what brings a player into the game gets lost: his request, the answer, both, and each of the first messages once |
+| `join` | what brings a player into the game gets lost by plan: his request, the answer, both, and then the end of every message until he plays, or what confirms it |
 | `foes` | damaged messages, garbage, commands a client may not use, floods of data and of commands, seats taken and never used (`hostile.py`) |
 | `stranger` | a server that wants to harm its players: it types into their consoles, never ends the signon, sends nonsense (`stranger.py`) |
 | `saw` | the chainsaw: who dies, who hears it and where, and that it falls silent |
