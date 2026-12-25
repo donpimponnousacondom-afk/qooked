@@ -15,7 +15,7 @@ Where Qooked stands, what comes next and what will not come. The order is a plan
 ## Next
 
 1. **More graphics cards.** Two have drawn it so far, an NVIDIA L4 and an RTX PRO 6000, both made for servers and without a screen ([their numbers](hardware.md#measured-on-a-real-card)). We need to know how fast it is on the cards that players have, AMD and Intel above all, where it looks wrong, and which driver refuses to start. The aim is 60 frames per second at 1920 x 1080 on an RTX 3060 or RX 6700 XT with `r_quality 2`.
-2. **Windows.** There is an [alpha](playing.md#the-alpha-for-windows) for Windows 11. GitHub builds it and starts it there with a Vulkan driver for the CPU. What is missing: somebody who plays it with a real graphics card and with sound, our tests on Windows, servers and network games. Blood itself calls its Windows support experimental.
+2. **Windows.** There is an [alpha](playing.md#the-alpha-for-windows) for Windows 11. GitHub builds it there, runs the tests, and plays it with a Vulkan driver for the CPU, also with others. What is missing: somebody who plays it with a real graphics card and with sound. Blood itself calls its Windows support experimental.
 3. **HDR on a real screen.** The code for HDR10 and scRGB is there, and nobody has seen its picture.
 4. **Real gamepads,** real sound cards, Wayland. Tests used stand-ins for all of them.
 5. **Ears.** Most of the sound was measured, not heard: the mixer, the echo, the songs of ULTRAQOOKED from their first to their last bar.

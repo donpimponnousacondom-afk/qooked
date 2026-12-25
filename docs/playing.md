@@ -38,11 +38,12 @@ It is for trying, and only for Windows 11. Take the newest file among the [relea
 
 This page is written for Linux, but most of it holds for Windows too. What differs:
 
-- Settings, saved games and pictures lie in `%APPDATA%\qooked`. The file `qooked.log` beside them has the text of the console, also without `-condebug`.
+- Settings, saved games and pictures lie in `%APPDATA%\qooked`. The file `qooked.log` beside them has the text of the console, also without `-condebug`, and `server.log` that of a [server](#a-server-without-a-picture).
 - `measure.bat` does what `--measure` does, and opens the folder with the report.
 - The processor needs AVX2.
 - Of Steam it finds only the usual folders on drive C. For any other copy of Quake use `-basedir`.
-- Nobody has tried servers and network games there yet. The [roadmap](roadmap.md) says what else is missing.
+- When you let others join your game, the firewall of Windows [has a question](#multiplayer).
+- The [roadmap](roadmap.md) says what is missing.
 
 ## ULTRAQOOKED
 
@@ -389,15 +390,21 @@ map lqdm1
 
 The game uses UDP port 26000; `port 27000` in the console or `-port 27000` at the start changes it. If others can't reach you from the internet, open that port in your router. Only IPv4 works.
 
+On Windows the firewall asks when you start a game for others, or a server, for the first time: click "Allow". Until then nobody on another computer finds you. After "Cancel" it does not ask again. Then open Windows Security, Firewall & network protection, "Allow an app through firewall", and tick `qooked`. Who only joins is not asked.
+
 QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's (666) or that of the remaster (999) can join, and you can join them. To join you, they need the files of the chainsaw: copy `assets/qooked` beside `id1` there and start the other program with `-game qooked`. In our [tests](multiplayer.md) whole games ran between Qooked and QuakeSpasm's code, both ways and with all three protocols, up to 16 players, also over lines that lose packets. Nobody has tried it over the internet yet. `sv_protocol 666` helps with older programs, the default is 999. Qooked does not speak to QuakeWorld servers.
 
-### A server without a window
+### A server without a picture
 
 ```sh
 ./qooked -dedicated 8 +map lqdm1
 ```
 
-It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. If you start it with `nohup`, it goes on when its terminal is closed. If the port is in use, it says so and ends. Without `+map` it takes the map `start`. For a game against the monsters:
+It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. If you start it with `nohup`, it goes on when its terminal is closed. If the port is in use, it says so and ends.
+
+On Windows it opens a window for its text and your commands, whether a terminal, a `.bat` file or a shortcut starts it. Close that window and the server ends, as with `quit`. What it said stays in `%APPDATA%\qooked\server.log`, and what the server before said in `server.previous.log`. Text that you lead into a file or a pipe goes only there, and no window opens.
+
+Without `+map` it takes the map `start`. For a game against the monsters:
 
 ```sh
 ./qooked -dedicated 4 +deathmatch 0 +coop 1 +skill 2 +map start
@@ -464,7 +471,7 @@ Mods for QuakeSpasm that need its extensions should work: more entities, big map
 | `-nosound` | no sound |
 | `-condebug` | write the text of the console into `qconsole.log` |
 | `-listen N` | play, and let up to N players join |
-| `-dedicated N` | a server for N players without a window; 8 if you leave out the number |
+| `-dedicated N` | a server for N players without a picture; 8 if you leave out the number |
 | `-port N` | the network port, 26000 |
 | `-skill N` | 0 easy to 3 nightmare |
 | `+command` | what follows is a line for the console, up to the next `+` or `-`: `+map lq_e1m1 +fov 100` |

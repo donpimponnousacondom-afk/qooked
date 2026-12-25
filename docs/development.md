@@ -35,7 +35,7 @@ tools/get-skies.sh          # if you like: four photographed skies, 20 MB
 
 `workspace.blood` names the version of Blood, and `blood` fetches it if yours is another one. The scripts check every download against a SHA-256 and install nothing outside of the checkout, `~/.local/share/qooked` and `~/.cache/qooked`. `tools/deps/sdl3.sh` uses `apt` to fetch the headers of X11, Wayland, PipeWire and others; on a system without `apt` build SDL 3.4.22 as a static library yourself and put it into `pkg/plat/.deps/sdl3` in the same way.
 
-For Windows the steps are in `.github/workflows/windows.yml`. Nobody has tried them outside of GitHub yet.
+For Windows the steps are in `.github/workflows/windows.yml`, for the game and for its tests. The scripts run there in Git Bash. Nobody has tried them outside of GitHub yet.
 
 Then build and play:
 

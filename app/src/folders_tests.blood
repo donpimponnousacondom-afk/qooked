@@ -23,17 +23,21 @@ test "the base folder: orders first, then beside the program, the player's folde
         assert base(p).base == "$root/share/qooked"
         p.share = "$root/other"
         assert base(p).base == "$root/home/.steam/steam/steamapps/common/Quake"
-        assert game(base(p).base, "id1") == .Some("$root/home/.steam/steam/steamapps/common/Quake/Id1")
+        // Windows opens it under any capitals, so there it keeps the name that was asked for.
+        let id1: str = if std.os.target() is .Windows { "id1" } else { "Id1" }
+        assert game(base(p).base, "id1") == .Some("$root/home/.steam/steam/steamapps/common/Quake/$id1")
         // An order is an order: a wrong one finds nothing and does not fall back.
         p.variable = "$root/order"
         assert base(p).base == "$root/order"
         p.given = "$root/wrong"
         assert base(p).base.is_empty() && base(p).looked.len() == 1
-        // A link in the middle: the system follows it, the text of the path does not tell where ".." leads.
-        make(root, ["far/full/id1/pak0.pak", "far/maps/x", "near/y"])?
-        std.sys.Fs.symlink("$root/far/maps", "$root/near/link")?
-        p.given = "$root/near/link/../full/"
-        assert base(p).base == "$root/near/link/../full"
+        // A link in the middle: the system follows it, the text of the path does not tell where ".." leads. On Windows the text does.
+        if !(std.os.target() is .Windows) {
+            make(root, ["far/full/id1/pak0.pak", "far/maps/x", "near/y"])?
+            std.sys.Fs.symlink("$root/far/maps", "$root/near/link")?
+            p.given = "$root/near/link/../full/"
+            assert base(p).base == "$root/near/link/../full"
+        }
         // The folder of id1 itself.
         p.given = "$root/flat"
         assert base(p).base == "$root/flat" && game("$root/flat", "id1") == .Some("$root/flat")

@@ -1,16 +1,20 @@
 # Starts the unpacked Qooked on a Windows computer without a graphics card, as a player does, and keeps what is to be seen.
 #
-#   tools/release/windows/try.ps1 -Part play|title|mode|window|errors|measure -Zip FILE -Out FOLDER
+#   tools/release/windows/try.ps1 -Part play|title|mode|net|server|window|errors|measure -Zip FILE -Out FOLDER [-Player FILE]
 #
 #   play     loads a map, takes a picture, saves, ends by itself; then a second start that has to keep the settings
 #   title    a double click without any options, closed with the X of the window
 #   mode     ULTRAQOOKED from the menu with real keys: does its song play, does the player hop, does a saved game know the mode?
+#   net      two games side by side: one lets others join from the menu, the other finds it there; then the same with a server
+#   server   that server (-dedicated): its window, what is typed there, its pace, and the ways to end it
 #   window   sizes and the whole screen with real keys, drawn larger by hand, maximized: does the window get what the settings say?
 #   errors   no game data, and no Vulkan: a message has to appear
 #   measure  measure.bat in a small window until the first level is in the report, for the others take very long without a card
 #
+# -Player is app/src/mp.blood, a player without a window, who comes in a second. Only `net` and `server` need it.
+#
 # Made for GitHub's runners: it registers Mesa's software driver for the whole computer, which needs an administrator.
-param([string]$Part, [string]$Zip, [string]$Out)
+param([string]$Part, [string]$Zip, [string]$Out, [string]$Player)
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory $Out -Force | Out-Null
 $Out = (Resolve-Path $Out).Path
@@ -48,7 +52,7 @@ function Log($what) {
     else { Wrong "${what}: there is no qooked.log" }
 }
 
-if ($Part -in "mode", "window") {
+if ($Part -in "mode", "net", "server", "window") {
     Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class Win {
@@ -61,6 +65,18 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
     [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint how);
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern short VkKeyScanW(char letter);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint process);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    // Only the program in front may give that place away, so this one counts as a part of it for a moment.
+    public static void ToFront(IntPtr w) {
+        uint process, me = GetCurrentThreadId(), other = GetWindowThreadProcessId(GetForegroundWindow(), out process);
+        bool tied = AttachThreadInput(me, other, true);
+        SetForegroundWindow(w);
+        if (tied) AttachThreadInput(me, other, false);
+    }
 }
 "@
 }
@@ -88,21 +104,92 @@ function Drawn($p, [int]$seconds) {
     }
     Wrong "the window stays black"
 }
-# Until a new line of qooked.log has the text; it is then in $said.
-$script:seen = 0
-function Await($text, [int]$seconds) {
+# A program that runs, with the file that it writes to.
+function Running($name, $p, $log) { [PSCustomObject]@{ Name = $name; P = $p; Log = $log; Seen = 0 } }
+# Until a new line of its log has the text; it is then in $said.
+function Await($g, $text, [int]$seconds) {
     for ($i = 0; $i -lt $seconds * 5; $i++) {
-        $lines = @(Get-Content "$home_\qooked.log" -ErrorAction SilentlyContinue)
-        for ($n = $script:seen; $n -lt $lines.Count; $n++) {
-            if ($lines[$n] -match $text) { $script:seen = $n + 1; $script:said = $lines[$n]; Write-Host "ok  the log says: $($lines[$n].Trim())"; return $true }
+        $over = $g.P.HasExited
+        $lines = @(Get-Content $g.Log -ErrorAction SilentlyContinue)
+        for ($n = $g.Seen; $n -lt $lines.Count; $n++) {
+            if ($lines[$n] -match $text) { $g.Seen = $n + 1; $script:said = $lines[$n]; Write-Host "ok  $($g.Name) says: $($lines[$n].Trim())"; return $true }
         }
-        if ($p.HasExited) { break }
+        if ($over) { break }
         Start-Sleep -Milliseconds 200
     }
-    Wrong "the log never said: $text"; return $false
+    Wrong "$($g.Name) never said: $text"; return $false
+}
+if ($Part -in "net", "server") {
+    # The player's program needs the same library as the game.
+    Copy-Item $Player, "$game\SDL3.dll" $work
+    $mp = Join-Path $work (Split-Path $Player -Leaf)
+}
+# Programs that run at the same time would share qooked.log, so each gets an output of its own.
+function Start-Beside($name, $file, [string[]]$options) {
+    $p = Start-Process $file -WorkingDirectory $game -ArgumentList $options -PassThru -RedirectStandardOutput "$Out\$name.txt" -RedirectStandardError "$Out\$name.errors.txt"
+    $null = $p.Handle; Running $name $p "$Out\$name.txt"
+}
+# A player without a window joins the server on this computer and runs in circles, backwards, away from the exit of the map `start`. He
+# writes down what he hears of the server, and ends when it says goodbye.
+function Start-Player($name) {
+    Set-Content "$work\circles.txt" "0 +back`n0 +left"
+    $g = Start-Beside $name $mp @("-basedir", "`"$game`"", "-report", "`"$Out\$name.report`"", "-script", "`"$work\circles.txt`"", "-time", "600", "-once", "+name", $name, "+connect", "127.0.0.1")
+    $null = Await $g "Using protocol 999" 30; $g
+}
+# A number of his report.
+function Number($hex) { [BitConverter]::Int32BitsToSingle([Convert]::ToInt32($hex, 16)) }
+# Whether he saw player number $n run as in ULTRAQOOKED, at 480 units a second or more. In a normal game it is 320, and 390 in circles.
+# A line says "E time number model frame skin effects colormap x y z". More than 1000 is no running: he began anew somewhere else.
+function Sees($g, $n) {
+    $at = @(Get-Content "$Out\$($g.Name).report" | Where-Object { $_ -match "^E \w+ $n " } | ForEach-Object { $w = $_ -split " "; [PSCustomObject]@{ T = Number $w[1]; X = Number $w[8]; Y = Number $w[9] } })
+    $moved = 0; $fast = 0
+    for ($i = 1; $i -lt $at.Count; $i++) {
+        $a, $b = $at[($i - 1), $i]; if ($b.T -le $a.T) { continue }
+        $speed = [Math]::Sqrt([Math]::Pow($b.X - $a.X, 2) + [Math]::Pow($b.Y - $a.Y, 2)) / ($b.T - $a.T)
+        $moved += [int]($speed -gt 0); $fast += [int]($speed -gt 450 -and $speed -lt 1000)
+    }
+    $text = "$($g.Name) saw player $n in motion in $moved messages, in $fast faster than in a normal game"
+    if ($fast -ge 3) { Write-Host "ok  $text" } else { Wrong $text }
+}
+# A server as a shortcut starts it, with nothing but a window of its own.
+function Start-Server {
+    $g = Running "the server" (Start-Game -options "-dedicated", "8", "+ultraqooked", "1", "+map", "lqdm1") "$home_\server.log"
+    Answers "lqdm1 0/8" 60; $g
+}
+# Asks the server on this computer, as the search of the game does, until it says what is wanted: map, players, places.
+function Answers($want, [int]$seconds) {
+    $ask = [byte[]](0x80, 0, 0, 12, 2) + [Text.Encoding]::ASCII.GetBytes("QUAKE`0") + [byte[]](3)
+    $from = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any), 0
+    $end = (Get-Date).AddSeconds($seconds)
+    do {
+        $has = "nothing"; $u = New-Object System.Net.Sockets.UdpClient 0; $u.Client.ReceiveTimeout = 500
+        try {
+            $null = $u.Send($ask, $ask.Length, "127.0.0.1", 26000); $b = $u.Receive([ref]$from)
+            # Address, name and map, each with a 0 at its end, one byte for the players and one for the places.
+            $words = [Text.Encoding]::ASCII.GetString($b, 5, $b.Length - 5) -split "`0", 4
+            $has = "$($words[2]) $([int]$words[3][0])/$([int]$words[3][1])"
+        } catch { }
+        $u.Close(); if ($has -ne $want) { Start-Sleep -Milliseconds 200 }
+    } while ($has -ne $want -and (Get-Date) -lt $end)
+    if ($has -eq $want) { Write-Host "ok  the server answers: $has" } else { Wrong "the server answers $has instead of $want" }
+}
+# Until a window is in front. No key goes out before that: the window that is there may be the one in which this script runs.
+function Front($p) {
+    for ($i = 0; $i -lt 100 -and !$p.HasExited; $i++) {
+        $p.Refresh(); $w = $p.MainWindowHandle
+        if ($w -ne [IntPtr]::Zero -and [Win]::GetForegroundWindow() -eq $w) { return $true }
+        [Win]::ToFront($w); Start-Sleep -Milliseconds 100
+    }
+    Wrong "the window '$($p.MainWindowTitle)' does not come to the front"; return $false
+}
+# Types a line in the window of a server.
+function Enter-Line($g, $text) {
+    if (!(Front $g.P)) { return }
+    foreach ($c in $text.ToCharArray()) { $k = [Win]::VkKeyScanW($c); $key = $k -band 0xff; if ($k -band 0x100) { Key 0x10, $key 20 } else { Key $key 20 } }
+    Key 0x0D 20
 }
 
-if ($Part -ne "errors") {
+if ($Part -notin "errors", "server") {
     Get-Pinned "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z" "13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c" "$work\mesa.7z"
     Get-Pinned "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/VulkanRT-X64-1.4.370.0-Components.zip" "c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f" "$work\loader.zip"
     7z x "$work\mesa.7z" "-o$work\mesa" -y | Out-Null; Expand-Archive "$work\loader.zip" "$work\loader"
@@ -146,18 +233,19 @@ if ($Part -eq "mode") {
     Set-Content "$home_\id1\config.cfg" "r_quality `"0`"`nvid_vsync `"0`"`nvolume `"0`"`nbgmvolume `"1`""
     $ESC, $ENTER, $SPACE, $DOWN, $W, $F6 = 0x1B, 0x0D, 0x20, 0x28, 0x57, 0x75
     $p = Start-Game -options "-window", "-width", "320", "-height", "200"
-    $null = Await "Using protocol" 90
+    $g = Running "the log" $p "$home_\qooked.log"
+    $null = Await $g "Using protocol" 90
     Drawn $p 90
     $null = [Win]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 1
     Key $ESC; Start-Sleep 1; Key $ENTER; Start-Sleep 1; Desktop "mode-1-solo"
     Key $DOWN; Start-Sleep 1; Desktop "mode-2-ultraqooked"; Key $ENTER
-    $null = Await "Using protocol" 90
-    $null = Await "^ULTRAQOOKED *$" 60
+    $null = Await $g "Using protocol" 90
+    $null = Await $g "^ULTRAQOOKED *$" 60
     # Hopping through the hall. The first picture of a map takes long without a graphics card.
     Start-Sleep 10; Desktop "mode-3-start"
     Key $W 1500; Desktop "mode-4-runs"; Key $W, $SPACE 6000; Desktop "mode-5-hopped"
-    for ($i = 0; $i -lt 20; $i++) { Key $F6; if (!(Await "Saving game to .*quick|^Can.t save" 30) -or $script:said -match "^Saving") { break }; Start-Sleep 1 }
-    $null = Await "^done" 30
+    for ($i = 0; $i -lt 20; $i++) { Key $F6; if (!(Await $g "Saving game to .*quick|^Can.t save" 30) -or $script:said -match "^Saving") { break }; Start-Sleep 1 }
+    $null = Await $g "^done" 30
     Start-Sleep 3; $null = $p.CloseMainWindow(); Ends $p 60 0 "mode"
     Log "mode"
     $file = Get-ChildItem "$home_\id1" -Filter *.sav -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
@@ -173,6 +261,158 @@ if ($Part -eq "mode") {
     }
     $text = "sound: {0:f1} s, peak {1:f2}, heard in {2} of {3} twentieths of a second" -f ($n / 96000), $peak, $loud, $all
     if ($peak -gt 0.1 -and $peak -le 1.0 -and $loud -gt 200) { "ok  $text" } else { Wrong "mode: $text" }
+}
+if ($Part -eq "net") {
+    New-Item -ItemType Directory "$home_\id1" -Force | Out-Null
+    Set-Content "$home_\id1\config.cfg" "r_quality `"0`"`nvid_vsync `"0`""
+    Set-Content "$home_\id1\autoexec.cfg" @"
+bind F2 "entities"
+bind F4 "changelevel start"
+bind F6 "disconnect"
+bind F7 "connect 127.0.0.1"
+bind F8 "echo tick"
+"@
+    $ESC, $ENTER, $FIRST, $LEFT, $UP, $RIGHT, $DOWN, $AHEAD, $BACK, $F2, $F4, $F6, $F7, $F8 = 0x1B, 0x0D, 0x24, 0x25, 0x26, 0x27, 0x28, 0x57, 0x53, 0x71, 0x73, 0x75, 0x76, 0x77
+    function Lines($g, $text) { @(Select-String $text $g.Log).Count }
+    # Presses keys one after the other. After each the game has to say "tick", so none is lost while a picture takes long.
+    function Keys($g, [int[]]$keys) {
+        foreach ($k in $keys) {
+            if (!(Front $g.P)) { return }
+            $n = Lines $g "^tick"; Key $k; Key $F8
+            for ($i = 0; $i -lt 600 -and (Lines $g "^tick") -eq $n -and !$g.P.HasExited; $i++) { Start-Sleep -Milliseconds 100 }
+            if ((Lines $g "^tick") -eq $n) { Wrong "$($g.Name) does not listen to the keyboard"; return }
+        }
+    }
+    function Start-Window($name, [int]$x) {
+        $g = Start-Beside $name $exe @("-window", "-width", "320", "-height", "200", "+name", $name)
+        $null = Await $g "Using protocol" 90; Drawn $g.P 120
+        $null = [Win]::MoveWindow($g.P.MainWindowHandle, $x, 0, 336, 239, $true); $g
+    }
+    # A program is in the game, and it is ULTRAQOOKED for it: only then it says the name of a song.
+    function In-Game($g) { $null = Await $g "Using protocol 999" 60; $null = Await $g "^ULTRAQOOKED" 60 }
+    # Online, Join, "Search for local games...". Enter joins the first game of the list, and does nothing as long as there is none.
+    function Search-And-Join($g, $picture) {
+        $n = Lines $g "Using protocol 999"
+        Keys $g $ESC, $FIRST, $DOWN, $ENTER, $FIRST, $ENTER, $FIRST, $DOWN, $ENTER
+        Start-Sleep 3; Desktop $picture
+        for ($i = 0; $i -lt 30 -and (Lines $g "Using protocol 999") -eq $n; $i++) { Keys $g $ENTER; Start-Sleep 1 }
+        In-Game $g
+    }
+    # Where a program sees player number $n.
+    function Place($g, $n) {
+        Keys $g $F2; $m = Select-String "^ *${n}:progs/player.mdl: *\d+ +\((.*?)\)" $g.Log | Select-Object -Last 1
+        if ($m) { $m.Matches[0].Groups[1].Value } else { Wrong "$($g.Name) does not see player $n"; "0,0,0" }
+    }
+    # Player number $n runs, and another program has to see it, after a moment on a slow computer. Somebody may stand in his way, so he
+    # tries it to and fro.
+    function Runs($g, $n, $other) {
+        foreach ($key in $AHEAD, $BACK, $AHEAD) {
+            $a = Place $other $n; if (Front $g.P) { Key $key 600 }; Start-Sleep 1; $b = Place $other $n
+            $x, $y = 0, 1 | ForEach-Object { [double]($b -split ",")[$_] - [double]($a -split ",")[$_] }; $far = [int][Math]::Sqrt($x * $x + $y * $y)
+            Write-Host "$($other.Name) sees $($g.Name) come $far units far, from ($a) to ($b)"
+            if ($far -gt 100) { return }
+        }
+        Wrong "$($g.Name) does not run"
+    }
+
+    # Online, New Game: the mode, and from the first group of maps one back to the last, those for playing against each other.
+    $h = Start-Window "Host" 0
+    Keys $h $ESC, $FIRST, $DOWN, $ENTER, $FIRST, $DOWN, $ENTER, $FIRST, $DOWN, $RIGHT, $UP, $UP, $UP, $LEFT; Desktop "net-1-new-game"
+    Keys $h $FIRST, $ENTER; In-Game $h; Answers "lqdm1 1/8" 30
+    # The other program starts faster while this one draws nothing. Its game goes on, as it must.
+    $null = [Win]::ShowWindow($h.P.MainWindowHandle, 6)
+    $c = Start-Window "Guest" 340; Search-And-Join $c "net-2-list"
+    $null = Await $h "^Guest joined the server" 30; Answers "lqdm1 2/8" 10
+    $null = [Win]::ShowWindow($h.P.MainWindowHandle, 9)
+    # To a map where all begin in the same hall and look to its middle, so that they see each other.
+    Keys $h $F4; In-Game $h; In-Game $c; Answers "start 2/8" 10
+    Runs $c 2 $h; Desktop "net-3-next-map"; Runs $h 1 $c
+    Keys $c $F6; $null = Await $h "^Guest left the server" 30; Answers "start 1/8" 10
+    Keys $c $F7; In-Game $c; $null = Await $h "^Guest joined the server" 30; Answers "start 2/8" 10
+    $null = $h.P.CloseMainWindow(); Ends $h.P 60 0 "Host"; $null = Await $c "^Server disconnected" 30; Keys $c $F8; Desktop "net-4-host-is-gone"
+
+    # The same with a server, where a player without a window is already.
+    $s = Start-Server; $o = Start-Player "Other"; Answers "lqdm1 1/8" 10
+    Search-And-Join $c "net-5-server"; Answers "lqdm1 2/8" 10
+    Enter-Line $s "changelevel start"; In-Game $c; $null = Await $o "Using protocol 999" 30; Answers "start 2/8" 10
+    Runs $c 2 $c; $a = Place $c 1; Start-Sleep 1; if ((Place $c 1) -eq $a) { Wrong "Guest does not see Other run" }; Desktop "net-6-on-a-server"
+    # A program that is killed says nothing. The server gives its place away after a time, which is made short here.
+    Enter-Line $s "net_messagetimeout 5"; $c.P.Kill(); Answers "start 1/8" 60
+    Enter-Line $s "quit"; Ends $s.P 30 0 "the server"; Ends $o.P 30 0 "Other"; $null = Await $o "^Server disconnected" 5; Sees $o 2
+    if (Get-ChildItem $home_ -Recurse -Filter *.new) { Wrong "net: a file could not be replaced" }
+    Copy-Item "$home_\server.log", "$home_\id1\config.cfg" $Out
+}
+if ($Part -eq "server") {
+    # What stands in the window of a server. Only a program that belongs to a console can read it, so this is done by another one.
+    $read = {
+        param($id)
+        Add-Type @"
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Con {
+    [StructLayout(LayoutKind.Sequential)] struct Spot { public short X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct Info { public Spot Size, Cursor; public short Colour, Left, Top, Right, Bottom; public Spot Most; }
+    [DllImport("kernel32.dll")] static extern bool FreeConsole();
+    [DllImport("kernel32.dll")] static extern bool AttachConsole(uint process);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr safe, uint how, uint flags, IntPtr like);
+    [DllImport("kernel32.dll")] static extern bool GetConsoleScreenBufferInfo(IntPtr console, out Info info);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool ReadConsoleOutputCharacterW(IntPtr console, [Out] char[] text, uint n, Spot from, out uint got);
+    public static string Text(uint process) {
+        FreeConsole(); if (!AttachConsole(process)) return "there is no console";
+        IntPtr console = CreateFileW("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        Info info; uint got; var all = new StringBuilder(); GetConsoleScreenBufferInfo(console, out info);
+        var line = new char[info.Size.X];
+        for (short y = 0; y <= info.Cursor.Y; y++) { ReadConsoleOutputCharacterW(console, line, (uint)line.Length, new Spot { Y = y }, out got); all.AppendLine(new string(line).TrimEnd()); }
+        return all.ToString();
+    }
+}
+"@
+        [Con]::Text($id)
+    }
+    function Shown($g) { Start-Job $read -ArgumentList $g.P.Id | Receive-Job -Wait -AutoRemoveJob }
+
+    $s = Start-Server
+    Enter-Line $s "status"; $null = Await $s "^players: 0 active \(8 max\)" 10; Desktop "server-1-status"
+    $text = Shown $s; $text
+    foreach ($t in "The server runs: 8 places, map lqdm1, UDP port 26000", "players: 0 active \(8 max\)") { if ($text -match $t) { "ok  its window shows: $($Matches[0])" } else { Wrong "the window of the server does not show: $t" } }
+    $s.P.Refresh(); $ms = $s.P.TotalProcessorTime.TotalMilliseconds; Start-Sleep 5; $s.P.Refresh(); $ms = $s.P.TotalProcessorTime.TotalMilliseconds - $ms
+    if ($ms -lt 1000) { "ok  without players it needs $ms ms of a processor in 5 s" } else { Wrong "without players it needs $ms ms of a processor in 5 s" }
+
+    # Two players come, and go along to a map where all begin in the same hall, so that they see each other. One is killed: his place is
+    # free after a time, which is made short here, and the other goes on.
+    $a = Start-Player "Stays"; $b = Start-Player "Killed"; Answers "lqdm1 2/8" 10
+    Enter-Line $s "changelevel start"; $null = Await $a "Using protocol 999" 30; $null = Await $b "Using protocol 999" 30
+    Enter-Line $s "net_messagetimeout 5"; Start-Sleep 3; $b.P.Kill(); Answers "start 1/8" 60
+    if (Front $s.P) { Key 0x11, 0x43 }; Ends $s.P 30 0 "Ctrl+C"; Ends $a.P 30 0 "Stays"; $null = Await $a "^Server disconnected" 5; Sees $a 2
+    # By its own clock it has 20 turns in a second and sends as many messages. A line "C" of the report is one, with its time.
+    # The clock begins anew with every map.
+    $t = @(Get-Content "$Out\Stays.report" | Where-Object { $_ -match "^C \w{8} " } | ForEach-Object { Number $_.Substring(2, 8) })
+    $gaps = @(for ($i = 1; $i -lt $t.Count; $i++) { if ($t[$i] -gt $t[$i - 1]) { [int](1000 * ($t[$i] - $t[$i - 1])) } }) | Sort-Object
+    $text = "$($t.Count) messages, half of them $($gaps[$gaps.Count / 4]) to $($gaps[$gaps.Count * 3 / 4]) ms apart, all $($gaps[0]) to $($gaps[-1])"
+    if ($t.Count -gt 100 -and $gaps[$gaps.Count / 4] -ge 45 -and $gaps[$gaps.Count * 3 / 4] -le 55) { "ok  $text" } else { Wrong "the pace of the server: $text" }
+    Copy-Item "$home_\server.log" "$Out\server-1.log"
+
+    # A slip in the name of the map: the server says so and takes the map `start`. Another one can be typed.
+    $s = Running "the server" (Start-Game -options "-dedicated", "8", "+map", "nowhere") "$home_\server.log"
+    $null = Await $s "^Couldn't spawn server maps/nowhere.bsp" 30; Answers "start 0/8" 10; Enter-Line $s "map lqdm1"; Answers "lqdm1 0/8" 10
+    # Another server for the same port says so and ends, and the first goes on. The X of the window ends that one, and the player hears of it.
+    $a = Start-Player "Hears"; Answers "lqdm1 1/8" 30; $null = Await $s "^Hears entered the game" 30
+    $p = Start-Game -options "-dedicated"
+    for ($i = 0; $i -lt 150 -and !$p.HasExited -and $p.MainWindowTitle -ne "Qooked"; $i++) { Start-Sleep -Milliseconds 200; $p.Refresh() }
+    Desktop "server-2-port-in-use"; $null = $p.CloseMainWindow(); Ends $p 15 1 "port in use"
+    if (!(Select-String -Quiet "port 26000 is in use" "$home_\server.log")) { Wrong "port in use: server.log does not say so" }
+    # With its text in a file it opens no window and shows no message, or it would not end by itself.
+    $p = Start-Process $exe -WorkingDirectory $game -ArgumentList "-dedicated" -PassThru -RedirectStandardOutput "$Out\led.txt"; $null = $p.Handle
+    Ends $p 15 1 "port in use, text in a file"; if (!(Select-String -Quiet "port 26000 is in use" "$Out\led.txt")) { Wrong "port in use: the file does not say so" }
+    Answers "lqdm1 1/8" 10
+    $s.P.Refresh(); $null = $s.P.CloseMainWindow(); Ends $s.P 30 0 "the X of the window"; Ends $a.P 30 0 "Hears"; $null = Await $a "^Server disconnected" 5
+
+    # Started by another program, with commands through a pipe that stays open. The server does not wait for them, and opens no window.
+    $i = New-Object System.Diagnostics.ProcessStartInfo $exe, "-dedicated 8 +map lqdm1"
+    $i.WorkingDirectory = $game; $i.UseShellExecute = $false; $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true
+    $p = [System.Diagnostics.Process]::Start($i); Answers "lqdm1 0/8" 60
+    $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { Wrong "pipes: there is a window '$($p.MainWindowTitle)'" }
+    $p.StandardInput.WriteLine("status"); $p.StandardInput.WriteLine("quit"); Ends $p 30 0 "pipes"
+    $text = $p.StandardOutput.ReadToEnd(); $text; if ($text -notmatch "players: 0 active") { Wrong "pipes: no answer to status" }
 }
 if ($Part -eq "window") {
     # What "Apply" in the menu does, on keys. F2 writes the settings into the log.

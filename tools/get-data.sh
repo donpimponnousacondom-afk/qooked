@@ -3,6 +3,7 @@
 #
 #   tools/get-data.sh [FOLDER]         to play: FOLDER/id1, by default ~/.local/share/qooked/id1
 #   tools/get-data.sh --dev [FOLDER]   for tests: FOLDER/librequake, by default in ~/.cache/qooked, and the link `data` here
+#                                      (on Windows, in Git Bash, `full` too, and Windows has to allow you to make links)
 #
 # Downloads 116 MB from LibreQuake's release page, checks them against the SHA-256 below and unpacks 242 MB (--dev: 430 MB).
 # Run it as often as you like: what is already there stays, what is missing is put back. Your settings and saved games in
@@ -120,7 +121,11 @@ print(f"{len(want)} files from its paks are in {to}, {new} of them new.")
 P
   link=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/data
   if [ -L "$link" ] || [ ! -e "$link" ]; then
+    # Git Bash copies instead of making a link, unless it is told otherwise.
+    export MSYS=winsymlinks:nativestrict
     ln -sfn "$base/extracted" "$link"
+    # The tests open data/../full. Windows shortens that to full before it looks at the link.
+    case $(uname -s) in MINGW* | MSYS*) ln -sfn "$base/full" "${link%/data}/full" ;; esac
     say "The tests find it through the link $link."
   else
     say "$link is a folder of your own, so I made no link. The tests need $base/extracted there."

@@ -53,6 +53,24 @@ The copy waits.
 
 QuakeSpasm's `slist` needs a real network and is not tested. Tests without sockets and real time: `pkg/host/src/lan_*tests.blood`.
 
+## On Windows
+
+`mpcheck` runs on Linux. Every build for Windows plays two shorter games there, `net` and `server` in `tools/release/windows/try.ps1`: with
+real keys in the menus of two programs, and against a server in its console window. [releasing.md](releasing.md#alphas) says more.
+
+Once, in December 2026, the games of the table above ran on Windows as well, all whose server is not QuakeSpasm, and with Qooked in its
+place among the players. All were good. The scripts had to be changed for that: they end programs with signals, which Windows does not
+have, and Python writes other line ends there.
+
+What Windows does differently, and why it does no harm here:
+
+- For every message to a program that was killed, Windows hands an error back, and who takes that for the end of the socket stops listening.
+  Blood switches it off. The trial `server` kills a player, and the others go on.
+- A wait for a signal ends there in steps of 16 ms, too coarse for an even pace. The server sleeps in another way and is exact to a
+  millisecond.
+- Blood's `Poll` watches only sockets there, no console and no pipe. A thread in `pkg/plat/src/windows.c` waits for what is typed, so that
+  the server need not.
+
 ## Playing with people who have QuakeSpasm
 
 Qooked servers run our game program with the chainsaw. Another engine needs its files, or it stops with "Model progs/v_saw.mdl not

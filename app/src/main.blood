@@ -23,7 +23,8 @@ usage: qooked [options] [+command ...]
   -gpu N             use the graphics card number N, 1 for the first (otherwise the fastest)
   -nosound           no sound
   -condebug          write the console text to qconsole.log in the folder of your saved games
-  -dedicated [N]     a server for N players (8), without window and sound; commands come from the terminal
+  -dedicated [N]     a server for N players (8), without picture and sound; commands come from the terminal,
+                     on Windows from a window of its own
   -listen N          play and let up to N players join
   -port N            network port, 26000
   -skill N           0 easy to 3 nightmare
@@ -35,7 +36,7 @@ usage: qooked [options] [+command ...]
   --help, --version
 
 Saved games, settings and pictures lie in $$XDG_DATA_HOME/qooked, usually ~/.local/share/qooked,
-on Windows in %APPDATA%\\qooked, together with qooked.log.
+on Windows in %APPDATA%\\qooked, together with qooked.log and, of a server, server.log.
 Exit codes: 0 fine, 1 the game could not go on, 2 wrong options, 3 no game data.
 """
 
@@ -140,7 +141,7 @@ pub struct Ready {
 priv struct Ended { code: u8 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, plat.Sdl, gpu.Vk, render.Pod } {
+    provide { std.sys.Host, plat.Sdl, plat.Windows, gpu.Vk, render.Pod } {
         try {
             let r: Ready = start(options(std.os.args())?)?
             if r.o.dedicated { return qooked.dedicated.run(move r) }
@@ -202,12 +203,15 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
     }
 }
 
-/// Says why the program does not start: on the terminal, and in a window for those who have none.
+/// Says why the program does not start, or cannot go on: on the terminal, and in a window for those who have none.
 pub fn refuse(o: Options, text: str, code: u8) -> u8 needs { std.sys.Stdio, plat.Sdl } {
     std.sys.Stdio.eprintln("qooked: $text")
-    if !o.dedicated && !o.bench && !std.sys.Stdio.is_tty(2) { let _ = plat.alert("Qooked", text) }
+    if own_window() || (!o.dedicated && !o.bench && !std.sys.Stdio.is_tty(2)) { let _ = plat.alert("Qooked", text) }
     code
 }
+
+/// Whether this is a server on Windows that has a console window of its own (pkg/plat/src/windows.c). Errors go to its server.log.
+pub fn own_window() -> bool needs { std.sys.Stdio } { std.os.target() is .Windows && std.sys.Stdio.is_tty(1) && !std.sys.Stdio.is_tty(2) }
 
 priv fn no_data(p: qooked.folders.Places, f: qooked.folders.Found) -> str {
     let out: str = "Qooked found no game data."
