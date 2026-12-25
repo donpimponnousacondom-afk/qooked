@@ -83,8 +83,8 @@ Your files
 
 Something is wrong?
 
-  Please report it at https://github.com/donpimponnousacondom-afk/qooked/issues with the file qooked.log and the name of
-  your graphics card. If the game crashed, copy the log before you start the game again twice.
+  Please report it at https://github.com/donpimponnousacondom-afk/qooked/issues with the file qooked.log, or server.log if
+  it was a server, and the name of your graphics card. If the game crashed, copy the log before you start it again twice.
 
   To start in a window:        qooked.exe -window
   To choose another card:      qooked.exe -gpu 2

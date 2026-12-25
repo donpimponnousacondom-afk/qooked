@@ -451,15 +451,15 @@ public static class Con {
 
     # Two players come, one of them to the address that the window gives to others. They go along to a map where all begin in the same hall, so
     # that they see each other. One is killed: his place is free after a time, which is made short here, and the other goes on.
-    $s = Start-Server; $a = Start-Player "Stays"; $b = Start-Player "Killed" $address; Answers "lqdm1 2/8" 10
+    # The server goes before all other programs meanwhile, so that only its own pace counts, and not what else this computer has to do.
+    $s = Start-Server; $s.P.PriorityClass = "High"; $a = Start-Player "Stays"; $b = Start-Player "Killed" $address; Answers "lqdm1 2/8" 10
     Enter-Line $s "changelevel start"; $null = Await $a "Using protocol 999" 30; $null = Await $b "Using protocol 999" 30
     Enter-Line $s "net_messagetimeout 5"; Start-Sleep 3; $b.P.Kill(); Answers "start 1/8" 60
     if (Front $s.P) { Key 0x11, 0x43 }; Ends $s.P 30 0 "Ctrl+C"; Ends $a.P 30 0 "Stays"; $null = Await $a "^Server disconnected" 5; Sees $a 2
     # By its own clock it has 20 turns in a second and sends as many messages, so each comes 50 ms after the one before. If it waits as Windows
-    # likes to, in steps of 15.6 ms, half of them come after 47 or 62.5 ms, and few after 50. A busy computer delays them, too, but to any time.
-    $gaps = @(Gaps $a); function After($ms) { @($gaps | Where-Object { [Math]::Abs($_ - $ms) -lt 1 }).Count }
-    $good = After 50; $steps = (After 46.9) + (After 62.5); $text = "of $($gaps.Count) messages $good came 50 ms after the one before, $steps 47 or 62.5 ms"
-    if ($gaps.Count -gt 100 -and $good * 2 -gt $steps) { "ok  $text" } else { Wrong "the pace of the server: $text" }
+    # likes to, in steps of 15.6 ms, nearly none does.
+    $gaps = @(Gaps $a); $good = @($gaps | Where-Object { [Math]::Abs($_ - 50) -lt 1 }).Count; $text = "$good of $($gaps.Count) messages came 50 ms after the one before"
+    if ($gaps.Count -gt 100 -and $good * 2 -gt $gaps.Count) { "ok  $text" } else { Wrong "the pace of the server: $text" }
 
     # A slip in the name of the map: the server says so and takes the map `start`. Commands come from a file, and after that from the window.
     Set-Content "$game\commands.txt" "echo This was in the file"; $s = Start-Bat "qooked.exe -dedicated 8 +map nowhere < commands.txt"

@@ -57,9 +57,8 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
             break
         }
         let now: u64 = std.sys.Clock.now()
-        for i in 0..typed.len() {
-            let more: Option<str> = typed[i].read(mut input)
-            for line in typed[i].lines(more) { g.cx.cmd.add("$line\n") }
+        for t in mut typed {
+            for line in t.lines(t.read(mut input)) { g.cx.cmd.add("$line\n") }
         }
         net.pump(mut g.net, mut sock, g.cx.realtime)
         if first && sock.port(net.VIA_SERVER) == 0 {
