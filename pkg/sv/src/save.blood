@@ -197,6 +197,7 @@ pub fn load_game(mut cx: q.Ctx, mut sv: Server, text: str) fails { q.Stop } {
     sv.vm.num_edicts = count
     if sv.vm.free[0] || sv.vm.free[1] { fail q.Stop.Error("Savegame is broken: no player") }
     renumber_models(mut sv)?
+    ultra_traps(mut sv)
     sv.time = time.to_f64()
     sv.clients[0].spawn_parms = parms
     // The runes, for the next start of a map. C keeps those of the game that was played before.

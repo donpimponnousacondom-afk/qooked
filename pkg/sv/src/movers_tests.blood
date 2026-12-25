@@ -1,0 +1,175 @@
+// Lifts, ferries and guns that move, with a player on them or in front of them, at the steps of fast screens and in ULTRAQOOKED.
+namespace sv
+
+/// The mover that is the submodel `name` of the map.
+priv fn mover(sv: Server, name: str) -> u32 {
+    for e in 2..sv.vm.num_edicts { if !sv.vm.free[e] && sv.vm.s(e, progs.E_MODEL) == name { return e } }
+    0
+}
+
+/// Puts the player on the middle of a mover and lets him send it on its way. From here on he can be hurt.
+priv fn board(mut cx: q.Ctx, mut sv: Server, m: u32) fails { q.Stop } {
+    clear_flag(mut sv, 1, q.FL_GODMODE)
+    let low = sv.vm.v(m, progs.E_ABSMIN)
+    let high = sv.vm.v(m, progs.E_ABSMAX)
+    throw(mut sv, q.v3((low.x + high.x) / 2.0, (low.y + high.y) / 2.0, high.z + 24.0), q.Vec3 {}, false)
+    for _ in 0..30 { step(mut cx, mut sv, 0.0, 0.0, false)? }
+    assert stands(sv) && sv.vm.u(1, progs.E_GROUNDENTITY) == m
+    sv.vm.set_f(1, progs.E_HEALTH, 100.0)
+    sv.vm.set_gu(progs.G_SELF, m)
+    sv.vm.set_gu(progs.G_OTHER, 1)
+    sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
+    let func: u32 = sv.vm.u(m, progs.E_USE)
+    execute(mut cx, mut sv, func)?
+}
+
+test "a ferry where gravity is low takes its rider along, however fast the steps come" {
+    provide { std.sys.Host } {
+        // 80 steps a second is what a screen of 240 Hz gets, and the worst of all. In ULTRAQOOKED 64 are bad, too.
+        for on in [false, true] {
+            for fps in [60.0f64, 64.0, 75.0, 80.0, 82.5, 100.0] {
+                let cx = q.Ctx.new()
+                let sv = runner(mut cx, "lq_e1m8", on, q.Vec3 {}, 0.0)?
+                cx.frametime = 1.0 / fps
+                assert cx.cv.f(.SvGravity) == 100.0
+                let m: u32 = mover(sv, "*3")
+                board(mut cx, mut sv, m)?
+                let from: f32 = sv.vm.v(m, progs.E_ORIGIN).z
+                let up: f32 = 0.0
+                for _ in 0..(fps * 16.0).to_i32() {
+                    step(mut cx, mut sv, 0.0, 0.0, false)?
+                    up = std.f32.max(up, sv.vm.v(m, progs.E_ORIGIN).z - from)
+                }
+                let left: f32 = sv.vm.f(1, progs.E_HEALTH)
+                // At the pace of the original it stays as it was there: with luck.
+                std.test.assert_msg((left == 100.0 && up > 100.0) || (fps < 72.5 && !on), "$fps steps a second, ultraqooked $on: health $left, up by $up")
+            }
+        }
+    }
+}
+
+test "who hops on a lift that sinks comes down with all his health" {
+    provide { std.sys.Host } {
+        // The second sinks for a second only: there a hop begins before it moves and ends when it stands.
+        for (map, lift) in [("lq_e3m6", "*129"), ("lq_e2m4", "*148"), ("lq_e4m4", "*49")] {
+            for on in [false, true] {
+                let cx = q.Ctx.new()
+                let sv = runner(mut cx, map, on, q.Vec3 {}, 0.0)?
+                cx.frametime = 1.0 / 72.0
+                let m: u32 = mover(sv, lift)
+                board(mut cx, mut sv, m)?
+                let from: f32 = sv.vm.v(m, progs.E_ORIGIN).z
+                let lowest: f32 = from
+                for _ in 0i32..72 * 13 {
+                    step(mut cx, mut sv, 0.0, 0.0, true)?
+                    lowest = std.f32.min(lowest, sv.vm.v(m, progs.E_ORIGIN).z)
+                }
+                let left: f32 = sv.vm.f(1, progs.E_HEALTH)
+                std.test.assert_msg(left == 100.0 || !on, "$map $lift: $left")
+                assert lowest < from - 100.0
+            }
+        }
+    }
+}
+
+test "who comes down on a lift that sinks is not hurt, wherever he jumped off" {
+    provide { std.sys.Host } {
+        for on in [false, true] {
+            let cx = q.Ctx.new()
+            let sv = runner(mut cx, "lq_e3m6", on, q.Vec3 {}, 0.0)?
+            cx.frametime = 1.0 / 72.0
+            let m: u32 = mover(sv, "*129")
+            board(mut cx, mut sv, m)?
+            for _ in 0i32..72 * 5 { if sv.vm.v(m, progs.E_VELOCITY).z == 0.0 { step(mut cx, mut sv, 0.0, 0.0, false)? } }
+            assert sv.vm.v(m, progs.E_VELOCITY).z < 0.0
+            // From the edge above, so what he stood on last is not the lift.
+            throw(mut sv, sv.vm.v(1, progs.E_ORIGIN).add(q.v3(0.0, 0.0, 40.0)), q.v3(0.0, 0.0, -700.0), false)
+            sv.clients[0].floor = 0
+            for _ in 0..10 { step(mut cx, mut sv, 0.0, 0.0, false)? }
+            assert stands(sv) && sv.vm.u(1, progs.E_GROUNDENTITY) == m && sv.vm.v(m, progs.E_VELOCITY).z < 0.0
+            let left: f32 = sv.vm.f(1, progs.E_HEALTH)
+            std.test.assert_msg(left == if on { 100.0 } else { 95.0 }, "ultraqooked $on: $left")
+        }
+    }
+}
+
+test "a fall is a fall, also from a lift" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        let sv = runner(mut cx, "lq_e1m1", true, q.Vec3 {}, 0.0)?
+        cx.frametime = 1.0 / 72.0
+        clear_flag(mut sv, 1, q.FL_GODMODE)
+        let here = place_now(sv)
+        for (speed, from, left) in [(-600.0f32, 0u32, 100.0f32), (-700.0, 0, 95.0), (-700.0, 5, 95.0)] {
+            throw(mut sv, here.add(q.v3(0.0, 0.0, 30.0)), q.v3(0.0, 0.0, speed), false)
+            sv.vm.set_f(1, progs.E_HEALTH, 100.0)
+            // As if he had jumped from entity `from`, which was high up.
+            sv.clients[0].floor = from
+            sv.clients[0].floor_at = if from == 0 { 0.0 } else { 500.0 }
+            for _ in 0..10 { step(mut cx, mut sv, 0.0, 0.0, false)? }
+            assert stands(sv) && sv.clients[0].floor == 0
+            let now: f32 = sv.vm.f(1, progs.E_HEALTH)
+            std.test.assert_msg(now == left, "at $speed, from $from: $now")
+        }
+    }
+}
+
+test "the shots of a gun that moves come out of the gun" {
+    provide { std.sys.Host } {
+        for on in [false, true] {
+            let cx = q.Ctx.new()
+            let sv = runner(mut cx, "lq_e4m1", on, q.Vec3 {}, 0.0)?
+            ultra_traps(mut sv)
+            cx.frametime = 1.0 / 72.0
+            let gun: u32 = mover(sv, "*41")
+            assert sv.phys.traps.contains(gun) == on && sv.phys.traps.len() < 6
+            // In front of the trap, on the floor that sets it off.
+            throw(mut sv, q.v3(130.0, 1640.0, 380.0), q.Vec3 {}, false)
+            let shots: u32 = 0
+            let known: Vec<u32> = []
+            for _ in 0..200 {
+                sv.vm.set_f(1, progs.E_HEALTH, 100.0)
+                step(mut cx, mut sv, 0.0, 0.0, false)?
+                for e in 2..sv.vm.num_edicts {
+                    if sv.vm.free[e] || sv.vm.s(e, progs.E_MODEL) != "progs/laser.mdl" || known.contains(e) { continue }
+                    known.push(e)
+                    let at = sv.vm.v(e, progs.E_ORIGIN)
+                    // There are other guns in the map.
+                    if at.y < 1400.0 || at.x > 0.0 { continue }
+                    shots += 1
+                    let middle: f32 = (sv.vm.v(gun, progs.E_ABSMIN).y + sv.vm.v(gun, progs.E_ABSMAX).y) / 2.0
+                    std.test.assert_msg(std.f32.abs(middle - at.y) < 4.0, "ultraqooked $on: a shot at ${at.y}, the gun at $middle")
+                }
+            }
+            assert shots > 8
+        }
+    }
+}
+
+test "a map knows its guns that move from its start, and when a saved game comes back" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start", "lq_e4m1"])?
+        let texts: Vec<str> = []
+        let found: Vec<Vec<u32>> = []
+        for mode in ["0", "1"] {
+            cx.cv.set(.Ultraqooked, mode)
+            let sv: Server = alone(mut cx, "lq_e4m1", "ranger", 12)?
+            texts.push(save_game(mut cx, mut sv) ?? "none")
+            found.push(sv.phys.traps.clone())
+        }
+        assert found[0].is_empty() && !found[1].is_empty()
+        for before in ["start", "lq_e4m1"] {
+            let sv: Server = alone(mut cx, before, "ranger", 12)?
+            for n in [1u64, 0, 1] {
+                load_game(mut cx, mut sv, texts[n])?
+                assert sv.phys.traps == found[n]
+            }
+        }
+        // A saved game may count its entities otherwise than the map does today. What it says holds.
+        let gone: str = texts[1].replace("\"classname\" \"trap_", "\"classname\" \"no_trap_")
+        let sv = Server.new()
+        load_game(mut cx, mut sv, gone)?
+        assert sv.ultraqooked && sv.phys.traps.is_empty()
+    }
+}

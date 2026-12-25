@@ -35,13 +35,31 @@ const ULTRA_TOUCH: f32 = 30.0
 const ULTRA_SIGHT: f32 = 1.0
 /// A door that would not be open in time goes up to this many times as fast as it usually does in the mode.
 const ULTRA_HURRY: f32 = 3.0
+/// The hardest landing that costs no health.
+const HARMLESS: f32 = -650.0
 /// Doors that started open, and doors that each touch turns round: they would close in front of him. Both are bits of `spawnflags`.
 const ODD_DOORS: i32 = 1 | 32
 
-/// The time that passes in this frame for doors, lifts and trains. They keep up with the players: half as fast again, and as much sooner back,
-/// so that whoever had to hurry through a door has to hurry as much as in the normal game.
-fn door_time(cx: q.Ctx, sv: Server) -> f64 {
-    if sv.ultraqooked { cx.frametime * ULTRA_SPEED.to_f64() } else { cx.frametime }
+/// The time that passes in this frame for the door, lift or train `e`. They keep up with the players: half as fast again, and as much sooner
+/// back, so that whoever had to hurry through a door has to hurry as much as in the normal game.
+fn door_time(cx: q.Ctx, sv: Server, e: u32) -> f64 {
+    if sv.ultraqooked && !sv.phys.traps.contains(e) { cx.frametime * ULTRA_SPEED.to_f64() } else { cx.frametime }
+}
+
+/// Finds the movers that carry a trap: they have its name. The game program fires it at places and times that fit the pace of 1996, so they keep
+/// that pace. Otherwise the shots of the sweeping laser guns in lq_e4m1 would come out of the wall beside them.
+fn ultra_traps(mut sv: Server) {
+    sv.phys.traps = []
+    if !sv.ultraqooked { return }
+    let names: Vec<str> = []
+    for e in 1..sv.vm.num_edicts {
+        if sv.vm.free[e] || !sv.vm.s(e, progs.E_CLASSNAME).starts_with("trap_") { continue }
+        let name: str = sv.vm.s(e, progs.E_TARGETNAME)
+        if name != "" { names.push(name) }
+    }
+    for e in 1..sv.vm.num_edicts {
+        if !sv.vm.free[e] && is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_PUSH) && names.contains(sv.vm.s(e, progs.E_TARGETNAME)) { sv.phys.traps.push(e) }
+    }
 }
 
 /// Opens the door that he will be at in a moment. One that opens by itself does so for whoever comes within 60 units, and for who hops that is an
@@ -209,8 +227,19 @@ fn ultra_walk(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
         check_velocity(mut cx, mut sv, e)
     }
     if sv.vm.free[e] { return }
-    let on_ground = ent_flags(sv, e) & q.FL_ONGROUND != 0
-    if on_ground && !was_on_ground && c < sv.clients.len() { sv.clients[c].landed_at = sv.time }
+    if ent_flags(sv, e) & q.FL_ONGROUND == 0 || c >= sv.clients.len() { return }
+    let floor: u32 = sv.vm.u(e, progs.E_GROUNDENTITY)
+    let height: f32 = sv.vm.v(floor, progs.E_ORIGIN).z
+    if !was_on_ground {
+        sv.clients[c].landed_at = sv.time
+        // The game program measures a fall by the speed of the player alone. On a lift that sinks, every hop ends deeper than it began, and the
+        // last one perhaps when the lift already stands: a hop there is no fall that hurts.
+        let sinks: bool = sv.vm.v(floor, progs.E_VELOCITY).z < 0.0
+        let sank: bool = floor == sv.clients[c].floor && height < sv.clients[c].floor_at
+        if (sinks || sank) && sv.vm.field("jump_flag") is .Some(fall) { sv.vm.set_f(e, fall, std.f32.max(sv.vm.f(e, fall), HARMLESS)) }
+    }
+    sv.clients[c].floor = floor
+    sv.clients[c].floor_at = height
 }
 
 /// Where a player is, how he moves and what he stands on: all that a try changes.

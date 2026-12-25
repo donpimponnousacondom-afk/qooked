@@ -66,8 +66,11 @@ pub struct Client {
     /// Its text commands lately, counted down as time goes by, and the real time of the last one (user.blood).
     pub talk: f64 = 0.0
     pub talked_at: f64 = 0.0
-    /// The time of the map when it last came down to the ground. Only ULTRAQOOKED keeps it (ultra.blood).
+    /// The time of the map when it last came down to the ground, what it last stood on, and how high that was. Only ULTRAQOOKED keeps them
+    /// (ultra.blood).
     pub landed_at: f64 = -1.0
+    pub floor: u32 = 0
+    pub floor_at: f32 = 0.0
     /// The page that ends a level, `intermission_running` of the game program, and the buttons that are down since before it came. Only
     /// ULTRAQOOKED keeps them (ultra.blood).
     pub page: f32 = 0.0
