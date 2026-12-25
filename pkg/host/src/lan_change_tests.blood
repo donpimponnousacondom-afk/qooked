@@ -1,4 +1,4 @@
-// The map changes again while players are still on their way into it.
+// The map changes again while players are still on their way into it: on our server, and on one that behaves like QuakeSpasm's.
 namespace host
 
 /// "" if everybody is in the game, in the map that the server runs, and sees its clock. Otherwise who is not.
@@ -35,6 +35,30 @@ test "two changes of map at once or nearly so: everybody arrives, also whoever p
                 lan.run(if lose == 0 { 60 } else { 720 })
                 std.test.assert_msg(lan.lost() == "", "$server, one of $lose lost, $gap frames between: ${lan.lost()}")
             }
+        }
+    }
+}
+
+/// Another map as QuakeSpasm's server does it. What a player says before he has acknowledged "reconnect" it throws away, and whatever comes
+/// later it takes for an answer about the new map.
+priv fn Lan.change_as_in_c(mut lan: Lan, map: str) {
+    for c in 0..2u64 {
+        let conn: u32 = lan.games[0].sv.clients[c].conn
+        while lan.games[0].net.recv(conn) is .Some(_) {}
+        lan.games[0].sv.clients[c].spawned = true
+    }
+    lan.say(0, "changelevel $map")
+}
+
+test "a second change on a server of QuakeSpasm: the player does not answer about the map before" {
+    provide { std.sys.Host } {
+        let lan: Lan = two_maps(["-dedicated", "4"])?
+        for gap in 0..16u64 {
+            lan.change_as_in_c("lq_e0m1")
+            lan.run(gap)
+            lan.change_as_in_c("start")
+            lan.run(60)
+            std.test.assert_msg(lan.lost() == "", "$gap frames between: ${lan.lost()}")
         }
     }
 }

@@ -30,9 +30,10 @@ test "loopback keeps the order and waits for the reader" {
     assert !n.can_send(c) && n.can_send(s)
     n.send(0.0, c, num(3, 30))
     n.send_unreliable(0.0, c, num(4, 40))
+    assert n.has_mail(s) && !n.has_mail(c)
     for i in 1u32..=4 {
         let .Some(p) = n.recv(s) else { assert false; return }
-        assert p.reliable == (i == 2 || i == 3)
+        assert p.reliable == (i == 2 || i == 3) && n.has_mail(s) == (i < 3)
         assert same(p.data, num(i, i.to_u64() * 10))
     }
     assert n.recv(s) is .None && n.recv(c) is .None && n.can_send(c)

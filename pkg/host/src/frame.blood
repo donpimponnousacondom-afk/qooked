@@ -103,7 +103,10 @@ priv fn Game.send_moves(mut g: Game) {
 }
 priv fn Game.send_built(mut g: Game) {
     if g.cl.cls.state != .Connected { return }
-    if g.cl.cls.conn != 0 { g.cl.cls.can_send = g.net.can_send(g.cl.cls.conn) }
+    let conn: u32 = g.cl.cls.conn
+    // On the way into a map a message that nobody has read yet can be "reconnect". The server has our word that it arrived, and one of
+    // QuakeSpasm would take an answer that goes out now for one about the next map. So first read, then answer.
+    if conn != 0 { g.cl.cls.can_send = g.net.can_send(conn) && (g.cl.cls.signon == cl.SIGNONS || !g.net.has_mail(conn)) }
     cl.send_cmd(mut g.cx, mut g.cl)
     g.flush_client()
 }
