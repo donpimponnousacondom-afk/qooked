@@ -130,12 +130,12 @@ pub fn read_tga(d: [u8]) -> Option<(u32, u32, Vec<u8>)> {
 }
 
 /// Width and height from the header of a new picture: a .jpg by its name, else a .tga.
-fn picture_size(file: str, d: [u8]) -> Option<(u32, u32)> { if file.ends_with(".jpg") { jpeg_size(d) } else { tga_size(d) } }
+priv fn picture_size(file: str, d: [u8]) -> Option<(u32, u32)> { if file.ends_with(".jpg") { jpeg_size(d) } else { tga_size(d) } }
 
-fn read_picture(file: str, d: [u8]) -> Option<(u32, u32, Vec<u8>)> { if file.ends_with(".jpg") { read_jpeg(d) } else { read_tga(d) } }
+priv fn read_picture(file: str, d: [u8]) -> Option<(u32, u32, Vec<u8>)> { if file.ends_with(".jpg") { read_jpeg(d) } else { read_tga(d) } }
 
 /// 255 for a palette number that glows, the hole of a fence apart.
-fn lit(p: u8) -> f32 { if p >= 224 && p < 255 { 255.0 } else { 0.0 } }
+priv fn lit(p: u8) -> f32 { if p >= 224 && p < 255 { 255.0 } else { 0.0 } }
 
 /// Writes into the alpha of `rgba`, `to_w` x `to_h`, what glows in the old picture `px` of `w` x `h`, linearly between its texels.
 pub fn glow_from_old(mut rgba: Vec<u8>, px: [u8], w: u64, h: u64, to_w: u64, to_h: u64) {
