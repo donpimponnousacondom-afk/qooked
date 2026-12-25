@@ -528,7 +528,9 @@ bind F7 "vid_width $($screen.Width); vid_height $($screen.Height); vid_fullscree
         $text = "${what}: $got after $ms ms, settings $has"
         if ($got -ne $size -or $has -ne $settings) { Wrong "$text, instead of $size and $settings" } else { "ok  $text" }
     }
-    # The first picture of a map takes long without a graphics card. Ask until the game answers.
+    # The first picture of a map takes up to 50 seconds without a graphics card, and meanwhile the game hears no wish. It answers before that,
+    # too, so wait for the picture and then ask.
+    Drawn $p 90
     for ($i = 0; $i -lt 90 -and (Said).Count -eq 0; $i++) { Key 0x71; Start-Sleep 1 }
     Start-Sleep 2
     $F3, $F4, $F5, $F6, $F7, $ALT, $ENTER = 0x72, 0x73, 0x74, 0x75, 0x76, 0x12, 0x0D
