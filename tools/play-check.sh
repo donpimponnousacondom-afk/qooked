@@ -1,7 +1,7 @@
 #!/bin/bash
 # Plays Qooked the way a person does, with real keys on a private X display, and says what went wrong.
 #
-#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|restart|window|fresh]...
+#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|restart|window|late|fresh]...
 #
 # Side by side, by default the first three:
 #   play   the menu, a new game, walking, shooting, the chainsaw, saving, loading, the console, another map, window sizes,
@@ -12,6 +12,7 @@
 #   menus  key bindings, video settings, slots, the next level, a demo, quitting by menu
 #   restart  a new renderer in the middle of a game
 #   window a window that is dragged, hidden and brought back, rays off and on, and quitting in the middle of loading
+#   late   a window manager that takes two seconds for its answers: the window gets its size and mode, and the settings keep them
 #   fresh  a player who never saw it, from the title on foot to the first shot in the first level
 # Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe. Pictures and logs stay in OUT_DIR: look at them.
 # It goes on after a failed step and counts what went wrong, so a value may well come from a command that failed.
@@ -23,7 +24,7 @@ shift
 parts=("$@")
 [ $# -gt 0 ] || parts=(play net bare)
 for part in "${parts[@]}"; do
-  case $part in play | net | bare | menus | restart | window | fresh) ;; *) echo "play-check: there is no part $part" >&2; exit 64 ;; esac
+  case $part in play | net | bare | menus | restart | window | late | fresh) ;; *) echo "play-check: there is no part $part" >&2; exit 64 ;; esac
 done
 bin=$root/build/qooked
 export QOOKED_DATA=${QOOKED_DATA:-$(readlink -f "$root/data/../full" 2>/dev/null)}
@@ -35,7 +36,7 @@ cd "$root"
 map=${MAP:-lq_e1m1}   # e1m1 with the data of the original
 
 pids=() bad=0
-stop() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; }
+stop() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; kill -CONT "$p" 2>/dev/null; done; }   # one that is asleep has to wake up to hear it
 trap stop EXIT
 wrong() { echo "WRONG ($part): $*"; bad=1; }
 ok() { echo "ok ($part): $*"; }
@@ -45,7 +46,7 @@ desk() { # NUMBER: a private screen with a window manager
   export DISPLAY=:$1 SDL_VIDEO_DRIVER=x11
   Xvfb ":$1" -screen 0 1024x640x24 -nolisten tcp -noreset > "$here/xvfb.log" 2>&1 < /dev/null & pids+=($!)
   for _ in $(seq 80); do timeout 2 xdotool getdisplaygeometry > /dev/null 2>&1 && break; sleep 0.1; done
-  openbox > "$here/openbox.log" 2>&1 < /dev/null & pids+=($!)
+  openbox > "$here/openbox.log" 2>&1 < /dev/null & wm=$!; pids+=($wm)
   # A window that is there before the window manager never gets the keyboard, and openbox may take its time.
   for _ in $(seq 300); do timeout 2 xdotool get_desktop > /dev/null 2>&1 && return; sleep 0.1; done
   wrong "openbox does not start"
@@ -327,6 +328,52 @@ window_() { # what a window manager does to a swapchain, and ends at bad moments
   start at_once --validate +map "$map" +quit
   finish 0 90
   quiet
+}
+asleep() { # KEY: the window manager hears of it when the game has long given up waiting
+  kill -STOP "$wm"
+  xd key "$1"; tick; sleep 1.5
+  kill -CONT "$wm"
+}
+kept() { # WIDTH HEIGHT FULL: the settings, one second after the window got there. An old size used to come back and overwrite them.
+  local got
+  sleep 1; xd key l; tick
+  got=$(grep '^"vid_' "$log" | tail -3 | grep -oE '"[0-9]+"' | tr -d '"' | paste -sd' ')
+  [ "$got" = "$*" ] && ok "the settings are $*" || wrong "the settings are $got instead of $*"
+}
+late() { # the window gets what was asked for, however long the desktop takes
+  export XDG_DATA_HOME=$here/data XDG_CONFIG_HOME=$here/config SDL_AUDIO_DRIVER=dummy
+  rm -rf "$here/data"; mkdir -p "$(game)" "$here/config/openbox"
+  # A key of the desktop makes the window as large as it goes.
+  echo '<openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard><keybind key="F11"><action name="ToggleMaximize"/></keybind></keyboard></openbox_config>' \
+    > "$here/config/openbox/rc.xml"
+  cat > "$(game)/config.cfg" <<'C'
+r_quality "0"
+vid_vsync "0"
+vid_width "480"
+vid_height "270"
+bind "h" "vid_fullscreen 1; vid_restart"
+bind "j" "vid_width 640; vid_height 480; vid_fullscreen 0; vid_restart"
+bind "k" "vid_width 800; vid_height 500; vid_fullscreen 1; vid_restart"
+bind "l" "vid_width; vid_height; vid_fullscreen"
+C
+  desk 488
+  start late --validate +map "$map"
+  window || return
+  await 'Using protocol' 60 || return
+  save 240 || return
+  xd key h; sized 1024x640; kept 480 270 1
+  asleep j; sized 640x480; kept 640 480 0; snap 01_window
+  xd key k; sized 1024x640; kept 800 500 1                # nobody asks for the size while the whole screen is on
+  asleep alt+Return; sized 800x500; kept 800 500 0; snap 02_both
+  xd key F11; local n
+  for n in $(seq 75); do [[ $(size) = 1024x* ]] && break; sleep 0.2; done
+  [[ $(size) = 1024x* ]] && ok "maximized: $(size)" || wrong "the window manager did not maximize the window: $(size)"
+  asleep j; sized 640x480; kept 640 480 0; snap 03_maximized
+  xd windowsize "$win" 600 400; sized 600x400; kept 600 400 0
+  enter quit
+  finish 0
+  quiet
+  grep -q 'vid_width "600"' "$(game)/config.cfg" && ok "the size pulled by hand is in config.cfg" || wrong "config.cfg: $(grep vid_ "$(game)/config.cfg" | tr '\n' ' ')"
 }
 go() { # MORE LESS AXIS LOW HIGH: with the two keys, until the player stands between LOW and HIGH on that axis (1, 2 or 3)
   local at last='' way seconds
