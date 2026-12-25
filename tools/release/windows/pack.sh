@@ -14,6 +14,13 @@ stop() { echo "pack.sh: $1" >&2; exit 1; }
 while IFS= read -r s; do
   [ -s "$root/assets/qooked/shaders/${s#"$root"/pkg/render/shaders/}.spv" ] || stop "$(basename "$s") is not compiled, run tools/shaders.sh"
 done < <(find "$root/pkg/render/shaders" -name '*.comp' -o -name '*.vert' -o -name '*.frag')
+
+# The songs of ULTRAQOOKED: every one that the game knows, and none that somebody only tries here.
+songs=$(sed -n '/^priv const SONGS/,/^]/s/^ *("\([a-z0-9_]*\)", .*/\1/p' "$root/pkg/q/src/songs.blood")
+[ -n "$songs" ] || stop "there is no table of songs in pkg/q/src/songs.blood"
+for s in $songs; do [ -s "$root/assets/qooked/music/$s.ogg" ] || stop "assets/qooked/music/$s.ogg is missing"; done
+[ -z "$(git -C "$root" status --porcelain --ignored -- assets/qooked/music)" ] || stop "assets/qooked/music is not as in the repository, so it may not be passed on"
+
 # Without these LibreQuake may not be passed on.
 for f in COPYING CREDITS README-IMPORTANT-LICENCE-INFO misc-docs/COPYING misc-docs/LibreProgsDeluxe.md freedoom-docs/COPYING.adoc; do
   [ -s "$id1/docs/$f" ] || stop "$id1/docs/$f is missing, LibreQuake may not be passed on without it"

@@ -25,6 +25,12 @@ for s in "${shaders[@]}"; do
   [ -s "$root/assets/qooked/shaders/${s#"$root"/pkg/render/shaders/}.spv" ] || stop "$(basename "$s") is not compiled, run tools/shaders.sh"
 done
 
+# The songs of ULTRAQOOKED: every one that the game knows, and none that somebody only tries here.
+songs=$(sed -n '/^priv const SONGS/,/^]/s/^ *("\([a-z0-9_]*\)", .*/\1/p' "$root/pkg/q/src/songs.blood")
+[ -n "$songs" ] || stop "there is no table of songs in pkg/q/src/songs.blood"
+for s in $songs; do [ -s "$root/assets/qooked/music/$s.ogg" ] || stop "assets/qooked/music/$s.ogg is missing"; done
+[ -z "$(git -C "$root" status --porcelain --ignored -- assets/qooked/music)" ] || stop "assets/qooked/music is not as in the repository, so it may not be passed on"
+
 compgen -G "$root/assets/qooked/gfx/env/*.hdr" > /dev/null || echo "package.sh: there are no photographs of skies, so the archives have none" >&2
 [ -s "$sdl/SDL3-PARTS.txt" ] || stop "the notices of SDL3 are missing, run tools/deps/sdl3.sh"
 
