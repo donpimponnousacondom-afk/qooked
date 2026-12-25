@@ -165,7 +165,7 @@ A later layer wins. Only compiled shaders come from `assets/qooked` alone, becau
 
 ## Threads
 
-Game, renderer and mixer run after each other in one thread, and the graphics card works on up to two frames beside it. That keeps runs repeatable and the code simple. When a map loads, two seconds of sound are mixed ahead.
+Game, renderer and mixer run after each other in one thread, and the graphics card works on up to two frames beside it. That keeps runs repeatable and the code simple. When a map loads, five seconds of sound are mixed ahead. Music that goes on afterwards takes up what nobody has heard of them, so it has no gap.
 
 Only the start has helpers: up to 16 threads have the graphics driver translate the shaders (`pkg/gpu/c/pipe.c`). Whoever uses a shader waits until it is there, so nothing depends on their order. The result stays in `~/.local/share/qooked/shaders.bin` for the next start.
 

@@ -14,6 +14,21 @@ Qooked is Quake, the shooter from 1996, ported to the programming language [Bloo
 
 These are pictures of the game, drawn by a graphics card with the quality "insane". The [trailer](https://github.com/donpimponnousacondom-afk/qooked/releases/download/v0.1.0/qooked-trailer.mp4) shows it in motion (58 seconds, 87 MB).
 
+## ULTRAQOOKED
+
+1996 is too slow for you? ULTRAQOOKED is a second mode, alone or with others. The normal game stays as it was.
+
+| | |
+|---|---|
+| [![The word ULTRAQOOKED in burning letters with a saw chain through them. Behind it somebody flies over a pool, and a counter shows 806 units a second.](docs/images/ultraqooked.jpg)](https://github.com/donpimponnousacondom-afk/qooked/releases/download/v0.3.0-alpha.7/ULTRAQOOKED-trailer.mp4)<br>Click for the trailer (56 seconds, 189 MB). | ![A shambler with lightning between its raised hands, the running chainsaw is already at its belly. The counter shows 638.](docs/images/shambler.jpg)<br>A shambler has a visitor at 638 units a second. Quake runs at 320. |
+
+- **Half as fast again** as Quake, and that is only the start: hold jump, and every hop is faster than the last.
+- **Nothing in the way:** no stair, no beam and no door frame stops you.
+- **A wide view,** wind in your ears, and a counter that shows how fast you are.
+- **Nine pieces of electro and techno,** made for this mode.
+
+It is the red line in the menu below New Game, and the row "Mode" for games with others. [How it plays](docs/playing.md#ultraqooked). For now it is in the [alphas](https://github.com/donpimponnousacondom-afk/qooked/releases) only: take the newest version with "alpha" in its name, for Linux or Windows 11.
+
 ## Play it
 
 1. Download the file that ends in `-linux-x86_64-librequake.tar.gz` from the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases). It holds the program and [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), a free game with its own maps, monsters and music.
