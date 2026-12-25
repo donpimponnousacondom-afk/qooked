@@ -370,6 +370,10 @@ C
   [[ $(size) = 1024x* ]] && ok "maximized: $(size)" || wrong "the window manager did not maximize the window: $(size)"
   asleep j; sized 640x480; kept 640 480 0; snap 03_maximized
   xd windowsize "$win" 600 400; sized 600x400; kept 600 400 0
+  # The whole screen, and at once a window of another size. The window manager hears of both when nobody asks for the size any more.
+  kill -STOP "$wm"; xd key h; tick; xd key j; tick; sleep 5; kill -CONT "$wm"
+  sized 640x480; kept 640 480 0
+  xd windowsize "$win" 600 400; sized 600x400; kept 600 400 0
   enter quit
   finish 0
   quiet
