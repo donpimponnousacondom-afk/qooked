@@ -32,8 +32,10 @@ jobs:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      # A search that fails is the same as nothing found: then everything runs.
       - name: Look for a run that passed with these files
         id: find
+        continue-on-error: true
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           # These two jobs are left out in every run that publishes nothing.
@@ -45,8 +47,8 @@ jobs:
   files:
     name: Shaders, data and licences
     needs: known
-    # Not when such a run was found, and not when the search failed. A job that is left out takes everything behind it along, so each of the
-    # jobs below says in full what it needs.
+    # Not when such a run was found. A job that is left out takes everything behind it along, so each of the jobs below says in full what
+    # it needs.
     if: &build ${{ !cancelled() && (needs.known.result == 'skipped' || needs.known.result == 'success' && !needs.known.outputs.run) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -151,8 +153,8 @@ jobs:
       - *source
       - name: Is every group of tests in one of these jobs?
         run: |
-          # The group `vulkan` needs a driver and the validation layer. It runs on Linux only.
-          all=$(tools/ci/tests.sh --list | cut -d: -f1 | grep -vx vulkan | sort)
+          # The groups `scenes` and `vulkan` need a driver and the validation layer. They run on Linux only.
+          all=$(tools/ci/tests.sh --list | cut -d: -f1 | grep -vxE 'scenes|vulkan' | sort)
           here=$(sed -nE 's/^ +matrix: \{ groups: \[(.*)\] \}$/\1/p' .github/workflows/windows.yml | tr -s ', ' '\n' | sort)
           [ "$all" = "$here" ] || { echo "::error::tools/ci/tests.sh has the groups" $all "and these jobs run" $here; exit 1; }
       - name: Get Blood, SDL3, the Vulkan headers and LibreQuake
