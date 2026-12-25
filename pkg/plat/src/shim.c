@@ -224,6 +224,13 @@ bool plat_set_fullscreen(bool on) {
     return true;
 }
 
+/* A maximized window becomes small again. X11 brings it to the front as well. */
+bool plat_restore(void) {
+    if (!SDL_RestoreWindow(g.win)) return fail("restoring the window");
+    SDL_SyncWindow(g.win);
+    return true;
+}
+
 bool plat_set_size(uint32_t w, uint32_t h) {
     /* SDL drops a size for a maximized window without an error. If the window is on its way back, X11 hands the size in
      * later, however long that takes; so there is no waiting between the two. */

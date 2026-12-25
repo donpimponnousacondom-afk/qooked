@@ -47,6 +47,8 @@ pub service Host {
     /// Borderless, at the resolution of the desktop. The desktop may do it later or not at all, without an error: `info` tells what the
     /// window is.
     fn set_fullscreen(on: bool) fails { HostError }
+    /// Gives a maximized window the size back that it had before. The desktop has the last word here too.
+    fn restore() fails { HostError }
     /// In window units. A maximized window is restored first; one that is still fullscreen never gets the size. The desktop has the last
     /// word here too.
     fn set_size(w: u32, h: u32) fails { HostError }
@@ -89,6 +91,7 @@ pub layer Host.Sdl(move title: str, move app_id: str, config: HostConfig): Host 
     fn set_title(title: str) fails { HostError } { sdl_ok(Sdl.set_title(title))? }
     fn set_icon(argb: [u32], side: u32) fails { HostError } { sdl_ok(Sdl.set_icon(argb, side))? }
     fn set_fullscreen(on: bool) fails { HostError } { sdl_ok(Sdl.set_fullscreen(on))? }
+    fn restore() fails { HostError } { sdl_ok(Sdl.restore())? }
     fn set_size(w: u32, h: u32) fails { HostError } { sdl_ok(Sdl.set_size(w, h))? }
     fn set_vsync(vsync: i32) { Sdl.set_vsync(vsync) }
     fn clipboard() -> str { sdl_text(Sdl.clipboard()) }
@@ -119,6 +122,7 @@ pub layer Host.Null: Host {
     fn set_title(_title: str) fails { HostError } {}
     fn set_icon(_argb: [u32], _side: u32) fails { HostError } {}
     fn set_fullscreen(_on: bool) fails { HostError } {}
+    fn restore() fails { HostError } {}
     fn set_size(_w: u32, _h: u32) fails { HostError } {}
     fn set_vsync(_vsync: i32) {}
     fn clipboard() -> str { "" }

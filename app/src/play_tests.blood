@@ -24,6 +24,7 @@ layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo, p: plat.PadStat
     fn set_title(_title: str) {}
     fn set_icon(_argb: [u32], _side: u32) {}
     fn set_fullscreen(_on: bool) {}
+    fn restore() {}
     fn set_size(_w: u32, _h: u32) {}
     fn set_vsync(_vsync: i32) {}
     fn clipboard() -> str { "pasted é" }
@@ -336,6 +337,7 @@ layer Moody: plat.Host, Desktop {
         })
         if !ok { fail plat.HostError { why: "no such mode" } }
     }
+    fn restore() {}
     fn set_size(w: u32, h: u32) {
         std.sync.Shared.with_mutex<Invented, ()>(state, |mut s: Invented| {
             s.asked.push("${w}x$h ")

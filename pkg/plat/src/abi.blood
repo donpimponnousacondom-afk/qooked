@@ -135,6 +135,7 @@ pub extern service Sdl {
     fn set_title(title: [u8]) -> bool = "plat_set_title"
     fn set_icon(argb: [u32], side: u32) -> bool = "plat_set_icon"
     fn set_fullscreen(on: bool) -> bool = "plat_set_fullscreen"
+    fn restore() -> bool = "plat_restore"
     fn set_size(w: u32, h: u32) -> bool = "plat_set_size"
     fn set_vsync(vsync: i32) = "plat_set_vsync"
     fn grab_mouse(on: bool) -> bool = "plat_grab_mouse"
