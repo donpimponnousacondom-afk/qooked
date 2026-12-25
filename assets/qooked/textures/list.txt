@@ -1,0 +1,2 @@
+# True-colour pictures that replace palette pictures (pkg/render/src/materials_new.blood). One per line, tabs between:
+# kind(wall|skin)	name	skinindex	old width	old height	FNV-1a 32 of the old pixels	file

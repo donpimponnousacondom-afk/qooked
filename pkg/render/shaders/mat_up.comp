@@ -34,6 +34,17 @@ void main() {
   if (any(greaterThanEqual(p, size))) return;
   bool holes = (j.flags & JOB_HOLES) != 0u;
 
+  if ((j.flags & JOB_TRUE) != 0u) {
+    // Nothing to enlarge. Holes are still those of the palette pixels.
+    uint first = (j.src + j.w * j.h + 3u) >> 2;
+    vec4 t = unpackUnorm4x8(push.pixels.w[first + uint(p.y) * uint(size.x) + uint(p.x)]);
+    float a = holes && index_at(p / int(j.scale), j) == 255u ? 0.0 : 1.0;
+    float g = t.a * a;
+    imageStore(w_img[j.albedo], p, vec4(t.rgb, a));
+    imageStore(w_img[j.work], p, vec4(mix(bright(t.rgb), j.mean, g), gaudy(t.rgb, j), g, a));
+    return;
+  }
+
   if ((j.flags & JOB_RAW) != 0u || j.scale == 1u) {
     uint i = index_at(p / int(j.scale), j);
     vec3 c = colour_of(i);

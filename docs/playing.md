@@ -236,6 +236,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_skyhdr` | 0 | the name of a photographed sky for every map, see below; 0 keeps the sky of the map |
 | `r_fog`, `r_fog_density` | 1 | air that catches the light, and how thick it is |
 | `r_pom` | 1 | gaps between stones look deep |
+| `r_newtextures` | 1 | true-colour pictures from `textures/` in the place of the old ones, where there are any; 0 keeps the old ones |
 | `r_taa` | 1 | clean edges from several frames. Without it a low `r_renderscale` looks coarse |
 | `r_sharpen` | 0.4 | makes up for the softness of that |
 | `r_motionblur` | 0.5 | smears what moves fast, 0 is off |
@@ -388,7 +389,7 @@ map lqdm1
 
 The page Start Game shows the address that others in your network can type. `status` in the console says it too, and who plays.
 
-**Join:** Online, Join Game. "Search for local games" finds games in your network. It asks the addresses that differ from yours only in the last number, so in a large network it may miss some. If it finds none, or the game is elsewhere, type the address under "Join game at", or `connect 192.0.2.7` in the console. `slist` searches there.
+**Join:** Online, Join Game. "Search for local games" finds games in your network. If it finds none, or the game is elsewhere, type the address under "Join game at", or `connect 192.0.2.7` in the console. `slist` searches there.
 
 **In the game:** `say hello` or the key T talks to all, `say_team` to your team. The one who runs the server can `kick NAME`, or `ban 192.0.2.7` to keep an address out.
 

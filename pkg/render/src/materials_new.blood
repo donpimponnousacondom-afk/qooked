@@ -1,0 +1,252 @@
+// True-colour pictures that take the place of palette pictures: textures/list.txt and the .tga files beside it, among the game files
+// (assets/qooked). RGB is the base colour, alpha is glow. A picture counts only for the very pixels it was made for: the original
+// Quake has the same names with other pictures.
+namespace render
+
+/// One line of the list: what it replaces, and the file.
+pub struct NewPicture {
+    pub skin: bool
+    pub name: str
+    pub index: u32
+    pub w: u32
+    pub h: u32
+    /// `pixel_sum` of the old pixels.
+    pub sum: u32
+    pub file: str
+    /// A height map beside it (grey, white is high), or "".
+    pub height: str
+}
+
+/// A true-colour picture as the renderer takes it: `scale` times the old size, RGBA from the top row on.
+pub struct TruePicture {
+    pub scale: u32 = 1
+    pub rgba: Vec<u8> = []
+    /// One byte a pixel at the same size, or empty.
+    pub height: Vec<u8> = []
+}
+
+/// The widest and highest a new picture may be, and the largest factor over the old size.
+const NEW_MOST: u32 = 2048
+const NEW_SCALE_MOST: u32 = 16
+
+/// FNV-1a, 32 bits.
+@overflow(wrap)
+pub fn pixel_sum(px: [u8]) -> u32 {
+    let x: u32 = 0x811c9dc5
+    for v in px { x = (x ^ v.to_u32()) * 0x01000193 }
+    x
+}
+
+fn parse_hex(s: str) -> Option<u32> {
+    if s.len() != 8 { return .None }
+    let out: u32 = 0
+    for i in 0..s.len() {
+        let c: u32 = s.byte(i).to_u32()
+        let d: u32 = if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else { return .None }
+        out = out * 16 + d
+    }
+    .Some(out)
+}
+
+fn parse_small(s: str) -> Option<u32> {
+    let v: u64 = std.num.parse_u64(s) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    if v > 65535 { return .None }
+    .Some(v.to_u32())
+}
+
+/// Lines of seven or eight fields with tabs between: wall or skin, name, skin number, old width, old height, sum, file, and if there is
+/// one the height map. Others are left out.
+pub fn read_new_list(text: str) -> Vec<NewPicture> {
+    let out: Vec<NewPicture> = []
+    for line in text.lines() {
+        if line.starts_with("#") { continue }
+        let f: Vec<str> = line.split("\t")
+        if f.len() != 7 && f.len() != 8 { continue }
+        let kind: str = f[0].clone()
+        if kind != "wall" && kind != "skin" { continue }
+        let .Some(index) = parse_small(f[2]) else { continue }
+        let .Some(w) = parse_small(f[3]) else { continue }
+        let .Some(h) = parse_small(f[4]) else { continue }
+        let .Some(sum) = parse_hex(f[5]) else { continue }
+        out.push(NewPicture { skin: kind == "skin", name: f[1].clone(), index, w, h, sum, file: f[6].clone(), height: if f.len() == 8 { f[7].clone() } else { "" } })
+    }
+    out
+}
+
+/// Width and height that the header of a .tga names, if it is one that can be read.
+fn tga_size(d: [u8]) -> Option<(u32, u32)> {
+    if d.len() < 18 || d[1] != 0 { return .None }
+    let kind: u32 = d[2].to_u32()
+    let bits: u32 = d[16].to_u32()
+    if kind != 2 && kind != 10 || bits != 24 && bits != 32 { return .None }
+    let w: u32 = d[12].to_u32() | d[13].to_u32() << 8
+    let h: u32 = d[14].to_u32() | d[15].to_u32() << 8
+    if w == 0 || h == 0 || w > NEW_MOST || h > NEW_MOST { return .None }
+    .Some((w, h))
+}
+
+/// RGBA from the top row on, of true colour with 24 or 32 bits, plain or run-length. Without alpha nothing glows.
+pub fn read_tga(d: [u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let .Some(size) = tga_size(d) else { return .None }
+    let w: u64 = size.0.to_u64()
+    let h: u64 = size.1.to_u64()
+    let runs: bool = d[2].to_u32() == 10
+    let step: u64 = d[16].to_u64() / 8
+    let at: u64 = 18 + d[0].to_u64()
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    let left: u32 = 0
+    let repeat: bool = false
+    let fresh: bool = false
+    let px: [u8; 4] = [0; 4]
+    for _ in 0..w * h {
+        if runs && left == 0 {
+            if at >= d.len() { return .None }
+            let head: u32 = d[at].to_u32()
+            at += 1
+            left = (head & 127) + 1
+            repeat = head >= 128
+            fresh = true
+        }
+        if !repeat || fresh {
+            if at + step > d.len() { return .None }
+            px = [d[at + 2], d[at + 1], d[at], if step == 4 { d[at + 3] } else { 0 }]
+            at += step
+            fresh = false
+        }
+        for k in 0u64..4 { out.push(px[k]) }
+        if runs { left -= 1 }
+    }
+    // Rows from the bottom up unless the header says otherwise.
+    if d[17].to_u32() & 0x20 != 0 { return .Some((size.0, size.1, out)) }
+    let turned: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        let row: u64 = (h - 1 - y) * w * 4
+        turned.push_bytes(out.view_of()[row..row + w * 4])
+    }
+    .Some((size.0, size.1, turned))
+}
+
+/// Brings an RGBA picture to another size: each new pixel is the mean of the area it covers.
+pub fn resize_rgba(src: [u8], sw: u64, sh: u64, w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        let y0: u64 = y * sh / h
+        let y1: u64 = std.num.max((y + 1) * sh / h, y0 + 1)
+        for x in 0..w {
+            let x0: u64 = x * sw / w
+            let x1: u64 = std.num.max((x + 1) * sw / w, x0 + 1)
+            let sum: [u32; 4] = [0; 4]
+            for yy in y0..y1 {
+                for xx in x0..x1 {
+                    for k in 0u64..4 { sum[k] += src[(yy * sw + xx) * 4 + k].to_u32() }
+                }
+            }
+            let n: u32 = ((y1 - y0) * (x1 - x0)).to_u32()
+            for k in 0u64..4 { out.push(((sum[k] + n / 2) / n).to_u8()) }
+        }
+    }
+    out
+}
+
+/// The grey of an RGBA picture at another size: the mean of the area when it gets smaller, else linear between the pixels, and round
+/// the edges, for walls repeat.
+fn height_at_size(src: [u8], sw: u64, sh: u64, w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(w * h)
+    if sw >= w && sh >= h {
+        let small: Vec<u8> = resize_rgba(src, sw, sh, w, h)
+        for i in 0..w * h { out.push(small[i * 4]) }
+        return out
+    }
+    for y in 0..h {
+        let fy: f32 = std.f32.max((y.to_f32() + 0.5) * sh.to_f32() / h.to_f32() - 0.5 + sh.to_f32(), 0.0)
+        let y0: u64 = fy.to_u64()
+        let ty: f32 = fy - y0.to_f32()
+        for x in 0..w {
+            let fx: f32 = std.f32.max((x.to_f32() + 0.5) * sw.to_f32() / w.to_f32() - 0.5 + sw.to_f32(), 0.0)
+            let x0: u64 = fx.to_u64()
+            let tx: f32 = fx - x0.to_f32()
+            let a: f32 = src[((y0 % sh) * sw + x0 % sw) * 4].to_f32()
+            let b: f32 = src[((y0 % sh) * sw + (x0 + 1) % sw) * 4].to_f32()
+            let c: f32 = src[(((y0 + 1) % sh) * sw + x0 % sw) * 4].to_f32()
+            let d: f32 = src[(((y0 + 1) % sh) * sw + (x0 + 1) % sw) * 4].to_f32()
+            let v: f32 = (a + (b - a) * tx) * (1.0 - ty) + (c + (d - c) * tx) * ty
+            out.push(std.f32.clamp(v + 0.5, 0.0, 255.0).to_u8())
+        }
+    }
+    out
+}
+
+/// A true-colour picture of the old size in palette numbers, so that `measure` can judge it as it judges the old ones: holes as
+/// before, what glows among the colours that glow.
+fn nearest_colours(rgba: [u8], px: [u8], rgb: [[f32; 3]], holes: bool) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(px.len())
+    for i in 0..px.len() {
+        if holes && px[i].to_u32() == 255 {
+            out.push(px[i])
+            continue
+        }
+        let c: [f32; 3] = [rgba[i * 4].to_f32() / 255.0, rgba[i * 4 + 1].to_f32() / 255.0, rgba[i * 4 + 2].to_f32() / 255.0]
+        let glows: bool = rgba[i * 4 + 3].to_u32() >= 128
+        let best: u64 = 0
+        let off: f32 = 1000.0
+        for p in if glows { 224u64 } else { 0u64 }..if glows { 255u64 } else { 224u64 } {
+            let r: f32 = rgb[p][0] - c[0]
+            let g: f32 = rgb[p][1] - c[1]
+            let b: f32 = rgb[p][2] - c[2]
+            let d: f32 = r * r + g * g + b * b
+            if d < off {
+                off = d
+                best = p
+            }
+        }
+        out.push(best.to_u8())
+    }
+    out
+}
+
+/// Reads the list, or forgets it while r_newtextures is 0.
+fn Materials.read_new(mut m: Materials, cx: q.Ctx) {
+    m.new_on = cx.cv.on(.RNewtextures)
+    m.new_list = if m.new_on { read_new_list(cx.files.load_text("textures/list.txt") ?? "") } else { [] }
+}
+
+/// The new picture for these old pixels: its number in the list and the factor over the old size, at most `most`.
+fn Materials.new_for(m: Materials, cx: q.Ctx, skin: bool, name: str, index: u32, px: [u8], w: u32, h: u32, most: u32) -> Option<(u64, u32)> {
+    let size: u64 = w.to_u64() * h.to_u64()
+    if size == 0 || px.len() < size { return .None }
+    for i in 0..m.new_list.len() {
+        if m.new_list[i].skin != skin || m.new_list[i].w != w || m.new_list[i].h != h || m.new_list[i].index != index { continue }
+        if m.new_list[i].name != name || m.new_list[i].sum != pixel_sum(px[0..size]) { continue }
+        let .Some(at) = cx.files.find("textures/${m.new_list[i].file}") else { continue }
+        let .Some(new) = tga_size(cx.files.view(at)) else { continue }
+        let scale: u32 = std.num.max((new.0 + w / 2) / w, (new.1 + h / 2) / h)
+        scale = std.num.clamp(scale, 1, std.num.min(most, NEW_SCALE_MOST))
+        while scale > 1 && std.num.max(w, h) * scale > NEW_MOST { scale -= 1 }
+        return .Some((i, scale))
+    }
+    .None
+}
+
+/// Reads what `new_for` found, at the size that `scale` says. Empty if the file is broken: then the old picture stays.
+fn Materials.new_picture(m: Materials, cx: q.Ctx, found: Option<(u64, u32)>, w: u32, h: u32) -> TruePicture {
+    let .Some(f) = found else { return TruePicture {} }
+    let .Some(at) = cx.files.find("textures/${m.new_list[f.0].file}") else { return TruePicture {} }
+    let .Some(read) = read_tga(cx.files.view(at)) else { return TruePicture {} }
+    let to_w: u64 = w.to_u64() * f.1.to_u64()
+    let to_h: u64 = h.to_u64() * f.1.to_u64()
+    let same: bool = read.0.to_u64() == to_w && read.1.to_u64() == to_h
+    let rgba: Vec<u8> = if same { read.2.clone() } else { resize_rgba(read.2.view_of(), read.0.to_u64(), read.1.to_u64(), to_w, to_h) }
+    let height: Vec<u8> = []
+    let name: str = m.new_list[f.0].height.clone()
+    if name != "" {
+        if cx.files.find("textures/$name") is .Some(there) {
+            if read_tga(cx.files.view(there)) is .Some(grey) {
+                height = height_at_size(grey.2.view_of(), grey.0.to_u64(), grey.1.to_u64(), to_w, to_h)
+            }
+        }
+    }
+    TruePicture { scale: f.1, rgba, height }
+}

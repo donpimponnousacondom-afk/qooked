@@ -8,6 +8,8 @@ namespace render
 /// Records on the GPU, and the first one for skins.
 pub const MAX_MATERIALS: u32 = 8192
 const SKINS: u32 = 4096
+/// How deep the parallax of a wall with a height map is, in map units.
+const MAP_RELIEF: f32 = 1.3
 /// So many skins and sprites may go along to the next map.
 const SKINS_KEPT: u32 = 1200
 
@@ -36,6 +38,9 @@ pub struct Materials {
     pub budget_skins: u64 = 536_870_912
     /// Bytes that brush models, and skins with sprites, take now.
     pub used: u64 = 0
+    /// Walls with a new picture have their own room beside `budget`: at 1024x1024 one takes 16 MB.
+    pub budget_new: u64 = 1_073_741_824
+    pub used_new: u64 = 0
     pub used_skins: u64 = 0
     maker: MatMaker = MatMaker {}
     details: Vec<u32> = []
@@ -43,6 +48,9 @@ pub struct Materials {
     next_skin: u32 = SKINS
     /// Some skin is grey because there was no memory for it.
     skins_failed: bool = false
+    /// r_newtextures when the pictures were loaded, and the true-colour pictures there are (materials_new.blood).
+    new_on: bool = true
+    new_list: Vec<NewPicture> = []
     loops: Vec<MatLoop> = []
     shown: Vec<u32> = []
     tenth: i64 = std.i64.MIN
@@ -73,7 +81,7 @@ pub fn Materials.new(mut cx: q.Ctx, mut sh: Shaders) -> Materials needs { gpu.Vk
     let m: Materials = Materials { list, buf, now, maker, details, shown }
     let grey: Vec<u8> = []
     for _ in 0u32..256 { grey.push(6) }
-    let _ = m.make(0, grey, 16, 16, 1, STUFF_STONE, 0, false)
+    let _ = m.make(0, grey, 16, 16, 1, STUFF_STONE, 0, false, TruePicture {})
     let _ = m.maker.run()
     // Whoever reads a record that nobody has filled gets the grey one.
     for i in 1..n { m.list[i] = m.list[0] }
@@ -88,11 +96,12 @@ fn mark(mut range: [u32; 2], from: u32, to: u32) {
 }
 
 /// Orders the images of one picture and writes its record. `flags`: MAT_FENCE, MAT_LIQUID, MAT_SKY, MAT_SKIN. `shine`: all of it glows.
-/// Returns the bytes it takes.
-fn Materials.make(mut m: Materials, at: u32, px: [u8], w: u32, h: u32, scale: u32, kind: u32, flags: u32, shine: bool) -> u64 needs { gpu.Vk } {
+/// `new`: a true-colour picture in its place, at its own scale, or an empty one. Returns the bytes it takes.
+fn Materials.make(mut m: Materials, at: u32, px: [u8], w: u32, h: u32, scale: u32, kind: u32, flags: u32, shine: bool, new: TruePicture) -> u64 needs { gpu.Vk } {
+    let at_scale: u32 = if new.rgba.len() > 0 { new.scale } else { scale }
     let holes: bool = flags & MAT_FENCE != 0
     let i: u64 = at.to_u64()
-    let done: Option<MatOrder> = m.maker.order(px, w, h, scale, kind, holes, flags & MAT_SKIN != 0)
+    let done: Option<MatOrder> = m.maker.order(px, w, h, at_scale, kind, holes, flags & MAT_SKIN != 0, new.rgba.view_of(), new.height.view_of())
     let .Some(o) = done else {
         m.list[i] = m.list[0]
         return 0
@@ -109,6 +118,7 @@ fn Materials.make(mut m: Materials, at: u32, px: [u8], w: u32, h: u32, scale: u3
     }
     if share > 0.0 { rec.flags |= MAT_GLOWS }
     if r.metal >= 0.4 { rec.flags |= MAT_METAL }
+    if new.height.len() > 0 { rec.relief = MAP_RELIEF }
     if flags & (MAT_FENCE | MAT_LIQUID | MAT_SKY | MAT_SKIN) != 0 { rec.relief = 0.0 }
     let picture: u32 = m.details[r.fine_kind.to_u64()]
     if picture != 0 && r.fine_strength > 0.0 {
@@ -119,7 +129,7 @@ fn Materials.make(mut m: Materials, at: u32, px: [u8], w: u32, h: u32, scale: u3
     }
     m.list[i] = rec
     mark(mut m.dirty, at, at + 1)
-    material_bytes(w, h, scale)
+    material_bytes(w, h, at_scale)
 }
 
 /// Draws what was ordered. What there is no memory for is grey, not black, and false comes back.
@@ -169,12 +179,23 @@ pub fn Materials.add_bsp(mut m: Materials, mut cx: q.Ctx, b: model.Bsp) -> u32 n
     let kinds: Vec<u32> = []
     let scales: Vec<u32> = []
     let total: u64 = 0
+    let total_new: u64 = 0
+    m.read_new(cx)
+    let news: Vec<Option<(u64, u32)>> = []
     for t in b.textures {
         let kind: u32 = kind_of_wall(t.name)
         let s: u32 = scale_for(t.w, t.h, kind, quality)
+        // A new picture costs no enlarging, so it may be twice as large as an enlarged one.
+        let new: Option<(u64, u32)> = if kind == STUFF_SKY || kind == STUFF_PLAIN { .None } else {
+            m.new_for(cx, false, t.name, 0, t.pixels.view_of(), t.w, t.h, quality * 8)
+        }
+        if new is .Some(f) { s = f.1 }
+        news.push(new)
         kinds.push(kind)
         scales.push(s)
-        if t.pixels.len() > 0 { total += material_bytes(t.w, t.h, s) }
+        if t.pixels.len() > 0 {
+            if new.is_some() { total_new += material_bytes(t.w, t.h, s) } else { total += material_bytes(t.w, t.h, s) }
+        }
     }
     let room: u64 = if m.budget > m.used { m.budget - m.used } else { 0 }
     while total > room {
@@ -182,7 +203,7 @@ pub fn Materials.add_bsp(mut m: Materials, mut cx: q.Ctx, b: model.Bsp) -> u32 n
         let bytes: u64 = 0
         for i in 0..count {
             let here: u64 = if b.textures[i].pixels.len() > 0 { material_bytes(b.textures[i].w, b.textures[i].h, scales[i]) } else { 0 }
-            if scales[i] > 1 && here > bytes {
+            if news[i].is_none() && scales[i] > 1 && here > bytes {
                 bytes = here
                 big = i
             }
@@ -190,6 +211,21 @@ pub fn Materials.add_bsp(mut m: Materials, mut cx: q.Ctx, b: model.Bsp) -> u32 n
         if bytes == 0 { break }
         scales[big] /= 2
         total = total - bytes + material_bytes(b.textures[big].w, b.textures[big].h, scales[big])
+    }
+    let room_new: u64 = if m.budget_new > m.used_new { m.budget_new - m.used_new } else { 0 }
+    while total_new > room_new {
+        let big: u64 = 0
+        let bytes: u64 = 0
+        for i in 0..count {
+            let here: u64 = if b.textures[i].pixels.len() > 0 { material_bytes(b.textures[i].w, b.textures[i].h, scales[i]) } else { 0 }
+            if news[i].is_some() && scales[i] > 1 && here > bytes {
+                bytes = here
+                big = i
+            }
+        }
+        if bytes == 0 { break }
+        scales[big] /= 2
+        total_new = total_new - bytes + material_bytes(b.textures[big].w, b.textures[big].h, scales[big])
     }
     let short: bool = false
     for i in 0..count {
@@ -207,8 +243,10 @@ pub fn Materials.add_bsp(mut m: Materials, mut cx: q.Ctx, b: model.Bsp) -> u32 n
             .Water | .Slime | .Lava | .Teleport => MAT_LIQUID
             _ => 0
         }
-        let took: u64 = m.make(at, b.textures[i].pixels, w, h, scales[i], kinds[i], flags, false)
-        m.used += took
+        // The budget may have made it smaller than the list asked for.
+        let found: Option<(u64, u32)> = if news[i] is .Some(f) { .Some((f.0, scales[i])) } else { .None }
+        let took: u64 = m.make(at, b.textures[i].pixels, w, h, scales[i], kinds[i], flags, false, m.new_picture(cx, found, w, h))
+        if news[i].is_some() { m.used_new += took } else { m.used += took }
         if took == 0 { short = true }
     }
     if !m.run() || short { cx.warn("no memory for the materials of ${b.name}: ${gpu.error_text()}\n") }
@@ -250,6 +288,7 @@ pub fn Materials.clear_bsps(mut m: Materials) needs { gpu.Vk } {
     }
     m.next = 1
     m.used = 0
+    m.used_new = 0
     m.loops.clear()
 }
 

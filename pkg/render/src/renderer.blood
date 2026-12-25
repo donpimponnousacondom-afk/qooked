@@ -96,6 +96,12 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
         r.post.resize(mut cx, mut r.fr)?
     }
     if sc.world is .Some(world) {
+        // Another choice of pictures: load the map's anew, and forget the skins.
+        if cx.cv.on(.RNewtextures) != r.mats.new_on {
+            r.mats.new_on = cx.cv.on(.RNewtextures)
+            r.mats.skins_failed = true
+            r.has_map = false
+        }
         if !r.has_map || r.map_serial != sc.map_serial {
             r.mats.clear_bsps()
             // The pictures of the old map are gone before those of the new one come.

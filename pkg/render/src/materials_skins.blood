@@ -30,7 +30,8 @@ pub fn Materials.skin(mut m: Materials, mut cx: q.Ctx, a: model.Alias, skin: u32
     if at == 0 { return 0 }
     let flags: u32 = MAT_SKIN
     if a.flags & model.MF_HOLEY != 0 { flags |= MAT_FENCE }
-    let took: u64 = m.make(at, px, w, h, scale_for_skin(w, h, m.largest(cx)), kind, flags, kind == STUFF_ENERGY)
+    let new: TruePicture = m.new_picture(cx, m.new_for(cx, true, a.name, s.to_u32(), px.view_of(), w, h, m.largest(cx) * 2), w, h)
+    let took: u64 = m.make(at, px, w, h, scale_for_skin(w, h, m.largest(cx)), kind, flags, kind == STUFF_ENERGY, new)
     m.used_skins += took
     if took == 0 || !m.run() {
         m.skins_failed = true
@@ -48,7 +49,7 @@ pub fn Materials.sprite(mut m: Materials, mut cx: q.Ctx, name: str, p: model.Spr
     // Quake draws sprites at full brightness; explosions and flashes are light, bubbles are not.
     let bubble: bool = name.contains("bubble")
     let kind: u32 = if bubble { STUFF_GLASS } else { STUFF_ENERGY }
-    let took: u64 = m.make(at, p.pixels, p.w, p.h, scale_for_skin(p.w, p.h, m.largest(cx)), kind, MAT_SKIN | MAT_FENCE, !bubble)
+    let took: u64 = m.make(at, p.pixels, p.w, p.h, scale_for_skin(p.w, p.h, m.largest(cx)), kind, MAT_SKIN | MAT_FENCE, !bubble, TruePicture {})
     m.used_skins += took
     if took == 0 || !m.run() {
         m.skins_failed = true
