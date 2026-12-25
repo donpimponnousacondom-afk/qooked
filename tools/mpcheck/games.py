@@ -39,6 +39,20 @@ def tour(players, maps, stay=2.0, first=FIRST, long=None):
     return script + [(t, "quit")]
 
 
+def slow():
+    """A server with five frames a second. Its clock goes on by 0.1 in each, the most that a frame may take, so it says the same times in every
+    map. Every second map ends after a few frames, one more each time. In one of them the players have heard a single message by then, and the
+    first one of the next map has the same time. It belongs into the reports all the same."""
+    way, script, t = itertools.cycle(LQDM), [], FIRST
+    for n in range(1, 10):
+        script.append((t, f"changelevel {next(way)}"))
+        t += 0.2 * n
+        m = next(way)
+        script += [(t, f"changelevel {m}"), (t, f"players 2 {m}")]
+        t += 1.0
+    return dict(bots=False, seconds=60, patience=4.0, args={"server": ["-fps", "5"]}, extra={"server": script + [(t, "quit")]})
+
+
 def hurry(players, maps, gaps):
     """A server that goes on to the next map after so many seconds, while the players are still on their way into the one before. Every time
     it says something right before."""
@@ -120,6 +134,8 @@ GAMES = {
     # they are still loading ("CL_KeepaliveMessage: received a message"), so there only Qooked plays.
     "twice-q": Game("q", "qqc", map="start", cvars=COOP, seconds=60, extra={"server": hurry(3, ["lq_e4m1", "lq_e0m1", "start"], GAPS)}, expect=numbers(len(GAPS))),
     "twice-c": Game("c", "qqq", map="start", cvars=COOP, seconds=60, extra={"server": hurry(3, ["lq_e4m1", "lq_e0m1", "start"], GAPS)}, expect=numbers(len(GAPS))),
+    "twice-slow-q": Game("q", "qc", **slow()),
+    "twice-slow-c": Game("c", "qq", **slow()),
     # rules
     "rules-team1": Game("q", "qqqq", cvars="teamplay 1"),
     "rules-team2": Game("q", "qqcc", cvars="teamplay 2"),

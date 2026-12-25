@@ -422,7 +422,7 @@ bind "j" "vid_width 640; vid_height 480; vid_fullscreen 0; vid_restart"
 bind "k" "vid_width 800; vid_height 500; vid_fullscreen 1; vid_restart"
 bind "l" "vid_width; vid_height; vid_fullscreen"
 C
-  desk 488
+  desk 490
   start late --validate +map "$map"
   window || return
   await 'Using protocol' 60 || return

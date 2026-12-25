@@ -316,6 +316,8 @@ priv fn Run.note_client(mut r: Run, now: f64) {
     if r.map.is_empty() {
         r.map = r.g.cl.st.mapname.clone()
         r.told.clear()
+        // The clock starts anew in each map, so the first message can have the time of the last one of the map before.
+        r.ct = -1.0
         put(mut r.turn, 'M', t, [r.g.cl.st.protocol, r.g.cl.st.maxclients])
         r.turn.push_str(" ${r.map}\n")
     }

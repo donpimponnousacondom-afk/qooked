@@ -16,7 +16,7 @@ tools/mpcheck/smooth.py build/mpcheck/out                                      #
 |---|---|
 | `mix`, `listen`, `full` | each program as server, both as players, protocols 15, 666 and 999, 15 players |
 | `maps` | all deathmatch maps, the largest campaign maps in coop, everybody stays connected |
-| `exit`, `twice` | a player walks through an exit; the map changes again while the players are on their way into it |
+| `exit`, `twice` | a player walks through an exit; the map changes again while the players are on their way into it, also on a server with five frames a second |
 | `rules`, `talk` | teamplay, time and frag limit, restart; say, say_team, tell, name, color, ping, status, pause, kill |
 | `leave`, `hang`, `crowd`, `kick`, `ban`, `ask` | leaving and coming back, dying without a goodbye, full servers, what other machines ask |
 | `line` | delay, jitter, loss, duplicates, wrong order, three seconds of nothing, changes of map over such a line (`relay.py`) |
@@ -38,7 +38,7 @@ Besides the comparison these rules hold in every game (`check.py`):
 - What a player says arrives at the server and at all others, once and in the right order. Only what he says in the last two seconds of a
   map may get lost on the way to the server.
 - In a tour through several maps the planned changes of map happen, and no others.
-- No program stands still for more than five seconds, and ours never computes for more than three without a break.
+- No program of ours stands still for more than five seconds, or computes for more than three without a break.
 
 A rule that has gone blind looks like a good game. So `spoil.py` puts faults into copies of the reports of some good games, at least one for
 every rule, and the comparison has to find each of them. It also makes changes that do no harm, such as a lost message, and there it has to

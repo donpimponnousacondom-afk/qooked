@@ -83,6 +83,7 @@ static void new_map (float t, int protocol, int maxclients, const char *name)
 {
 	int i;
 	q_strlcpy (map_now, name, sizeof (map_now));
+	last_c = -1;	/* the clock starts anew in each map: the first message can have the time of the last one of the map before */
 	for (i = 0; i < MAX_SCOREBOARD; i++) strcpy (told[i], "-");
 	fprintf (report, "M %08x %d %d %s\n", bits (t), protocol, maxclients, name);
 }
