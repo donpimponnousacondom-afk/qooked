@@ -79,7 +79,7 @@ TALK_HEARD = expect(
 
 # Over a line that loses something a message may have to be sent three times, a second apart, and others wait behind it. The way into the
 # game is a dozen messages; with the losses of --join it takes up to 13 seconds.
-LOSS = dict(lag=7)
+LOSS = dict(lag=7, patience=15, gap=2.0)
 
 GAMES = {
     # server and players of every kind, in every protocol
@@ -109,18 +109,18 @@ GAMES = {
     # rules
     "rules-team1": Game("q", "qqqq", cvars="teamplay 1"),
     "rules-team2": Game("q", "qqcc", cvars="teamplay 2"),
-    "rules-time": Game("q", "qqc", cvars="timelimit 0.1;samelevel 0", seconds=20),
-    "rules-time-c": Game("c", "qqc", cvars="timelimit 0.1;samelevel 0", seconds=20),
+    "rules-time": Game("q", "qqc", cvars="timelimit 0.1;samelevel 0", seconds=20, rounds=2),
+    "rules-time-c": Game("c", "qqc", cvars="timelimit 0.1;samelevel 0", seconds=20, rounds=2),
     # Here is only one place to come in, and whoever comes kills the one who stands there. After that somebody has to press a button.
-    "rules-frags": Game("q", "qqcqq", map="lq_e2m1", cvars="fraglimit 1;samelevel 1", seconds=20, bots=False,
+    "rules-frags": Game("q", "qqcqq", map="lq_e2m1", cvars="fraglimit 1;samelevel 1", seconds=20, bots=False, rounds=2,
                         extra={i: [(1 + t / 2, "-attack" if t % 2 else "+attack") for t in range(40)] for i in range(5)},
                         expect=expect(c0=[r"bot\d was telefragged by bot\d"])),
-    "rules-restart": Game("q", "qqc", seconds=20, extra={"server": [(6, "restart"), (10, "restart"), (14, "map lqdm3")]}),
+    "rules-restart": Game("q", "qqc", seconds=20, rounds=4, extra={"server": [(6, "restart"), (10, "restart"), (14, "map lqdm3")]}),
     # bad lines
-    "line-delay": Game("q", "qqc", relay="--delay 50 --jitter 10", smooth=True),
+    "line-delay": Game("q", "qqc", relay="--delay 50 --jitter 10", smooth=True, gap=2.0),
     "line-loss": Game("q", "qqc", relay="--delay 30 --jitter 30 --loss 10 --dup 5", smooth=True, seconds=20, **LOSS),
     "line-loss-c": Game("c", "qqc", relay="--delay 30 --jitter 30 --loss 10 --dup 5", smooth=True, seconds=20, **LOSS),
-    "line-cut": Game("q", "qqc", relay="--delay 10 --cut 6 9", seconds=18, lag=6),
+    "line-cut": Game("q", "qqc", relay="--delay 10 --cut 6 9", seconds=18, lag=6, gap=5.0),
     # a fast screen, and the 20 messages a second of a real dedicated server
     "line-fast": Game("q", "qqc", smooth=True, fps=200, args={"server": ["-fps", "72"]}, extra={i: [(0, "host_maxfps 250")] for i in range(3)}),
     "line-tick": Game("q", "qqc", smooth=True, fps=144, args={"server": ["-fps", "20"]}, extra={i: [(0, "host_maxfps 200")] for i in range(3)},
@@ -176,7 +176,7 @@ GAMES |= {f"foes-{k}": Game("q", "qqc", slots=8, seconds=20, hostile=k, cvars=c)
 # Silent connections take all other places before bot1 comes. He gets one of them when he asks again.
 GAMES["foes-crowd"] = Game("q", "qq", slots=8, seconds=12, late=10, hostile="crowd", expect=expect(c1=[AGAIN]))
 # With pauses: they stop the clock while some players still turn, so nobody turns here. A new start ends a pause, and later there are none.
-GAMES["foes-coop"] = Game("q", "qqc", slots=8, map="start", seconds=20, hostile="player garbage", cvars="coop 1;deathmatch 0", bots=False,
+GAMES["foes-coop"] = Game("q", "qqc", slots=8, map="start", seconds=20, rounds=4, hostile="player garbage", cvars="coop 1;deathmatch 0", bots=False,
                           extra={"server": [(4, "restart"), (8, "restart"), (11.9, "pausable 0"), (12, "restart")]})
 # A server that wants to harm the player who joins it.
 GAMES |= {f"stranger-{k}": Stranger(k) for k in ("early", "joined", "endless", "broken")}

@@ -67,12 +67,13 @@ def bot(seed, begin, end, fight=True, saw=False):
 class Game:
     """`server`: q or c. `players`: one letter for each, q or c. `extra`: {who: [(seconds, command)]}, who is "server" or a number; @ is the
     address; "absent", "unchecked" and "refused" are lists of players. The seconds of a script count from the moment when everybody is in the
-    game, those of the absent and the unchecked from the start of their program. `in_turn`: so many players come one after the other, each
-    when the one before is in the game. `lag`: see check.compare."""
+    game, those of the absent and the unchecked from the start of their program. In every map that a line "players N MAP" of the server's
+    script names everybody has to arrive. `in_turn`: so many players come one after the other, each when the one before is in the game.
+    `gap`, `patience`: see check.absent. `lag`: see check.compare. `rounds`: so many maps at least."""
 
     def __init__(self, server, players, map="lqdm1", protocol=999, seconds=12, listen=False, cvars="", extra=None, speed=1.0, fps=72,
                  late=0.0, lag=2.0, bots=True, slots=None, smooth=False, relay=None, spread=0.05, expect=None, args=None, check=True, hostile=None, direct=(), saw=False,
-                 in_turn=0):
+                 in_turn=0, gap=1.0, patience=5.0, rounds=1):
         self.__dict__.update(locals())
         self.extra = extra or {}
         self.args = args or {}
@@ -213,6 +214,29 @@ def play(name, g, keep, port):
     return folder, problems
 
 
+def inside(few, many):
+    """Whether all these are among the others, in the same order."""
+    rest = iter(many)
+    return all(x in rest for x in few)
+
+
+def travels(g, server, stays):
+    """What is wrong with the maps that the server ran."""
+    everybody = [e.name for k, e in enumerate(server) if len({s.slot for s in stays if s.epoch == k and s.plays}) >= g.coming]
+    stops = [c.split()[2] for _, c in g.script if c.startswith("players ")]
+    if not inside(stops, everybody):
+        yield f"not everybody was in every map, wanted {stops}, got {everybody}"
+    asked = [g.map] + [c.split()[-1] for _, c in g.script if c.startswith(("changelevel ", "players "))]
+    ran = [e.name for k, e in enumerate(server) if not k or e.name != server[k - 1].name]
+    if len(stops) > 1 and not inside(ran, asked):
+        yield f"nobody asked for one of the maps {ran}, wanted {asked}"
+    if len(server) < g.rounds:
+        yield f"{len(server)} maps, wanted {g.rounds}"
+    went = sum(e.there[-1][0] - e.there[0][0] for e in server if e.there)
+    if went < 0.3 * g.seconds and not g.once:
+        yield f"the clock of the server went on for only {went:.1f} of {g.seconds} seconds"
+
+
 def judge(name, g, folder, problems):
     lines = []
     logs = {}
@@ -230,22 +254,30 @@ def judge(name, g, folder, problems):
         server, _ = check.read(f"{folder}/server.report")
     else:
         problems.append(f"the server ended before it wrote a report: {logs['server'][-200:]!r}")
+    # When a busy machine stopped the relay, everything came later to everybody.
+    late = re.search(r"stood still for ([\d.]+)", open(f"{folder}/relay.log").read()) if g.relay else None
+    lag, gap, patience = ((x + (float(late[1]) if late else 0)) * g.speed for x in (g.lag, g.gap, g.patience))
     kills = 0
-    spoken = []
+    stays = check.stays(server)
+    results = []
     for i, kind in enumerate(g.players):
         who = f"client{i}"
         if not os.path.exists(f"{folder}/{who}.report"):
             problems.append(f"{who} ({kind}) ended before it wrote a report: {logs[who][-200:]!r}")
             continue
         mine, frames = check.read(f"{folder}/{who}.report")
-        got = check.compare(server, mine, g.lag * g.speed, "bot" if g.hostile else "")
-        if g.check and i not in g.extra.get("unchecked", []):
+        got = check.compare(server, mine, lag, "bot" if g.hostile else "")
+        results.append(got)
+        if i in g.checked:
             for k, n in got.errors.items():
                 problems.append(f"{who} ({kind}): {n} x {k}, first: {got.first[k]}")
-            if got.messages == 0 and i not in g.extra.get("absent", []):
+            if got.messages == 0 and i in g.regular:
                 problems.append(f"{who} ({kind}) never played")
-        chat = [x for x in logs[who].splitlines() if re.match(r"^(bot\d+): tick \d+$", x)]
-        spoken.append(chat)
+            if g.saw and not got.saws:
+                problems.append(f"{who} ({kind}) heard no saw")
+            other = check.unheard(server, stays, got, check.talk(logs[who]), lag)
+            if other:
+                problems.append(f"{who} ({kind}) {other}")
         deaths = len(re.findall(r"^bot\d+ (?!entered|left|renamed)", logs[who], re.M))
         kills = max(kills, deaths)
         lines.append(f"    {who} {kind}: {got.messages} messages, {got.others} views of players, worst place {got.worst_place:.3f}, maps {got.maps}"
@@ -253,14 +285,16 @@ def judge(name, g, folder, problems):
         if g.smooth and mine and mine[-1].own:
             for ent, (n, share, mean, worst) in sorted(check.smoothness(frames, mine[-1].own[-1][1][0]).items(), key=str):
                 lines.append(f"      shown {ent}: {n} moving frames, {100 * share:.2f} % jump, mean miss {mean:.2f}, worst {worst:.1f}")
-    # Reliable messages arrive once and in order: every player hears the same talk, from the moment he came.
-    if g.bots and g.check and spoken:
-        longest = max(spoken, key=len)
-        for i, chat in enumerate(spoken):
-            if i in g.extra.get("absent", []) + g.extra.get("unchecked", []) or not chat:
-                continue
-            if longest[-len(chat):] != chat and chat != longest[:len(chat)] and " ".join(chat) not in " ".join(longest):
-                problems.append(f"client{i} heard other talk: {len(chat)} lines, the longest has {len(longest)}")
+    if g.checked:
+        # With strangers in the game only the names tell who is ours.
+        ours = {f"bot{i}" for i in g.checked}
+        names = ours if g.hostile or g.listen or len(g.checked) < len(g.players) else None
+        problems += check.absent(server, stays, results, gap, patience, names)
+        problems += [x for x in [check.unsaid(server, stays)] if x]
+        said = {m[1] for m in (check.TALK.fullmatch(line) for e in server for _, line in e.said) if m}
+        if g.bots and not ours <= said:
+            problems.append(f"not a word from {sorted(ours - said)}")
+        problems += travels(g, server, stays)
     if g.expect:
         problems += g.expect(folder, logs, server) or []
     for x in lines[:4] + (["    ..."] if len(lines) > 4 else []) if len(lines) > 8 and not problems else lines:
