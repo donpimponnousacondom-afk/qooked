@@ -1,6 +1,6 @@
 // The sound of speed in the mode ULTRAQOOKED, for the player's own ears: wind, hops, boots, a reward for every new speed, and walls that
-// go by. It hears only what the client knows anyway. Nothing here changes the game or uses its random numbers, and without the mode none
-// of it is heard. The sounds: tools/assets/make_rush_sounds.py.
+// go by. And the hops of the others, from where they are. It hears only what the client knows anyway. Nothing here changes the game or uses
+// its random numbers, and without the mode none of it is heard. The sounds: tools/assets/make_rush_sounds.py.
 namespace cl
 
 /// Units a second, like all speeds here. Below this one there is no wind, and the rewards can be earned again.
@@ -22,6 +22,8 @@ const OLD_BOOTS: str = "player/land.wav"
 const HOPS: u32 = 4
 const LANDS: u32 = 3
 const PASSES: u32 = 4
+/// How loud another player's hop is beside him. The own one is at the ears, his fades with the distance like every sound of the server.
+const HIS_HOP: f32 = 0.5
 
 pub struct RushState {
     pub time: f64 = -1.0
@@ -81,6 +83,24 @@ priv fn rush_allows(mut c: Client, ent: i32, name: str) -> bool {
     c.st.mtime[0] < last || c.st.mtime[0] - last > 0.7 + RESTED.to_f64()
 }
 
+/// The hop that a speed sounds like, in one of its variations.
+priv fn a_hop(mut c: Client, flat: f32) -> str {
+    let k: u32 = another(mut c.v.ears.hop, mut c.v.ears.count, HOPS)
+    let kind: str = if flat < 620.0 { "a" } else if flat < 950.0 { "b" } else { "c" }
+    "ultra/hop_$kind${k + 1}.wav"
+}
+
+/// What is heard in place of a grunt that `rush_allows` has refused: the hop of another player. One's own is made by `boots`.
+priv fn his_hop(mut c: Client, ent: i32, name: str) -> Option<str> {
+    if name != GRUNT || ent == c.st.viewentity || ent < 1 || ent.to_u64() >= c.ents.len() { return .None }
+    // How fast he is, if this message and the one before say where he was.
+    let e: Ent = c.ents[ent.to_u64()]
+    let gone: q.Vec3 = e.msg_origins[0].sub(e.msg_origins[1])
+    let dt: f64 = c.st.mtime[0] - c.st.mtime[1]
+    let speed: f32 = if e.msgtime == c.st.mtime[0] && dt > 0.0 { (q.v3(gone.x, gone.y, 0.0).length().to_f64() / dt).to_f32() } else { 0.0 }
+    .Some(a_hop(mut c, speed))
+}
+
 /// One of `n` variations, never the one before.
 priv fn another(mut last: u32, mut count: u32, n: u32) -> u32 {
     count = (count + 1) & 0xffff
@@ -134,9 +154,8 @@ priv fn boots(mut c: Client, flat: f32, dt: f32, loud: f32) {
             at_ears(mut c, "ultra/land_${k + 1}.wav", loud * (0.42 + 0.58 * hard))
         }
         if jumps && loud > 0.0 {
-            let k: u32 = another(mut c.v.ears.hop, mut c.v.ears.count, HOPS)
-            let kind: str = if flat < 620.0 { "a" } else if flat < 950.0 { "b" } else { "c" }
-            at_ears(mut c, "ultra/hop_$kind${k + 1}.wav", loud * (0.85 + 0.15 * std.f32.clamp(flat / 1000.0, 0.0, 1.0)))
+            let name: str = a_hop(mut c, flat)
+            at_ears(mut c, name, loud * (0.85 + 0.15 * std.f32.clamp(flat / 1000.0, 0.0, 1.0)))
         }
     }
     c.v.ears.stood = if ground && !jumps { c.v.ears.stood + dt } else { 0.0 }

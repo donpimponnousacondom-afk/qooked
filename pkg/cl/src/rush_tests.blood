@@ -227,6 +227,39 @@ test "rush: the old grunt is heard after half a second on the ground, not at eve
     assert heard == 1 && rush_allows(mut f.c, 2, GRUNT) && rush_allows(mut f.c, 3, GRUNT)
 }
 
+test "rush: who hops by is heard from where he is, softer than one's own hops, and faster ones sound faster" {
+    for (mode, speed, kind) in [(true, 480.0f32, "a"), (true, 700.0, "b"), (true, 1100.0, "c"), (false, 700.0, "")] {
+        let g: Rig = bare(666, 0)
+        g.c.st.ultraqooked = mode
+        g.c.st.stats[q.STAT_HEALTH.to_u64()] = 100
+        g.c.st.sound_precache[7] = GRUNT
+        let first: str = ""
+        let later: str = ""
+        for i in 0..20 {
+            // Player 2 runs along x, and jumps in every seventh message: every 0.7 seconds, as somebody does who holds the key.
+            let t: f32 = 1.0 + i.to_f32() * 0.1
+            let x: f32 = speed * t
+            let m: q.Msg = msg(g, t)
+            m.byte(q.U_SIGNAL | q.U_MOREBITS | q.U_ORIGIN1 | q.U_ORIGIN2); m.byte(q.U_MODEL >> 8); m.byte(2); m.byte(3); m.coord(x); m.coord(16.0)
+            if i % 7 == 0 { m.byte(q.SVC_SOUND); m.byte(0); m.short((2 << 3) | 4); m.byte(7); m.coord3(q.v3(x, 16.0, 24.0)) }
+            g.c.sounds.clear()
+            assert arrive(mut g, m, 0.1) == ""
+            for s in g.c.sounds {
+                let .Start { ent, channel, name, org, volume, atten } = s else { continue }
+                if ent != 2 { continue }
+                assert channel == 4 && atten == 1.0 && std.f32.abs(org.x - x) < 0.2
+                if i == 0 { first = "$name $volume" } else { later.push("$name $volume ") }
+            }
+        }
+        // The first jump after a rest is the old one.
+        assert first == "$GRUNT 1.0"
+        if !mode { assert later == "$GRUNT 1.0 $GRUNT 1.0 "; continue }
+        let hops: Vec<str> = later.trim().split(" ")
+        std.test.assert_msg(hops.len() == 4 && hops[0].starts_with("ultra/hop_$kind") && hops[2].starts_with("ultra/hop_$kind") && hops[0] != hops[2], later)
+        assert hops[1] == "0.5" && hops[3] == "0.5"
+    }
+}
+
 test "rush: 700, 1000 and 1300 are rewarded once until he was slow" {
     let f: Flight = flight(true)
     let out: str = ""
