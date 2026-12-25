@@ -14,6 +14,7 @@ fn read_map(cx: q.Ctx, mut c: Client) {
 /// The first frame of a map: forgets the view of the last one.
 priv fn new_map(mut c: Client) {
     c.v.fresh = false
+    c.v.ears = RushState {}
     c.v.part_step = c.st.time
     c.v.have_view = false
     c.v.dmg_time = 0.0
@@ -22,6 +23,9 @@ priv fn new_map(mut c: Client) {
     c.v.punch_old = q.Vec3 {}
     // Higher than any player: the first frame must not take the start for a stair.
     c.v.oldz = 1.0e9
+    c.v.lag = q.Vec3 {}
+    c.v.lean = 0.0
+    c.v.rush = 0.0
     c.v.zoom = 0.0
     c.v.last_mode = -1
     c.v.last_time = c.st.time
@@ -250,7 +254,7 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
         // of what he sees.
         if c.st.intermission != 0 || (dead && look.head) { continue }
         // On stairs it rises with the eye, or it would hop up and down in a mirror.
-        d.org.z += c.v.oldz - e.origin.z
+        d.org = if c.st.ultraqooked { d.org.add(c.v.lag) } else { q.v3(d.org.x, d.org.y, d.org.z + c.v.oldz - e.origin.z) }
         // The clock of a paused demo creeps.
         let dt: f32 = if c.st.paused { 0.0 } else { out.dt }
         let now: Stand = step_back(c, d.org, (e.effects & EF_SAW) != 0, dead, old, dt)
@@ -304,7 +308,7 @@ priv fn scene_gun(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
     let one: Option<q.DrawEnt> = draw_ent(cx, mut c.viewent, c.models, look_at(c, now), c.eye_axes, c.st.time, 1000000)
     let .Some(d) = one else { return }
     c.viewent.seen = true
-    let fov: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
+    let fov: f32 = wide_view(cx, c)
     if fov > 90.0 && cx.cv.on(.ClGunFovscale) { d.side_scale = std.f64.tan(fov.to_f64() * std.f64.PI / 360.0).to_f32() }
     d.side_scale *= zoom_ratio(cx, c)
     d.effects = view_ent(c).effects.to_u32()
@@ -373,6 +377,7 @@ pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene)
     c.eye = c.v.org
     c.eye_axes = q.angle_vectors(c.v.angles)
     c.eye_contents = contents
+    rush_step(cx, mut c)
 
     out.time = c.st.time
     out.world = c.st.worldmodel
@@ -392,4 +397,6 @@ pub fn build_scene(mut cx: q.Ctx, mut c: Client, view: q.View, mut out: q.Scene)
     out.skyfog = std.f32.clamp(c.v.map.skyfog, 0.0, 1.0)
     out.liquid_alpha = liquid_alpha(cx, mut c)
     if out.sky != c.v.map.sky { out.sky = c.v.map.sky.clone() }
+    // For the next frame, so that the window, the gun and the zoom of one frame all see the same width.
+    if c.st.ultraqooked { feel_speed(cx, mut c) } else { c.v.rush = 0.0 }
 }

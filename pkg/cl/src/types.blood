@@ -144,6 +144,10 @@ pub struct State {
     pub worldmodel: Option<u32> = .None
     pub cdtrack: i32 = 0
     pub looptrack: i32 = 0
+    /// The server says that this game is ULTRAQOOKED: svc_cdtrack picks a song of that mode.
+    pub ultraqooked: bool = false
+    /// How fast he hopped at most on this map, over the ground. The end of a level shows it.
+    pub top_speed: f32 = 0.0
     pub scores: Vec<Score> = []
     pub protocol: i32 = 0
     pub protocolflags: u32 = 0

@@ -1,12 +1,12 @@
 // The camera behind the player (chase.c), and the trace through the map that keeps it out of walls.
 namespace cl
 
-/// SV_HullPointContents in hull 0 of the map.
-priv fn hull_contents(b: model.Bsp, start: i32, p: q.Vec3) -> i32 {
+/// SV_HullPointContents in a hull of the map.
+priv fn hull_contents(b: model.Bsp, nodes: [model.ClipNode], start: i32, p: q.Vec3) -> i32 {
     let num: i32 = start
     while num >= 0 {
-        if num.to_u64() >= b.hull0.len() { return q.CONTENTS_SOLID }
-        let n: model.ClipNode = b.hull0[num.to_u64()]
+        if num.to_u64() >= nodes.len() { return q.CONTENTS_SOLID }
+        let n: model.ClipNode = nodes[num.to_u64()]
         num = if plane_side(b, n.plane, p) < 0.0 { n.children[1] } else { n.children[0] }
     }
     num
@@ -21,28 +21,28 @@ priv fn plane_side(b: model.Bsp, plane: u32, p: q.Vec3) -> f32 {
 struct LineHit { solid: bool = true, done: bool = false, end: q.Vec3 }
 
 /// SV_RecursiveHullCheck, without the plane that was hit. False: something was hit, `h.end` says where.
-priv fn hull_check(b: model.Bsp, root: i32, num: i32, f1: f32, f2: f32, p1: q.Vec3, p2: q.Vec3, mut h: LineHit) -> bool {
+priv fn hull_check(b: model.Bsp, nodes: [model.ClipNode], root: i32, num: i32, f1: f32, f2: f32, p1: q.Vec3, p2: q.Vec3, mut h: LineHit) -> bool {
     if num < 0 {
         if num != q.CONTENTS_SOLID { h.solid = false }
         return true
     }
-    if num.to_u64() >= b.hull0.len() { return true }
-    let n: model.ClipNode = b.hull0[num.to_u64()]
+    if num.to_u64() >= nodes.len() { return true }
+    let n: model.ClipNode = nodes[num.to_u64()]
     let t1: f32 = plane_side(b, n.plane, p1)
     let t2: f32 = plane_side(b, n.plane, p2)
-    if t1 >= 0.0 && t2 >= 0.0 { return hull_check(b, root, n.children[0], f1, f2, p1, p2, mut h) }
-    if t1 < 0.0 && t2 < 0.0 { return hull_check(b, root, n.children[1], f1, f2, p1, p2, mut h) }
+    if t1 >= 0.0 && t2 >= 0.0 { return hull_check(b, nodes, root, n.children[0], f1, f2, p1, p2, mut h) }
+    if t1 < 0.0 && t2 < 0.0 { return hull_check(b, nodes, root, n.children[1], f1, f2, p1, p2, mut h) }
     let frac: f32 = std.f32.clamp(if t1 < 0.0 { (t1 + q.DIST_EPSILON) / (t1 - t2) } else { (t1 - q.DIST_EPSILON) / (t1 - t2) }, 0.0, 1.0)
     let midf: f32 = f1 + (f2 - f1) * frac
     let mid: q.Vec3 = p1.lerp(p2, frac)
     let side: u64 = if t1 < 0.0 { 1 } else { 0 }
-    let near: bool = hull_check(b, root, n.children[side], f1, midf, p1, mid, mut h)
+    let near: bool = hull_check(b, nodes, root, n.children[side], f1, midf, p1, mid, mut h)
     if !near { return false }
     let other: i32 = n.children[side ^ 1]
-    if hull_contents(b, other, mid) != q.CONTENTS_SOLID { return hull_check(b, root, other, midf, f2, mid, p2, mut h) }
+    if hull_contents(b, nodes, other, mid) != q.CONTENTS_SOLID { return hull_check(b, nodes, root, other, midf, f2, mid, p2, mut h) }
     if h.solid { return false }
     // The point may still be in the wall by rounding: step back until it is not.
-    while hull_contents(b, root, mid) == q.CONTENTS_SOLID {
+    while hull_contents(b, nodes, root, mid) == q.CONTENTS_SOLID {
         frac -= 0.1
         // Written so that "not a number" ends it too.
         if !(frac >= 0.0) { break }
@@ -54,12 +54,17 @@ priv fn hull_check(b: model.Bsp, root: i32, num: i32, f1: f32, f2: f32, p1: q.Ve
 }
 
 /// TraceLine: where a line through the map ends. Doors, lifts and monsters do not stop it.
-pub fn trace_line(c: Client, start: q.Vec3, end: q.Vec3) -> q.Vec3 {
+pub fn trace_line(c: Client, start: q.Vec3, end: q.Vec3) -> q.Vec3 { trace(c, .Point, start, end) }
+
+/// The same for a point, or for the box of a player who is at `start`.
+priv fn trace(c: Client, kind: model.HullKind, start: q.Vec3, end: q.Vec3) -> q.Vec3 {
     let .Some(world) = c.st.worldmodel else { return end }
     let .Some(at) = c.models.bsp_of(world) else { return end }
-    let root: i32 = c.models.bsps[at.to_u64()].submodels[0].hulls[0].firstclip
+    let b: u64 = at.to_u64()
+    let nodes = if kind == .Point { c.models.bsps[b].hull0.view_of() } else { c.models.bsps[b].clipnodes.view_of() }
+    let root: i32 = c.models.bsps[b].submodels[0].hulls[if kind == .Point { 0u64 } else { 1 }].firstclip
     let h = LineHit { end }
-    let _ = hull_check(c.models.bsps[at.to_u64()], root, root, 0.0, 1.0, start, end, mut h)
+    let _ = hull_check(c.models.bsps[b], nodes, root, root, 0.0, 1.0, start, end, mut h)
     if h.done { h.end } else { end }
 }
 
