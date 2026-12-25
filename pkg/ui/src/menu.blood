@@ -130,7 +130,14 @@ pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool {
         }
         "menu_multiplayer" => show(mut u, .Multi)
         "menu_join" => open_join(mut u)
-        "menu_newgame" => open_new_game(mut cx, mut u)
+        "menu_newgame" => {
+            // Whoever plays begins with the mode and the seats of the game that runs, as with the other rows.
+            if playing(c) {
+                u.menu.ultraqooked = c.st.ultraqooked
+                u.menu.maxplayers = c.st.maxclients
+            }
+            open_new_game(mut cx, mut u)
+        }
         "menu_setup" => open_setup(mut cx, mut u)
         "menu_options" => open_rows(mut cx, mut u, .Options)
         "menu_video" => open_rows(mut cx, mut u, .Video)

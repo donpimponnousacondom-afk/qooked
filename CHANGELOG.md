@@ -2,6 +2,29 @@
 
 What changed, for people who play Qooked and for those who build on it. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the numbers follow [Semantic Versioning](https://semver.org).
 
+## [0.3.0-alpha.9] - unreleased
+
+### Added
+
+- "Manual" in the menu, or F1, shows your keys as you have set them, how ULTRAQOOKED is played, how to play together, and what to do if something is not right. Before, five of its six pages were empty.
+- ULTRAQOOKED: in a network game you hear the others hop, from where they are.
+
+### Fixed
+
+- A thunderbolt fired under water with quad damage, beside a secret door that was still shut, ended the game with "Program error". Now it opens the door.
+- On a 240 Hz screen, the ferry of lq_e1m8 stopped under its passenger now and then, and cost him a few points of health.
+- With the largest menu size, the frame rate and the clock lay on the ammunition of the status bar.
+- The signs that a page of the menu goes on lay on the values of its rows.
+- After playing with the mouse, the menu opened with its cursor on any row. Now it is the first one.
+- When somebody left a network game, the others read half a sentence too many.
+- ULTRAQOOKED: a jump through a window ended at its edge if it was deep behind it. You also slip round an edge now when the wall beside you is near, or when a bevelled step begins behind it.
+- ULTRAQOOKED: steep rocks are steep again. You glided up along them while you fell.
+- ULTRAQOOKED: the view goes down in time before a beam that you reach while you still rise.
+- ULTRAQOOKED: whoever held jump on a lift that goes down lost health with every hop.
+- ULTRAQOOKED: the shots of the moving laser guns in lq_e4m1 came out of the wall beside them.
+- ULTRAQOOKED: the speed counter can be read over lava too.
+- ULTRAQOOKED: Online, Start Game begins with the mode and the number of players of the game that you are in.
+
 ## [0.3.0-alpha.8] - 2026-12-25
 
 A trial version, for Linux and Windows 11: what testers found in alpha 7. Settings and saved games of 0.2.1 go on working.

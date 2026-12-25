@@ -222,8 +222,8 @@ priv fn scroll(mut u: Ui, n: i32, count: i32, shown: i32) -> i32 {
 }
 /// Signs that there is more above or below.
 priv fn more_marks(mut out: Vec<q.Quad>, k: Canvas, top: i32, end: i32, count: i32, y0: f32, y1: f32) {
-    if top > 0 { m_white(mut out, k, 312.0, y0, "^") }
-    if end < count { m_white(mut out, k, 312.0, y1, "v") }
+    if top > 0 { m_white(mut out, k, 2.0, y0, "^") }
+    if end < count { m_white(mut out, k, 2.0, y1, "v") }
 }
 
 /// The sentence at the bottom, on two lines if it does not fit on one.

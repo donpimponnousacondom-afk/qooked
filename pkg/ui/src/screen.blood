@@ -354,6 +354,10 @@ priv fn draw_icons(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>,
 priv fn draw_corner(cx: q.Ctx, u: Ui, c: cl.Client, mut out: Vec<q.Quad>) {
     let s: f32 = con_scale(cx, u)
     let y: f32 = u.h - 8.0 * s
+    if cx.cv.i(.ScrHudstyle) == 0 {
+        let bar: Spot = bar_corner(cx, u, c)
+        if u.w - 64.0 * s < bar.x { y = bar.y - 8.0 * s }
+    }
     if cx.cv.f(.ScrClock) == 1.0 {
         let t: i64 = c.st.time.to_i64()
         let sec: i64 = t % 60

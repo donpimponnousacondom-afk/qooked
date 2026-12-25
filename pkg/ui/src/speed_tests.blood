@@ -705,11 +705,11 @@ priv fn ink(u: Ui, pic: u32) -> (u32, u8) {
     (count, most)
 }
 
-test "a white number can be read on a white wall: right beside each letter it is almost half dark" {
+test "a white number can be read on a white wall: right beside each digit it is more than half dark" {
     provide { std.sys.Host } {
         let cx = test_ctx()?
         let u = game_ui(mut cx)
-        for (high, want) in [(20.0f32, 55u32), (40.0, 110), (60.0, 110), (80.0, 110), (140.0, 110)] {
+        for (high, want) in [(20.0f32, 75u32), (40.0, 150), (60.0, 150), (80.0, 150), (140.0, 150)] {
             let n: u64 = speed_set(mut u, high)
             for letter in [1u64, 4, 7] {
                 let ink: q.Pic = u.pics[u.speed.sets[n].letters[letter].to_u64()].clone()
@@ -719,6 +719,17 @@ test "a white number can be read on a white wall: right beside each letter it is
                 while ink.pixels[at] < 128 { at += 1 }
                 let beside: u32 = (dark.pixels[at - 1].to_u32() + dark.pixels[at - 2].to_u32()) / 2
                 std.test.assert_msg(beside > want, "$letter, $high high: $beside of 255")
+            }
+            // The unit and "TOP" are thin and small, so they need more: right of each stroke it is three quarters dark.
+            for word in [UNIT, TOP] {
+                let ink: q.Pic = u.pics[u.speed.sets[n].letters[word].to_u64()].clone()
+                let dark: q.Pic = u.pics[u.speed.sets[n].shades[word].to_u64()].clone()
+                let sum: u32 = 0
+                let places: u32 = 0
+                for i in 2..ink.pixels.len() {
+                    if ink.pixels[i] < 10 && (ink.pixels[i - 1] >= 60 || ink.pixels[i - 2] >= 100) { sum += dark.pixels[i].to_u32(); places += 1 }
+                }
+                std.test.assert_msg(places > 20 && sum / places > 190, "$word, $high high: ${sum / std.num.max(places, 1)} of 255 in $places places")
             }
         }
     }
@@ -788,7 +799,7 @@ test "the pictures of the letters are made once for each size" {
             for n in 0..LETTERS.len() {
                 let (bright, most) = ink(u, set.letters[n])
                 let (dark, darkest) = ink(u, set.shades[n])
-                assert dark * 5 > bright * 6 && most == 255 && darkest > 120 && darkest <= 166
+                assert dark * 5 > bright * 6 && most == 255 && darkest > 180 && darkest <= 230
             }
         }
         // The size of the status bar in the menu is the size of the counter.

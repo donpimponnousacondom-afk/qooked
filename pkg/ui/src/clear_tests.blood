@@ -1,0 +1,73 @@
+// Small things that must not lie on others: the frame rate and the clock beside the classic bar, and the marks of a long page.
+namespace ui
+
+test "the frame rate and the clock stand clear of the classic bar at every size of the menu, and in the corner if there is room" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        c.st.time = 754.0
+        cx.cv.set(.ScrShowfps, "1")
+        cx.cv.set(.ScrClock, "1")
+        u.fps = 143.0
+        u.dest = .Game
+        let wrong: str = ""
+        let above: u32 = 0
+        for (w, h) in [(640.0f32, 480.0f32), (1280.0, 720.0), (1280.0, 1024.0), (1920.0, 1080.0), (2560.0, 1440.0), (3440.0, 1440.0), (3840.0, 2160.0)] {
+            resize(mut cx, mut u, w, h)
+            // The row "Menu size" sets all three.
+            let most: i32 = std.f32.min(w / 320.0, h / 200.0).to_i32()
+            for scale in 0..=most {
+                for id in [q.Cv.ScrMenuscale, q.Cv.ScrConscale, q.Cv.ScrSbarscale] { cx.cv.set(id, "$scale") }
+                for size in ["90", "100", "110", "120"] {
+                    cx.cv.set(.Viewsize, size)
+                    let out: Vec<q.Quad> = []
+                    draw_corner(cx, u, c, mut out)
+                    let bar: Spot = bar_corner(cx, u, c)
+                    let s: f32 = con_scale(cx, u)
+                    assert read_text(out) == ["12:34", "143 fps"]
+                    let low: f32 = 0.0
+                    for d in out {
+                        low = std.f32.max(low, d.y + d.h)
+                        if d.x < bar.x && d.y + d.h > bar.y { wrong.push("$w x $h, menu size $scale, viewsize $size: ${d.x} ${d.y} is on the bar, which ends at ${bar.x} ${bar.y}\n") }
+                    }
+                    if low < h { above += 1 }
+                    // Only where it is needed.
+                    if low < h && w - 64.0 * s >= bar.x { wrong.push("$w x $h, menu size $scale, viewsize $size: not in the corner, and the bar ends at ${bar.x}\n") }
+                }
+            }
+        }
+        std.test.assert_msg(wrong.is_empty() && above > 10, "$above times above the bar\n$wrong")
+    }
+}
+
+test "the marks of a page that goes on touch nothing, and come and go with the cursor" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let c = playing_client()
+        let long: u32 = 0
+        for name in ["menu_options", "menu_video", "menu_graphics", "menu_sound", "menu_game", "menu_ultraqooked", "menu_mouse", "menu_keys"] {
+            assert menu_open(mut cx, mut u, c, name)
+            let rows: i32 = if name == "menu_keys" { bind_rows().len().to_i32() } else { u.menu.rows.len().to_i32() }
+            for n in 0..rows {
+                put_at(mut u, n)
+                let out: Vec<q.Quad> = []
+                frames(mut cx, mut u, c, mut out, 1)
+                let k: Canvas = menu_canvas(cx, u)
+                let marks: Vec<q.Quad> = []
+                for d in out { if d.pic == 0 && std.f32.abs(d.x - k.px(2.0)) < 0.5 { marks.push(d) } }
+                // One above unless the first row is there, one below unless the last one is.
+                if n == 0 && marks.len() > 0 { long += 1 }
+                assert marks.len() <= 2
+                for m in marks {
+                    let touched: u32 = 0
+                    for d in out { if d.pic == 0 && d.x < m.x + m.w && m.x < d.x + d.w && d.y < m.y + m.h && m.y < d.y + d.h { touched += 1 } }
+                    // Itself.
+                    std.test.assert_msg(touched == 1, "$name, row $n: $touched letters in one place")
+                }
+            }
+        }
+        assert long >= 2
+    }
+}
