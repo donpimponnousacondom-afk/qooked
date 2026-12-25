@@ -301,6 +301,43 @@ test "doors and lifts keep up with the players" {
     }
 }
 
+test "a door that opens by itself is open when he gets there, and in the normal game he has to wait for it" {
+    provide { std.sys.Host } {
+        // 0: the normal game. 1: the mode. 2: a door that each touch turns round, for which the mode does nothing. 3: so fast and so near that
+        // the door has to hurry.
+        for (kind, away, speed) in [(0i32, 446.0f32, 320.0f32), (1, 446.0, 480.0), (2, 446.0, 480.0), (3, 210.0, 950.0)] {
+            let cx = q.Ctx.new()
+            // East of the door, whose two halves slide apart. Not towards the middle, where they part first.
+            let sv = runner(mut cx, "lq_e1m7", kind > 0, q.v3(-2055.0 + away, -2690.0, -1062.0), 180.0)?
+            let door: u32 = 0
+            for e in 2..sv.vm.num_edicts {
+                if !sv.vm.free[e] && sv.vm.s(e, progs.E_CLASSNAME) == "door" && sv.vm.v(e, progs.E_ABSMAX).x == -2055.0 { door = e }
+            }
+            assert door != 0
+            let first: u32 = sv.vm.u(door, progs.E_OWNER)
+            if kind == 2 { sv.vm.set_f(first, progs.E_SPAWNFLAGS, 32.0) }
+            let shut: q.Vec3 = sv.vm.v(door, progs.E_ORIGIN)
+            sv.vm.set_v(1, progs.E_VELOCITY, q.v3(speed * -1.0, 0.0, 0.0))
+            let least: f32 = 1.0e9
+            let opened: f32 = 0.0
+            for _ in 0..90 {
+                if sv.vm.v(1, progs.E_ORIGIN).x < -2110.0 { break }
+                step(mut cx, mut sv, 400.0, 0.0, kind > 0)?
+                least = std.f32.min(least, speed_now(sv))
+                if opened == 0.0 && sv.vm.v(door, progs.E_ORIGIN) != shut { opened = sv.vm.v(1, progs.E_ORIGIN).x + 2055.0 }
+            }
+            if kind == 1 || kind == 3 {
+                // Early enough, but not from the other end of the room.
+                assert least > speed - 1.0
+                assert opened > 150.0 && opened < 300.0
+            } else {
+                assert least < 50.0
+                assert opened < 76.0
+            }
+        }
+    }
+}
+
 /// A player at `org` in `map` who looks along `yaw` and already moves with `vel`, on the ground or in the air, at 72 frames a second.
 priv fn thrown(mut cx: q.Ctx, map: str, org: q.Vec3, vel: q.Vec3, yaw: f32, ground: bool) -> Server needs { std.sys.Fs } fails { q.Stop, std.sys.IoError } {
     let sv = runner(mut cx, map, true, org, yaw)?

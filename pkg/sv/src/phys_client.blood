@@ -156,7 +156,10 @@ fn physics_client(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
             let swims = check_water(mut sv, e)
             if !swims && ent_flags(sv, e) & q.FL_WATERJUMP == 0 { add_gravity(cx, mut sv, e) }
             check_stuck(mut cx, mut sv, e)?
-            if sv.ultraqooked { ultra_walk(mut cx, mut sv, e)? } else { walk_move(mut cx, mut sv, e)? }
+            if sv.ultraqooked {
+                ultra_doors(mut cx, mut sv, e)?
+                ultra_walk(mut cx, mut sv, e)?
+            } else { walk_move(mut cx, mut sv, e)? }
         } else if mt == q.MOVETYPE_FLY {
             let wall = Trace {}
             let _ = fly_move(mut cx, mut sv, e, cx.frametime.to_f32(), mut wall)?
