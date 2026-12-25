@@ -238,8 +238,9 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
         paint(c, e.colormap, mut d)
         if !show { continue }
         if !own || chase { out.ents.push(d); continue }
-        // In an intermission the camera stands alone.
-        if c.st.intermission != 0 { continue }
+        // In an intermission the camera stands alone. If a rocket left only the head of him, the eye is in it, and its shadow would lie on most
+        // of what he sees.
+        if c.st.intermission != 0 || (dead && look.head) { continue }
         // On stairs it rises with the eye, or it would hop up and down in a mirror.
         d.org.z += c.v.oldz - e.origin.z
         // The clock of a paused demo creeps.

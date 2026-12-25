@@ -878,6 +878,36 @@ test "in a pause the keys do not turn the player's own body" {
     }
 }
 
+test "a player whom a rocket tore apart has no body around his eye" {
+    provide { std.sys.Host } {
+        let g: Rig = stage()?
+        let s = q.Scene {}
+        load_saw(mut g)?
+        for (name, health, there) in [
+            ("progs/player.mdl", 100i32, true)
+            ("progs/player.mdl", -20, true)
+            ("progs/h_player.mdl", -50, false)
+            ("progs/h_ogre.mdl", -50, false)
+            // With the ring one sees only his eyes, and so does he in a mirror.
+            ("progs/eyes.mdl", 100, true)
+            // What a mod makes of him.
+            ("progs/ogre.mdl", 100, true)
+            ("progs/ogre.mdl", -20, true)
+            ("progs/h_ogre.mdl", 100, true)
+        ] {
+            let m: u32 = g.c.models.load(mut g.cx, name)
+            g.c.ents[1].model = .Some(m)
+            g.c.ents[1].effects = EF_SAW
+            g.c.st.stats[0] = health
+            tick(mut g, mut s)
+            assert s.body.is_some() == there && s.body_saw.is_some() == there
+        }
+        for (name, head) in [("progs/h_player.mdl", true), ("progs/mod/h_dog.mdl", true), ("h_zombie.mdl", true), ("progs/player.mdl", false), ("progs/hknight.mdl", false), ("h_mod/player.mdl", false)] {
+            assert look_of(name, 0).head == head
+        }
+    }
+}
+
 /// The chainsaw as it lies in the map and as others hold it.
 fn load_saw(mut g: Rig) needs { std.sys.Fs } fails { std.sys.IoError } {
     g.cx.files.add_file("progs/g_saw.mdl", std.sys.Fs.read("assets/qooked/progs/g_saw.mdl")?)

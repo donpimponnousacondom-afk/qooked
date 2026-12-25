@@ -43,6 +43,9 @@ same light; it is fast: 60 frames a second at 1080p on an RTX 3060 or RX 6700 XT
     one picture to the next. So the body goes evenly, and its shadow with it: back in 1/20 s, because the gun is in the wall until then, and
     forward again in 1/10 s. After a cut it stands where it belongs at once: a new map, a loaded game, a new life, a teleporter, the chase
     camera, an intermission.
+  - A rocket can leave only the head of the player (`h_player.mdl`; every `h_*.mdl` counts). The eye is inside of it then, and its shadow
+    would lie on most of the picture: no body until the next life. Every other model stays, also one that a mod gives him, and the eyes
+    (`eyes.mdl`) that are all one sees of him with the Ring of Shadows. Their shadow is too faint to notice.
 - **Jitter.** The picture is drawn shifted by `jitter` pixels. `px_uv()` takes that out again, `gb_motion` holds none.
 - **Colour.** Textures are display values; `to_linear()` is a 2.2 power, as Quake's palette wants, not sRGB. All light is linear, with the
   primaries of sRGB. 1.0 is paper white: a white wall with a light map value of 128.

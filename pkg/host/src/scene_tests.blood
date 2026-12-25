@@ -114,3 +114,34 @@ test "a game shows its weapons as they are" {
         assert g.errors == 0 && g.scene.map_serial == 2 && s.cuts >= 1
     }
 }
+
+test "a player whom a rocket tears apart has no body around his eye, until the next life" {
+    provide { std.sys.Host } {
+        let g: Game = play("lq_e1m1")?
+        let s = Seen {}
+        run(mut g, 40, mut s)
+        g.cx.cmd.add("impulse 9\n")
+        run(mut g, 10, mut s)
+        g.cx.cmd.add("impulse 7\ngive h 5\nviewangles 80 0 0\n")
+        run(mut g, 40, mut s)
+        assert g.cl.st.stats[0] == 5 && g.scene.body.is_some()
+        g.cx.cmd.add("+attack\n")
+        // In every picture, also in the first of his death: the news of both come together.
+        let dead: u64 = 0
+        for _ in 0..100 {
+            run(mut g, 1, mut s)
+            if g.cl.st.stats[0] <= 0 { dead += 1 }
+            assert g.scene.body.is_some() == (g.cl.st.stats[0] > 0)
+        }
+        assert dead > 50 && g.cl.st.stats[0] < -40
+        // He lets go of the trigger and pulls it again.
+        for _ in 0..20 {
+            g.cx.cmd.add("-attack\n")
+            run(mut g, 10, mut s)
+            g.cx.cmd.add("+attack\n")
+            run(mut g, 10, mut s)
+            if g.cl.st.stats[0] > 0 { break }
+        }
+        assert g.cl.st.stats[0] == 100 && g.scene.body.is_some() && g.errors == 0
+    }
+}

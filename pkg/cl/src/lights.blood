@@ -8,6 +8,8 @@ pub struct Look {
     pub nolerp: bool = false
     pub glow: f32 = 0.0
     pub bolt: bool = false
+    /// All that is left of somebody who was torn apart: h_player.mdl, h_ogre.mdl and so on, in Quake and in its mods.
+    pub head: bool = false
     /// Colour of its muzzle flash, and of any other light it carries.
     pub flash: q.Vec3 = q.Vec3 { x: 1.0, y: 0.72, z: 0.42 }
     pub light: q.Vec3 = q.Vec3 { x: 1.0, y: 0.92, z: 0.8 }
@@ -39,6 +41,8 @@ const LIGHTNING: q.Vec3 = q.Vec3 { x: 0.62, y: 0.8, z: 1.0 }
 
 priv fn look_of(name: str, flags: u32) -> Look {
     let l = Look {}
+    // The file decides, whatever the folder is called.
+    for part in name.split("/") { l.head = part.starts_with("h_") }
     let short: str = if name.starts_with("progs/") { name[6..].clone() } else { name.clone() }
     match short {
         "flame.mdl" | "flame0.mdl" | "flame2.mdl" | "braztall.mdl" | "brazshrt.mdl" | "longtrch.mdl" | "flame_pyre.mdl" => {
