@@ -16,7 +16,7 @@ struct Mode { w: u32 = 1280, h: u32 = 720, full: bool = false }
 
 /// The window at the last look, in its own units.
 @derive(Copy)
-struct Seen { full: bool = false, big: bool = false, size: [u32; 2] = [0, 0] }
+struct Seen { at: u64 = 0, full: bool = false, big: bool = false, size: [u32; 2] = [0, 0] }
 
 /// How far the window is from the settings, and what the desktop still has to do.
 struct Wish {
@@ -37,6 +37,8 @@ struct Wish {
     /// window or lays out its tiles.
     pictures: u32 = 0
     rest: u64 = 0
+    /// Once a look after this time has found the window as it was, only the height is, for it has a size of its own again. 0 if it has none yet.
+    still: u64 = 0
     /// In that time the desktop has given it another size than it was asked for. That may be its answer, or a title bar on top of the right one:
     /// one more question will tell.
     answered: bool = false
@@ -51,13 +53,17 @@ priv const QUESTIONS: u32 = 6
 priv const MODE_QUESTIONS: u32 = 3
 /// GNOME needs up to half a second for its title bar.
 priv const REST: u64 = 1_000_000_000
+/// If a desktop takes several steps, they follow each other at once. Nobody pulls at the window that soon.
+priv const STILL: u64 = 100_000_000
 /// Some desktops lay out their tiles only when they have seen the first picture, and a slow computer takes its time for that.
 priv const FIRST_PICTURES: u32 = 3
 
 /// Something is missing, and it may be asked for from now on.
 priv fn Wish.opens(mut w: Wish, now: u64) { w.open = true; w.asked = 0; w.due = now; w.small = false; w.answered = false }
-/// What the first picture after that time shows may have happened in it.
-priv fn Wish.rests(mut w: Wish, now: u64) needs { plat.Host } { if !at_once() { w.rest = now + REST; w.pictures = 1 } }
+/// What the first picture after that time shows may have happened in it. `sized`: the window has a size of its own again.
+priv fn Wish.rests(mut w: Wish, now: u64, sized: bool) needs { plat.Host } {
+    if !at_once() { w.rest = now + REST; w.pictures = 1; w.still = if sized { now + STILL } else { 0 } }
+}
 
 /// On Windows everything has happened when a call returns.
 priv fn at_once() -> bool needs { plat.Host } { plat.Host.drivers().starts_with("windows/") }
@@ -102,7 +108,7 @@ fn Desk.opened(mut d: Desk) needs { plat.Host } {
     d.settle = now + HALF_SECOND
     d.wish.seen = Seen { full: i.fullscreen, big: i.maximized, size: [i.win_w, i.win_h] }
     d.wish.before = d.wanted(i)
-    d.wish.rests(now)
+    d.wish.rests(now, false)
     d.wish.pictures = FIRST_PICTURES
     if d.mode.full { d.wish.turns = !i.fullscreen; d.wish.opens(now) }
 }
@@ -120,7 +126,8 @@ fn Desk.arrange(mut d: Desk, restart: bool) needs { plat.Host } {
 
 priv fn Desk.want(mut d: Desk, m: Mode, restart: bool) needs { plat.Host } {
     let now: u64 = plat.Host.now_ns()
-    if restart || m.w != d.mode.w || m.h != d.mode.h { d.wish.owed = true }
+    // Whoever applies the whole screen with the old numbers wants no other size.
+    if (restart && !m.full) || m.w != d.mode.w || m.h != d.mode.h { d.wish.owed = true }
     d.mode = m
     d.settle = now + HALF_SECOND
     d.wish.opens(now)
@@ -131,10 +138,10 @@ priv fn Desk.notice(mut d: Desk, restart: bool) needs { plat.Host } {
     let i: plat.HostInfo = plat.Host.info()
     let now: u64 = plat.Host.now_ns()
     // What the desktop does to a window that was put away shows when that is back.
-    if i.hidden { d.wish.rests(now); return }
+    if i.hidden { d.wish.rests(now, true); return }
     let was: Seen = d.wish.seen
     let has: [u32; 2] = [i.win_w, i.win_h]
-    d.wish.seen = Seen { full: i.fullscreen, big: i.maximized, size: has }
+    d.wish.seen = Seen { at: now, full: i.fullscreen, big: i.maximized, size: has }
     if !was.full && !was.big && (i.fullscreen || i.maximized) { d.wish.before = was.size }
     if i.fullscreen != was.full {
         d.wish.opens(now)
@@ -143,7 +150,7 @@ priv fn Desk.notice(mut d: Desk, restart: bool) needs { plat.Host } {
         d.wish.open = i.fullscreen == d.mode.full || d.wish.turns
         d.wish.turns = false
         d.wish.sizes.clear()
-        d.wish.rests(now)
+        d.wish.rests(now, has != was.size)
         return
     }
     // On the way into the whole screen some desktops change the size first.
@@ -158,11 +165,11 @@ priv fn Desk.notice(mut d: Desk, restart: bool) needs { plat.Host } {
             d.wish.owed = true
             d.wish.opens(now)
             d.wish.small = true
-            d.wish.rests(now)
+            d.wish.rests(now, true)
             return
         }
     }
-    if d.answers(i, i.maximized && !was.big) || restart { return }
+    if d.answers(i, was) || restart { return }
     // Other numbers have just been chosen, and the vid_restart behind them waits for its turn.
     let m: Mode = mode_of(d.g.cx.cv)
     if (m.w != d.mode.w || m.h != d.mode.h) && !d.g.cx.cmd.text.is_empty() { d.wish.seen = was; return }
@@ -177,12 +184,17 @@ priv fn Desk.notice(mut d: Desk, restart: bool) needs { plat.Host } {
     d.wish.pictures = 0
 }
 
-/// Is the new size the desktop's affair: an answer, or something that it does to every window? `grown`: the window has just been maximized.
-priv fn Desk.answers(mut d: Desk, i: plat.HostInfo, grown: bool) -> bool needs { plat.Host } {
+/// Is the new size the desktop's affair: an answer, or something that it does to every window?
+priv fn Desk.answers(mut d: Desk, i: plat.HostInfo, was: Seen) -> bool needs { plat.Host } {
+    let now: u64 = plat.Host.now_ns()
     let has: [u32; 2] = [i.win_w, i.win_h]
     // Whoever maximizes a window that was just made small for him means it.
-    let rests: bool = d.wish.pictures > 0 && !(grown && d.wish.small)
-    // A title bar only changes the height.
+    let rests: bool = d.wish.pictures > 0 && !(i.maximized && d.wish.small)
+    // Nobody asked for this, and a title bar only changes the height.
+    let own: bool = d.wish.sizes.is_empty() && d.wish.still > 0 && was.at >= d.wish.still && (i.maximized != was.big || !near(has[0], was.size[0]))
+    d.wish.still = now + STILL
+    if own { return false }
+    // One with the same width is an answer too, if there may be a title bar on top of it.
     let n: u64 = 0
     while n < d.wish.sizes.len() && !(near(has[0], d.wish.sizes[n][0]) && (rests || near(has[1], d.wish.sizes[n][1]))) { n += 1 }
     // The size from before comes first, and only by chance is it one of the later ones too.
@@ -194,12 +206,12 @@ priv fn Desk.answers(mut d: Desk, i: plat.HostInfo, grown: bool) -> bool needs {
     }
     if rests {
         // That was its answer, or a title bar on top of the right size: one more question will tell.
-        if d.wish.sizes.is_empty() { d.wish.answered = true; d.wish.due = plat.Host.now_ns() }
+        if d.wish.sizes.is_empty() { d.wish.answered = true; d.wish.due = now }
         return true
     }
     // Any other size is an answer too, if the desktop has not given one already and has nothing else to do first. But none maximizes a window
     // because it was asked for a size.
-    if !d.wish.open || d.wish.sizes.is_empty() || d.wish.answered || d.wish.turns || grown { return false }
+    if !d.wish.open || d.wish.sizes.is_empty() || d.wish.answered || d.wish.turns || i.maximized { return false }
     let _ = d.wish.sizes.remove(0) ?? has
     if d.wish.sizes.is_empty() { d.refused(i) }
     true
