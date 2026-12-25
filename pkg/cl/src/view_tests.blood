@@ -642,13 +642,49 @@ test "the player's own body steps back until no gun sticks in a wall" {
     }
 }
 
+/// The player at the end of a wall in the south, as near as his box lets him: 16 units. With the view at AT_WALL he looks at it.
+const AT_WALL: f32 = 270.0
+fn at_corner(yaw: f32) -> Rig needs { std.sys.Fs } fails { std.sys.IoError } {
+    let g: Rig = stage()?
+    g.c.ents[1].origin = q.v3(936.0, 1744.0, 88.0)
+    g.c.st.viewangles.y = yaw
+    g
+}
+
+test "in a pause the keys do not turn the player's own body" {
+    provide { std.sys.Host } {
+        let g: Rig = at_corner(AT_WALL)?
+        let s = q.Scene {}
+        load_saw(mut g)?
+        g.c.ents[1].effects = EF_SAW
+        tick(mut g, mut s)
+        let body: q.DrawEnt = own_body(s)
+        let saw: q.DrawEnt = s.body_saw ?? body
+        assert saw.id != body.id
+        // They turn the player, but the picture stands still.
+        g.c.st.paused = true
+        g.cx.frametime = 0.0
+        for _ in 0..10 {
+            g.c.st.viewangles = q.v3(20.0, g.c.st.viewangles.y + 25.0, 0.0)
+            tick(mut g, mut s)
+            let held: q.DrawEnt = s.body_saw ?? body
+            assert own_body(s).org == body.org && own_body(s).angles == body.angles && held.org == saw.org && held.angles == saw.angles
+        }
+    }
+}
+
+/// The chainsaw as it lies in the map and as others hold it.
+fn load_saw(mut g: Rig) needs { std.sys.Fs } fails { std.sys.IoError } {
+    g.cx.files.add_file("progs/g_saw.mdl", std.sys.Fs.read("assets/qooked/progs/g_saw.mdl")?)
+    let saw: u32 = g.c.models.load(mut g.cx, "progs/g_saw.mdl")
+    g.c.st.saw_model = .Some(saw)
+}
+
 test "the player's own body holds the saw that others see" {
     provide { std.sys.Host } {
         let g: Rig = stage()?
         let s = q.Scene {}
-        g.cx.files.add_file("progs/g_saw.mdl", std.sys.Fs.read("assets/qooked/progs/g_saw.mdl")?)
-        let saw: u32 = g.c.models.load(mut g.cx, "progs/g_saw.mdl")
-        g.c.st.saw_model = .Some(saw)
+        load_saw(mut g)?
         tick(mut g, mut s)
         assert s.body.is_some() && s.body_saw.is_none()
         g.c.ents[1].effects = EF_SAW
@@ -656,7 +692,7 @@ test "the player's own body holds the saw that others see" {
         // Not among the things that the eye sees, and no second engine.
         assert s.ents.len() == 3 && s.saws.is_empty()
         let .Some(held) = s.body_saw else { assert false; return }
-        assert held.model == saw && held.org.sub(own_body(s).org).length() < 30.0
+        assert held.model == (g.c.st.saw_model ?? 0) && held.org.sub(own_body(s).org).length() < 30.0
         g.cx.cv.set(.ChaseActive, "1")
         tick(mut g, mut s)
         assert s.body_saw.is_none() && s.ents.len() == 5 && s.ents[4].id == held.id && s.saws.len() == 1

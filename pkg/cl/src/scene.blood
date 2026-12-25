@@ -175,7 +175,7 @@ const SAW_REACH: f32 = 46.0
 /// Where the player's own body stands: as far back from a wall as its gun needs. A gun that sticks in the wall leaves a spot on it, and that
 /// would be right before his eyes.
 priv fn step_back(c: Client, org: q.Vec3, saw: bool) -> q.Vec3 {
-    let ahead: q.Vec3 = q.angle_vectors(q.v3(0.0, c.st.viewangles.y, 0.0)).forward
+    let ahead: q.Vec3 = q.angle_vectors(q.v3(0.0, c.v.aim.y, 0.0)).forward
     let reach: f32 = if saw { SAW_REACH } else { REACH }
     let gun: q.Vec3 = org.add(q.v3(0.0, 0.0, 5.0))
     let .Some(hit) = saw_touch(c, gun, gun.ma(reach, ahead)) else { return org }
@@ -203,8 +203,8 @@ priv fn scene_ents(cx: q.Ctx, mut c: Client, mut out: q.Scene) {
         if e.model is .Some(m) { turned = m.to_u64() < c.models.list.len() && (c.models.list[m.to_u64()].flags & model.MF_ROTATE) != 0 }
         if own && c.st.intermission == 0 {
             // V_CalcRefdef turns the body with the view, R_DrawEntitiesOnList tilts it less.
-            c.ents[i].angles.x = c.st.viewangles.x * -0.3
-            c.ents[i].angles.y = c.st.viewangles.y
+            c.ents[i].angles.x = c.v.aim.x * -0.3
+            c.ents[i].angles.y = c.v.aim.y
         }
         if turned { c.ents[i].angles.y = spin }
         let one: Option<q.DrawEnt> = draw_ent(cx, mut c.ents[i], c.models, look, c.eye_axes, time, i.to_u32())
