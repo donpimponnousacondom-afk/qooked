@@ -135,6 +135,10 @@ pub const SVC_LEVELCOMPLETED: i32 = 54
 pub const SVC_BACKTOLOBBY: i32 = 55
 pub const SVC_LOCALSOUND: i32 = 56
 
+/// What an ULTRAQOOKED game says of itself: with svc_stufftext before the svc_cdtrack of every map, and in the last line of a saved game.
+/// Other engines read a comment.
+pub const ULTRAQOOKED: str = "//ultraqooked 1"
+
 // Client messages
 pub const CLC_BAD: i32 = 0
 pub const CLC_NOP: i32 = 1

@@ -23,7 +23,7 @@ test "a strange server changes no setting, key, alias, file or game" {
         let before: str = lan.games[1].config()
         for line in ["record_now ../../../../tmp/x 0", "record_now x 0", "record ../x", "record x", "unbindall; resetall; writeconfig; writeconfig s0.sav; save s0; quit now"
             "bind x quit", "unbind x", "alias bf quit", "alias v_idlescale quit", "unaliasall", "exec config.cfg", "stuffcmds", "set new 1", "seta v_idlescale 5", "sensitivity 90", "SENSITIVITY 90"
-            "toggle freelook", "inc volume -1", "cycle fov 10 20", "reset fov", "resetcfg", "+mlook", "-mlook", "name you", "_cl_name you", "connect 10.0.0.9", "map start", "disconnect", "load s0"
+            "ultraqooked 1", "toggle freelook", "inc volume -1", "cycle fov 10 20", "reset fov", "resetcfg", "+mlook", "-mlook", "name you", "_cl_name you", "connect 10.0.0.9", "map start", "disconnect", "load s0"
             "playdemo x", "game other", "maxplayers 4", "listen 1", "port 27000", "vid_restart", "condump", "screenshot", "clear", "messagemode", "menu_quit", "togglemenu", "toggleconsole", "mine"
             "say hello", "kill", "skill 3", "host_timescale 9", "host_framerate 1", "net_messagetimeout 0", "r_reference 1", "developer 1", "max_edicts 1", "hostname x", "nosuch"] {
             let _ = lan.games[1].cx.take_out()
@@ -32,7 +32,7 @@ test "a strange server changes no setting, key, alias, file or game" {
             let g: Game = lan.games[1].clone()
             assert !g.quit && g.cl.cls.state == .Connected && g.cl.cls.signon == 4 && !g.cl.cls.recording && g.errors == 0
             assert g.wants.is_empty() && g.config() == before && g.cx.cmd.aliases.len() == 1 && g.ui.dest == .Game
-            assert g.cx.cv.f(.VIdlescale) == 0.0 && g.cx.cv.f(.HostTimescale) == 0.0 && !g.cx.cv.on(.RReference) && g.net.port() == 26000
+            assert g.cx.cv.f(.VIdlescale) == 0.0 && g.cx.cv.f(.HostTimescale) == 0.0 && !g.cx.cv.on(.RReference) && !g.cx.cv.on(.Ultraqooked) && g.net.port() == 26000
             // Quiet, unless a developer looks.
             assert lan.said[1] == ""
         }

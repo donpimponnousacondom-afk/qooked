@@ -6,7 +6,7 @@ namespace render
 pub struct Overlay {
     /// For `Frame.screen` 0, 1 and 2.
     priv pipes: [u32; 3] = [0; 3]
-    /// Texels, and for each picture: first byte, width, height, 0.
+    /// Texels, and for each picture: first byte, width, height, 1 for a mask.
     priv texels: u32 = 0
     priv texels_size: u64 = 0
     priv table: u32 = 0
@@ -91,7 +91,7 @@ priv fn Overlay.send_pics(mut o: Overlay, pics: Vec<q.Pic>) needs { gpu.Vk } fai
         rows.push(o.used.to_u32())
         rows.push(if good { pics[i].w } else { 0 })
         rows.push(if good { pics[i].h } else { 0 })
-        rows.push(0)
+        rows.push(if pics[i].mask { 1 } else { 0 })
         if good { texels.push_bytes(pics[i].pixels.view_of()[0..n]) }
         while texels.len() % 4 != 0 { texels.push(255) }
         o.used = start + texels.len()

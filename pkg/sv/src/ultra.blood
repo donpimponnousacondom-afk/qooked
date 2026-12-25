@@ -1,0 +1,286 @@
+// How players move in ULTRAQOOKED: half as fast again, from hop to hop without losing speed, and no step, no beam and no door frame in the way.
+//
+// Everything here asks `sv.ultraqooked` first, or is called only where that has been asked: a normal game moves to the bit as in 1996.
+// The server does all of it, so any client of the protocol moves this way.
+namespace sv
+
+/// Running and swimming, against the normal game: 480 units per second instead of 320.
+const ULTRA_SPEED: f32 = 1.5
+/// Strafing in the air may add this much speed in its own direction, in a frame of a sixtieth of a second. 30 in the normal game.
+const ULTRA_AIR: f32 = 60.0
+/// In the air, below running speed, the keys push with this many times the running speed per second.
+const ULTRA_PUSH: f32 = 2.0
+/// In the air, forward alone bends the flight towards where the player looks: units per second, per second.
+const ULTRA_STEER: f32 = 2600.0
+/// Each hop makes the flight faster by this share and this much, up to the speed that hops alone can reach. Strafing goes beyond it.
+const ULTRA_HOP_SHARE: f32 = 1.05
+const ULTRA_HOP_MORE: f32 = 25.0
+const ULTRA_HOP_TOP: f32 = 950.0
+/// After a landing the floor does not brake for this long, so that a jump a moment too late still keeps the speed.
+const ULTRA_GRACE: f64 = 0.1
+/// What a player glides over, on the ground and in the air. The step of the normal game is 18, and only on the ground.
+const ULTRA_STEP: f32 = 24.0
+/// The edge of a door frame or of a pillar that covers no more of a player than this does not stop him: he slips round it. It is half of his
+/// box, so whoever flies at a door gets through if his eyes do.
+const ULTRA_EDGE: f32 = 16.0
+/// A fast player moves in parts of at most this length, so that every step of a stair is a step of its own. But never in more than eight: on
+/// a slow server, a very fast one takes longer parts.
+const ULTRA_PART: f32 = 8.0
+/// A slope lifts a fast player at most this fast. Without a limit, a hop from a ramp would end at the ceiling.
+const ULTRA_LIFT: f32 = 240.0
+/// The way after which a fast player touches the triggers around him again, in the middle of a frame. His box is 32 wide, so that he cannot
+/// slip past a thin teleporter between two frames of a slow server.
+const ULTRA_TOUCH: f32 = 30.0
+
+/// The time that passes in this frame for doors, lifts and trains. They keep up with the players: half as fast again, and as much sooner back,
+/// so that whoever had to hurry through a door has to hurry as much as in the normal game.
+fn door_time(cx: q.Ctx, sv: Server) -> f64 {
+    if sv.ultraqooked { cx.frametime * ULTRA_SPEED.to_f64() } else { cx.frametime }
+}
+
+/// How fast a player may want to go.
+fn max_speed(cx: q.Ctx, sv: Server) -> f32 {
+    let top: f32 = cx.cv.f(.SvMaxspeed)
+    if sv.ultraqooked { top * ULTRA_SPEED } else { top }
+}
+
+/// The keys of client `c`, as strong as this game makes them.
+fn wanted_move(sv: Server, c: u32) -> q.UserCmd {
+    let cmd: q.UserCmd = sv.clients[c].cmd
+    if sv.ultraqooked {
+        cmd.forwardmove *= ULTRA_SPEED
+        cmd.sidemove *= ULTRA_SPEED
+        cmd.upmove *= ULTRA_SPEED
+    }
+    cmd
+}
+
+fn flat_speed(v: q.Vec3) -> f32 { std.f64.sqrt((v.x * v.x + v.y * v.y).to_f64()).to_f32() }
+
+/// A player on the ground who holds the jump key leaves it in this very frame: the floor does not brake him, the hop pushes him on, and the
+/// game program may let him jump although the key was never released. False: he stays on the ground.
+fn ultra_hop(cx: q.Ctx, mut sv: Server, e: u32, wishspeed: f32, wishdir: q.Vec3) -> bool {
+    if sv.vm.f(e, progs.E_BUTTON2) == 0.0 { return false }
+    set_flag(mut sv, e, q.FL_JUMPRELEASED)
+    if wishspeed <= 0.0 { return true }
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    let speed: f32 = flat_speed(vel)
+    // From a stand, or after a wall: a hop is as good as a few steps of running.
+    let run: f32 = std.f32.min(wishspeed, max_speed(cx, sv))
+    let along: f32 = vel.x * wishdir.x + vel.y * wishdir.y
+    if along < run && speed < run {
+        let push: f32 = std.f32.min(run - along, run * 0.6)
+        sv.vm.set_v(e, progs.E_VELOCITY, q.v3(vel.x + wishdir.x * push, vel.y + wishdir.y * push, vel.z))
+        return true
+    }
+    // Not for somebody who wants to go back.
+    if along < speed * -0.25 || speed >= ULTRA_HOP_TOP { return true }
+    let k: f32 = std.f32.min(speed * ULTRA_HOP_SHARE + ULTRA_HOP_MORE, ULTRA_HOP_TOP) / speed
+    sv.vm.set_v(e, progs.E_VELOCITY, q.v3(vel.x * k, vel.y * k, vel.z))
+    true
+}
+
+/// The keys in the air. Forward alone steers the flight to where the player looks; strafing adds speed as in every Quake, with more room.
+fn ultra_air(cx: q.Ctx, mut sv: Server, e: u32, cmd: q.UserCmd, wishspeed: f32, wishdir: q.Vec3) {
+    if wishspeed <= 0.0 { return }
+    let dt: f32 = cx.frametime.to_f32()
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    let speed: f32 = flat_speed(vel)
+    let along: f32 = vel.x * wishdir.x + vel.y * wishdir.y
+    let run: f32 = max_speed(cx, sv)
+    if cmd.sidemove == 0.0 && along > 0.0 && speed > 1.0 {
+        let straight: f32 = along / speed
+        let k: f32 = ULTRA_STEER * straight * straight * dt
+        let to = q.v3(vel.x + wishdir.x * k, vel.y + wishdir.y * k, 0.0)
+        let len: f32 = flat_speed(to)
+        vel = q.v3(to.x / len * speed, to.y / len * speed, vel.z)
+        along = vel.x * wishdir.x + vel.y * wishdir.y
+    }
+    // The room for strafing grows with the root of the frame's length: then the best gain in a second is the same at every frame rate.
+    let room: f32 = std.f32.min(wishspeed, ULTRA_AIR * std.f64.sqrt(cx.frametime * 60.0).to_f32())
+    let add: f32 = std.f32.min(std.f32.max(room - along, 0.0), cx.cv.f(.SvAccelerate) * wishspeed * dt)
+    if speed < run { add = std.f32.max(add, std.f32.min(std.f32.max(wishspeed - along, 0.0), ULTRA_PUSH * run * dt)) }
+    sv.vm.set_v(e, progs.E_VELOCITY, q.v3(vel.x + wishdir.x * add, vel.y + wishdir.y * add, vel.z))
+}
+
+/// Has the player landed only a moment ago?
+fn ultra_fresh(sv: Server, c: u32) -> bool { sv.time - sv.clients[c].landed_at < ULTRA_GRACE }
+
+/// SV_WalkMove of the mode: in short parts, each with its own step.
+fn ultra_walk(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
+    let c = (e - 1).to_u64()
+    let was_on_ground = ent_flags(sv, e) & q.FL_ONGROUND != 0
+    let far: f32 = flat_speed(sv.vm.v(e, progs.E_VELOCITY)) * cx.frametime.to_f32()
+    let parts: i32 = std.f32.clamp(std.f32.floor(far / ULTRA_PART) + 1.0, 1.0, 8.0).to_i32()
+    let dt: f32 = cx.frametime.to_f32() / parts.to_f32()
+    // With a monster in him he looks for no way: from inside of it every wall is open.
+    let steps: bool = !cx.cv.on(.SvNostep) && ent_flags(sv, e) & q.FL_WATERJUMP == 0 && !test_entity_position(sv, e)
+    let part: f32 = far / parts.to_f32()
+    let untouched: f32 = 0.0
+    for i in 0..parts {
+        let ground = ent_flags(sv, e) & q.FL_ONGROUND != 0
+        if i > 0 && ground {
+            // Gravity has pulled once, before the first part. Without a pull now, nobody would notice the floor.
+            let vel = sv.vm.v(e, progs.E_VELOCITY)
+            sv.vm.set_v(e, progs.E_VELOCITY, q.v3(vel.x, vel.y, vel.z - cx.cv.f(.SvGravity) * dt))
+        }
+        let old = stance(sv, e)
+        if !ultra_part(mut cx, mut sv, e, dt, ground, steps)? { break }
+        if steps && ultra_edge(mut cx, mut sv, e, old)? && !ultra_part(mut cx, mut sv, e, dt, ground, steps)? { break }
+
+        untouched += part
+        // After the last part the frame does it anyway.
+        if i + 1 == parts || untouched + part <= ULTRA_TOUCH { continue }
+        untouched = 0.0
+        let here = sv.vm.v(e, progs.E_ORIGIN)
+        link_edict(mut cx, mut sv, e, true)?
+        // Through a teleporter, or out of the map: what is left of this way leads nowhere.
+        if sv.vm.free[e] || !is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_WALK) || sv.vm.v(e, progs.E_ORIGIN) != here { break }
+        // Or into a field that pushes: it knows no limit.
+        check_velocity(mut cx, mut sv, e)
+    }
+    if sv.vm.free[e] { return }
+    let on_ground = ent_flags(sv, e) & q.FL_ONGROUND != 0
+    if on_ground && !was_on_ground && c < sv.clients.len() { sv.clients[c].landed_at = sv.time }
+}
+
+/// Where a player is, how he moves and what he stands on: all that a try changes.
+@derive(Copy)
+struct Stance { org: q.Vec3, vel: q.Vec3, flags: f32, floor: u32 }
+
+fn stance(sv: Server, e: u32) -> Stance {
+    Stance {
+        org: sv.vm.v(e, progs.E_ORIGIN)
+        vel: sv.vm.v(e, progs.E_VELOCITY)
+        flags: sv.vm.f(e, progs.E_FLAGS)
+        floor: sv.vm.u(e, progs.E_GROUNDENTITY)
+    }
+}
+
+fn set_stance(mut sv: Server, e: u32, s: Stance) {
+    sv.vm.set_v(e, progs.E_ORIGIN, s.org)
+    sv.vm.set_v(e, progs.E_VELOCITY, s.vel)
+    sv.vm.set_f(e, progs.E_FLAGS, s.flags)
+    sv.vm.set_u(e, progs.E_GROUNDENTITY, s.floor)
+}
+
+/// Whether nothing stands between `from` and `to` for his box.
+fn ultra_free(sv: Server, e: u32, from: q.Vec3, to: q.Vec3) -> bool {
+    let t = move_ent(sv, e, from, to, q.MOVE_NORMAL)
+    t.fraction == 1.0 && !t.startsolid
+}
+
+/// Tries a slide from `from` for `time` seconds. Nothing is touched on it: a teleporter or a monster would act for a way that he may not take.
+fn ultra_try(mut cx: q.Ctx, mut sv: Server, e: u32, from: q.Vec3, vel: q.Vec3, time: f32) -> i32 fails { q.Stop } {
+    sv.vm.set_v(e, progs.E_ORIGIN, from)
+    sv.vm.set_v(e, progs.E_VELOCITY, vel)
+    sv.phys.quiet = true
+    let wall = Trace {}
+    let hit = fly_move(mut cx, mut sv, e, time, mut wall)?
+    sv.phys.quiet = false
+    hit
+}
+
+/// One part of the way, over steps and under beams. False: something that he touched has ended him, or sent him elsewhere.
+fn ultra_part(mut cx: q.Ctx, mut sv: Server, e: u32, dt: f32, ground: bool, steps: bool) -> bool fails { q.Stop } {
+    clear_flag(mut sv, e, q.FL_ONGROUND)
+    let old = stance(sv, e)
+    let wall = Trace {}
+    let hit = fly_move(mut cx, mut sv, e, dt, mut wall)?
+    let way = sv.vm.v(e, progs.E_ORIGIN).sub(old.org)
+    if sv.vm.free[e] || !is(sv, e, progs.E_MOVETYPE, q.MOVETYPE_WALK) || way.length() > old.vel.length() * dt + 1.0 { return false }
+    // Where slopes lean towards each other the slide may find no way at all.
+    if hit & 10 != 0 || (ground && flat_speed(way) < flat_speed(old.vel) * dt * 0.25) {
+        if steps { ultra_over(mut cx, mut sv, e, old, dt, ground)? }
+    } else if ent_flags(sv, e) & q.FL_ONGROUND != 0 { ultra_slope(mut sv, e, old.vel) }
+    true
+}
+
+/// Nothing but a floor has braked him: one that rises has turned a part of the flat speed upwards, or a fall onto a slope has taken it. The
+/// player keeps the speed he had, and goes on along the floor.
+fn ultra_slope(mut sv: Server, e: u32, oldvel: q.Vec3) {
+    let vel = sv.vm.v(e, progs.E_VELOCITY)
+    if flat_speed(vel) >= flat_speed(oldvel) { return }
+    let org = sv.vm.v(e, progs.E_ORIGIN)
+    let floor = move_ent(sv, e, org, q.v3(org.x, org.y, org.z - 2.0), q.MOVE_NORMAL)
+    if floor.normal.z <= 0.7 { return }
+    let rise: f32 = (oldvel.x * floor.normal.x + oldvel.y * floor.normal.y) / floor.normal.z * -1.0
+    sv.vm.set_v(e, progs.E_VELOCITY, q.v3(oldvel.x, oldvel.y, std.f32.min(rise, std.f32.max(vel.z, ULTRA_LIFT))))
+}
+
+/// Something has braked him on the way from `old`. The same way once more, a step higher, and in the air a step lower too: over a stair, a
+/// bevelled edge or a rail, and below a beam. Of all these ways the one that leads furthest counts, and it costs nothing: only a wall that is
+/// there as well brakes him, and a flight goes on at its height, or as near to it as the step or the beam lets him.
+fn ultra_over(mut cx: q.Ctx, mut sv: Server, e: u32, old: Stance, dt: f32, ground: bool) fails { q.Stop } {
+    let speed: f32 = flat_speed(old.vel)
+    if speed < 0.1 { return }
+    let ahead = q.v3(old.vel.x / speed, old.vel.y / speed, 0.0)
+    let slid = stance(sv, e)
+    let best = slid
+    // Floats are not exact: a hair more is no more.
+    let most: f32 = ultra_gain(old, slid, ahead, dt) + speed * dt * 0.003
+    let rise: f32 = (if ground { std.f32.min(old.vel.z, 0.0) } else { old.vel.z }) * dt
+    for up in [ULTRA_STEP, ULTRA_STEP * -1.0] {
+        // No way leads further than one that is free. And whoever jumps up at a wall wants up.
+        if most >= speed * dt * 2.0 || (up < 0.0 && (ground || old.vel.z > speed * 0.8)) { break }
+        let from = move_ent(sv, e, old.org, old.org.add(q.v3(0.0, 0.0, up)), q.MOVE_NORMAL).endpos
+        let _ = ultra_try(mut cx, mut sv, e, from, ahead.scale(speed), dt)?
+        let there = stance(sv, e)
+        let tr = move_ent(sv, e, there.org, there.org.add(q.v3(0.0, 0.0, old.org.z + rise - from.z)), q.MOVE_NORMAL)
+        let end: f32 = if tr.fraction < 1.0 { tr.normal.z } else { 1.0 }
+        // An edge and an arch have an end. A slope that is too steep and a wall that leans go on, for more than the length of his own box.
+        if std.f32.abs(end) <= 0.7 && !ultra_free(sv, e, there.org, there.org.ma(32.0, ahead)) { continue }
+        let gain: f32 = ultra_gain(old, there, ahead, dt)
+        if gain <= most || tr.allsolid { continue }
+        most = gain
+        let lands: bool = tr.fraction < 1.0 && end > 0.7 && (ground || old.vel.z <= 0.0)
+        // Nobody stands on a bevelled edge: he goes on, and the next part of the way is the next part of the step. And a head at a beam or at a
+        // ceiling rises no more.
+        let z: f32 = if lands { 0.0 } else if end > 0.0 { old.vel.z } else { std.f32.min(old.vel.z, 0.0) }
+        let flags: i32 = int_of(slid.flags) & ~q.FL_ONGROUND
+        if lands { flags |= q.FL_ONGROUND }
+        best = Stance { org: tr.endpos, vel: q.v3(there.vel.x, there.vel.y, z), flags: flags.to_f32(), floor: if lands { tr.ent ?? 0 } else { slid.floor } }
+    }
+    set_stance(mut sv, e, best)
+    // A dead stop, perhaps only because floats are not exact where two walls meet. Whoever falls gets on without help.
+    if flat_speed(best.org.sub(old.org)) >= 0.03125 || (!ground && sv.vm.f(e, progs.E_WATERLEVEL) < 2.0) { return }
+    sv.phys.quiet = true
+    let stuck: bool = try_unstick(mut cx, mut sv, e, old.vel)? == 7
+    sv.phys.quiet = false
+    // A swimmer still rises or sinks along the wall.
+    if stuck && !ground { set_stance(mut sv, e, best) }
+}
+
+/// How far along `ahead` he has come, and will come in the next part of the way.
+fn ultra_gain(old: Stance, now: Stance, ahead: q.Vec3, dt: f32) -> f32 { now.org.sub(old.org).dot(ahead) + now.vel.dot(ahead) * dt }
+
+/// He has lost a good part of his speed on the way from `old`. If it was only an edge, and beside it there is room for his whole box, he is put
+/// there with the speed he had: so he slips round the frame of a door, or a pillar. False: it is a wall.
+fn ultra_edge(mut cx: q.Ctx, mut sv: Server, e: u32, old: Stance) -> bool fails { q.Stop } {
+    let speed: f32 = flat_speed(old.vel)
+    // Whoever only slides along a wall goes on sliding.
+    if speed < 200.0 || flat_speed(sv.vm.v(e, progs.E_VELOCITY)) > speed * 0.7 { return false }
+    let slid = stance(sv, e)
+    let ahead = q.v3(old.vel.x, old.vel.y, 0.0).scale(40.0 / speed)
+    let left = q.v3(-old.vel.y, old.vel.x, 0.0).scale(ULTRA_EDGE / speed)
+    let deep = q.v3(0.0, 0.0, -64.0)
+    let floor: bool = !ultra_free(sv, e, old.org, old.org.add(deep))
+    for i in 1..9 {
+        for side in [left, left.scale(-1.0)] {
+            let _ = ultra_try(mut cx, mut sv, e, old.org, side.scale(i.to_f32() / 8.0), 1.0)?
+            let there = sv.vm.v(e, progs.E_ORIGIN)
+            // Behind the edge there may be a step.
+            for up in [0.0f32, ULTRA_STEP] {
+                let from = move_ent(sv, e, there, q.v3(there.x, there.y, there.z + up), q.MOVE_NORMAL).endpos
+                let _ = ultra_try(mut cx, mut sv, e, from, ahead, 1.0)?
+                let end = sv.vm.v(e, progs.E_ORIGIN)
+                // Not off a ledge: if there is a floor below him, there has to be one behind the edge.
+                if end.sub(from).dot(ahead) < 36.0 * 40.0 || (floor && ultra_free(sv, e, end, end.add(deep))) { continue }
+                set_stance(mut sv, e, Stance { org: there, vel: old.vel, flags: old.flags, floor: old.floor })
+                return true
+            }
+        }
+    }
+    set_stance(mut sv, e, slid)
+    false
+}

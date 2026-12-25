@@ -28,7 +28,7 @@ test "hosting and joining by keys: new game, search, address, setup, and why it 
         }
         lan.run(1)
         // The host: three players at most, then "begin game".
-        lan.page(0, "menu_newgame", 1)
+        lan.page(0, "menu_newgame", 2)
         lan.tap(0, [q.K_LEFTARROW, q.K_LEFTARROW, q.K_LEFTARROW, q.K_LEFTARROW, q.K_LEFTARROW, q.K_HOME, q.K_ENTER])
         lan.run(40)
         assert lan.games[0].sv.active && lan.games[0].sv.maxclients == 3 && lan.games[0].net.is_listening() && lan.games[0].cl.cls.signon == 4

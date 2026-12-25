@@ -1,0 +1,92 @@
+// ULTRAQOOKED through the eyes of a player: a wide view that opens further with speed, steps and ledges without a jolt, and a body that
+// leans into the curve. How the player moves is the server's part, in pkg/sv/src/ultra.blood.
+namespace cl
+
+/// From here on speed opens the view, and there it is as wide as it gets.
+const RUSH_FROM: f32 = 480.0
+const RUSH_TO: f32 = 1100.0
+/// How far sideways movement tilts the view, against `cl_rollangle` and `cl_rollspeed`.
+const LEAN: f32 = 2.2
+const LEAN_SPEED: f32 = 3.0
+/// How far from its place a jump of the player may leave the eye. Below it after a step, above it when the head ducks under a beam: the top
+/// of the player's box is only 10 above the eye. And beside it when a shoulder slips round an edge, inside of that box as well.
+const BELOW: f32 = 20.0
+const ABOVE: f32 = 6.0
+const BESIDE: f32 = 14.0
+
+/// The field of view in degrees, as on a 4:3 screen: the setting `fov`. In ULTRAQOOKED it is at least `ultra_fov`, and speed adds to it.
+pub fn wide_view(cx: q.Ctx, c: Client) -> f32 {
+    let own: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
+    if !c.st.ultraqooked { return own }
+    let wide: f32 = std.f32.max(own, cx.cv.f(.UltraFov)) + cx.cv.f(.UltraFovSpeed) * c.v.rush
+    // NaN from a strange setting falls back to the player's own.
+    if wide >= 10.0 { std.f32.min(wide, 170.0) } else { own }
+}
+
+/// How much of the way from `now` to `goal` is done in `dt` seconds at `rate` per second.
+priv fn towards(now: f32, goal: f32, rate: f32, dt: f64) -> f32 {
+    goal + (now - goal) * std.f64.exp(dt * rate.to_f64() * -1.0).to_f32()
+}
+
+/// Once a frame: how fast the player is, 0..1, as the view shows it.
+priv fn feel_speed(cx: q.Ctx, mut c: Client) {
+    let v: q.Vec3 = c.st.velocity
+    let speed: f32 = std.f64.sqrt((v.x * v.x + v.y * v.y).to_f64()).to_f32()
+    let want: f32 = std.f32.clamp((speed - RUSH_FROM) / (RUSH_TO - RUSH_FROM), 0.0, 1.0)
+    let next: f32 = if c.st.intermission == 0 { towards(c.v.rush, want, if want > c.v.rush { 5.0 } else { 2.5 }, cx.frametime) } else { 0.0 }
+    c.v.rush = std.f32.clamp(next, 0.0, 1.0)
+}
+
+/// Leaning into sideways movement, further than in the normal game and only at higher speed all the way. A wall takes the speed at once, but
+/// the view needs a moment to come upright.
+priv fn lean(cx: q.Ctx, mut c: Client, angles: q.Vec3) -> f32 {
+    c.v.lean = towards(c.v.lean, calc_roll(cx, angles, c.st.velocity.scale(1.0 / LEAN_SPEED)) * LEAN, 15.0, cx.frametime)
+    c.v.lean
+}
+
+/// What the eye makes up for of a way that his speed does not explain: of a step all, of the little that a lift moves him in a picture nothing,
+/// and in between a growing share. With a sharp limit, a lift just as fast as that would shake him.
+priv fn sudden(way: f32, dt: f32) -> f32 {
+    let least: f32 = 2.0 + 60.0 * dt
+    way * std.f32.clamp((std.f32.abs(way) / least - 1.0) * 0.5, 0.0, 1.0)
+}
+
+/// How much lower he has to be to pass below the beam that he will reach within a tenth of a second: at most a step.
+priv fn beam_ahead(c: Client, org: q.Vec3) -> f32 {
+    let v: q.Vec3 = c.st.velocity
+    // One unit behind the face of a beam, its lower side is above him. In a wall there is no such side.
+    let there: q.Vec3 = trace(c, .Clip, org, org.ma(0.1, v)).add(q.v3(v.x, v.y, 0.0).unit())
+    there.z - trace(c, .Clip, there.sub(q.v3(0.0, 0.0, 24.0)), there).z
+}
+
+/// What moves the player at once, the eye does within a tenth of a second: a step lifts him, the beam of a door lets him duck, and at the edge
+/// of its frame he slips aside. `org` is where he is now. Returns how far from its place the eye is.
+priv fn soft_eye(mut c: Client, org: q.Vec3) -> q.Vec3 {
+    let dt: f32 = std.f64.clamp(c.st.time - c.st.oldtime, 0.0, 0.1).to_f32()
+    let v: q.Vec3 = c.st.velocity
+    let speed: f32 = std.f64.sqrt((v.x * v.x + v.y * v.y).to_f64()).to_f32()
+    let moved: q.Vec3 = org.sub(c.v.was)
+    c.v.was = org
+    // Through a teleporter.
+    if c.v.noclip || std.f32.abs(moved.z) > 48.0 || q.v3(moved.x, moved.y, 0.0).length() > 48.0 + speed * dt * 2.0 {
+        c.v.lag = q.Vec3 {}
+        return c.v.lag
+    }
+    let up: f32 = sudden(moved.z - std.f32.max(v.z, 0.0) * dt, dt)
+    let down: f32 = sudden(std.f32.min(v.z, 0.0) * dt - moved.z, dt)
+    if up > 0.0 { c.v.lag.z = std.f32.max(c.v.lag.z - up, -1.0 * BELOW) }
+    else if down > 0.0 && !c.st.onground { c.v.lag.z = std.f32.min(c.v.lag.z + down, ABOVE) }
+    if speed > 200.0 {
+        let left = q.v3(v.y / speed * -1.0, v.x / speed, 0.0)
+        let slip: f32 = sudden(moved.dot(left), dt)
+        let x: f32 = c.v.lag.x - left.x * slip
+        let y: f32 = c.v.lag.y - left.y * slip
+        let k: f32 = std.f32.min(BESIDE / std.f32.max(q.v3(x, y, 0.0).length(), 1.0), 1.0)
+        c.v.lag = q.v3(x * k, y * k, c.v.lag.z)
+    }
+    let kept: f32 = towards(1.0, 0.0, 12.0 + c.v.lag.length(), dt.to_f64())
+    c.v.lag = c.v.lag.scale(kept)
+    // In a hop he will duck under a beam only when it is right before his eyes. So they are on their way down before.
+    if speed > 200.0 && !c.st.onground && c.st.stats[q.STAT_HEALTH.to_u64()] > 0 { c.v.lag.z -= beam_ahead(c, org) * (1.0 - kept) }
+    c.v.lag
+}

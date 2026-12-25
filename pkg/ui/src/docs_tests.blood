@@ -44,7 +44,7 @@ test "docs/playing.md: settings and their defaults" {
             }
         }
         assert named.len() > 90
-        for page in [Page.Video, .Graphics, .Sound, .Game, .Mouse] {
+        for page in [Page.Video, .Graphics, .Sound, .Game, .Ultraqooked, .Mouse] {
             for r in page_rows(page) {
                 let has_cvar: bool = match r.kind { .Slider | .Switch | .Choice => true, _ => false }
                 if has_cvar && !named.contains(cx.cv.list[r.cv.tag()].name) { wrong.push("${cx.cv.list[r.cv.tag()].name} is in the menu only\n") }
@@ -136,7 +136,7 @@ test "the documents: every setting in their text exists" {
         let _ = Ui.new(mut cx)
         let known: str = std.sys.Fs.read_text("qc/chainsaw.qc")?
         for c in q.cmd_names() { known.push("\"${c.name}\"") }
-        let starts: Vec<str> = ["r", "vid", "joy", "snd", "scr", "con", "host", "sv", "cl", "v", "m", "gl", "saw", "zoom"]
+        let starts: Vec<str> = ["r", "vid", "joy", "snd", "scr", "con", "host", "sv", "cl", "v", "m", "gl", "saw", "zoom", "ultra"]
         let seen: u64 = 0
         let wrong: str = ""
         let files: Vec<str> = ["README.md", "CHANGELOG.md"]

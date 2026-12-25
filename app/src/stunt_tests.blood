@@ -1,0 +1,215 @@
+namespace qooked.stunt
+
+priv fn near(a: f32, b: f32, much: f32) -> bool { std.f32.abs(a - b) <= much }
+
+/// The numbers of ULTRAQOOKED for 60 pictures a second.
+priv fn wild() -> Rules {
+    let m: sv.Moves = sv.Moves { ultra: true, keys: 1.5, top: 480.0, air: 60.0, push: 80.0, low: 16.0, steer: 43.0, share: 1.05, more: 25.0, hop_top: 950.0, step: 24.0 }
+    Rules { m, ahead: 600.0, back: 600.0, side: 1050.0, bend: 3600.0 }
+}
+
+test "a way knows how far along it and how far beside it somebody is" {
+    let w: Way = Way.of([q.v3(0.0, 0.0, 10.0), q.v3(100.0, 0.0, 10.0), q.v3(100.0, 200.0, 50.0)])
+    assert w.length() == 300.0
+    assert w.place(50.0).x == 50.0 && w.place(200.0).y == 100.0 && w.place(200.0).z == 30.0
+    // Behind the end it goes on straight.
+    assert w.place(400.0).y == 300.0 && w.place(400.0).x == 100.0
+    let (a, side) = w.near(q.v3(40.0, 12.0, 0.0), 0.0)
+    assert near(a, 40.0, 0.01) && near(side, 12.0, 0.01)
+    let (b, right) = w.near(q.v3(130.0, 60.0, 0.0), 100.0)
+    assert near(b, 160.0, 0.01) && near(right, -30.0, 0.01)
+    // He never goes far back in his mind, wherever he is.
+    let (c, _) = w.near(q.v3(0.0, 0.0, 0.0), 280.0)
+    assert c >= 248.0
+}
+
+test "one side key and the view along the flight make him faster and turn him to that side" {
+    for r in [Rules {}, wild()] {
+        for turn in [1.0f32, -1.0] {
+            for style in [0.0f32, fitting(r, 40.0), fitting(r, -40.0), 90.0, -90.0, 180.0] {
+                let vel: q.Vec3 = q.v3(500.0, 0.0, 0.0)
+                let yaw: f32 = style
+                let turned: f32 = 0.0
+                for _ in 0..30 {
+                    let (a, b) = air_keys(r, vel, yaw, turn, false, (0, 0))
+                    let n: q.Vec3 = after(r, vel, yaw, a, b, false)
+                    assert flat(n) >= flat(vel) - 0.01
+                    turned += wrap(heading(n) - heading(vel))
+                    yaw = style + turned
+                    vel = n
+                }
+                // Half a second: a good arc, and a good deal faster.
+                assert turned * turn > (if r.m.ultra { 60.0 } else { 25.0 })
+                assert flat(vel) > (if r.m.ultra { 540.0 } else { 505.0 })
+            }
+        }
+    }
+}
+
+test "to go slower he takes the keys that brake" {
+    let r: Rules = wild()
+    let vel: q.Vec3 = q.v3(800.0, 0.0, 0.0)
+    let (a, b) = air_keys(r, vel, 0.0, 1.0, true, (0, 0))
+    assert flat(after(r, vel, 0.0, a, b, false)) < 760.0
+}
+
+test "a spin is one full turn, smooth, and no faster than a hand" {
+    let was: f32 = 0.0
+    let fast: f32 = 0.0
+    for i in 0..=60 {
+        let now: f32 = spun(i.to_f32() * SPIN / 60.0)
+        let rate: f32 = (now - was) / (SPIN / 60.0)
+        assert rate >= 0.0 && rate < 720.0
+        // It does not jump from one speed to another.
+        assert std.f32.abs(rate - fast) < 90.0 || i == 0
+        fast = rate
+        was = now
+    }
+    assert near(spun(0.0), 0.0, 0.001) && near(spun(SPIN), 360.0, 0.001)
+}
+
+test "when he passes somebody with the saw the view is on him where he is nearest, and no hand has to be faster than it can" {
+    for side in [1.0f32, -1.0] {
+        for speed in [350.0f32, 600.0, 900.0] {
+            let vel: q.Vec3 = q.v3(speed, 0.0, 0.0)
+            let last: f32 = 0.0
+            for i in -20i32..21 {
+                let t: f32 = i.to_f32() / 120.0
+                let away: q.Vec3 = q.v3(0.0 - speed * t, SAW_WIDTH * side, 0.0)
+                let yaw: f32 = glance(away, vel)
+                if i > -20 { assert std.f32.abs(wrap(yaw - last)) * 120.0 <= FLICK + 1.0 }
+                if i == 0 { assert near(yaw, 90.0 * side, 0.1) }
+                last = yaw
+            }
+        }
+    }
+    // He looks there shortly before and shortly after, and not all the time.
+    let vel: q.Vec3 = q.v3(800.0, 0.0, 0.0)
+    assert !passes(q.v3(400.0, 50.0, 0.0), vel) && passes(q.v3(100.0, 50.0, 0.0), vel) && passes(q.v3(-60.0, 50.0, 0.0), vel) && !passes(q.v3(-120.0, 50.0, 0.0), vel)
+}
+
+test "a missile meets somebody who runs" {
+    let eye: q.Vec3 = q.v3(0.0, 0.0, 0.0)
+    let mid: q.Vec3 = q.v3(800.0, 0.0, 0.0)
+    let run: q.Vec3 = q.v3(0.0, 200.0, 0.0)
+    let at: q.Vec3 = lead(mid, run, eye, 1000.0)
+    let time: f32 = at.length() / 1000.0
+    assert near(at.y, 200.0 * time, 3.0)
+    // What hits at once needs no lead.
+    assert lead(mid, run, eye, 0.0).y == 0.0
+}
+
+/// Plays `lines` (picture and order, for 60 pictures a second) on `map` for `n` such pictures, and gives back the game, the player and how fast
+/// the view turned at most, in degrees a second.
+priv fn film(map: str, ultra: bool, lines: Vec<(u64, str)>, n: u64) -> (host.Game, Runner, f32) needs { std.sys.Fs } fails { std.sys.IoError, q.BadPack } { film_at(map, ultra, lines, n, 1)? }
+
+/// The same with `more` times as many pictures a second.
+priv fn film_at(map: str, ultra: bool, lines: Vec<(u64, str)>, n: u64, more: u64) -> (host.Game, Runner, f32) needs { std.sys.Fs } fails { std.sys.IoError, q.BadPack } {
+    let base: str = if std.sys.Fs.exists("data/../full/id1/pak0.pak") ?? false { "data/../full" } else { "data" }
+    let g: host.Game = host.Game.new(qooked.gamedir.load(qooked.gamedir.Setup { base, own: "assets/qooked", games: [], save: "", music: false })?, [])
+    g.exact = true
+    g.cl.cls.demonum = -1
+    if ultra { g.cx.cmd.add("ultraqooked 1\n") }
+    g.cx.cmd.add("map $map\n")
+    let p: Runner = Runner {}
+    let aim: qooked.director.Aim = qooked.director.Aim {}
+    let fast: f32 = 0.0
+    let dt: f64 = 1.0 / (60 * more).to_f64()
+    for i in 0..n * more {
+        for (at, line) in lines {
+            if at * more != i { continue }
+            if line.starts_with("@") {
+                let why: str = if knows(line[1..]) { p.order(mut g, line[1..].clone()) } else { qooked.director.order(mut g, mut aim, line[1..].clone()) }
+                assert why == ""
+            } else { g.cx.cmd.add("$line\n") }
+        }
+        let was: f32 = g.cl.st.viewangles.y
+        p.play(mut g, dt)
+        if p.on { fast = std.f32.max(fast, std.f32.abs(wrap(g.cl.st.viewangles.y - was)) / dt.to_f32()) }
+        let _ = g.frame(dt)
+        p.note(g, dt)
+    }
+    (g, p, fast)
+}
+
+test "over the long bridge: he gets much faster than anybody runs, never stops, and the view stays that of a hand" {
+    provide { std.sys.Host } {
+        for style in ["fast", "side left", "back", "half right", "careful fast"] {
+            // Forward and back as strong as sideways: then two keys together point 45 degrees beside the view.
+            let equal: str = if style == "half right" { "cl_forwardspeed 350\ncl_backspeed 350" } else { "" }
+            let (g, p, fast) = film("lq_e1m7", true, [(8, equal), (10, "god"), (12, "notarget"), (16, "@put 1 -1950 -2620 -1000 0"), (40, "@run $style 700 -2620 -1061")], 270)?
+            assert g.errors == 0
+            assert p.notes.top > 900.0 && p.notes.stuck == 0 && p.notes.hops >= 5 && p.notes.ground < 0.15
+            assert fast <= 700.0
+            if style == "half right" { assert near(fitting(rules(g, 1.0 / 60.0), -45.0), -45.0, 0.1) }
+            // The way is done, and his keys are up.
+            assert !p.on && g.sv.vm.v(ME, progs.E_ORIGIN).x > 650.0
+            for d in p.down { assert !d }
+        }
+    }
+}
+
+test "in slow motion, with four times as many pictures a second, he is as good" {
+    provide { std.sys.Host } {
+        let (_, p, fast) = film_at("lq_e1m7", true, [(10, "god"), (12, "notarget"), (16, "@put 1 -1950 -2620 -1000 0"), (40, "@run fast 700 -2620 -1061")], 290, 4)?
+        assert p.notes.top > 900.0 && p.notes.stuck == 0 && p.notes.hops >= 5 && !p.on
+        assert fast <= 700.0
+    }
+}
+
+test "when he stands at a wall he goes on at a place of the way that he can see" {
+    provide { std.sys.Host } {
+        let (g, p, _) = film("lq_e1m7", true, [(16, "@put 1 -1950 -2620 -1000 0")], 60)?
+        let org: q.Vec3 = g.sv.vm.v(ME, progs.E_ORIGIN)
+        // First along the bridge, then to the side and far behind the wall of the hall.
+        p.way = Way.of([org, q.v3(-1000.0, -2620.0, -1040.0), q.v3(-1000.0, 3000.0, -1040.0)])
+        p.mind.along = 1700.0
+        p.seek(g, org)
+        assert p.mind.along == 0.0 && p.way.at.len() == 3 && p.way.at[0].x == org.x && p.way.at[2].y == 3000.0
+        let to: q.Vec3 = p.way.at[1]
+        assert to.x > org.x + 48.0 && sv.move_box(g.sv, org.add(q.v3(0.0, 0.0, 6.0)), MINS, MAXS, to.add(q.v3(0.0, 0.0, 6.0)), q.MOVE_NORMAL, ME).fraction == 1.0
+        // Nothing of it is in sight: he keeps the way he has.
+        p.way = Way.of([q.v3(-1000.0, 9000.0, -1040.0), q.v3(-1000.0, 12000.0, -1040.0)])
+        p.mind.along = 1000.0
+        p.seek(g, org)
+        assert p.mind.along == 1000.0 && p.way.at.len() == 2
+    }
+}
+
+test "with the movement of Quake he gets faster than running too" {
+    provide { std.sys.Host } {
+        let (_, p, _) = film("lq_e1m7", false, [(10, "god"), (12, "notarget"), (16, "@put 1 -1950 -2620 -1000 0"), (40, "@run fast 700 -2620 -1061")], 420)?
+        assert p.notes.top > 340.0 && p.notes.stuck == 0 && p.notes.hops >= 6
+    }
+}
+
+test "in flight he hits with a rocket, and with the saw as he goes by" {
+    provide { std.sys.Host } {
+        let (g, p, fast) = film("lq_e1m7", true, [(10, "god"), (12, "notarget"), (16, "@put 1 -1950 -2620 -1000 0"), (16, "@put 8 -900 -2540 -1020 180"), (16, "@put 12 -300 -2700 -1020 180"), (20, "impulse 9"), (30, "impulse 7"), (40, "@run fast 760 -2620 -1061"), (90, "@shoot 8 rocket"), (150, "@shoot 12 saw")], 230)?
+        assert g.sv.vm.f(8, progs.E_HEALTH) < 200.0
+        assert g.sv.vm.free[12] || g.sv.vm.f(12, progs.E_HEALTH) < 75.0
+        assert fast <= 700.0 && p.notes.stuck == 0 && p.notes.top > 850.0
+    }
+}
+
+test "a rocket jump throws him high and forward, and he hops on" {
+    provide { std.sys.Host } {
+        let line: Vec<(u64, str)> = [(10, "god"), (12, "notarget"), (16, "@put 1 -1950 -2620 -1000 0"), (20, "impulse 9"), (40, "@run fast 700 -2620 -1061")]
+        let (plain, _, _) = film("lq_e1m7", true, line, 150)?
+        line.push((90, "@rocketjump"))
+        let (g, p, _) = film("lq_e1m7", true, line, 150)?
+        // Half a second after the blast he is far above the height of a hop.
+        assert g.sv.vm.v(ME, progs.E_ORIGIN).z > plain.sv.vm.v(ME, progs.E_ORIGIN).z + 100.0
+        assert p.notes.stuck == 0 && p.blast.step == .No && near(g.cl.st.viewangles.x, 3.0, 4.0)
+    }
+}
+
+test "orders that make no sense say what is wrong" {
+    provide { std.sys.Host } {
+        let (g, p, _) = film("lq_e1m7", true, [], 30)?
+        assert knows("run fast 1 2 3") && knows("spin") && knows("speed") && !knows("runner") && !knows("walk 3")
+        for (line, part) in [("run", "needs places"), ("run fast", "needs places"), ("run 1 2", "three numbers"), ("run zigzag 1 2 3", "zigzag"), ("run look", "needs a thing"), ("run look 9999 1 2 3", "no thing"), ("shoot", "needs a thing"), ("shoot 9999", "no thing"), ("shoot 8 spoon", "no weapon"), ("run 1 2 x", "not a number")] {
+            assert p.order(mut g, line).contains(part)
+        }
+    }
+}

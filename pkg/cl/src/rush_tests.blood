@@ -1,0 +1,290 @@
+// The sound of speed: what is heard when, and that the normal game hears nothing of it.
+namespace cl
+
+struct Flight { cx: q.Ctx, c: Client, t: f64 }
+
+fn flight(mode: bool) -> Flight {
+    let c: Client = Client.new()
+    c.st.ultraqooked = mode
+    c.st.stats[q.STAT_HEALTH.to_u64()] = 100
+    c.st.viewentity = 1
+    c.ents.push(Ent {})
+    Flight { cx: q.Ctx.new(), c, t: 1.0 }
+}
+
+/// A sixtieth of a second with a message that says how he moves.
+fn fly(mut f: Flight, speed: f32, up: f32, ground: bool) -> Vec<q.SndCmd> {
+    f.t += 1.0 / 60.0
+    f.c.st.time = f.t
+    f.c.st.mtime = [f.t, f.c.st.mtime[0]]
+    f.c.st.mvelocity = [q.v3(speed, 0.0, up), f.c.st.mvelocity[0]]
+    f.c.st.velocity = q.v3(speed, 0.0, up)
+    f.c.st.onground = ground
+    rush_step(f.cx, mut f.c)
+    std.mem.take(mut f.c.sounds)
+}
+
+/// The sounds that begin.
+fn begun(list: [q.SndCmd]) -> str {
+    let out: str = ""
+    for s in list { if s is .Start { name, .. } { out.push("$name ") } }
+    out
+}
+fn loudness(list: [q.SndCmd], what: str) -> f32 {
+    for s in list { if s is .Start { name, volume, .. } { if name.starts_with(what) { return volume } } }
+    0.0
+}
+
+/// Up, down, and one frame on the ground.
+fn hop_once(mut f: Flight, speed: f32) -> str {
+    let out: str = ""
+    let up: f32 = 270.0
+    while up > -270.0 {
+        out.push(begun(fly(mut f, speed, up, false)))
+        up -= 800.0 / 60.0
+    }
+    out.push(begun(fly(mut f, speed, 0.0, true)))
+    out
+}
+
+/// Left and right of the six loops of the wind: deep, air and edge, each for the left ear and for the right.
+fn wind_now(list: [q.SndCmd]) -> [[f32; 2]; 6] {
+    let out: [[f32; 2]; 6] = [[0.0; 2]; 6]
+    for s in list { if s is .Ears { slot, left, right, .. } { out[slot.to_u64()] = [left, right] } }
+    out
+}
+fn sum(w: [[f32; 2]; 6]) -> f32 {
+    let out: f32 = 0.0
+    for p in w { out += p[0] + p[1] }
+    out
+}
+
+test "rush: without the mode nothing new is heard, and every grunt is" {
+    let f: Flight = flight(false)
+    for speed in [0.0f32, 480.0, 800.0, 1100.0, 1500.0, 200.0, 1500.0] {
+        assert hop_once(mut f, speed) == ""
+        assert fly(mut f, speed, 0.0, true).is_empty()
+        for name in [GRUNT, OLD_BOOTS, "player/land2.wav", "weapons/saw_idle.wav"] { assert rush_allows(mut f.c, 1, name) && rush_allows(mut f.c, 2, name) }
+    }
+}
+
+test "rush: a whole recording sounds as before without the mode, and with it only the rush is new" {
+    provide { std.sys.Host } {
+        let heard: Vec<str> = []
+        for mode in [false, true] {
+            let g: Rig = rig("lq_e1m4", "demo1.dem")?
+            command(mut g, "playdemo demo1")?
+            let all: str = ""
+            let scene: q.Scene = q.Scene {}
+            for _ in 0..3000 {
+                // As `frame` does it, but here the sounds are kept.
+                g.cx.frametime = 1.0 / 72.0
+                g.cx.realtime += g.cx.frametime
+                g.cx.framecount += 1
+                if (try read_from_server(mut g.cx, mut g.c)).is_err() { break }
+                if g.c.cls.signon == SIGNONS { g.c.st.ultraqooked = mode }
+                build_scene(mut g.cx, mut g.c, q.View {}, mut scene)
+                for s in g.c.sounds {
+                    match s {
+                        .Start { ent, channel, name, org, volume, atten } => {
+                            if name.starts_with("ultra/") { assert mode } else if name != GRUNT && name != OLD_BOOTS { all.push("$name $ent $channel ${org.x} ${org.y} ${org.z} $volume $atten\n") }
+                        }
+                        .Precache(name) => { assert !name.starts_with("ultra/") }
+                        .Ears { .. } => { assert mode }
+                        _ => {}
+                    }
+                }
+                g.c.sounds.clear()
+            }
+            heard.push(all)
+        }
+        assert heard[0].len() > 1000 && heard[0] == heard[1]
+    }
+}
+
+test "rush: the wind is silent when he runs, roars at 1400, and gets louder, brighter and wider in between" {
+    let f: Flight = flight(true)
+    for _ in 0..90 { assert wind_now(fly(mut f, 390.0, 0.0, true)) == [[0.0; 2]; 6] }
+    let last: f32 = 0.0
+    let bright: f32 = 0.0
+    let wide: f32 = 0.0
+    for speed in [500.0f32, 700.0, 900.0, 1150.0, 1400.0] {
+        // The middle of twelve seconds, for it comes in gusts.
+        let mean: [f32; 4] = [0.0; 4]
+        let calm: f32 = 1.0e9
+        let gale: f32 = 0.0
+        for i in 0..780 {
+            let w: [[f32; 2]; 6] = wind_now(fly(mut f, speed, 0.0, false))
+            for p in w { assert p[0] >= 0.0 && p[1] >= 0.0 && p[0] <= 2.0 && p[1] <= 2.0 }
+            if i < 60 { continue }
+            mean[0] += sum(w)
+            mean[1] += w[4][0] + w[5][1]
+            mean[2] += w[0][0] + w[2][0] + w[4][0]
+            mean[3] += w[0][1] + w[2][1] + w[4][1]
+            calm = std.f32.min(calm, w[0][0])
+            gale = std.f32.max(gale, w[0][0])
+        }
+        assert mean[0] > last * 1.25 && mean[1] / mean[0] > bright * 1.2 && mean[2] / std.f32.max(mean[3], 0.001) > wide * 1.1 && gale > calm * 1.5
+        last = mean[0]
+        bright = mean[1] / mean[0]
+        wide = mean[2] / std.f32.max(mean[3], 0.001)
+    }
+    // It follows in about 0.15 seconds ...
+    let g: Flight = flight(true)
+    let frames: i32 = 0
+    while g.c.v.ears.wind < 900.0 * 0.63 { let _ = fly(mut g, 900.0, 0.0, false); frames += 1 }
+    assert frames >= 8 && frames <= 11
+    // ... but a wall takes it at once.
+    let before: f32 = sum(wind_now(fly(mut f, 1400.0, 0.0, false)))
+    assert before > 2.0
+    for _ in 0..2 { let _ = fly(mut f, 60.0, 0.0, false) }
+    let after: [[f32; 2]; 6] = wind_now(fly(mut f, 60.0, 0.0, false))
+    assert sum(after) < before * 0.5 && after[4][0] + after[5][1] < 0.01
+    for _ in 0..7 { let _ = fly(mut f, 60.0, 0.0, false) }
+    assert sum(wind_now(fly(mut f, 60.0, 0.0, false))) == 0.0
+}
+
+test "rush: a high fall has wind too, the dead and the end of a level have none, and the setting turns it down" {
+    let f: Flight = flight(true)
+    for _ in 0..60 { let _ = fly(mut f, 0.0, -1000.0, false) }
+    let full: f32 = 0.0
+    for _ in 0..400 { full += sum(wind_now(fly(mut f, 0.0, -1000.0, false))) }
+    assert full > 400.0
+    f.cx.cv.set(.UltraRush, "0.5")
+    let half: f32 = 0.0
+    for _ in 0..400 { half += sum(wind_now(fly(mut f, 0.0, -1000.0, false))) }
+    assert half > full * 0.4 && half < full * 0.6
+    f.cx.cv.set(.UltraRush, "0")
+    assert fly(mut f, 1400.0, -1000.0, false).is_empty() && fly(mut f, 1400.0, 270.0, false).is_empty()
+    f.cx.cv.set(.UltraRush, "1")
+    for _ in 0..60 { let _ = fly(mut f, 1400.0, 0.0, false) }
+    f.c.st.paused = true
+    assert fly(mut f, 1400.0, 0.0, false).is_empty()
+    f.c.st.paused = false
+    assert !fly(mut f, 1400.0, 0.0, false).is_empty()
+    f.c.st.stats[q.STAT_HEALTH.to_u64()] = 0
+    for _ in 0..12 { let _ = fly(mut f, 1400.0, 0.0, false) }
+    assert fly(mut f, 1400.0, 0.0, false).is_empty() && fly(mut f, 1400.0, 270.0, false).is_empty()
+}
+
+test "rush: every hop has boots and air, and no variation comes twice in a row" {
+    let f: Flight = flight(true)
+    for _ in 0..40 { assert begun(fly(mut f, 480.0, 0.0, true)) == "" }
+    for (speed, kind) in [(480.0f32, "a"), (800.0, "b"), (1200.0, "c")] {
+        let seen: Vec<str> = []
+        let old: Vec<str> = ["", ""]
+        for i in 0..60 {
+            let now: str = hop_once(mut f, speed)
+            let words: Vec<str> = now.trim().split(" ")
+            let mine: Vec<str> = []
+            for w in words { if !w.starts_with("ultra/rush_") { mine.push(w.clone()) } }
+            // The landing comes with the frame on the ground, after the hop that it ends.
+            assert mine.len() == 2 && mine[0].starts_with("ultra/hop_$kind") && mine[1].starts_with("ultra/land_")
+            assert mine[0] != old[0] && mine[1] != old[1]
+            for w in mine { if !seen.contains(w) { seen.push(w.clone()) } }
+            old = mine
+        }
+        assert seen.len() == (HOPS + LANDS).to_u64()
+    }
+    // Every name is in the list of what is read with the map.
+    assert rush_files().len() == 25
+    // A small step down is no landing, and swimming no hop.
+    let g: Flight = flight(true)
+    for i in 0..60 { assert begun(fly(mut g, 480.0, if i % 9 == 0 { -60.0 } else { 0.0 }, i % 9 != 0)) == "" }
+    g.c.st.inwater = true
+    for i in 0..60 { assert begun(fly(mut g, 300.0, if i % 10 < 5 { 200.0 } else { -150.0 }, false)) == "" }
+}
+
+test "rush: a hard landing is louder" {
+    let last: f32 = 0.0
+    for fall in [-130.0f32, -300.0, -450.0, -650.0] {
+        let f: Flight = flight(true)
+        for _ in 0..3 { let _ = fly(mut f, 300.0, fall, false) }
+        let now: f32 = loudness(fly(mut f, 300.0, 0.0, true), "ultra/land_")
+        assert now > last || (fall == -300.0 && now >= last)
+        last = now
+    }
+    assert last > 0.85 && last <= 1.0
+}
+
+test "rush: the old grunt is heard after half a second on the ground, not at every hop" {
+    let f: Flight = flight(true)
+    for _ in 0..20 { let _ = fly(mut f, 480.0, 0.0, true) }
+    assert !rush_allows(mut f.c, 1, GRUNT)
+    for _ in 0..12 { let _ = fly(mut f, 480.0, 0.0, true) }
+    assert rush_allows(mut f.c, 1, GRUNT)
+    for _ in 0..5 { let _ = hop_once(mut f, 700.0); assert !rush_allows(mut f.c, 1, GRUNT) }
+    for _ in 0..32 { let _ = fly(mut f, 480.0, 0.0, true) }
+    assert rush_allows(mut f.c, 1, GRUNT) && !rush_allows(mut f.c, 1, OLD_BOOTS)
+    assert rush_allows(mut f.c, 1, "player/land2.wav") && rush_allows(mut f.c, 2, OLD_BOOTS) && rush_allows(mut f.c, 1, "weapons/rocket1i.wav")
+    // Another player who hops.
+    let heard: i32 = 0
+    for i in 0..10 {
+        f.c.st.mtime[0] = 100.0 + i.to_f64() * 0.7
+        if rush_allows(mut f.c, 2, GRUNT) { heard += 1 }
+    }
+    f.c.st.mtime[0] += 1.4
+    assert heard == 1 && rush_allows(mut f.c, 2, GRUNT) && rush_allows(mut f.c, 3, GRUNT)
+}
+
+test "rush: 700, 1000 and 1300 are rewarded once until he was slow" {
+    let f: Flight = flight(true)
+    let out: str = ""
+    for speed in [480.0f32, 690.0, 710.0, 650.0, 720.0, 990.0, 1010.0, 900.0, 1100.0, 1290.0, 1310.0, 500.0, 1400.0, 390.0, 1050.0, 1350.0] {
+        for _ in 0..5 { out.push(begun(fly(mut f, speed, 0.0, false))) }
+    }
+    assert out == "ultra/rush_1.wav ultra/rush_2.wav ultra/rush_3.wav ultra/rush_2.wav ultra/rush_3.wav "
+}
+
+test "rush: the highest speed of a map is kept: over the ground, in the air, alive, and also without the sound" {
+    let f = flight(true)
+    f.cx.cv.set(.UltraRush, "0")
+    // A quick turn on the ground does not count, and neither does how fast he falls.
+    fly(mut f, 900.0, 0.0, true)
+    assert f.c.st.top_speed == 0.0
+    fly(mut f, 640.0, -900.0, false)
+    assert std.f32.abs(f.c.st.top_speed - 640.0) < 0.01
+    for speed in [700.0f32, 1210.5, 830.0] { fly(mut f, speed, 100.0, false) }
+    assert std.f32.abs(f.c.st.top_speed - 1210.5) < 0.01
+    f.c.st.inwater = true
+    fly(mut f, 1500.0, 0.0, false)
+    f.c.st.inwater = false
+    f.c.st.stats[q.STAT_HEALTH.to_u64()] = 0
+    fly(mut f, 1500.0, 0.0, false)
+    assert std.f32.abs(f.c.st.top_speed - 1210.5) < 0.01
+    // The next map begins anew.
+    clear_state(mut f.c)
+    assert f.c.st.top_speed == 0.0
+}
+
+test "rush: walls that go by are heard on their side, a few in a second, on the way of a real player" {
+    provide { std.sys.Host } {
+        let g: Rig = play_rig("play666", "lq_e1m1")?
+        command(mut g, "playdemo play666")?
+        let scene: q.Scene = q.Scene {}
+        let times: Vec<f64> = []
+        let sides: [i32; 2] = [0, 0]
+        for _ in 0..3000 {
+            if frame(mut g) != "" { break }
+            if g.c.cls.signon != SIGNONS { continue }
+            build_scene(mut g.cx, mut g.c, q.View {}, mut scene)
+            g.c.sounds.clear()
+            let from: q.Vec3 = g.c.v.ears.at
+            // The same way at three times the speed.
+            walls(mut g.c, 1000.0, 1.0)
+            let way: q.Vec3 = view_ent(g.c).origin.sub(from)
+            for s in g.c.sounds {
+                let .Start { name, org, volume, .. } = s else { continue }
+                assert name.starts_with("ultra/pass_") && volume > 0.2 && volume <= 1.0
+                let d: q.Vec3 = org.sub(view_ent(g.c).origin)
+                assert q.v3(d.x, d.y, 0.0).length() < WALL_REACH + 20.0
+                let left: bool = way.x * d.y - way.y * d.x > 0.0
+                sides[if left { 0 } else { 1 }] += 1
+                times.push(g.c.st.time)
+            }
+            g.c.sounds.clear()
+        }
+        assert times.len() > 8 && sides[0] > 2 && sides[1] > 2
+        for i in 8..times.len() { assert times[i] - times[i - 8] >= 1.0 }
+    }
+}

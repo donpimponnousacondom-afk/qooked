@@ -170,7 +170,7 @@ jobs:
       fail-fast: false
       matrix:
         # tools/play-check.sh says what they do.
-        parts: [play, net bare, menus, restart fresh, window late]
+        parts: [play, net bare, menus, mode, restart fresh, window late]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

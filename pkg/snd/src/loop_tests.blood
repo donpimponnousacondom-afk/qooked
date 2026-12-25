@@ -1,0 +1,104 @@
+// Music that goes on: not a sample too many or too few where a loop begins again, and none when a map has loaded.
+namespace snd
+
+/// The length of the files in testdata, and how many waves they hold on the left and on the right. No size of a block and no rate of a
+/// sound card divides it, and one sample more or less moves the tones by 6 and by 34 percent of their height.
+const ROUND: u64 = 30011
+const WAVES: [f64; 2] = [275.0, 1613.0]
+
+fn loop_file(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("pkg/snd/testdata/$name.ogg")? }
+
+/// A mixer that has just begun a file, at full volume.
+fn turntable(mut cx: q.Ctx, rate: u32, name: str) -> Mixer {
+    cx.cv.set(.Bgmvolume, "1")
+    let m: Mixer = Mixer.new(rate)
+    m.play_file(mut cx, name, true)
+    m
+}
+
+/// The next `n` samples per side, in frames of a game.
+fn listen(mut m: Mixer, mut cx: q.Ctx, n: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(n * 2, 0.0)
+    let at: u64 = 0
+    while at < n {
+        let k: u64 = std.num.min(801, n - at)
+        m.frame(mut cx, [], Listener {}, 0.016)
+        m.mix(mut out[at * 2..(at + k) * 2])
+        at += k
+    }
+    out
+}
+
+/// How far the sound is from two tones that never end, at most.
+fn off_tune(heard: [f32], rate: u32, from: u64) -> f64 {
+    let worst: f64 = 0.0
+    for i in from..heard.len() / 2 {
+        let at: f64 = i.to_f64() * 48000.0 / rate.to_f64() / ROUND.to_f64()
+        for c in 0..2 {
+            let want: f64 = 0.25 * std.f64.sin(2.0 * std.f64.PI * WAVES[c] * at)
+            worst = std.num.max(worst, std.f64.abs(heard[i * 2 + c].to_f64() - want))
+        }
+    }
+    worst
+}
+
+test "a loop goes on to the exact sample at every rate of a sound card, also in a file that somebody has cut" {
+    provide { std.sys.Host } {
+        for name in ["loop", "cut"] {
+            let f: OggVorbis = OggVorbis.open(loop_file(name)?)?
+            let once: Vec<f32> = []
+            while true {
+                let n: u64 = f.read()
+                if n == 0 { break }
+                for i in 0..n * 2 { once.push(f.dec.pcm[i]) }
+            }
+            assert f.done == ROUND.to_i64() && once.len() == ROUND * 2
+            for rate in [48000u32, 44100, 96000] {
+                let cx: q.Ctx = q.Ctx.new()
+                cx.files.add_file("music/a.ogg", loop_file(name)?)
+                let m: Mixer = turntable(mut cx, rate, "music/a.ogg")
+                let heard: Vec<f32> = listen(mut m, mut cx, ROUND * 5 * rate.to_u64() / 48000)
+                // What Vorbis loses is less than 0.005. Before the first sample the filter finds silence.
+                assert off_tune(heard, rate, 64) < 0.005
+                // Where nothing has to be converted, every round is what the decoder gives.
+                if rate == 48000 { for i in 0..heard.len() { assert heard[i] == once[i % once.len()] * HEADROOM } }
+            }
+        }
+    }
+}
+
+test "music goes on as if nothing had happened when a map has loaded, wherever the sound card was" {
+    provide { std.sys.Host } {
+        for rate in [48000u32, 44100] {
+            let cx: q.Ctx = q.Ctx.new()
+            cx.files.add_file("music/a.ogg", loop_file("loop")?)
+            let straight: Mixer = turntable(mut cx, rate, "music/a.ogg")
+            let most: u64 = (rate * AHEAD).to_u64()
+            let want: Vec<f32> = listen(mut straight, mut cx, most + rate.to_u64() * 4)
+            // How much of what was mixed ahead was heard.
+            for heard in [most, most - 1, 12345, 1, 0] {
+                let m: Mixer = turntable(mut cx, rate, "music/a.ogg")
+                let all: Vec<f32> = listen(mut m, mut cx, rate.to_u64())
+                let ahead: Vec<f32> = Vec.filled(most * 2, 0.0)
+                m.mix_ahead(mut cx, mut ahead)
+                ahead.truncate(heard * 2)
+                all.append_copy(ahead)
+                // The frames of the signon decode more behind it.
+                for _ in 0..30 { m.frame(mut cx, [], Listener {}, 0.016) }
+                m.music.step_back(most - heard)
+                assert m.music.played == rate.to_u64() + heard
+                all.append_copy(listen(mut m, mut cx, rate.to_u64() * 3))
+                assert all.len() == (rate.to_u64() * 4 + heard) * 2
+                for i in 0..all.len() { assert all[i] == want[i] }
+            }
+            // Music that has just begun does not go back behind its start, and none at all goes nowhere.
+            let m: Mixer = turntable(mut cx, rate, "music/a.ogg")
+            let start: Vec<f32> = listen(mut m, mut cx, 100)
+            m.music.step_back(most)
+            assert m.music.played == 0 && listen(mut m, mut cx, 100) == start
+            m.run(mut cx, .Music { track: 0, looping: false })
+            m.music.step_back(most)
+            for s in listen(mut m, mut cx, 1000).view_of()[rate.to_u64() / 50..] { assert s == 0.0 }
+        }
+    }
+}

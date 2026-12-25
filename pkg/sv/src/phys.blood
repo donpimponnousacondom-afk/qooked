@@ -9,6 +9,8 @@ namespace sv
 /// The entities that a door has moved so far, lent to the one push that runs. A push inside of a push gets a new list.
 pub struct Phys {
     moved: Vec<Moved> = []
+    /// Somebody only tries a way (ultra.blood): nothing is touched on it, and no game code runs.
+    quiet: bool = false
 }
 
 @derive(Copy)
@@ -87,6 +89,7 @@ pub fn run_think(mut cx: q.Ctx, mut sv: Server, e: u32) -> bool fails { q.Stop }
 
 /// SV_Impact: two entities have touched, so their touch functions run.
 fn impact(mut cx: q.Ctx, mut sv: Server, a: u32, b: u32) fails { q.Stop } {
+    if sv.phys.quiet { return }
     let old_self = sv.vm.gu(progs.G_SELF)
     let old_other = sv.vm.gu(progs.G_OTHER)
     sv.vm.set_gf(progs.G_TIME, sv.time.to_f32())
@@ -117,7 +120,8 @@ fn slide(v: f32, n: f32, backoff: f32) -> f32 {
 }
 
 /// SV_FlyMove: moves a solid body for `time` seconds and slides along up to four planes. The result has 1 for a floor, 2 for a wall
-/// or step, 4 for a dead stop. `wall` gets the trace of the last wall, if one was hit.
+/// or step, 4 for a dead stop, and in ULTRAQOOKED 8 for whatever else is too steep to stand on. `wall` gets the trace of the last wall, if
+/// one was hit.
 fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -> i32 fails { q.Stop } {
     let blocked: i32 = 0
     let original = sv.vm.v(e, progs.E_VELOCITY)
@@ -155,7 +159,7 @@ fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -
         if tr.normal.z == 0.0 {
             blocked |= 2
             wall = tr
-        }
+        } else if sv.ultraqooked && tr.normal.z.to_f64() <= 0.7 { blocked |= 8 }
 
         impact(mut cx, mut sv, e, hit)?
         if sv.vm.free[e] { break }
@@ -190,8 +194,10 @@ fn fly_move(mut cx: q.Ctx, mut sv: Server, e: u32, time: f32, mut wall: Trace) -
                 sv.vm.set_v(e, progs.E_VELOCITY, q.Vec3 {})
                 return 7
             }
-            // Along the crease.
+            // Along the crease. C forgets that this is no unit where the two do not meet at a right angle: there it takes most of the speed, and a
+            // jump in a blunt corner is over at once. The normal game has to keep that.
             let dir = planes[0].cross(planes[1])
+            if sv.ultraqooked { dir = dir.unit() }
             let d: f32 = dir.dot(sv.vm.v(e, progs.E_VELOCITY))
             new_vel = dir.scale(d)
         }
@@ -223,7 +229,7 @@ fn push_entity(mut cx: q.Ctx, mut sv: Server, e: u32, push: q.Vec3) -> Trace fai
         else { q.MOVE_NORMAL }
     let tr = move_ent(sv, e, org, org.add(push), kind)
     sv.vm.set_v(e, progs.E_ORIGIN, tr.endpos)
-    link_edict(mut cx, mut sv, e, true)?
+    link_edict(mut cx, mut sv, e, !sv.phys.quiet)?
     if tr.ent is .Some(hit) { impact(mut cx, mut sv, e, hit)? }
     tr
 }
@@ -319,8 +325,9 @@ fn pushable(sv: Server, e: u32) -> bool {
 fn physics_pusher(mut cx: q.Ctx, mut sv: Server, e: u32) fails { q.Stop } {
     let oldltime: f32 = sv.vm.f(e, progs.E_LTIME)
     let thinktime: f32 = sv.vm.f(e, progs.E_NEXTTHINK)
-    let movetime: f32 = cx.frametime.to_f32()
-    if thinktime.to_f64() < oldltime.to_f64() + cx.frametime {
+    let dt: f64 = door_time(cx, sv)
+    let movetime: f32 = dt.to_f32()
+    if thinktime.to_f64() < oldltime.to_f64() + dt {
         movetime = thinktime - oldltime
         if movetime < 0.0 { movetime = 0.0 }
     }

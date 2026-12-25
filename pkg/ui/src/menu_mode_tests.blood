@@ -1,0 +1,340 @@
+// The mode ULTRAQOOKED in the menus: what every line of the single player menu does, how it is drawn into the picture of any game data,
+// and the row on the page of a new multiplayer game.
+namespace ui
+
+const ALONE: str = "maxplayers 1\ndeathmatch 0\ncoop 0\n"
+
+/// LibreQuake's pictures and ours.
+priv fn mode_ctx() -> q.Ctx needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cx: q.Ctx = test_ctx()?
+    cx.files.add_file("gfx/sp_ultraqooked.lmp", std.sys.Fs.read("assets/qooked/gfx/sp_ultraqooked.lmp")?)
+    cx
+}
+
+/// The ways to answer a question: a letter, the cursor, the mouse, or no answer at all.
+priv fn answer(mut cx: q.Ctx, mut u: Ui, c: cl.Client, way: str, yes: bool) {
+    match way {
+        "letter" => type_text(mut cx, mut u, c, if yes { "y" } else { "n" })
+        "keys" => { if yes { keys(mut cx, mut u, c, [q.K_LEFTARROW]) }; keys(mut cx, mut u, c, [q.K_ENTER]) }
+        "mouse" => {
+            let _ = page_text(mut cx, mut u, c)
+            point(mut cx, mut u, if yes { 120.0 } else { 200.0 }, 116.0, false)
+            keys(mut cx, mut u, c, [q.K_MOUSE1])
+        }
+        _ => keys(mut cx, mut u, c, [q.K_ESCAPE])
+    }
+}
+
+test "every line of the single player menu, without a game and in one, after yes and after no" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = mode_ctx()?
+        let u = Ui.new(mut cx)
+        let nobody = offline()
+        let game = playing_client()
+        let watching = playing_client()
+        watching.cls.playing = true
+        for (line, mode) in [(0i32, "ultraqooked 0\n"), (1, "ultraqooked 1\n")] {
+            // What the last game was does not matter, and neither do its rules.
+            for before in ["0", "1"] {
+                cx.cv.set(.Ultraqooked, before)
+                for idle in [nobody.clone(), watching.clone()] {
+                    assert menu_open(mut cx, mut u, idle, "menu_singleplayer")
+                    put_at(mut u, line)
+                    keys(mut cx, mut u, idle, [q.K_ENTER])
+                    assert commands(mut cx) == "$ALONE${mode}map start\n" && u.dest == .Game && u.menu.page == .None
+                }
+                for way in ["letter", "keys", "mouse", "escape"] {
+                    for yes in [true, false] {
+                        if yes && way == "escape" { continue }
+                        assert menu_open(mut cx, mut u, game, "menu_singleplayer")
+                        put_at(mut u, line)
+                        keys(mut cx, mut u, game, [q.K_ENTER])
+                        assert u.menu.page == .Confirm && commands(mut cx).is_empty()
+                        // The question says which game it will be.
+                        let asks: str = page_text(mut cx, mut u, game)
+                        assert asks.contains("Are you sure you want to") && asks.contains("start a new game")
+                        assert asks.contains("of ULTRAQOOKED?") == (line == 1)
+                        answer(mut cx, mut u, game, way, yes)
+                        if yes {
+                            assert commands(mut cx) == "disconnect\n$ALONE${mode}map start\n" && u.dest == .Game && u.menu.page == .None
+                        } else {
+                            assert commands(mut cx).is_empty() && u.menu.page == .Single && at(u) == line
+                        }
+                    }
+                }
+            }
+        }
+        // The lines below have moved down by one.
+        for (line, page) in [(2i32, Page.Load), (3, .Save)] {
+            u.menu.page = .None
+            assert menu_open(mut cx, mut u, game, "menu_singleplayer")
+            put_at(mut u, line)
+            keys(mut cx, mut u, game, [q.K_ENTER])
+            assert u.menu.page == page && commands(mut cx).is_empty()
+        }
+        // A question about something else is none about a game.
+        assert menu_open(mut cx, mut u, game, "menu_options")
+        keys(mut cx, mut u, game, [q.K_UPARROW, q.K_ENTER])
+        type_text(mut cx, mut u, game, "y")
+        assert commands(mut cx) == "resetcfg\nexec default.cfg\n"
+    }
+}
+
+test "the cursor goes through four lines and around the ends, and the mouse finds each where it is drawn" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = mode_ctx()?
+        let u = Ui.new(mut cx)
+        let c = offline()
+        for (w, h) in [(640.0f32, 480.0f32), (1366.0, 768.0), (3840.0, 2160.0)] {
+            resize(mut cx, mut u, w, h)
+            assert menu_open(mut cx, mut u, c, "menu_singleplayer")
+            put_at(mut u, 0)
+            let k: Canvas = menu_canvas(cx, u)
+            for want in [1i32, 2, 3, 0, 1] {
+                keys(mut cx, mut u, c, [q.K_DOWNARROW])
+                assert at(u) == want
+                let quads: Vec<q.Quad> = []
+                frames(mut cx, mut u, c, mut quads, 1)
+                // The mark stands beside the line.
+                let marks: Vec<f32> = [d.y for d in quads if d.pic != q.NO_PIC && u.pics[d.pic.to_u64()].name.contains("menudot")]
+                assert marks == [std.f32.round(k.py(32.0 + 20.0 * want.to_f32()))]
+            }
+            keys(mut cx, mut u, c, [q.K_UPARROW, q.K_UPARROW])
+            assert at(u) == 3
+            keys(mut cx, mut u, c, [q.K_HOME])
+            assert at(u) == 0
+            keys(mut cx, mut u, c, [q.K_END])
+            assert at(u) == 3
+            for line in [1i32, 0, 3, 2] {
+                // The upper and the lower edge of the letters.
+                for y in [2.0f32, 17.0] {
+                    point(mut cx, mut u, 160.0, 32.0 + 20.0 * line.to_f32() + y, false)
+                    assert at(u) == line
+                }
+            }
+        }
+        point(mut cx, mut u, 160.0, 32.0 + 20.0 + 9.0, false)
+        keys(mut cx, mut u, c, [q.K_MOUSE1])
+        assert commands(mut cx) == "$ALONE${"ultraqooked 1"}\nmap start\n"
+    }
+}
+
+/// The picture of the lines as the page shows it.
+priv fn lines_of(mut cx: q.Ctx, mut u: Ui) -> Option<q.Pic> {
+    let c = offline()
+    assert menu_open(mut cx, mut u, c, "menu_singleplayer")
+    let quads: Vec<q.Quad> = []
+    frames(mut cx, mut u, c, mut quads, 1)
+    for d in quads {
+        if d.pic == q.NO_PIC || u.pics[d.pic.to_u64()].name != SINGLE_LINES { continue }
+        let k: Canvas = menu_canvas(cx, u)
+        assert d.x == k.px(72.0) && d.y == k.py(32.0)
+        return .Some(u.pics[d.pic.to_u64()].clone())
+    }
+    .None
+}
+/// The picture that `out` should be: `menu` cut at `cut`, `line` between the halves with its corner at `x`.
+priv fn is_joined(out: q.Pic, menu: q.Pic, line: q.Pic, cut: u64, x: u64) -> bool {
+    for y in 0..out.h.to_u64() {
+        for i in 0..out.w.to_u64() {
+            let want: u8 = if y < cut { pixel(menu, i, y) } else if y >= cut + 20 { pixel(menu, i, y - 20) } else { 255 }
+            if y >= 20 && y < 40 && i >= x && pixel(line, i - x, y - 20) != 255 { want = pixel(line, i - x, y - 20) }
+            if pixel(out, i, y) != want { return false }
+        }
+    }
+    out.h == menu.h + 20
+}
+/// A picture of plain bars, one for each line: left edge, width, first row, height.
+priv fn bars(w: u32, h: u32, list: [(u64, u64, u64, u64)]) -> q.Pic {
+    let p: q.Pic = q.Pic { name: "", w, h, pixels: Vec.filled((w * h).to_u64(), 255u8) }
+    for b in list { for y in b.2..b.2 + b.3 { for x in b.0..b.0 + b.1 { p.pixels[y * w.to_u64() + x] = (y / 20 + 1).to_u8() } } }
+    p
+}
+
+test "the line stands in LibreQuake's picture, below NEW GAME and in the middle like the others" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = mode_ctx()?
+        let u = Ui.new(mut cx)
+        let .Some(menu) = model.load_pic(mut cx, "gfx/sp_menu.lmp") else { assert false; return }
+        let .Some(line) = model.load_pic(mut cx, "gfx/sp_ultraqooked.lmp") else { assert false; return }
+        assert menu.w == 172 && menu.h == 63 && line.w == 130 && line.h == 20
+        let .Some(p) = lines_of(mut cx, mut u) else { assert false; return }
+        assert p.w == 172 && p.h == 83 && is_joined(p, menu, line, 20, 23)
+        // Between the brackets of the cursor, with air at both sides. The cursor stands 18 units further left than the lines.
+        let (left, right) = span(p, 20, 40)
+        assert left == 23 && right == 153
+        for i in 1..7 {
+            let .Some(dot) = model.load_pic(mut cx, "gfx/menudot$i.lmp") else { assert false; return }
+            for y in 0..dot.h.to_u64() { for x in left + 18 - 3..right + 18 + 3 { assert pixel(dot, x, y) == 255 } }
+        }
+        // It is made once.
+        let before: u64 = u.pics.len()
+        let _ = lines_of(mut cx, mut u)
+        assert u.pics.len() == before
+    }
+}
+
+test "pictures of mods: lines at the left, other heights, more lines, narrow, full, tiny" {
+    let line: q.Pic = bars(130, 20, [(0, 130, 2, 16)])
+    // As the original has them, all from the same column on, or nearly.
+    for left in [0u64, 4] {
+        for below in [left, left + 2] {
+            let menu: q.Pic = bars(128, 60, [(left, 110, 1, 17), (below, 60, 21, 17), (below, 50, 41, 17)])
+            let p: q.Pic = with_second_line(menu, line)
+            assert is_joined(p, menu, line, 20, left) && p.w.to_u64() == std.num.max(128, left + 130)
+        }
+    }
+    // Lower and higher letters are not cut, wherever the gap is.
+    for gap in [16u64, 18, 23, 25] {
+        let menu: q.Pic = bars(240, 80, [(60, 120, 0, gap), (90, 60, gap + 1, 18), (80, 80, 45, 18), (100, 40, 65, 15)])
+        let p: q.Pic = with_second_line(menu, line)
+        assert is_joined(p, menu, line, gap, 55) && p.w == 240
+    }
+    // Five lines stay five.
+    let five: q.Pic = bars(200, 100, [(50, 100, 2, 16), (60, 80, 22, 16), (60, 80, 42, 16), (60, 80, 62, 16), (60, 80, 82, 16)])
+    assert is_joined(with_second_line(five, line), five, line, 20, 35)
+    // One line, a picture without a gap, one without anything, and one that is narrower than our line.
+    for p in [bars(100, 18, [(0, 100, 1, 16)]), bars(200, 60, [(0, 200, 0, 60)]), bars(150, 60, []), bars(1, 1, [(0, 1, 0, 1)]), bars(40, 60, [(10, 20, 2, 16), (20, 10, 22, 16)])] {
+        let out: q.Pic = with_second_line(p, line)
+        assert out.h == std.num.max(p.h, 20) + 20 && out.w >= 130 && out.pixels.len() == (out.w * out.h).to_u64()
+        // Everything of it is still there.
+        for x in 0..p.w.to_u64() {
+            assert pixel(out, x, 0) == pixel(p, x, 0)
+            let last: u64 = p.h.to_u64() - 1
+            assert pixel(out, x, if last < 20 { last } else { last + 20 }) == pixel(p, x, last)
+        }
+        assert drawn(out, 30) == 130
+    }
+    // Our line may be another one too, but not wider than the page or higher than a line.
+    let menu: q.Pic = bars(172, 60, [(40, 92, 2, 16), (60, 52, 22, 16)])
+    let huge: q.Pic = with_second_line(menu, bars(4000, 300, [(0, 4000, 0, 300)]))
+    assert huge.w == 320 && huge.h == 80
+    for x in 0..172u64 { assert pixel(huge, x, 45) == pixel(menu, x, 25) }
+}
+
+test "without our picture the line has the letters of the console, without the game's picture nothing is drawn, and a new game folder has its own" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let .Some(menu) = model.load_pic(mut cx, "gfx/sp_menu.lmp") else { assert false; return }
+        let line: q.Pic = plain_line(u)
+        assert line.w == 88 && line.h == 20
+        for y in 0..20u64 { assert y >= 6 && y < 14 || drawn(line, y) == 0 }
+        // The bronze U.
+        for y in 0..8u64 { for x in 0..8u64 { assert pixel(line, x, y + 6) == pixel(u.pics[0], 5 * 8 + x, 13 * 8 + y) } }
+        let .Some(p) = lines_of(mut cx, mut u) else { assert false; return }
+        assert is_joined(p, menu, line, 20, 44)
+
+        // Another folder with its own picture.
+        let mod_pic: q.Pic = bars(64, 60, [(0, 60, 2, 16), (0, 30, 22, 16), (0, 30, 42, 16)])
+        let file: Vec<u8> = [64, 0, 0, 0, 60, 0, 0, 0]
+        file.push_bytes(mod_pic.pixels)
+        cx.files.add_file("gfx/sp_menu.lmp", file)
+        reload_pics(mut cx, mut u)
+        let .Some(p) = lines_of(mut cx, mut u) else { assert false; return }
+        assert is_joined(p, mod_pic, line, 20, 0)
+
+        // A broken one. The keys still work.
+        cx.files.add_file("gfx/sp_menu.lmp", [1u8, 2, 3])
+        reload_pics(mut cx, mut u)
+        assert lines_of(mut cx, mut u).is_none() && lines_of(mut cx, mut u).is_none()
+        let c = offline()
+        keys(mut cx, mut u, c, [q.K_HOME, q.K_DOWNARROW, q.K_ENTER])
+        assert commands(mut cx) == "$ALONE${"ultraqooked 1"}\nmap start\n"
+    }
+}
+
+test "the page of a multiplayer game says which mode comes, by keys and by mouse, and begin game always sets it" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = mode_ctx()?
+        cx.files.add_file("maps/start.bsp", std.sys.Fs.read("data/maps/start.bsp")?)
+        let u = Ui.new(mut cx)
+        let c = offline()
+        let game = playing_client()
+        let begin: str = "listen 0\nmaxplayers 8\nultraqooked"
+        // An ULTRAQOOKED game was played before: the page begins with a normal one all the same.
+        cx.cv.set(.Ultraqooked, "1")
+        assert menu_open(mut cx, mut u, c, "menu_newgame")
+        let all: str = page_text(mut cx, mut u, c)
+        assert all.contains("Mode   Normal\n") && !all.contains("ULTRAQOOKED")
+        keys(mut cx, mut u, c, [q.K_ENTER])
+        assert commands(mut cx) == "$begin 0\nmap \"start\"\n"
+        assert menu_open(mut cx, mut u, game, "menu_newgame")
+        keys(mut cx, mut u, game, [q.K_ENTER])
+        assert commands(mut cx) == "disconnect\n$begin 0\nmap \"start\"\n" && u.loading
+        u.loading = false
+
+        // Right, left, enter: two values, around the ends.
+        assert menu_open(mut cx, mut u, c, "menu_newgame")
+        keys(mut cx, mut u, c, [q.K_DOWNARROW])
+        assert at(u) == 1
+        let _ = page_text(mut cx, mut u, c)
+        let _ = take_sounds(mut u)
+        for (key, on) in [(q.K_RIGHTARROW, true), (q.K_RIGHTARROW, false), (q.K_LEFTARROW, true), (q.K_LEFTARROW, false), (q.K_ENTER, true)] {
+            keys(mut cx, mut u, c, [key])
+            assert u.menu.ultraqooked == on
+            assert page_text(mut cx, mut u, c).contains(if on { "Mode   ULTRAQOOKED\n" } else { "Mode   Normal\n" })
+        }
+        assert take_sounds(mut u).len() == 5
+        // Nothing has happened yet, the running game keeps its rule.
+        assert commands(mut cx).is_empty() && cx.cv.on(.Ultraqooked)
+        cx.cv.set(.Ultraqooked, "0")
+        // The choice waits, like the number of players.
+        keys(mut cx, mut u, c, [q.K_ESCAPE])
+        assert menu_open(mut cx, mut u, c, "menu_newgame")
+        assert page_text(mut cx, mut u, c).contains("Mode   ULTRAQOOKED\n")
+        keys(mut cx, mut u, c, [q.K_HOME, q.K_ENTER])
+        assert commands(mut cx) == "$begin 1\nmap \"start\"\n"
+        u.loading = false
+
+        // A click on the row, on its name or on its value.
+        assert menu_open(mut cx, mut u, c, "menu_newgame")
+        let _ = page_text(mut cx, mut u, c)
+        for (x, on) in [(180.0f32, false), (110.0, true), (240.0, false), (180.0, true)] {
+            point(mut cx, mut u, x, 60.0, false)
+            assert at(u) == 1
+            keys(mut cx, mut u, c, [q.K_MOUSE1])
+            assert u.menu.ultraqooked == on
+        }
+        point(mut cx, mut u, 200.0, 44.0, false)
+        keys(mut cx, mut u, c, [q.K_MOUSE1])
+        assert commands(mut cx) == "$begin 1\nmap \"start\"\n"
+
+        // The single player menu does not touch the choice of this page.
+        assert menu_open(mut cx, mut u, c, "menu_singleplayer")
+        keys(mut cx, mut u, c, [q.K_HOME, q.K_ENTER])
+        assert commands(mut cx) == "$ALONE${"ultraqooked 0"}\nmap start\n" && u.menu.ultraqooked
+    }
+}
+
+test "every row of a new multiplayer game has its own place on the page, and the cursor and the mouse are where its words are" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = mode_ctx()?
+        cx.files.add_file("maps/start.bsp", std.sys.Fs.read("data/maps/start.bsp")?)
+        let u = Ui.new(mut cx)
+        let c = offline()
+        assert menu_open(mut cx, mut u, c, "menu_newgame")
+        put_at(mut u, 0)
+        let k: Canvas = menu_canvas(cx, u)
+        let words: [str; 10] = ["begin game", "Mode", "Max players", "Game Type", "Teamplay", "Skill", "Frag Limit", "Time Limit", "Episode", "Level"]
+        for row in 0..words.len() {
+            assert at(u) == row.to_i32()
+            let quads: Vec<q.Quad> = []
+            menu_draw(mut cx, mut u, c, mut quads)
+            // The arrow and the name of the row stand at the same height.
+            let height: f32 = -1.0
+            for d in quads { if d.pic == 0 && d.x == k.px(144.0) { height = d.y } }
+            let here: Vec<q.Quad> = [d for d in quads if d.pic == 0 && d.y == height]
+            let shown: str = ""
+            for ch in (read_text(here)[0]).chars() { shown.push_scalar(if ch >= 160 { ch - 128 } else { ch }) }
+            assert shown.contains(words[row])
+            // Nothing lies on something else or below the page, and the mouse finds it.
+            for d in here { for e in here { assert d.x == e.x || d.x + d.w <= e.x || e.x + e.w <= d.x } }
+            for d in quads { if d.pic == 0 { assert d.x >= k.px(0.0) && d.y + d.h <= k.py(200.0) } }
+            point(mut cx, mut u, 170.0, (height - k.y) / k.s + 4.0, false)
+            assert at(u) == row.to_i32()
+            keys(mut cx, mut u, c, [q.K_DOWNARROW])
+        }
+        assert at(u) == 0
+    }
+}

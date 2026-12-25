@@ -1,0 +1,96 @@
+// The mode ULTRAQOOKED in the menus, and its line in the single player menu. All lines of that menu are one picture of the game data,
+// gfx/sp_menu.lmp, which LibreQuake, the original and many mods draw in their own style. So ours goes into that picture.
+namespace ui
+
+/// What a new game says of its mode before its first map. Always, because the setting stays when a game ends.
+priv fn mode_line(ultraqooked: bool) -> str { if ultraqooked { "ultraqooked 1\n" } else { "ultraqooked 0\n" } }
+
+/// Name of the picture that comes out.
+const SINGLE_LINES: str = "sp_menu with ULTRAQOOKED"
+/// Height of a line. The cursor goes down by as much.
+priv const LINE: u64 = 20
+
+/// Makes SINGLE_LINES when the menu is drawn first. Game data without that picture has no lines, as in the other menus.
+priv fn make_single_lines(mut cx: q.Ctx, mut u: Ui) {
+    if u.con.pic_at.contains(SINGLE_LINES) { return }
+    let .Some(menu) = model.load_pic(mut cx, "gfx/sp_menu.lmp") else {
+        u.con.pic_at.insert(SINGLE_LINES.clone(), .None)
+        return
+    }
+    let line: q.Pic = model.load_pic(mut cx, "gfx/sp_ultraqooked.lmp") ?? plain_line(u)
+    let p: q.Pic = with_second_line(menu, line)
+    let _ = add_pic(mut u, SINGLE_LINES, p.w, p.h, p.pixels.clone())
+}
+
+/// `menu` with `line` below its first line. The rest moves down.
+priv fn with_second_line(menu: q.Pic, line: q.Pic) -> q.Pic {
+    let w: u64 = menu.w.to_u64()
+    let h: u64 = menu.h.to_u64()
+    // The first line ends at the emptiest row near 20: a mod's letters can be higher or lower.
+    let cut: u64 = LINE
+    let least: u64 = w + 1
+    for far in 0..7u64 {
+        for y in [LINE - far, LINE + far] {
+            let n: u64 = drawn(menu, y)
+            if n < least { least = n; cut = y }
+        }
+    }
+    // The original has its lines at the left, LibreQuake in the middle. No line is wider than the page.
+    let wide: u64 = std.num.min(line.w.to_u64(), 320)
+    let (left, right) = span(menu, 0, cut)
+    let (below, _) = span(menu, cut, h)
+    let x: u64 = if left <= below + 3 && below <= left + 3 { left } else { (std.num.max(left + right, wide) - wide) / 2 }
+    let out: q.Pic = q.Pic { name: "", w: std.num.max(w, x + wide).to_u32(), h: (std.num.max(h, LINE) + LINE).to_u32(), pixels: [] }
+    out.pixels = Vec.filled((out.w * out.h).to_u64(), 255u8)
+    lay_over(mut out, menu, 0, cut, 0, 0)
+    lay_over(mut out, menu, cut, h, 0, cut + LINE)
+    lay_over(mut out, line, 0, LINE, x, LINE)
+    out
+}
+
+/// The palette index at a place, 255 outside.
+priv fn pixel(p: q.Pic, x: u64, y: u64) -> u8 { if x < p.w.to_u64() && y < p.h.to_u64() { p.pixels[y * p.w.to_u64() + x] } else { 255 } }
+
+/// How many pixels of a row are not see-through.
+priv fn drawn(p: q.Pic, y: u64) -> u64 {
+    let n: u64 = 0
+    for x in 0..p.w.to_u64() { if pixel(p, x, y) != 255 { n += 1 } }
+    n
+}
+
+/// The first column that something is drawn in and the one behind the last, in the rows from `y0` to `y1`.
+priv fn span(p: q.Pic, y0: u64, y1: u64) -> (u64, u64) {
+    let left: u64 = p.w.to_u64()
+    let right: u64 = 0
+    for y in y0..std.num.min(y1, p.h.to_u64()) {
+        for x in 0..p.w.to_u64() {
+            if pixel(p, x, y) == 255 { continue }
+            left = std.num.min(left, x)
+            right = std.num.max(right, x + 1)
+        }
+    }
+    if right == 0 { (0, p.w.to_u64()) } else { (left, right) }
+}
+
+/// Lays the rows from `y0` to `y1` of a picture on another, with their corner at (x, y).
+priv fn lay_over(mut out: q.Pic, p: q.Pic, y0: u64, y1: u64, x: u64, y: u64) {
+    let w: u64 = out.w.to_u64()
+    for row in y0..std.num.min(y1, p.h.to_u64()) {
+        for i in 0..std.num.min(p.w.to_u64(), w - x) {
+            let c: u8 = pixel(p, i, row)
+            if c != 255 { out.pixels[(y + row - y0) * w + x + i] = c }
+        }
+    }
+}
+
+/// The line in the letters of the console, if our picture is not there.
+priv fn plain_line(u: Ui) -> q.Pic {
+    let text: Vec<u8> = q.to_bytes(bronze("ULTRAQOOKED"))
+    let w: u32 = text.len().to_u32() * 8
+    let out: q.Pic = q.Pic { name: "", w, h: LINE.to_u32(), pixels: Vec.filled(w.to_u64() * LINE, 255u8) }
+    for i in 0..text.len() {
+        let cell: u64 = text[i].to_u64()
+        for y in 0..8u64 { for x in 0..8u64 { out.pixels[(6 + y) * w.to_u64() + i * 8 + x] = pixel(u.pics[0], cell % 16 * 8 + x, cell / 16 * 8 + y) } }
+    }
+    out
+}

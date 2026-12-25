@@ -55,6 +55,36 @@ pub struct Rig {
     pub carried: str = ""
     /// Frames with one of its loops.
     pub sawed: u64 = 0
+    /// This run is one of ULTRAQOOKED, whatever is chosen in the menus on the way.
+    pub ultra: bool = false
+    /// The fastest that the player ran, and how often something stopped him that was not there.
+    pub fastest: f32 = 0.0
+    /// The sum of his speeds in all frames on his feet or in the air, and their number.
+    pub paced: f64 = 0.0
+    pub paces: u64 = 0
+    pub stops: u64 = 0
+    /// Frames for which the box of the player has been inside of a wall.
+    tight: u64 = 0
+    /// ULTRAQOOKED: how often he lost his speed at something that he should have glided over. Where he was a frame ago, and how fast.
+    pub trips: u64 = 0
+    was_at: q.Vec3 = q.Vec3 {}
+    was_fast: q.Vec3 = q.Vec3 {}
+    was_well: f32 = 0.0
+    was_yaw: f32 = 0.0
+    was_free: bool = false
+    was_low: bool = false
+    was_beside: bool = false
+    /// How often his head hit something that he could have ducked under, and his shoulder the edge of something that covered less than half of him.
+    pub bumps: u64 = 0
+    pub edges: u64 = 0
+    /// How often he ran on the spot, and how often he came out of a teleporter with another speed than it gives. Frames of the server for which
+    /// he has been running on the spot, and until when the last teleporter holds him.
+    pub hangs: u64 = 0
+    pub strays: u64 = 0
+    idle: u64 = 0
+    ported: f32 = 0.0
+    /// Frames since he turned round.
+    straight: u64 = 0
 }
 
 /// 0..n-1
@@ -172,12 +202,28 @@ fn Rig.check(mut r: Rig) needs { std.sys.Stdio } {
     if ready {
         // The hull of a player who walks may touch a wall for some frames when a door or a lift pushes, never for seconds.
         let mt: i32 = r.g.sv.vm.f(ME, progs.E_MOVETYPE).to_i32()
-        let alive: bool = r.g.sv.vm.f(ME, progs.E_HEALTH) > 0.0
+        // Not a head that was torn off and then healed by a cheat: it has another box.
+        let alive: bool = r.g.sv.vm.f(ME, progs.E_HEALTH) > 0.0 && r.g.sv.vm.v(ME, progs.E_MINS).z == -24.0
         let org: q.Vec3 = r.g.sv.vm.v(ME, progs.E_ORIGIN)
         if mt == q.MOVETYPE_WALK && alive && sv.point_contents(r.g.sv, org) == q.CONTENTS_SOLID {
             r.in_wall += 1
             if r.in_wall == 300 { r.fault("the player is in a wall at ${org.x} ${org.y} ${org.z}") }
         } else { r.in_wall = 0 }
+        let vel: q.Vec3 = r.g.sv.vm.v(ME, progs.E_VELOCITY)
+        if r.g.sv.ultraqooked && alive && r.map == r.g.sv.name { r.watch_feet(org, vel, mt); r.watch_way(org, vel, mt) }
+        r.was_at = org
+        r.was_fast = if mt == q.MOVETYPE_WALK && alive { vel } else { q.Vec3 {} }
+        r.was_well = r.wellness()
+        r.was_free = r.g.sv.ultraqooked && alive && r.free_step(org, vel, 20.0)
+        r.was_low = r.g.sv.ultraqooked && alive && r.free_step(org, vel, -20.0)
+        r.was_beside = r.g.sv.ultraqooked && alive && (r.free_beside(org, vel, 14.0) || r.free_beside(org, vel, -14.0))
+        r.fastest = std.f32.max(r.fastest, std.f32.sqrt(vel.x * vel.x + vel.y * vel.y))
+        if mt == q.MOVETYPE_WALK && alive && r.g.ui.dest == .Game && !r.g.sv.paused && vel.length() < 3000.0 {
+            r.paced += std.f32.sqrt(vel.x * vel.x + vel.y * vel.y).to_f64()
+            r.paces += 1
+        }
+        r.tight = if mt == q.MOVETYPE_WALK && alive && r.g.cl.st.intermission == 0 && !r.free_way(org, org) { r.tight + 1 } else { 0 }
+        if r.tight == 300 { std.sys.Stdio.eprintln("NOTE ${r.g.sv.name}: for 300 frames the box of the player is inside of something at ${org.x} ${org.y} ${org.z}") }
     }
     if r.g.audible { r.check_saw(ready) }
     if ready && r.g.cl.st.intermission == 0 && r.g.sv.vm.f(ME, progs.E_HEALTH) > 0.0 {
@@ -208,6 +254,84 @@ fn Rig.check_saw(mut r: Rig, ready: bool) needs { std.sys.Stdio } {
     r.ghost += 1
     if r.ghost == 30 { r.fault("the saw runs without a hand: weapon ${r.g.sv.vm.f(ME, progs.E_WEAPON)} health ${r.g.sv.vm.f(ME, progs.E_HEALTH)}") }
 }
+
+/// Which way the keys push him.
+fn Rig.wanted(r: Rig) -> q.Vec3 {
+    let axes: q.Axes = q.angle_vectors(q.v3(0.0, r.g.cl.st.viewangles.y, 0.0))
+    let cmd: q.UserCmd = r.g.sv.clients[0].cmd
+    let want: q.Vec3 = axes.forward.scale(cmd.forwardmove).add(axes.right.scale(cmd.sidemove))
+    if want.length() > 1.0 { want.scale(1.0 / want.length()) } else { q.Vec3 {} }
+}
+
+/// Whether nothing that is higher than a step stands in the way of the next frame: a box lifted by `up` units gets there, and finds a floor
+/// there that one can stand on, or none.
+fn Rig.free_step(r: Rig, org: q.Vec3, vel: q.Vec3, up: f32) -> bool {
+    let start: q.Vec3 = org.add(q.v3(0.0, 0.0, up))
+    let ahead: q.Vec3 = start.add(q.v3(vel.x, vel.y, 0.0).scale(1.5 / 72.0))
+    // A hop pushes him where he wants to go.
+    let further: q.Vec3 = ahead.add(r.wanted().scale(8.0))
+    if !r.free_way(org, start) || !r.free_way(start, ahead) || !r.free_way(ahead, further) { return false }
+    let floor: sv.Trace = r.way(further, further.add(q.v3(0.0, 0.0, -40.0)))
+    floor.fraction == 1.0 || floor.normal.z > 0.7
+}
+
+/// The same with a box `aside` units to the left, and a longer way.
+fn Rig.free_beside(r: Rig, org: q.Vec3, vel: q.Vec3, aside: f32) -> bool {
+    let speed: f32 = std.f32.sqrt(vel.x * vel.x + vel.y * vel.y)
+    if speed < 200.0 { return false }
+    let start: q.Vec3 = org.add(q.v3(-vel.y, vel.x, 0.0).scale(aside / speed))
+    r.free_way(org, start) && r.free_way(start, start.add(q.v3(vel.x, vel.y, 0.0).scale(60.0 / speed)))
+}
+
+/// Then nothing may take the speed of a player of ULTRAQOOKED from one frame to the next.
+fn Rig.watch_feet(mut r: Rig, org: q.Vec3, vel: q.Vec3, mt: i32) needs { std.sys.Stdio } {
+    let yaw: f32 = r.g.cl.st.viewangles.y
+    r.straight = if std.f32.abs(yaw - r.was_yaw) > 5.0 { 0 } else { r.straight + 1 }
+    r.was_yaw = yaw
+    let before: f32 = std.f32.sqrt(r.was_fast.x * r.was_fast.x + r.was_fast.y * r.was_fast.y)
+    let after: f32 = std.f32.sqrt(vel.x * vel.x + vel.y * vel.y)
+    if !(r.was_free || r.was_low || r.was_beside) || mt != q.MOVETYPE_WALK || before - after < before * 0.25 + 60.0 { return }
+    // `free_step` has looked no further ahead than this.
+    if r.g.cx.frametime > 1.4 / 72.0 { return }
+    // Water brakes, and so does the wall while he climbs out of it.
+    let flags: i32 = r.g.sv.vm.f(ME, progs.E_FLAGS).to_i32()
+    if r.g.sv.vm.f(ME, progs.E_WATERLEVEL) >= 1.0 || flags & (q.FL_WATERJUMP | q.FL_GODMODE) != 0 { return }
+    // A hit throws him, a command of this test puts him elsewhere, and who turns round wants to brake.
+    if r.wellness() != r.was_well || org.sub(r.was_at).length() > r.was_fast.length() * r.g.cx.frametime.to_f32() + 30.0 || r.straight < 15 { return }
+    let want: q.Vec3 = r.wanted()
+    if want.x * r.was_fast.x + want.y * r.was_fast.y < before * 0.3 || pushed(vel) { return }
+    if r.was_free { r.trips += 1 } else if r.was_low { r.bumps += 1 } else { r.edges += 1 }
+    let n: u64 = if r.was_free { r.trips } else if r.was_low { r.bumps } else { r.edges }
+    if n > 6 { return }
+    std.sys.Stdio.eprintln("NOTE ${r.g.sv.name} at ${r.g.sv.time}: ${if r.was_free { "TRIP" } else if r.was_low { "BUMP" } else { "EDGE" }} from ${before.to_i32()} to ${after.to_i32()} at ${r.was_at.x} ${r.was_at.y} ${r.was_at.z}, speed was ${r.was_fast.x} ${r.was_fast.y} ${r.was_fast.z} and is ${vel.x} ${vel.y} ${vel.z}, frame ${r.g.cx.frametime}, yaw $yaw keys ${r.g.sv.clients[0].cmd.forwardmove} ${r.g.sv.clients[0].cmd.sidemove}, now at ${org.x} ${org.y} ${org.z}")
+    for up in [0.0f32, 12.0, 20.0, 24.0, -20.0] { r.say_way(r.was_at, q.v3(r.was_fast.x, r.was_fast.y, 0.0).scale(1.5 / 72.0), up) }
+}
+/// Whether a trigger that pushes may have done it: it sets the whole speed, along an axis.
+fn pushed(vel: q.Vec3) -> bool {
+    let axes: i32 = (if vel.x == 0.0 { 1i32 } else { 0 }) + (if vel.y == 0.0 { 1i32 } else { 0 }) + (if vel.z == 0.0 { 1i32 } else { 0 })
+    axes == 3 || (axes == 2 && std.f32.max(std.f32.abs(vel.x), std.f32.max(std.f32.abs(vel.y), std.f32.abs(vel.z))) % 50.0 == 0.0)
+}
+
+/// Whoever has speed gets on, and out of a teleporter he comes with 300 units a second, to where it turns him.
+fn Rig.watch_way(mut r: Rig, org: q.Vec3, vel: q.Vec3, mt: i32) needs { std.sys.Stdio } {
+    let dt: f32 = (r.g.sv.time - r.time).to_f32()
+    // No turn of the server.
+    if dt <= 0.0 { return }
+    let way: q.Vec3 = org.sub(r.was_at)
+    let speed: f32 = std.f32.sqrt(vel.x * vel.x + vel.y * vel.y)
+    let until: f32 = r.g.sv.vm.f(ME, progs.E_TELEPORT_TIME)
+    let through: bool = until > r.ported && way.length() > r.was_fast.length() * dt + 40.0 && r.g.sv.vm.f(ME, progs.E_FLAGS).to_i32() & q.FL_WATERJUMP == 0
+    r.ported = until
+    let spot: bool = mt == q.MOVETYPE_WALK && speed > 200.0 && std.f32.sqrt(way.x * way.x + way.y * way.y) < speed * dt * 0.5 && !pushed(vel)
+    r.idle = if spot { r.idle + 1 } else { 0 }
+    let what: str = ""
+    if r.idle == 12 { r.hangs += 1; what = "HANG number ${r.hangs}" }
+    let out: q.Vec3 = q.angle_vectors(r.g.sv.vm.v(ME, progs.E_ANGLES)).forward.scale(300.0)
+    if through && r.wellness() == r.was_well && vel.sub(out).length() > 15.0 { r.strays += 1; what = "STRAY number ${r.strays}" }
+    if what.is_empty() || r.hangs + r.strays > 12 { return }
+    std.sys.Stdio.eprintln("NOTE ${r.g.sv.name} at ${r.g.sv.time}: $what from ${r.was_at.x} ${r.was_at.y} ${r.was_at.z} speed ${r.was_fast.x} ${r.was_fast.y} ${r.was_fast.z} to ${org.x} ${org.y} ${org.z} speed ${vel.x} ${vel.y} ${vel.z}, frame $dt, yaw ${r.g.cl.st.viewangles.y}")
+}
+fn Rig.wellness(r: Rig) -> f32 { r.g.sv.vm.f(ME, progs.E_HEALTH) + r.g.sv.vm.f(ME, progs.E_ARMORVALUE) }
 
 /// Notes the first thing of its kind that leaves the box of the map.
 fn Rig.watch_edge(mut r: Rig, e: u32, org: q.Vec3) needs { std.sys.Stdio } {

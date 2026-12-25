@@ -13,6 +13,7 @@ pub struct ViewState {
     pub looks: Vec<Look> = []
     pub looks_serial: u64 = 0
     pub saw: SawState = SawState {}
+    pub ears: RushState = RushState {}
 
     /// r_refdef: the eye and the weapon. They stay while the game is paused.
     pub org: q.Vec3 = q.Vec3 {}
@@ -36,6 +37,12 @@ pub struct ViewState {
     pub empty_shift: Shift = Shift { r: 130, g: 80, b: 50 }
     /// Height that stairs are smoothed from.
     pub oldz: f32 = 0.0
+    /// ULTRAQOOKED (ultra.blood): where the player was in the last frame, how far from its place his eye still is, how far the view leans, and
+    /// how fast he feels, 0..1.
+    pub was: q.Vec3 = q.Vec3 {}
+    pub lag: q.Vec3 = q.Vec3 {}
+    pub lean: f32 = 0.0
+    pub rush: f32 = 0.0
     /// noclip_anglehack: the host sets it while noclip is on in a server of this program.
     pub noclip: bool = false
     /// v_gunkick 2: the kick as it is shown, the last one the server sent, and the one before.
@@ -239,7 +246,7 @@ priv fn idle(cx: q.Ctx, time: f64, scale: f32, v: q.Vec3) -> q.Vec3 {
 
 /// The kicks of V_CalcViewRoll.
 priv fn view_roll(cx: q.Ctx, mut c: Client, angles: q.Vec3) {
-    c.v.angles.z += calc_roll(cx, angles, c.st.velocity)
+    c.v.angles.z += if c.st.ultraqooked { lean(cx, mut c, angles) } else { calc_roll(cx, angles, c.st.velocity) }
     if c.v.dmg_time > 0.0 {
         let kick: f32 = cx.cv.f(.VKicktime)
         if kick > 0.0 {
@@ -339,7 +346,12 @@ priv fn player_view(mut cx: q.Ctx, mut c: Client) {
     c.v.angles = c.v.angles.add(c.v.saw.shake)
 
     // Stairs: the eye climbs at 80 units per second and stays at most 12 below.
-    if !c.v.noclip && c.st.onground && e.origin.z - c.v.oldz > 0.0 {
+    if c.st.ultraqooked {
+        let off: q.Vec3 = soft_eye(mut c, e.origin)
+        c.v.org = c.v.org.add(off)
+        c.v.gun_org = c.v.gun_org.add(off)
+        c.v.oldz = e.origin.z
+    } else if !c.v.noclip && c.st.onground && e.origin.z - c.v.oldz > 0.0 {
         let time: f32 = std.f64.max(c.st.time - c.st.oldtime, 0.0).to_f32()
         c.v.oldz = std.f32.min(c.v.oldz + time * 80.0, e.origin.z)
         if e.origin.z - c.v.oldz > 12.0 { c.v.oldz = e.origin.z - 12.0 }
@@ -366,7 +378,7 @@ priv fn finite_or(v: q.Vec3, other: q.Vec3) -> q.Vec3 {
 pub fn zoom_ratio(cx: q.Ctx, c: Client) -> f32 {
     if c.v.zoom <= 0.0 { return 1.0 }
     let t: f32 = c.v.zoom * c.v.zoom * (3.0 - 2.0 * c.v.zoom)
-    let from: f32 = std.f32.clamp(cx.cv.f(.Fov), 10.0, 170.0)
+    let from: f32 = wide_view(cx, c)
     let to: f32 = std.f32.clamp(cx.cv.f(.ZoomFov), 5.0, 170.0)
     let half: f64 = std.f64.PI / 360.0
     (std.f64.tan((from + (to - from) * t).to_f64() * half) / std.f64.tan(from.to_f64() * half)).to_f32()

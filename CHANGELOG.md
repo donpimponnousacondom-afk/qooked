@@ -2,14 +2,34 @@
 
 What changed, for people who play Qooked and for those who build on it. The form follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the numbers follow [Semantic Versioning](https://semver.org).
 
+## [0.3.0-alpha.7] - 2026-12-25
+
+A trial version, for Linux and Windows 11: the first with the second mode. Settings and saved games of 0.2.1 go on working.
+
+### Added
+
+- **ULTRAQOOKED**, a second mode beside the normal game. Alone: Solo, ULTRAQOOKED. With others: Online, Start Game, "Mode".
+  - You run half as fast again. Hold jump, and you hop through the rooms without losing speed, a little faster with every hop. Strafing in the air works as in Counter-Strike 1.6.
+  - Stairs, door frames, low beams and slopes do not stop you. Doors, lifts and trains keep up with you.
+  - A view of 105 degrees that opens with speed, wind, hops and walls that you hear, and a counter that shows how fast you hop. At the exit of a level it shows your highest speed.
+  - Nine electro and techno songs. They go round without a seam, and go on when you die.
+  - Options, ULTRAQOOKED has its settings.
+  - Saved games and demos know their mode. In a network game everybody plays along, also people with QuakeSpasm.
+
+### Changed
+
+- Music goes on while a map loads.
+- The chainsaw has a deeper voice, and no more holes in it when its chain is in flesh.
+- On an HDR screen, faint things in front of the picture are as faint as on any other: the see-through status bar, the console and its fading messages.
+
 ## [0.2.1] - 2026-12-25
 
-Four faults less. Settings and saved games of 0.2.0 go on working.
+Six faults less, four of them from our list of issues. Settings and saved games of 0.2.0 go on working.
 
 ### Fixed
 
 - The shadow and the mirror image of your body no longer jump when you turn past the corner of a wall. Your body has to step back from a wall that its gun would stick in, and it did so from one picture to the next. Now it goes evenly ([#4](https://github.com/donpimponnousacondom-afk/qooked/issues/4)).
-- After a violent death, the head that is left of you no longer throws its shadow over half the picture ([#5](https://github.com/donpimponnousacondom-afk/qooked/issues/5)).
+- After a violent death, the head that is left of you no longer throws its shadow over a large part of the picture ([#5](https://github.com/donpimponnousacondom-afk/qooked/issues/5)).
 - In a pause the keys no longer turn your body.
 - "Apply" in the video menu also works on a desktop that takes its time: the window could stay at its old size, and the settings then forgot the size that you had chosen. A resolution that you choose together with the whole screen now waits for the moment when you leave it ([#7](https://github.com/donpimponnousacondom-afk/qooked/issues/7)).
 - Network games: when the map changed again while somebody was still on the way into it, that player could stay outside until the next map, or play on in the old one. This also happened in games with QuakeSpasm ([#6](https://github.com/donpimponnousacondom-afk/qooked/issues/6)).
@@ -57,6 +77,7 @@ The first version: all of Quake, for Linux.
 - You have no body of your own yet: you cast no shadow, and mirrors do not show you.
 - No replacement textures, no music as `.mp3`, `.flac` or `.opus`, no QuakeWorld.
 
+[0.3.0-alpha.7]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.7
 [0.2.1]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.2.1
 [0.2.0]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.2.0
 [0.1.0]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.1.0

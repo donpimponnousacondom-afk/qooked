@@ -102,6 +102,7 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
             // The map changes again on the way into it. The answer that waits here is about the old one.
             if s == RECONNECT && c.cls.signon < SIGNONS { c.cls.message.clear() }
             stuff_text(mut cx, c, s)
+            if s == "${q.ULTRAQOOKED}\n" { c.st.ultraqooked = true; rush_precache(mut c) }
         }
         q.SVC_DAMAGE => {
             let armor: i32 = r.byte()
@@ -186,7 +187,7 @@ fn parse_command(mut cx: q.Ctx, mut c: Client, mut r: q.MsgReader, cmd: i32) fai
             c.st.looptrack = r.byte()
             let forced: bool = (c.cls.playing || c.cls.recording) && c.cls.forcetrack != -1
             let track: i32 = if forced { c.cls.forcetrack } else { c.st.cdtrack }
-            c.sounds.push(.Music { track: track & 255, looping: true })
+            c.sounds.push(if c.st.ultraqooked { song(c, track & 255, forced) } else { .Music { track: track & 255, looping: true } })
         }
         q.SVC_INTERMISSION => intermission(mut c, 1)
         q.SVC_FINALE => {
@@ -274,6 +275,16 @@ priv fn without_hints(s: str, fresh: bool) -> str {
         at = end
     }
     out
+}
+
+/// svc_cdtrack in an ULTRAQOOKED game. Until the first signon number it is what the map itself names, after that the game logic asks.
+priv fn song(c: Client, track: i32, forced: bool) -> q.SndCmd {
+    let song: Option<q.Song> = if c.cls.signon == 0 && !forced { .Some(q.Song.for_map(c.st.mapname, track)) }
+        else { q.Song.for_track(track, c.st.mapname, c.st.intermission > 1) }
+    match song {
+        .Some(song) => .Song { song, track }
+        .None => .Music { track: 0, looping: false }
+    }
 }
 
 /// SCR_CenterPrint. The console's log of these texts is the interface's work.
@@ -391,6 +402,7 @@ fn parse_sound(mut c: Client, mut r: q.MsgReader) fails { q.Stop } {
     let org: q.Vec3 = r.coord3()
     let name: str = sound_name(c, n)
     if name.is_empty() || r.bad { return }
+    if !rush_allows(mut c, ent, name) { return }
     let gain: f32 = 1.0
     if name.starts_with("weapons/saw_") {
         name = saw_sound(c, name)

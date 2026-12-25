@@ -129,6 +129,10 @@ fn send_serverinfo(mut cx: q.Ctx, mut sv: Server, c: u32) {
     m.byte(0)
     for i in 1..sv.sound_precache.len() { if !narrow || i < 256 { m.string(sv.sound_precache[i]) } }
     m.byte(0)
+    if sv.ultraqooked {
+        m.byte(q.SVC_STUFFTEXT)
+        m.string("${q.ULTRAQOOKED}\n")
+    }
     let track: i32 = sv.vm.f(0, progs.E_SOUNDS).to_i32()
     m.byte(q.SVC_CDTRACK)
     m.byte(track)

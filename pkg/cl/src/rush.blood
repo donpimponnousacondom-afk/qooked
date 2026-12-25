@@ -1,0 +1,279 @@
+// The sound of speed in the mode ULTRAQOOKED, for the player's own ears: wind, hops, boots, a reward for every new speed, and walls that
+// go by. It hears only what the client knows anyway. Nothing here changes the game or uses its random numbers, and without the mode none
+// of it is heard. The sounds: tools/assets/make_rush_sounds.py.
+namespace cl
+
+/// Units a second, like all speeds here. Below this one there is no wind, and the rewards can be earned again.
+const CALM: f32 = 400.0
+/// Here the wind roars.
+const ROAR: f32 = 1400.0
+/// The speeds that are rewarded.
+const STAGES: [f32; 3] = [700.0, 1000.0, 1300.0]
+/// How far from the middle of the player a wall is heard when it goes by. He is 32 units wide himself.
+const WALL_REACH: f32 = 76.0
+/// Only what stands out from the wall behind it by this much goes by. A long flat wall makes one sound, not many.
+const STANDS_OUT: f32 = 8.0
+/// The old sound of a jump, and after how many seconds on the ground it is heard again.
+const GRUNT: str = "player/plyrjmp8.wav"
+const RESTED: f32 = 0.5
+/// The old sound of boots after a high fall. Ours takes its place.
+const OLD_BOOTS: str = "player/land.wav"
+/// Variations of each sound.
+const HOPS: u32 = 4
+const LANDS: u32 = 3
+const PASSES: u32 = 4
+
+pub struct RushState {
+    pub time: f64 = -1.0
+    /// The speed that the wind follows, and the one of its deep part.
+    pub wind: f32 = 0.0
+    pub deep: f32 = 0.0
+    /// The gusts at the left and the right ear: how hard the air beats now, where it goes, how long until the next one, and how many there were.
+    pub gust: [f32; 2] = [0.0; 2]
+    pub push: [f32; 2] = [0.0; 2]
+    pub wait: [f32; 2] = [0.0, 0.05]
+    pub beats: u32 = 0
+    /// The last message of the server: when, how fast he went up, and whether he stood.
+    pub heard: f64 = -1.0
+    pub rise: f32 = 0.0
+    pub ground: bool = true
+    /// For how long he has been on the ground.
+    pub stood: f32 = 0.0
+    /// How many rewards he has had since he was slow.
+    pub stage: u32 = 0
+    /// Counts the sounds, for chance, and the last variation of hop, landing and wall.
+    pub count: u32 = 0
+    pub hop: u32 = 99
+    pub land: u32 = 99
+    pub pass: u32 = 99
+    /// Where he was, and how far away the wall was to the left and to the right. Below 0: nobody has looked.
+    pub at: q.Vec3 = q.Vec3 {}
+    pub walls: [f32; 2] = [-1.0, -1.0]
+    /// When the last eight walls went by.
+    pub passed: [f64; 8] = [-9.0; 8]
+    /// When each player jumped last.
+    pub grunts: [f64; 17] = [-9.0; 17]
+}
+
+/// Every sound of this file, so that they are read while the map loads.
+fn rush_files() -> Vec<str> {
+    let out: Vec<str> = ["ultra/wind_low.wav", "ultra/wind_mid.wav", "ultra/wind_high.wav", "ultra/rush_1.wav", "ultra/rush_2.wav", "ultra/rush_3.wav"]
+    for i in 1..=HOPS { for k in ["a", "b", "c"] { out.push("ultra/hop_$k$i.wav") } }
+    for i in 1..=LANDS { out.push("ultra/land_$i.wav") }
+    for i in 1..=PASSES { out.push("ultra/pass_$i.wav") }
+    out
+}
+
+priv fn rush_precache(mut c: Client) {
+    for name in rush_files() { c.sounds.push(.Precache { name: name.clone() }) }
+}
+
+/// Whether the mode lets a sound of the server be heard. Whoever hops all the time would grunt all the time.
+priv fn rush_allows(mut c: Client, ent: i32, name: str) -> bool {
+    if !c.st.ultraqooked || !name.starts_with("player/") { return true }
+    if name == OLD_BOOTS { return ent != c.st.viewentity }
+    if name != GRUNT { return true }
+    if ent == c.st.viewentity { return c.v.ears.stood >= RESTED }
+    if ent < 1 || ent > 16 { return true }
+    // Of the others only the time of the last jump is known. A hop takes about 0.7 seconds.
+    let last: f64 = c.v.ears.grunts[ent.to_u64()]
+    c.v.ears.grunts[ent.to_u64()] = c.st.mtime[0]
+    c.st.mtime[0] < last || c.st.mtime[0] - last > 0.7 + RESTED.to_f64()
+}
+
+/// One of `n` variations, never the one before.
+priv fn another(mut last: u32, mut count: u32, n: u32) -> u32 {
+    count = (count + 1) & 0xffff
+    let r: f32 = saw_hash(count, 77) * 0.5 + 0.5
+    if last >= n { last = std.num.min((r * n.to_f32()).to_u32(), n - 1) }
+    else { last = (last + 1 + std.num.min((r * (n - 1).to_f32()).to_u32(), n - 2)) % n }
+    last
+}
+
+/// At full loudness in both ears; it never replaces another sound.
+priv fn at_ears(mut c: Client, name: str, volume: f32) {
+    c.sounds.push(.Start { ent: c.st.viewentity, channel: 0, name: name.clone(), org: c.eye, volume, atten: 1.0 })
+}
+
+/// Once in a frame, when the eye is in its place.
+priv fn rush_step(cx: q.Ctx, mut c: Client) {
+    if !c.st.ultraqooked { return }
+    let loud: f32 = std.f32.clamp(cx.cv.f(.UltraRush), 0.0, 1.0)
+    if c.st.time < c.v.ears.time { c.v.ears = RushState {} }
+    let dt: f32 = if c.v.ears.time < 0.0 { 0.0 } else { std.f64.clamp(c.st.time - c.v.ears.time, 0.0, 0.2).to_f32() }
+    c.v.ears.time = c.st.time
+    let alive: bool = c.st.stats[q.STAT_HEALTH.to_u64()] > 0 && c.st.intermission == 0
+    let v: q.Vec3 = c.st.velocity
+    let flat: f32 = q.v3(v.x, v.y, 0.0).length()
+    if alive && !c.st.onground && !c.st.inwater { c.st.top_speed = std.f32.max(c.st.top_speed, flat) }
+    let speed: f32 = if alive && !c.st.inwater { std.f32.max(flat, 0.0 - v.z) } else { 0.0 }
+    boots(mut c, flat, dt, if alive { loud } else { 0.0 })
+    reward(mut c, if alive { flat } else { 0.0 }, loud)
+    walls(mut c, if alive && !c.st.inwater { flat } else { 0.0 }, loud)
+    if !c.st.paused { wind(mut c, speed, dt, loud) }
+}
+
+/// Hops and landings, from what the messages say about going up and down.
+priv fn boots(mut c: Client, flat: f32, dt: f32, loud: f32) {
+    let ground: bool = c.st.onground
+    let jumps: bool = false
+    if c.v.ears.heard != c.st.mtime[0] {
+        let before: f32 = c.v.ears.rise
+        let up: f32 = c.st.mvelocity[0].z
+        let known: bool = c.v.ears.heard >= 0.0 && !c.st.inwater
+        jumps = known && !ground && up > 150.0 && up - before > 120.0
+        // Whoever holds jump may touch the floor between two messages. An explosion in the air also turns him round, but far from any floor.
+        let lands: bool = known && !c.v.ears.ground && before < -120.0 && (ground || (jumps && floor_near(c)))
+        c.v.ears.heard = c.st.mtime[0]
+        c.v.ears.rise = up
+        c.v.ears.ground = ground
+        if lands && loud > 0.0 {
+            let k: u32 = another(mut c.v.ears.land, mut c.v.ears.count, LANDS)
+            // He falls at about 260 after a usual hop. That must be heard beside the music, for it comes with every hop.
+            let hard: f32 = std.f32.sqrt(std.f32.clamp((0.0 - before - 160.0) / 340.0, 0.0, 1.0))
+            at_ears(mut c, "ultra/land_${k + 1}.wav", loud * (0.42 + 0.58 * hard))
+        }
+        if jumps && loud > 0.0 {
+            let k: u32 = another(mut c.v.ears.hop, mut c.v.ears.count, HOPS)
+            let kind: str = if flat < 620.0 { "a" } else if flat < 950.0 { "b" } else { "c" }
+            at_ears(mut c, "ultra/hop_$kind${k + 1}.wav", loud * (0.85 + 0.15 * std.f32.clamp(flat / 1000.0, 0.0, 1.0)))
+        }
+    }
+    c.v.ears.stood = if ground && !jumps { c.v.ears.stood + dt } else { 0.0 }
+}
+
+priv fn floor_near(c: Client) -> bool {
+    let feet: q.Vec3 = view_ent(c).origin
+    saw_touch(c, feet, q.v3(feet.x, feet.y, feet.z - 24.0 - 48.0)).is_some()
+}
+
+/// One for each speed that he reaches for the first time since he was slow.
+priv fn reward(mut c: Client, flat: f32, loud: f32) {
+    if flat < CALM { c.v.ears.stage = 0 }
+    let stage: u32 = 0
+    for s in STAGES { if flat >= s { stage += 1 } }
+    if stage <= c.v.ears.stage { return }
+    c.v.ears.stage = stage
+    if loud > 0.0 { at_ears(mut c, "ultra/rush_$stage.wav", loud) }
+}
+
+/// Loudness of the wind's three parts, the deep one, the air and its edge, `x` = 0 where the wind begins to 1 where it roars. They sing
+/// around 200, 700 and 2000 Hz, and each comes later than the one below it: so the wind climbs while he gets faster.
+priv fn wind_part(k: u64, x: f32) -> f32 {
+    if x <= 0.0 { return 0.0 }
+    [0.92f32, 1.18, 0.98][k] * std.f64.pow(x.to_f64(), [0.36f64, 1.05, 2.1][k]).to_f32()
+}
+/// How much of each part the gusts carry.
+const GUSTY: [f32; 3] = [1.0, 0.90, 0.95]
+const WINDS: [str; 3] = ["ultra/wind_low.wav", "ultra/wind_mid.wav", "ultra/wind_high.wav"]
+
+priv fn roar(speed: f32) -> f32 { std.f32.clamp((speed - CALM) / (ROAR - CALM), 0.0, 1.0) }
+
+/// Between 0 and 1, from numbers of our own.
+priv fn chance(mut c: Client) -> f32 {
+    c.v.ears.beats = (c.v.ears.beats + 1) & 0xffffff
+    saw_hash(c.v.ears.beats, 78) * 0.5 + 0.5
+}
+
+/// Fast air does not hiss evenly, it comes in gusts: at each ear for itself, now hard, now softly, wide and lazy when he is slow, short and
+/// wild when he is fast. The quick tears in between are in the sounds themselves.
+priv fn gusts(mut c: Client, x: f32, dt: f32) {
+    for ear in 0..2u64 {
+        c.v.ears.wait[ear] -= dt
+        if c.v.ears.wait[ear] <= 0.0 {
+            let hard: f32 = chance(mut c)
+            // Many soft ones and few hard ones, as in recorded storms.
+            c.v.ears.push[ear] = 1.5 * hard * hard
+            c.v.ears.wait[ear] = (0.09 + 0.42 * chance(mut c)) / (0.45 + 0.5 * x + 1.5 * x * x * x)
+        }
+        c.v.ears.push[ear] = ease(c.v.ears.push[ear], 0.0, dt, 0.19 - 0.09 * x)
+        c.v.ears.gust[ear] = ease(c.v.ears.gust[ear], c.v.ears.push[ear], dt, 0.02)
+    }
+}
+
+priv fn wind(mut c: Client, speed: f32, dt: f32, loud: f32) {
+    // It follows the speed, but a wall takes it at once. Only the deep part tumbles on for a moment.
+    c.v.ears.wind = ease(c.v.ears.wind, speed, dt, if speed < c.v.ears.wind * 0.75 { 0.025 } else { 0.15 })
+    c.v.ears.deep = ease(c.v.ears.deep, speed, dt, if speed < c.v.ears.deep * 0.75 { 0.10 } else { 0.15 })
+    let x: f32 = roar(c.v.ears.wind)
+    let deep: f32 = roar(c.v.ears.deep)
+    gusts(mut c, x, dt)
+    if wind_part(0, deep) * loud <= 0.004 { return }
+    let hard: f32 = 0.45 + 0.55 * x
+    // Slow air is heard with both ears, fast air tears past each of them.
+    let own: f32 = 0.72 + 0.28 * x
+    let other: f32 = 0.36 * (1.0 - x)
+    for k in 0..3u64 {
+        let depth: f32 = GUSTY[k] * hard
+        for ear in 0..2u64 {
+            let beat: f32 = 1.0 - 0.74 * depth + (2.8 - 0.8 * x) * depth * c.v.ears.gust[ear]
+            let level: f32 = std.f32.min(2.0, loud * wind_part(k, if k == 0 { deep } else { x }) * beat)
+            // Never quite silent, so that all six begin in the same moment: they carry the same storm, and their blows belong together.
+            let near: f32 = std.f32.max(level * own, 0.004)
+            let far: f32 = level * other
+            let slot: i32 = (2 * k + ear).to_i32()
+            let (left, right) = if ear == 0 { (near, far) } else { (far, near) }
+            // Both ears hear the same loop, but from places far apart.
+            c.sounds.push(.Ears { slot, name: WINDS[k].clone(), left, right, at: 0.5 * ear.to_f32() })
+        }
+    }
+}
+
+/// Looks to both sides from the way that he has come since the last frame.
+priv fn walls(mut c: Client, flat: f32, loud: f32) {
+    let org: q.Vec3 = view_ent(c).origin
+    let from: q.Vec3 = c.v.ears.at
+    let way: q.Vec3 = org.sub(from)
+    let far: f32 = way.length()
+    if flat < STAGES[0] || far > 250.0 || loud <= 0.0 {
+        c.v.ears.at = org
+        c.v.ears.walls = [-1.0, -1.0]
+        return
+    }
+    let ahead: q.Vec3 = q.v3(way.x, way.y, 0.0)
+    if ahead.length() < 1.0 { return }
+    c.v.ears.at = org
+    let dir: q.Vec3 = ahead.unit()
+    let steps: u32 = std.num.clamp((far / 14.0).to_u32() + 1, 1, 6)
+    for k in 1..=steps {
+        let p: q.Vec3 = from.ma(k.to_f32() / steps.to_f32(), way)
+        let back: q.Vec3 = from.ma((k - 1).to_f32() / steps.to_f32(), way)
+        look_aside(mut c, p, back, q.v3(0.0 - dir.y, dir.x, 0.0), 0, flat, loud)
+        look_aside(mut c, p, back, q.v3(dir.y, 0.0 - dir.x, 0.0), 1, flat, loud)
+    }
+}
+
+/// One line to a side. If the wall that it meets reached back to the place before, the line there would have met it too; if that one went
+/// farther, an edge has just gone by.
+priv fn look_aside(mut c: Client, p: q.Vec3, back: q.Vec3, side: q.Vec3, i: u64, flat: f32, loud: f32) {
+    let before: f32 = c.v.ears.walls[i]
+    let .Some(t) = saw_touch(c, p, p.ma(WALL_REACH, side)) else {
+        c.v.ears.walls[i] = WALL_REACH
+        return
+    }
+    let now: f32 = t.0.part * WALL_REACH
+    c.v.ears.walls[i] = now
+    let slope: f32 = side.dot(t.0.normal)
+    if std.f32.abs(slope) < 0.05 { return }
+    let was: f32 = t.0.at.sub(back).dot(t.0.normal) / slope
+    if was < 0.0 || was + STANDS_OUT > before { return }
+    // At most eight in a second.
+    let first: u64 = 0
+    let last: f64 = c.v.ears.passed[0]
+    for j in 1..8u64 {
+        if c.v.ears.passed[j] < c.v.ears.passed[first] { first = j }
+        last = std.f64.max(last, c.v.ears.passed[j])
+    }
+    if c.st.time - c.v.ears.passed[first] < 1.0 { return }
+    c.v.ears.passed[first] = c.st.time
+    // It takes the wind from that ear for a moment, so the whip is heard and not the hiss.
+    c.v.ears.push[i] = 0.0
+    c.v.ears.gust[i] = 0.0
+    c.v.ears.wait[i] = 0.08
+    let n: u32 = another(mut c.v.ears.pass, mut c.v.ears.count, PASSES)
+    let near: f32 = std.f32.clamp(1.0 - now / WALL_REACH, 0.0, 1.0)
+    // A wall that comes alone is loudest. In a row of pillars it is the row that thrills.
+    let alone: f32 = std.f64.clamp((c.st.time - last) / 0.5, 0.0, 1.0).to_f32()
+    let volume: f32 = loud * (0.85 + 0.15 * near) * (0.85 + 0.15 * std.f32.clamp((flat - 700.0) / 500.0, 0.0, 1.0)) * (0.82 + 0.18 * alone)
+    c.sounds.push(.Start { ent: -1, channel: 0, name: "ultra/pass_${n + 1}.wav", org: q.v3(t.0.at.x, t.0.at.y, c.eye.z), volume, atten: 1.0 })
+}

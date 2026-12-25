@@ -9,20 +9,50 @@ progs.dat
   LibreQuake. GPL-2.0-or-later. The chainsaw (qc/chainsaw.qc and the places
   marked QOOKED) is by the contributors to Qooked, GPL-2.0-or-later.
 
-progs/v_saw.mdl, progs/g_saw.mdl, sound/weapons/saw_*.wav
-  Made from nothing by the scripts tools/assets/make_saw.py and
-  tools/assets/make_saw_sounds.py: no pictures, recordings or models of others.
-  By the contributors to Qooked, GPL-2.0-or-later.
+progs/v_saw.mdl, progs/g_saw.mdl
+  Made from nothing by the script tools/assets/make_saw.py: no pictures or
+  models of others. By the contributors to Qooked, GPL-2.0-or-later.
+
+sound/weapons/saw_*.wav
+  The voice of the chainsaw, made by tools/assets/make_saw_sounds.py out of
+  recordings of real chainsaws, chains, meat, steel and stone that their makers
+  gave to the public domain (CC0 1.0), with some synthesis below 200 Hz. They
+  are clips of the collection FSD50K, https://zenodo.org/records/4060432, by
+  Eduardo Fonseca and others; the clips come from https://freesound.org.
+  sound/weapons/saw_SOURCES.tsv names for every file the clips, their titles
+  and who made them. Our part: by the contributors to Qooked, GPL-2.0-or-later.
+
+sound/ultra/*.wav
+  The sound of speed in the mode ULTRAQOOKED, made by
+  tools/assets/make_rush_sounds.py out of recordings that their makers gave to
+  the public domain (CC0 1.0). They are clips of the collection FSD50K,
+  https://zenodo.org/records/4060432, by Eduardo Fonseca and others; the clips
+  come from https://freesound.org. sound/ultra/SOURCES.tsv names for every file
+  the clips, their titles and who made them. Our part: by the contributors to
+  Qooked, GPL-2.0-or-later.
+
+music/*.ogg
+  The songs of the mode ULTRAQOOKED, written for Qooked and played by the
+  program in tools/music, where all their notes and sounds are. By the
+  contributors to Qooked, GPL-2.0-or-later. The program contains Pulsefern,
+  https://github.com/intra-secdsm/pulsefern, copyright (c) 2026 Pulsefern
+  contributors, MIT or Apache-2.0. In the songs are recordings that their
+  makers gave to the public domain (CC0 1.0): Big Rusty Drums by Karoryfer
+  Lecolds, the Versilian Community Sample Library, and clips of the collection
+  FSD50K, https://zenodo.org/records/4060432. The lists SOURCES.tsv in
+  tools/music/samples name every recording. The words of the robot were spoken
+  by eSpeak NG, https://github.com/espeak-ng/espeak-ng.
 
 gfx/inv_saw.lmp, gfx/inv2_saw.lmp, gfx/inva1_saw.lmp to gfx/inva5_saw.lmp
   Made by tools/assets/make_saw_icons.py. The saw is by the contributors to
   Qooked. The frame around it comes from LibreQuake's weapon boxes
   (INV_SHOTGUN and its relatives in gfx.wad), BSD-3-Clause, see below.
 
-gfx/ttl_main.lmp
-  The title of the main menu, set by tools/assets/make_title.py in letters of
-  LibreQuake's title pictures (gfx/ttl_main.lmp, gfx/p_load.lmp), BSD-3-Clause,
-  see below.
+gfx/ttl_main.lmp, gfx/sp_ultraqooked.lmp
+  The title of the main menu and the line ULTRAQOOKED of the single player
+  menu, set by tools/assets/make_title.py in letters of LibreQuake's pictures
+  (ttl_main.lmp, p_load.lmp, mainmenu.lmp, sp_menu.lmp and mp_menu.lmp in gfx),
+  BSD-3-Clause, see below.
 
 gfx/blue_noise.raw
   Made by tools/noise/blue_noise.py. By the contributors to Qooked,
@@ -64,7 +94,8 @@ shaders/ (in downloads, or after tools/shaders.sh)
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 
-The licence of the parts from LibreQuake (gfx/inv*_saw.lmp, gfx/ttl_main.lmp):
+The licence of the parts from LibreQuake (gfx/inv*_saw.lmp, gfx/ttl_main.lmp,
+gfx/sp_ultraqooked.lmp):
 
     Copyright (c) 2019-2023 Contributors to the LibreQuake project.
     All rights reserved.

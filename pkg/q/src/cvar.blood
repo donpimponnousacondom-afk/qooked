@@ -14,6 +14,7 @@ pub enum Cv {
     Skill
     Deathmatch
     Coop
+    Ultraqooked
     Teamplay
     Fraglimit
     Timelimit
@@ -135,6 +136,9 @@ pub enum Cv {
     Fov
     FovAdapt
     ZoomFov
+    UltraFov
+    UltraFovSpeed
+    UltraSpeed
     Crosshair
     ScrConspeed
     ScrCentertime
@@ -160,6 +164,7 @@ pub enum Cv {
     AmbientFade
     SndReverb
     SndWaterfx
+    UltraRush
     SndShow
     // Window
     VidWidth
@@ -238,6 +243,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.Skill, "skill", "1", false, false)
         cvar_def(.Deathmatch, "deathmatch", "0", false, false)
         cvar_def(.Coop, "coop", "0", false, false)
+        cvar_def(.Ultraqooked, "ultraqooked", "0", false, false)
         cvar_def(.Teamplay, "teamplay", "0", false, true)
         cvar_def(.Fraglimit, "fraglimit", "0", false, true)
         cvar_def(.Timelimit, "timelimit", "0", false, true)
@@ -359,6 +365,9 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.Fov, "fov", "90", true, false)
         cvar_def(.FovAdapt, "fov_adapt", "1", true, false)
         cvar_def(.ZoomFov, "zoom_fov", "30", true, false)
+        cvar_def(.UltraFov, "ultra_fov", "105", true, false)
+        cvar_def(.UltraFovSpeed, "ultra_fov_speed", "8", true, false)
+        cvar_def(.UltraSpeed, "ultra_speed", "1", true, false)
         cvar_def(.Crosshair, "crosshair", "1", true, false)
         cvar_def(.ScrConspeed, "scr_conspeed", "500", true, false)
         cvar_def(.ScrCentertime, "scr_centertime", "2", false, false)
@@ -384,6 +393,7 @@ pub fn cvar_defs() -> Vec<CvarDef> {
         cvar_def(.AmbientFade, "ambient_fade", "100", false, false)
         cvar_def(.SndReverb, "snd_reverb", "1", true, false)
         cvar_def(.SndWaterfx, "snd_waterfx", "1", true, false)
+        cvar_def(.UltraRush, "ultra_rush", "1", true, false)
         cvar_def(.SndShow, "snd_show", "0", false, false)
         // Window
         cvar_def(.VidWidth, "vid_width", "1280", true, false)

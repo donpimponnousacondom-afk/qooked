@@ -35,16 +35,26 @@ pub struct Music {
     pub name: str = ""
     priv gain: f32 = 0.0
     priv goal: f32 = 0.0
+    /// How loud the file plays at full volume, against a track.
+    priv level: f32 = 1.0
     /// Output samples per side since the track began.
     pub played: u64 = 0
+    /// The song that has begun, until somebody asks for it.
+    priv news: Option<q.Song> = .None
 }
 
 /// Enough input for the largest Vorbis block and the reach of the filter.
 priv const ROOM: u64 = 16384
+/// Silence before the first sample, as far as the longest filter looks back.
+priv const LEAD: u64 = 512
+/// The songs of ULTRAQOOKED are 3 dB louder than a track. They have to hold their own against wind, hops and shots, as in the mode's trailer.
+priv const SONG_LEVEL: f32 = 1.4
+/// Seconds of music that `Mixer.mix_ahead` can have at once. The ring keeps them, so that they can come again (`step_back`).
+pub const AHEAD: u32 = 5
 
 pub fn Music.new(rate: u32) -> Music {
     let size: u64 = 4096
-    while size < rate.to_u64() + 8192 { size *= 2 }
+    while size < ((AHEAD + 1) * rate).to_u64() + 8192 { size *= 2 }
     Music { rate, ring: Vec.filled(size * 2, 0.0), size, in_l: Vec.filled(ROOM, 0.0), in_r: Vec.filled(ROOM, 0.0) }
 }
 
@@ -67,22 +77,23 @@ priv fn Music.open(mut u: Music, name: str, move data: Vec<u8>) fails { BadOgg, 
     }
     // `update` reads on while the ring holds less than a second, and one block of the file can be 4096
     // samples: a lot of output if the file has a low rate.
-    let most: u64 = u.rate.to_u64() + 4096 * u.rate.to_u64() / u.src_rate.to_u64() + 64
+    let most: u64 = ((AHEAD + 1) * u.rate).to_u64() + 4096 * u.rate.to_u64() / u.src_rate.to_u64() + 64
     if u.size < most {
         while u.size < most { u.size *= 2 }
         u.ring = Vec.filled(u.size * 2, 0.0)
     }
     u.name = name.clone()
+    u.level = 1.0
+    for song in std.Variants.values<q.Song>() { if song.file() == name { u.level = SONG_LEVEL } }
     u.playing = true
     u.over = false
     u.paused = false
     u.gain = 0.0
     u.played = 0
-    // The filter looks at samples before the first one: silence.
     std.slice.fill(mut u.in_l, 0.0)
     std.slice.fill(mut u.in_r, 0.0)
-    u.have = 32
-    u.pos = 32.0
+    u.have = LEAD
+    u.pos = LEAD.to_f64()
 }
 
 /// BGM_Stop. What is playing fades out through `tail`.
@@ -95,6 +106,7 @@ pub fn Music.stop(mut u: Music, mut tail: Tail) {
     u.fill = 0
     u.gain = 0.0
     u.name = ""
+    u.news = .None
 }
 
 /// BGM_Update: the volume, and decoding. A frame decodes at most a tenth of a second, unless little is
@@ -104,7 +116,7 @@ pub fn Music.update(mut u: Music, mut cx: q.Ctx, mut ks: Kernels) {
     if vol < 0.0 { cx.cv.set(.Bgmvolume, "0") } else if vol > 1.0 { cx.cv.set(.Bgmvolume, "1") }
     if !u.playing { return }
     vol = std.f32.clamp(vol, 0.0, 1.0)
-    u.goal = if u.paused { 0.0 } else { vol * HEADROOM }
+    u.goal = if u.paused { 0.0 } else { vol * HEADROOM * u.level }
     // A new track starts at once.
     if u.played == 0 { u.gain = u.goal }
     if u.over {
@@ -112,11 +124,15 @@ pub fn Music.update(mut u: Music, mut cx: q.Ctx, mut ks: Kernels) {
         return
     }
     if u.goal == 0.0 && u.fill > 0 { return }
-    let kern: u64 = ks.get(u.src_rate, u.rate)
     let rate: u64 = u.rate.to_u64()
-    let from: u64 = u.fill
+    u.decode(mut cx, mut ks, std.num.min(rate, std.num.max(rate / 4, u.fill + rate / 10)))
+}
+
+/// Decodes until `want` samples are ready, or to the end of a file that does not loop.
+priv fn Music.decode(mut u: Music, mut cx: q.Ctx, mut ks: Kernels, want: u64) {
+    let kern: u64 = ks.get(u.src_rate, u.rate)
     let empty: u64 = 0
-    while u.fill < rate && (u.fill < rate / 4 || u.fill < from + rate / 10) {
+    while u.fill < want {
         let n: u64 = u.read()
         if n > 0 { empty = 0; u.convert(ks.list[kern]); continue }
         if !u.looping || !u.loop_on {
@@ -132,6 +148,27 @@ pub fn Music.update(mut u: Music, mut cx: q.Ctx, mut ks: Kernels) {
         }
         u.rewind()
     }
+}
+
+/// `Mixer.mix` for a time without frames, while a map loads: the music is decoded for all of it, up to AHEAD seconds.
+pub fn Mixer.mix_ahead(mut m: Mixer, mut cx: q.Ctx, mut out: [f32]) {
+    let want: u64 = std.num.min(out.len() / 2, (AHEAD * m.rate).to_u64())
+    if m.music.playing && !m.music.over && !m.music.paused { m.music.decode(mut cx, mut m.kernels, want) }
+    m.mix(mut out)
+}
+
+/// Nobody has heard the last `n` samples: they come again, as far as this music and the ring reach back.
+pub fn Music.step_back(mut u: Music, n: u64) {
+    let back: u64 = std.num.min(n, std.num.min(u.played, u.size - u.fill))
+    u.head = (u.head + u.size - back) & (u.size - 1)
+    u.fill += back
+    u.played -= back
+}
+
+/// The song that has begun, once, as soon as something of it was heard.
+pub fn Music.take_news(mut u: Music) -> Option<q.Song> {
+    if u.played == 0 { return .None }
+    std.mem.take(mut u.news)
 }
 
 /// The track is over and nobody wants it again.
@@ -186,8 +223,8 @@ priv fn Music.convert(mut u: Music, k: Kernel) {
     if u.src_rate == u.rate {
         let from: u64 = u.pos.to_u64()
         for i in from..u.have { u.put(u.in_l[i], u.in_r[i]) }
-        u.pos = 32.0
-        u.have = 32
+        u.pos = 0.0
+        u.have = 0
         return
     }
     let step: f64 = u.src_rate.to_f64() / u.rate.to_f64()
@@ -196,8 +233,6 @@ priv fn Music.convert(mut u: Music, k: Kernel) {
     while true {
         let whole: u64 = u.pos.to_u64()
         if whole + reach >= u.have { break }
-        // Only with an input far above the output rate does the filter reach further than 32 back.
-        if whole < base { u.pos += step; continue }
         let frac: f32 = (u.pos - whole.to_f64()).to_f32()
         let l: f32 = filter_at(k.rows, k.taps, u.in_l, whole - base, frac)
         let r: f32 = filter_at(k.rows, k.taps, u.in_r, whole - base, frac)
@@ -286,6 +321,25 @@ pub fn Mixer.play_track(mut m: Mixer, mut cx: q.Ctx, track: i32, looping: bool) 
         return
     }
     if use_wav { m.play_file(mut cx, wav, looping) } else { m.play_file(mut cx, ogg, looping) }
+}
+
+/// A song of ULTRAQOOKED, over and over. If it plays already it goes on where it is. Without its file the map's track plays, as in the
+/// normal game.
+pub fn Mixer.play_song(mut m: Mixer, mut cx: q.Ctx, song: q.Song, track: i32) {
+    let file: str = song.file()
+    if m.music.name == file && !m.music.over {
+        m.music.paused = false
+        m.music.looping = true
+        return
+    }
+    if cx.files.has(file) {
+        m.play_file(mut cx, file, true)
+        if m.music.playing { m.music.news = .Some(song); return }
+    } else if cx.cv.on(.Developer) && !m.missed.contains(song) {
+        m.missed.push(song)
+        cx.print("$file is not there, music track $track plays instead\n")
+    }
+    m.play_track(mut cx, track, true)
 }
 
 /// BGM_Play for the full name of a file.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Plays Qooked the way a person does, with real keys on a private X display, and says what went wrong.
 #
-#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|restart|window|late|fresh]...
+#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|mode|restart|window|late|fresh]...
 #
 # Side by side, by default the first three:
 #   play   the menu, a new game, walking, shooting, the chainsaw, saving, loading, the console, another map, window sizes,
@@ -10,6 +10,7 @@
 #   net    a dedicated server on the terminal and a player who joins it
 #   bare   without display, sound, Vulkan and game data, and the words for wrong options
 #   menus  key bindings, video settings, slots, the next level, a demo, quitting by menu
+#   mode   ULTRAQOOKED from both menus: its songs over death and new levels, saved games, a demo, and a normal game after it
 #   restart  a new renderer in the middle of a game
 #   window a window that is dragged, hidden and brought back, rays off and on, and quitting in the middle of loading
 #   late   a window manager that takes two seconds for its answers: the window gets its size and mode, and the settings keep them
@@ -24,7 +25,7 @@ shift
 parts=("$@")
 [ $# -gt 0 ] || parts=(play net bare)
 for part in "${parts[@]}"; do
-  case $part in play | net | bare | menus | restart | window | late | fresh) ;; *) echo "play-check: there is no part $part" >&2; exit 64 ;; esac
+  case $part in play | net | bare | menus | mode | restart | window | late | fresh) ;; *) echo "play-check: there is no part $part" >&2; exit 64 ;; esac
 done
 bin=$root/build/qooked
 export QOOKED_DATA=${QOOKED_DATA:-$(readlink -f "$root/data/../full" 2>/dev/null)}
@@ -255,7 +256,7 @@ menus() { # what the first part leaves out, on a map from the command line
   await 'Using protocol' 60 || return
   save 240 || return; snap 01_level                  # a game that can be saved is one that is drawn
   keys Escape Down Down Return; sleep 1; snap 02_options
-  keys Down Down Down Down Down Return; sleep 1; snap 03_controls
+  keys Down Down Down Down Down Down Return; sleep 1; snap 03_controls
   xd key Return; sleep 1; keys k; snap 04_key_bound          # the first command gets the key K
   keys Escape Home Return; sleep 1; snap 05_video    # back to the options, video
   keys Right Down Down Return; sized 640x480; sleep 1; snap 06_640x480
@@ -280,6 +281,58 @@ menus() { # what the first part leaves out, on a map from the command line
   quiet
   grep -q 'vid_width "640"' "$(game)/config.cfg" && ok "the menu's size is in config.cfg" || wrong "config.cfg: $(grep vid_ "$(game)/config.cfg" | tr '\n' ' ')"
   grep -qi '^bind "k"' "$(game)/config.cfg" && ok "$(grep -i '^bind "k"' "$(game)/config.cfg")" || wrong "the key K is not bound"
+}
+
+titles() { grep -c '^ULTRAQOOKED' "$log"; }
+song() { # TITLE: it has begun, and the console says so
+  if [ "$songs" = 0 ]; then return; fi
+  await "^ULTRAQOOKED$1 *\$" 60 && ok "the console says $said"
+}
+is_mode() { # yes|no: what the newest saved game says of itself, in its first lines and in its last
+  local is=no
+  sed -n 2p "$(newest)" | grep -q '^UQ_' && [ "$(tail -1 "$(newest)")" = "//ultraqooked 1" ] && is=yes
+  [ "$is" = yes ] || ! grep -q -e '^UQ_' -e '//ultraqooked' "$(newest)" || is=half
+  [ $is = "$1" ] && ok "a saved game of ULTRAQOOKED: $is" || wrong "a saved game of ULTRAQOOKED: $is instead of $1"
+}
+mode() { # ULTRAQOOKED with keys only
+  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=$here/sound.raw
+  local songs=0 n
+  if [ -s "$root/assets/qooked/music/ultraqooked.ogg" ]; then songs=1; else echo "There are no songs here, so nobody looks for their titles."; fi
+  rm -rf "$here/data"; mkdir -p "$(game)"
+  # Without effects, so that sound.raw holds the music alone.
+  printf 'r_quality "0"\nvid_vsync "0"\nvid_width "480"\nvid_height "300"\nvolume "0"\nbgmvolume "1"\n' > "$(game)/config.cfg"
+  desk 488
+  start mode -condebug --validate
+  window || return
+  drawn 01_demo || return
+  keys Escape Return; sleep 0.5; snap 02_single_player
+  keys Down; sleep 0.3; snap 03_ultraqooked; xd key Return
+  await 'Using protocol' 40 && song '' || return
+  save 60 || return; snap 04_start; is_mode yes
+  enter "map $map"; await 'Using protocol' 40 && song ': Preheat' || return
+  save 60; n=$(titles)
+  line kill; await 'Using protocol' 40; save 60; snap 05_after_death
+  line restart; await 'Using protocol' 40; save 60; is_mode yes
+  if [ $songs = 1 ]; then [ "$(titles)" = "$n" ] && ok "the song goes on after a death" || wrong "the song began again"; fi
+  enter 'changelevel lq_e1m2'; await 'Using protocol' 40; song ': Overcooked'
+  xd key F9; await 'Loading game' 20; await 'Using protocol' 40; song ': Preheat'
+  line 'record mode'; await 'recording to' 20; sleep 2; line stop; await 'Completed demo' 20
+  # New Game while this one runs: the question, and then a normal game.
+  keys Escape; xd key Home; keys Return; xd key Home; keys Return; sleep 0.5; snap 06_question; xd key y
+  await 'Using protocol' 40; save 60; snap 07_normal; is_mode no
+  enter 'playdemo mode'; await 'Using protocol' 40; song ': Preheat'
+  # The page of a network game: the row Mode, then "begin game".
+  enter menu_newgame; tick; xd key Home; keys Down Right; sleep 0.3; snap 08_with_others; xd key Home; xd key Return
+  await 'Using protocol' 40; song ''; tick; line ultraqooked; await '"ultraqooked" is "1"' 20 && ok "a network game of ULTRAQOOKED"
+  # Its settings: the last row, which hides the speed.
+  enter menu_ultraqooked; tick; xd key Home; keys Up Return; sleep 0.3; snap 09_settings
+  keys Escape Escape Escape                          # no key opens the console while a menu is there
+  enter quit
+  finish 0
+  quiet
+  grep -q ultraqooked "$(game)/config.cfg" && wrong "the mode is in config.cfg" || ok "the mode is not saved"
+  grep -q '^ultra_speed "0"' "$(game)/config.cfg" && ok "its settings are saved" || wrong "config.cfg: $(grep ultra_ "$(game)/config.cfg" | tr '\n' ' ')"
+  heard
 }
 
 less() { python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1] or 1e9) < float(sys.argv[2] or 0) else 1)' "$1" "$2"; }

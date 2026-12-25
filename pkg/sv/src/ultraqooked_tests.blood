@@ -1,0 +1,223 @@
+// The mode ULTRAQOOKED on the server: when it begins and ends, what clients are told, and what stands in saved games.
+namespace sv
+
+/// What the server puts into the first message of a client.
+priv fn first_message(mut cx: q.Ctx, map: str, mode: str, protocol: str) -> Vec<u8> fails { q.Stop } {
+    cx.cv.set(.Ultraqooked, mode)
+    cx.cv.set(.SvProtocol, protocol)
+    let sv = Server.new()
+    spawn_server(mut cx, mut sv, map)?
+    let _ = connect_client(mut cx, mut sv, 7, "LOCAL", true)?
+    sv.clients[0].message.data.clone()
+}
+
+/// Where `find` begins in `data`, and how often it is there.
+priv fn places(data: [u8], find: [u8]) -> (u64, u32) {
+    let at: u64 = 0
+    let n: u32 = 0
+    for i in 0..data.len() {
+        if i + find.len() <= data.len() && data[i..i + find.len()] == find {
+            at = i
+            n += 1
+        }
+    }
+    (at, n)
+}
+
+test "a client is told of the mode between svc_serverinfo and svc_cdtrack, and not a byte of a normal game changes" {
+    provide { std.sys.Host } {
+        for protocol in ["15", "666", "999"] {
+            let cx = q.Ctx.new()
+            server_files(mut cx, ["lq_e0m1"])?
+            let off: Vec<u8> = first_message(mut cx, "lq_e0m1", "0", protocol)?
+            let on: Vec<u8> = first_message(mut cx, "lq_e0m1", "1", protocol)?
+            // The end is what it has been since 1996: the empty name behind the last sound, track, view, signon.
+            let end: Vec<u8> = [0, 32, 6, 6, 5, 1, 0, 25, 1]
+            assert off.view_of()[off.len() - end.len()..] == end.view_of()
+            assert places(off, "ultraqooked").1 == 0
+            // On: these 18 bytes more, before the track, and nothing else.
+            let line: Vec<u8> = [9]
+            line.push_bytes("//ultraqooked 1\n\0")
+            assert line.len() == 18 && on.len() == off.len() + 18
+            let cut: u64 = off.len() - end.len() + 1
+            assert on.view_of()[0..cut] == off.view_of()[0..cut]
+            assert on.view_of()[cut..cut + 18] == line.view_of()
+            assert on.view_of()[cut + 18..] == off.view_of()[cut..]
+        }
+    }
+}
+
+test "the mode is a rule of the map: a change of the setting waits for the next one, whatever loads it" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start", "lq_e0m1"])?
+        let sv = Server.new()
+        sv.maxclients = 2
+        cx.cv.set(.Coop, "1")
+        start_map(mut cx, mut sv, "start")?
+        let who: Vec<FakeClient> = [join(mut cx, mut sv, "ranger", true)?]
+        play(mut cx, mut sv, mut who, 12)?
+        assert !sv.ultraqooked && who[0].signon == 3 && who[0].stuffed == ""
+
+        // Switched on while the map runs: nothing yet, not for somebody who joins now either.
+        cx.cv.set(.Ultraqooked, "1")
+        who.push(join(mut cx, mut sv, "grunt", false)?)
+        play(mut cx, mut sv, mut who, 60)?
+        assert !sv.ultraqooked && who[1].signon == 3 && who[1].stuffed == ""
+        for way in ["changelevel", "restart", "map"] {
+            for on in [true, false] {
+                cx.cv.set(.Ultraqooked, if on { "1" } else { "0" })
+                assert sv.ultraqooked != on
+                for f in mut who { f.stuffed = "" }
+                if way == "changelevel" { changelevel(mut cx, mut sv, "lq_e0m1")? }
+                if way == "restart" { restart(mut cx, mut sv)? }
+                if way == "map" {
+                    // A new game: everybody comes in again.
+                    start_map(mut cx, mut sv, "start")?
+                    for c in mut sv.clients { c.conn = 0 }
+                    who = [join(mut cx, mut sv, "ranger", true)?, join(mut cx, mut sv, "grunt", false)?]
+                }
+                assert sv.ultraqooked == on
+                play(mut cx, mut sv, mut who, 60)?
+                for f in who {
+                    assert f.signon == 3
+                    let again: str = if way == "map" { "" } else { "reconnect\n" }
+                    assert f.stuffed == if on { "$again//ultraqooked 1\n" } else { again }
+                }
+            }
+        }
+
+        // It stays from map to map.
+        cx.cv.set(.Ultraqooked, "1")
+        changelevel(mut cx, mut sv, "lq_e0m1")?
+        restart(mut cx, mut sv)?
+        changelevel(mut cx, mut sv, "start")?
+        assert sv.ultraqooked && cx.cv.text(.Ultraqooked) == "1"
+    }
+}
+
+test "the setting says 0 or 1 once a map has begun, and the game logic can read it" {
+    provide { std.sys.Host } {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start"])?
+        for row in [("2", true), ("0.4", true), ("-1", true), ("1", true), ("0", false), ("", false), ("on", false)] {
+            cx.cv.set(.Ultraqooked, row.0)
+            let sv = Server.new()
+            spawn_server(mut cx, mut sv, "start")?
+            assert sv.ultraqooked == row.1
+            assert cx.cv.text(.Ultraqooked) == if row.1 { "1" } else { "0" }
+            let name: i32 = sv.vm.new_text("ultraqooked")
+            sv.vm.set_gi(progs.OFS_PARM0, name)
+            // cvar()
+            assert call_number(mut cx, mut sv, 45, 1) == "ok"
+            assert sv.vm.gf(progs.OFS_RETURN) == if row.1 { 1.0 } else { 0.0 }
+        }
+    }
+}
+
+/// The same game twice, saved as a normal one and as an ULTRAQOOKED one.
+priv fn saved_both(map: str) -> (str, str) needs { std.sys.Fs } fails { q.Stop, BadMessage, std.sys.IoError } {
+    let out: Vec<str> = []
+    for mode in ["0", "1"] {
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start", "lq_e0m1"])?
+        cx.cv.set(.Ultraqooked, mode)
+        let sv: Server = alone(mut cx, map, "ranger", 12)?
+        out.push(save_game(mut cx, mut sv) ?? "none")
+    }
+    (out[0].clone(), out[1].clone())
+}
+
+test "a saved game of the mode has one line more at its end and UQ before the name of the level" {
+    provide { std.sys.Host } {
+        for map in ["start", "lq_e0m1"] {
+            let both = saved_both(map)?
+            let off: Vec<str> = both.0.lines()
+            let on: Vec<str> = both.1.lines()
+            assert off.len() > 200 && on.len() == off.len() + 1
+            assert both.1.ends_with("\n}\n//ultraqooked 1\n")
+            assert both.0.ends_with("\n}\n") && !both.0.contains("ultraqooked")
+            for i in 0..off.len() { if i != 1 { assert on[i] == off[i] } }
+            assert on[1].len() == 39 && off[1].len() == 39
+            // The name gives way, the kills stay where they are.
+            assert on[1] == "UQ_${off[1][0..19]}${off[1][22..]}"
+            assert (save_comment(both.1) ?? "").starts_with("UQ ")
+        }
+    }
+}
+
+test "a saved game brings its mode back, whatever was played before" {
+    provide { std.sys.Host } {
+        let both = saved_both("start")?
+        let cx = q.Ctx.new()
+        server_files(mut cx, ["start", "lq_e0m1"])?
+        let sv = Server.new()
+        for before in ["0", "1"] {
+            for on in [true, false] {
+                cx.cv.set(.Ultraqooked, before)
+                spawn_server(mut cx, mut sv, "lq_e0m1")?
+                let text: str = if on { both.1.clone() } else { both.0.clone() }
+                assert load_refused(cx, text).is_none()
+                load_game(mut cx, mut sv, text)?
+                assert sv.ultraqooked == on && cx.cv.text(.Ultraqooked) == if on { "1" } else { "0" }
+                assert save_game(mut cx, mut sv) == .Some(text)
+                // And so it goes on after a death.
+                restart(mut cx, mut sv)?
+                assert sv.ultraqooked == on
+            }
+        }
+    }
+}
+
+test "only the whole line behind the last entity counts" {
+    provide { std.sys.Host } {
+        let both = saved_both("start")?
+        let text: str = both.0
+        // As an editor or Windows may leave it.
+        for end in ["//ultraqooked 1", "//ultraqooked 1\n", "//ultraqooked 1\r\n", "\n\n//ultraqooked 1  \n\n", "// 60 edicts\n//ultraqooked 1\n"] { assert saved_ultraqooked("$text$end") }
+        assert saved_ultraqooked(both.1.replace("\n", "\r\n"))
+        for end in ["", "//ultraqooked\n", "//ultraqooked 0\n", "//ultraqooked 10\n", "//ultraqooked 1 2\n", "// ultraqooked 1\n", "//ultraqooke", "/*//ultraqooked 1*/\n"] {
+            assert !saved_ultraqooked("$text$end")
+            assert load_refused(cx_with_start()?, "$text$end").is_none()
+        }
+        // Without the slashes it is no comment, and nobody can load that.
+        assert load_refused(cx_with_start()?, "${text}ultraqooked 1\n") == .Some("Savegame is broken: a brace is missing")
+        // The text of a level cannot say it, and neither can a player's name.
+        for find in ["\"classname\" \"player\"", "\"classname\" \"worldspawn\""] {
+            assert text.contains(find)
+            assert !saved_ultraqooked(text.replace(find, "$find\n\"netname\" \"\n//ultraqooked 1\n\""))
+        }
+        assert !saved_ultraqooked("") && !saved_ultraqooked("//ultraqooked 1\n$text")
+    }
+}
+
+priv fn cx_with_start() -> q.Ctx needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cx = q.Ctx.new()
+    server_files(mut cx, ["start"])?
+    cx
+}
+
+test "what other engines add to a saved game is stepped over" {
+    provide { std.sys.Host } {
+        let both = saved_both("start")?
+        let cx: q.Ctx = cx_with_start()?
+        // QuakeSpasm-Spiked, behind the entities
+        let spiked: str = "/*\n// QuakeSpasm extended savegame\nsv.lightstyles 64 \"a\"\nsv.model_precache 1 \"maps/start.bsp\"\nsv.sound_precache 1 \"weapons/r_exp3.wav\"\nsv.particle_precache 1 \"TE_EXPLOSION\"\nsv.serverflags 0\nspawnparm 17 \"1.000000\"\n*/\n"
+        for on in [false, true] {
+            let text: str = if on { both.1.clone() } else { both.0.clone() }
+            // DarkPlaces, before every entity
+            let numbered: str = text.replace("\n}\n{\n", "\n}\n// edict 7\n{\n")
+            assert numbered.len() > text.len()
+            // Behind the light styles, before the globals
+            let middle: str = text.replace("\n{\n\"", "\n$spiked{\n\"")
+            // Ironwail counts its entities at the end.
+            for t in ["$text$spiked", "$text// 60 edicts\n", numbered, "$numbered/*\n// DarkPlaces extended savegame\n*/\n", middle] {
+                assert load_refused(cx, t).is_none()
+                let sv = Server.new()
+                load_game(mut cx, mut sv, t)?
+                assert sv.ultraqooked == on
+                assert save_game(mut cx, mut sv) == .Some(text.clone())
+            }
+        }
+    }
+}

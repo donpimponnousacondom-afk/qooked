@@ -12,6 +12,7 @@
 //   --noise      --rounds n of random commands, settings, keys; --without NAME leaves a file or a folder ("sound/") out
 //   --loops      aliases and files that call themselves
 //   --saves, --demos   damaged saved games and demos
+// --ultra plays all of it as ULTRAQOOKED, where the random player hops through the rooms as fast as he can.
 // --loud shows the console, --keep DIR writes the saved games of a fault. The exit status is 1 if anything was wrong.
 namespace qooked.soak
 
@@ -26,13 +27,15 @@ pub fn game_files(base: str, assets: str, music: bool) -> q.Files needs { std.sy
 }
 
 /// Starts the program the way a player does, without the demos.
-pub fn new_rig(files: q.Files, seed: u64) -> Rig {
+pub fn new_rig(files: q.Files, seed: u64, ultra: bool) -> Rig {
     let g: host.Game = host.Game.new(files.clone(), [])
     g.exact = true
     g.cl.cls.demonum = -1
     let r = Rig { g }
     r.rng.seed = (seed * 7919 + 17).to_u32()
     r.g.cx.rng.seed = (seed + 1).to_u32()
+    r.ultra = ultra
+    if ultra { r.say("ultraqooked 1") }
     r
 }
 
@@ -49,10 +52,11 @@ pub fn main() -> u8 {
 priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError, q.BadPack } {
     let files: q.Files = game_files(word(args, "--basedir", std.sys.Env.var("QOOKED_DATA") ?? "data"), word(args, "--assets", "assets/qooked"), args.contains("--sound"))?
     let seed: u64 = q.atoi(word(args, "--seed", "1")).to_u64()
+    let ultra: bool = args.contains("--ultra")
     let faults: u64 = 0
     if args.contains("--campaign") {
         let skill: i32 = q.atoi(word(args, "--skill", "1"))
-        let r: Rig = new_rig(files, seed)
+        let r: Rig = new_rig(files, seed, ultra)
         r.loud = args.contains("--loud")
         r.g.audible = args.contains("--sound")
         let begun: u64 = std.sys.Clock.now()
@@ -67,7 +71,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     for what in ["--noise", "--loops", "--saves", "--demos"] {
         if !args.contains(what) { continue }
         let lost: str = word(args, "--without", "")
-        let r: Rig = new_rig(if lost.is_empty() { files } else { missing(files, lost) }, seed)
+        let r: Rig = new_rig(if lost.is_empty() { files } else { missing(files, lost) }, seed, ultra)
         r.loud = args.contains("--loud")
         r.g.audible = args.contains("--sound")
         r.step(1.0 / 72.0)
@@ -85,7 +89,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         return if faults > 0 { 1 } else { 0 }
     }
     if args.contains("--intro") {
-        let r: Rig = new_rig(files, seed)
+        let r: Rig = new_rig(files, seed, ultra)
         r.loud = args.contains("--loud")
         intro(mut r)?
         std.sys.Stdio.write_out("${r.faults.len()} faults\n")?
@@ -102,7 +106,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         maps = [maps[0].clone()]
     }
     for m in maps {
-        let r: Rig = new_rig(files, seed)
+        let r: Rig = new_rig(files, seed, ultra)
         r.loud = args.contains("--loud")
         r.g.audible = args.contains("--sound")
         if args.contains("--resume") {
@@ -121,7 +125,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
             for name in r.saved.keys_view() { std.sys.Fs.write("${word(args, "--keep", ".")}/$name", r.saved.lookup(name) ?? [])? }
         }
         if args.contains("--same") {
-            let again: Rig = new_rig(files, seed)
+            let again: Rig = new_rig(files, seed, ultra)
             again.g.audible = r.g.audible
             let second: u64 = endure(mut again, m, minutes, word(args, "--skill", "1"), h)?
             if second != sum { faults += 1; std.sys.Stdio.eprintln("FAULT [$m] the same seed played differently: $sum and $second") }
@@ -169,6 +173,8 @@ priv fn endure(mut r: Rig, map: str, minutes: f64, skill: str, h: Habits) -> u64
         // An exit of the map or a menu led to another one.
         if h.maps.len() == 0 && r.g.sv.active && r.g.sv.name != map { away += 1 } else { away = 0 }
         if away > 3000 { away = 0; r.say("changelevel $map") }
+        // The menus know both modes, and his fingers have chosen the other one.
+        if r.ultra && r.g.sv.active && !r.g.sv.ultraqooked && r.once_in(1000) { r.say("ultraqooked 1"); r.say("map $map") }
         // An error has left the game: a new one.
         if r.g.cl.cls.state != .Connected && r.once_in(50) { r.say("map $map") }
         if r.played >= next_mark {
@@ -177,7 +183,7 @@ priv fn endure(mut r: Rig, map: str, minutes: f64, skill: str, h: Habits) -> u64
         }
     }
     let ms: u64 = (std.sys.Clock.now() - begun) / 1000000
-    std.sys.Stdio.write_out("$map: ${(r.played / 60.0).to_i64()} min ${r.frames} frames in ${ms / 1000} s, ${r.faults.len()} faults, MB$marks, ${r.most.line()}, saw heard for ${r.sawed / 72} s\n")?
+    std.sys.Stdio.write_out("$map: ${(r.played / 60.0).to_i64()} min ${r.frames} frames in ${ms / 1000} s, ${r.faults.len()} faults, MB$marks, ${r.most.line()}, saw heard for ${r.sawed / 72} s, player up to ${r.fastest.to_i32()}, ${(r.paced / std.num.max(r.paces, 1).to_f64()).to_i64()} on average, ${r.stops} stops, ${r.trips} trips, ${r.bumps} bumps, ${r.edges} edges, ${r.hangs} hangs, ${r.strays} strays\n")?
     sum
 }
 

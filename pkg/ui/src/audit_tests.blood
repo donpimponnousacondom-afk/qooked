@@ -33,7 +33,7 @@ test "settings with absurd numbers do not end the program" {
         let c = playing_client()
         for wild in ["2000000000", "-2000000000", "1e30", "nonsense", ""] {
             for v in cx.cv.list.clone() { if v.save { cx.cv.set_name(v.name, wild) } }
-            for name in ["menu_video", "menu_graphics", "menu_sound", "menu_game", "menu_mouse", "menu_newgame", "menu_setup"] {
+            for name in ["menu_video", "menu_graphics", "menu_sound", "menu_game", "menu_ultraqooked", "menu_mouse", "menu_newgame", "menu_setup"] {
                 assert menu_open(mut cx, mut u, c, name)
                 for _ in 0u32..26 {
                     let _ = page_text(mut cx, mut u, c)
@@ -97,7 +97,7 @@ test "sounds as in menu.c" {
         let c = offline()
         // Save without a game: the page stays, the key is heard.
         assert menu_open(mut cx, mut u, c, "menu_singleplayer")
-        put_at(mut u, 2)
+        put_at(mut u, 3)
         let _ = page_text(mut cx, mut u, c)
         let _ = heard(mut u)
         press(mut cx, mut u, c, q.K_ENTER)
@@ -115,7 +115,7 @@ test "sounds as in menu.c" {
         assert heard(mut u) == "" && u.menu.page == .Setup
         // New game: Enter is 2, the arrows are 3.
         assert menu_open(mut cx, mut u, c, "menu_newgame")
-        put_at(mut u, 4)
+        put_at(mut u, 5)
         cx.cv.set(.Skill, "2")
         let _ = page_text(mut cx, mut u, c)
         let _ = heard(mut u)

@@ -11,6 +11,11 @@ pub fn set_binding(mut u: Ui, key: i32, text: str) {
     if key < 0 || key >= 256 { return }
     u.con.binds[key.to_u64()] = text.clone()
 }
+/// The name of the first key that does `command`.
+pub fn key_for(u: Ui, command: str) -> Option<str> {
+    for k in 0..q.MAX_KEYS { if std.text.trim(binding(u, k.to_i32())) == command { return .Some(q.keynum_to_string(k.to_i32())) } }
+    .None
+}
 /// Whether a key is held now.
 pub fn is_down(u: Ui, key: i32) -> bool { key >= 0 && key < 256 && u.con.down[key.to_u64()] }
 

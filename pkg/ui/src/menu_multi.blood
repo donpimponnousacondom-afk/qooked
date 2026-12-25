@@ -262,7 +262,7 @@ priv fn servers_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
 
 // New game --------------------------------------------------------------------------------------------------------------------------
 
-const NEW_GAME_Y: [f32; 9] = [40.0, 56.0, 64.0, 72.0, 80.0, 88.0, 96.0, 112.0, 120.0]
+const NEW_GAME_Y: [f32; 10] = [40.0, 56.0, 64.0, 72.0, 80.0, 88.0, 96.0, 104.0, 120.0, 128.0]
 
 /// The maps there are, in groups. C has three fixed tables for this; here any game finds its own.
 priv fn find_episodes(files: q.Files) -> Vec<Episode> {
@@ -370,19 +370,20 @@ priv fn turn(v: f32, dir: i32, step: f32, most: f32) -> f32 {
 priv fn new_game_change(mut cx: q.Ctx, mut u: Ui, dir: i32) {
     let rogue: bool = u.sbar.rogue
     match at(u) {
-        1 => u.menu.maxplayers = std.num.clamp(u.menu.maxplayers + dir, 2, MAX_PLAYERS)
-        2 => { cx.cv.set(.Coop, if cx.cv.on(.Coop) { "0" } else { "1" }) }
-        3 => turn_cvar(mut cx, .Teamplay, dir, 1.0, if rogue { 6.0 } else { 2.0 })
-        4 => turn_cvar(mut cx, .Skill, dir, 1.0, 3.0)
-        5 => turn_cvar(mut cx, .Fraglimit, dir, 10.0, 100.0)
-        6 => turn_cvar(mut cx, .Timelimit, dir, 5.0, 60.0)
-        7 => {
+        1 => u.menu.ultraqooked = !u.menu.ultraqooked
+        2 => u.menu.maxplayers = std.num.clamp(u.menu.maxplayers + dir, 2, MAX_PLAYERS)
+        3 => { cx.cv.set(.Coop, if cx.cv.on(.Coop) { "0" } else { "1" }) }
+        4 => turn_cvar(mut cx, .Teamplay, dir, 1.0, if rogue { 6.0 } else { 2.0 })
+        5 => turn_cvar(mut cx, .Skill, dir, 1.0, 3.0)
+        6 => turn_cvar(mut cx, .Fraglimit, dir, 10.0, 100.0)
+        7 => turn_cvar(mut cx, .Timelimit, dir, 5.0, 60.0)
+        8 => {
             let n: i32 = u.menu.episodes.len().to_i32()
             if n > 0 { u.menu.episode = (u.menu.episode + dir + n) % n }
             u.menu.level = 0
             name_level(mut cx, mut u)
         }
-        8 => {
+        9 => {
             let e: u64 = u.menu.episode.to_u64()
             if e >= u.menu.episodes.len() { return }
             let n: i32 = u.menu.episodes[e].maps.len().to_i32()
@@ -400,13 +401,13 @@ priv fn turn_cvar(mut cx: q.Ctx, id: q.Cv, dir: i32, step: f32, most: f32) {
 /// M_GameOptions_Key
 priv fn new_game_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
     if k == q.K_ESCAPE { show(mut u, .Multi); return }
-    if move_cursor(mut u, k, 9, false) { return }
+    if move_cursor(mut u, k, 10, false) { return }
     if at(u) == 0 {
         if !is_enter(k) { return }
         local_sound(mut u, "misc/menu2.wav")
         let map: str = chosen_map(u)
         if c.cls.state == .Connected { cx.cmd.add("disconnect\n") }
-        cx.cmd.add("listen 0\nmaxplayers ${u.menu.maxplayers}\n")
+        cx.cmd.add("listen 0\nmaxplayers ${u.menu.maxplayers}\n${mode_line(u.menu.ultraqooked)}")
         cx.cmd.add("map \"$map\"\n")
         u.loading = true
         menu_close(mut u)
@@ -442,15 +443,16 @@ priv fn new_game_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas)
     let players: str = "${u.menu.maxplayers}"
     let title: str = if u.menu.level_name.is_empty() { map.clone() } else { u.menu.level_name.clone() }
     let lines: Vec<(f32, str, str)> = [
-        (56.0, "Max players", players)
-        (64.0, "Game Type", if cx.cv.on(.Coop) { "Cooperative" } else { "Deathmatch" })
-        (72.0, "Teamplay", team)
-        (80.0, "Skill", skill)
-        (88.0, "Frag Limit", if frags == 0 { "none" } else { "$frags frags" })
-        (96.0, "Time Limit", if minutes == 0 { "none" } else { "$minutes minutes" })
-        (112.0, "Episode", episode)
-        (120.0, "Level", column(title, 22))
-        (128.0, "", map)
+        (56.0, "Mode", if u.menu.ultraqooked { "ULTRAQOOKED" } else { "Normal" })
+        (64.0, "Max players", players)
+        (72.0, "Game Type", if cx.cv.on(.Coop) { "Cooperative" } else { "Deathmatch" })
+        (80.0, "Teamplay", team)
+        (88.0, "Skill", skill)
+        (96.0, "Frag Limit", if frags == 0 { "none" } else { "$frags frags" })
+        (104.0, "Time Limit", if minutes == 0 { "none" } else { "$minutes minutes" })
+        (120.0, "Episode", episode)
+        (128.0, "Level", column(title, 22))
+        (136.0, "", map)
     ]
     for (y, label, value) in lines {
         m_print(mut out, k, 136.0 - 8.0 * letters(label).to_f32(), y, label)
@@ -458,5 +460,5 @@ priv fn new_game_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas)
     }
     m_char(mut out, k, 144.0, NEW_GAME_Y[n.to_u64()], arrow(cx))
     hot(mut u, k, 144.0, 32.0, 112.0, 22.0, 0)
-    for i in 1..9u64 { hot(mut u, k, 40.0, NEW_GAME_Y[i], 272.0, 8.0, i.to_i32()) }
+    for i in 1..10u64 { hot(mut u, k, 40.0, NEW_GAME_Y[i], 272.0, 8.0, i.to_i32()) }
 }

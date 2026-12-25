@@ -1,9 +1,10 @@
 # Starts the unpacked Qooked on a Windows computer without a graphics card, as a player does, and keeps what is to be seen.
 #
-#   tools/release/windows/try.ps1 -Part play|title|window|errors|measure -Zip FILE -Out FOLDER
+#   tools/release/windows/try.ps1 -Part play|title|mode|window|errors|measure -Zip FILE -Out FOLDER
 #
 #   play     loads a map, takes a picture, saves, ends by itself; then a second start that has to keep the settings
 #   title    a double click without any options, closed with the X of the window
+#   mode     ULTRAQOOKED from the menu with real keys: does its song play, does the player hop, does a saved game know the mode?
 #   window   sizes and the whole screen with real keys, drawn larger by hand, maximized: does the window get what the settings say?
 #   errors   no game data, and no Vulkan: a message has to appear
 #   measure  measure.bat in a small window until the first level is in the report, for the others take very long without a card
@@ -23,7 +24,7 @@ function Wrong($t) { Write-Host "::error::$t"; $script:bad = 1 }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 function Get-Pinned($url, $sha, $to) {
-    Invoke-WebRequest $url -OutFile $to
+    Invoke-WebRequest $url -OutFile $to -MaximumRetryCount 5 -RetryIntervalSec 10
     $got = (Get-FileHash $to).Hash.ToLower(); if ($got -ne $sha) { throw "$to has checksum $got" }
 }
 function Desktop($name) {
@@ -45,6 +46,60 @@ function Ends($p, [int]$seconds, [int]$code, $what) {
 function Log($what) {
     if (Test-Path "$home_\qooked.log") { Copy-Item "$home_\qooked.log" "$Out\$what.log"; "--- qooked.log of $what"; Get-Content "$home_\qooked.log" -Tail 60; "---" }
     else { Wrong "${what}: there is no qooked.log" }
+}
+
+if ($Part -in "mode", "window") {
+    Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Win {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref Point p);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
+    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int cx, int cy, bool paint);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint how);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+}
+"@
+}
+# Presses keys together and lets them go again after some time. The arrows and their neighbours need a mark, or they count as keys of the number pad.
+function Key([int[]]$keys, [int]$ms = 80) {
+    foreach ($k in $keys) { [Win]::keybd_event($k, [Win]::MapVirtualKey($k, 0), [int]($k -ge 0x21 -and $k -le 0x2E), [UIntPtr]::Zero) }
+    Start-Sleep -Milliseconds $ms
+    [array]::Reverse($keys)
+    foreach ($k in $keys) { [Win]::keybd_event($k, [Win]::MapVirtualKey($k, 0), 2 + [int]($k -ge 0x21 -and $k -le 0x2E), [UIntPtr]::Zero) }
+}
+# Until the window shows more than black: the first picture takes long without a graphics card.
+function Drawn($p, [int]$seconds) {
+    for ($i = 0; $i -lt $seconds -and !$p.HasExited; $i++) {
+        $p.Refresh(); $r = New-Object Win+Rect; $at = New-Object Win+Point
+        $null = [Win]::GetClientRect($p.MainWindowHandle, [ref]$r); $null = [Win]::ClientToScreen($p.MainWindowHandle, [ref]$at)
+        if ($r.R -gt 0 -and $r.B -gt 0) {
+            $b = New-Object System.Drawing.Bitmap $r.R, $r.B
+            $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($at.X, $at.Y, 0, 0, $b.Size); $g.Dispose()
+            $light = 0
+            for ($x = 4; $x -lt $r.R; $x += 8) { for ($y = 4; $y -lt $r.B; $y += 8) { $c = $b.GetPixel($x, $y); if ($c.R + $c.G + $c.B -gt 60) { $light++ } } }
+            $b.Dispose()
+            if ($light -gt 50) { Write-Host "ok  the window shows a picture after $i more seconds"; return }
+        }
+        Start-Sleep 1
+    }
+    Wrong "the window stays black"
+}
+# Until a new line of qooked.log has the text; it is then in $said.
+$script:seen = 0
+function Await($text, [int]$seconds) {
+    for ($i = 0; $i -lt $seconds * 5; $i++) {
+        $lines = @(Get-Content "$home_\qooked.log" -ErrorAction SilentlyContinue)
+        for ($n = $script:seen; $n -lt $lines.Count; $n++) {
+            if ($lines[$n] -match $text) { $script:seen = $n + 1; $script:said = $lines[$n]; Write-Host "ok  the log says: $($lines[$n].Trim())"; return $true }
+        }
+        if ($p.HasExited) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    Wrong "the log never said: $text"; return $false
 }
 
 if ($Part -ne "errors") {
@@ -84,19 +139,42 @@ if ($Part -eq "title") {
     if ($p.HasExited) { Wrong "title: it ended by itself with $($p.ExitCode)" } else { $null = $p.CloseMainWindow(); Ends $p 60 0 "title" }
     Log "title"
 }
-if ($Part -eq "window") {
-    Add-Type @"
-using System; using System.Runtime.InteropServices;
-public static class Win {
-    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
-    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
-    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int cx, int cy, bool paint);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
-    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint how);
-    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+if ($Part -eq "mode") {
+    # The game writes its sound into a file. Without effects there is nothing but the song in it.
+    $env:SDL_AUDIO_DRIVER = "disk"; $env:SDL_AUDIO_DISK_OUTPUT_FILE = "$work\sound.raw"
+    New-Item -ItemType Directory "$home_\id1" -Force | Out-Null
+    Set-Content "$home_\id1\config.cfg" "r_quality `"0`"`nvid_vsync `"0`"`nvolume `"0`"`nbgmvolume `"1`""
+    $ESC, $ENTER, $SPACE, $DOWN, $W, $F6 = 0x1B, 0x0D, 0x20, 0x28, 0x57, 0x75
+    $p = Start-Game -options "-window", "-width", "320", "-height", "200"
+    $null = Await "Using protocol" 90
+    Drawn $p 90
+    $null = [Win]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 1
+    Key $ESC; Start-Sleep 1; Key $ENTER; Start-Sleep 1; Desktop "mode-1-solo"
+    Key $DOWN; Start-Sleep 1; Desktop "mode-2-ultraqooked"; Key $ENTER
+    $null = Await "Using protocol" 90
+    $null = Await "^ULTRAQOOKED *$" 60
+    # Hopping through the hall. The first picture of a map takes long without a graphics card.
+    Start-Sleep 10; Desktop "mode-3-start"
+    Key $W 1500; Desktop "mode-4-runs"; Key $W, $SPACE 6000; Desktop "mode-5-hopped"
+    for ($i = 0; $i -lt 20; $i++) { Key $F6; if (!(Await "Saving game to .*quick|^Can.t save" 30) -or $script:said -match "^Saving") { break }; Start-Sleep 1 }
+    $null = Await "^done" 30
+    Start-Sleep 3; $null = $p.CloseMainWindow(); Ends $p 60 0 "mode"
+    Log "mode"
+    $file = Get-ChildItem "$home_\id1" -Filter *.sav -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+    $sav = if ($file) { Get-Content $file.FullName }
+    if ($sav -and $sav[1] -match "^UQ_" -and $sav[-1] -eq "//ultraqooked 1") { "ok  the saved game knows its mode" } else { Wrong "mode: the saved game does not say ULTRAQOOKED" }
+    if ($file) { Copy-Item $file.FullName $Out }
+    $bytes = [System.IO.File]::ReadAllBytes("$work\sound.raw"); $n = [int][Math]::Floor($bytes.Length / 4)
+    $x = New-Object single[] $n; [Buffer]::BlockCopy($bytes, 0, $x, 0, $n * 4)
+    $peak = 0.0; $loud = 0; $all = [int]($n / 4800)
+    for ($i = 0; $i + 4800 -le $n; $i += 4800) {
+        $m = 0.0; for ($j = $i; $j -lt $i + 4800; $j += 32) { $v = [Math]::Abs($x[$j]); if ($v -gt $m) { $m = $v } }
+        if ($m -gt 0.003) { $loud++ }; if ($m -gt $peak) { $peak = $m }
+    }
+    $text = "sound: {0:f1} s, peak {1:f2}, heard in {2} of {3} twentieths of a second" -f ($n / 96000), $peak, $loud, $all
+    if ($peak -gt 0.1 -and $peak -le 1.0 -and $loud -gt 200) { "ok  $text" } else { Wrong "mode: $text" }
 }
-"@
+if ($Part -eq "window") {
     # What "Apply" in the menu does, on keys. F2 writes the settings into the log.
     New-Item -ItemType Directory "$home_\id1" -Force | Out-Null
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -113,12 +191,6 @@ bind F7 "vid_width $($screen.Width); vid_height $($screen.Height); vid_fullscree
     Start-Sleep 3; $p.Refresh(); $w = $p.MainWindowHandle
     "the window is there after $s seconds: '$($p.MainWindowTitle)', the screen has $($screen.Width)x$($screen.Height)"
     $null = [Win]::SetForegroundWindow($w)
-    function Key([int[]]$keys) {
-        foreach ($k in $keys) { [Win]::keybd_event($k, [Win]::MapVirtualKey($k, 0), 0, [UIntPtr]::Zero) }
-        Start-Sleep -Milliseconds 80
-        [array]::Reverse($keys)
-        foreach ($k in $keys) { [Win]::keybd_event($k, [Win]::MapVirtualKey($k, 0), 2, [UIntPtr]::Zero) }
-    }
     function Size { $r = New-Object Win+Rect; $null = [Win]::GetClientRect($w, [ref]$r); "$($r.R)x$($r.B)" }
     function Said { @(Get-Content "$home_\qooked.log" | Select-String '^"vid_(width|height|fullscreen)" is "(\d+)"' | ForEach-Object { $_.Matches[0].Groups[2].Value }) }
     function Settings { $n = (Said).Count; Key 0x71; for ($i = 0; $i -lt 100 -and (Said).Count -lt $n + 3; $i++) { Start-Sleep -Milliseconds 100 }; (Said | Select-Object -Last 3) -join " " }

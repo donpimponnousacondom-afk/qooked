@@ -398,3 +398,107 @@ test "the echo of a room fades, ends in silence and stays away outdoors" {
     assert late[0] > 0.002 && late[0] < 0.06
     assert late[1] < late[0] * 0.3
 }
+
+fn ears(slot: i32, name: str, left: f32, right: f32, at: f32) -> q.SndCmd { q.SndCmd.Ears { slot, name: name.clone(), left, right, at } }
+
+/// The loudest sample of each side.
+fn peaks(out: [f32]) -> [f32; 2] {
+    let top: [f32; 2] = [0.0; 2]
+    for i in 0..out.len() { top[i & 1] = std.f32.max(top[i & 1], std.f32.abs(out[i])) }
+    top
+}
+
+test "loops at the ears: each side as loud as the command says, for as long as it comes" {
+    let cx = q.Ctx.new()
+    let m = small(mut cx)
+    cx.files.add_file("sound/wind.wav", make_wav(sine(44100, 220.5, 44100, 0.8), 44100, 16, 0))
+    let at = Listener { ent: 1 }
+    let out: Vec<f32> = Vec.filled(9600, 0.0)
+    // Nothing to hear: no channel.
+    m.frame(mut cx, [ears(0, "wind.wav", 0.0, 0.0, 0.0)], at, 0.01)
+    assert m.active() == 0
+    m.frame(mut cx, [ears(0, "wind.wav", 0.5, 0.25, 0.0)], at, 0.01)
+    m.mix(mut out)
+    // It rises from silence.
+    assert std.f32.abs(out[0]) < 0.001 && roughness(out, 0, 9600, 2) < 0.02
+    m.frame(mut cx, [ears(0, "wind.wav", 0.5, 0.25, 0.0)], at, 0.01)
+    m.mix(mut out)
+    let now: [f32; 2] = peaks(out)
+    assert std.f32.abs(now[0] - 0.8 * 0.5 * 0.5) < 0.005 && std.f32.abs(now[1] - now[0] * 0.5) < 0.005 && m.active() == 1
+    // Another loudness, another loop, and one that begins in the middle.
+    m.frame(mut cx, [ears(0, "wind.wav", 0.0, 1.0, 0.0), ears(1, "wind.wav", 0.0, 0.0, 0.0), ears(2, "wind.wav", 0.1, 0.0, 0.5)], at, 0.01)
+    assert m.active() == 2
+    let there: u64 = 0
+    for c in m.chans { if c.sfx >= 0 && c.ent == EARS && c.channel == 2 { there = c.pos } }
+    assert there > 23900 && there < 24100
+    m.mix(mut out)
+    m.mix(mut out)
+    assert std.f32.abs(peaks(out)[1] - 0.4) < 0.005 && std.f32.abs(peaks(out)[0] - 0.04) < 0.005
+    // A menu holds the game: it waits. Then it goes on.
+    m.frame(mut cx, [ears(0, "wind.wav", 0.5, 0.5, 0.0)], at, 0.01, true)
+    m.mix(mut out)
+    m.mix(mut out)
+    assert peaks(out) == [0.0, 0.0]
+    m.frame(mut cx, [ears(0, "wind.wav", 0.5, 0.5, 0.0)], at, 0.01)
+    m.mix(mut out)
+    assert peaks(out)[0] > 0.19 && m.active() == 1
+    // No command, no sound, and no click.
+    m.frame(mut cx, [], at, 0.01)
+    assert m.active() == 0
+    m.mix(mut out)
+    assert roughness(out, 0, 9600, 2) < 0.02
+    m.mix(mut out)
+    assert peaks(out) == [0.0, 0.0]
+    // What does not repeat is no loop, and what is not there is said once.
+    for _ in 0..3 { m.frame(mut cx, [ears(0, "a.wav", 1.0, 1.0, 0.0), ears(1, "none.wav", 1.0, 1.0, 0.0)], at, 0.01) }
+    let said: str = cx.take_out()
+    assert m.active() == 0 && said.ends_with("Couldn't load sound/none.wav\n") && said.lines().len() == 3
+}
+
+/// Two seconds of music: every 0.4 seconds a kick, if there are any, over a bass that never stops.
+fn drums(kicks: bool) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..96000 {
+        let t: f64 = i.to_f64() / 48000.0
+        let since: f64 = (i % 19200).to_f64() / 48000.0
+        let kick: f64 = if kicks { 0.6 * std.f64.exp(since / -0.03) * std.f64.sin(2.0 * std.f64.PI * 200.0 * since) } else { 0.0 }
+        out.push((kick + 0.10 * std.f64.sin(2.0 * std.f64.PI * 55.0 * t) + 0.05 * std.f64.sin(2.0 * std.f64.PI * 165.0 * t)).to_f32())
+    }
+    out
+}
+
+test "loops at the ears: every kick of the music pushes them down for a moment, a bass that goes on does not, and no other sound gives way" {
+    for (kicks, ent) in [(true, EARS), (false, EARS), (true, 1)] {
+        // What the loop adds to the same music: a mixer with it less a mixer without it.
+        let heard: Vec<Vec<f32>> = []
+        for with in [true, false] {
+            let cx = q.Ctx.new()
+            let m = small(mut cx)
+            cx.cv.set(.Bgmvolume, "0.5")
+            cx.files.add_file("sound/wind.wav", make_wav(sine(48000, 3000.0, 48000, 0.4), 48000, 16, 0))
+            cx.files.add_file("music/drums.wav", make_wav(drums(kicks), 48000, 16, 0 - 1))
+            m.play_file(mut cx, "music/drums.wav", true)
+            if with && ent == 1 { m.run(mut cx, .Start { ent, channel: 1, name: "wind.wav", org: q.Vec3 {}, volume: 0.5, atten: 1.0 }) }
+            let all: Vec<f32> = []
+            let out: Vec<f32> = Vec.filled(1600, 0.0)
+            for _ in 0..180 {
+                let list: Vec<q.SndCmd> = []
+                if with && ent == EARS { list.push(ears(0, "wind.wav", 0.5, 0.5, 0.0)) }
+                m.frame(mut cx, list, Listener { ent: 1 }, 1.0 / 60.0)
+                m.mix(mut out)
+                all.append_copy(out)
+            }
+            heard.push(all)
+        }
+        for i in 0..heard[0].len() { heard[0][i] -= heard[1][i] }
+        // Full height is 0.4 * 0.5 * 0.5. The first second teaches it what is usual.
+        for beat in 3..7u64 {
+            let at: u64 = beat * 19200 * 2
+            let after: f32 = peaks(heard[0].view_of()[at + 1920..at + 3840])[0] / 0.1
+            let later: f32 = peaks(heard[0].view_of()[at + 30000..at + 38000])[0] / 0.1
+            assert later > 0.95 && later < 1.02
+            if kicks && ent == EARS { assert after > 0.45 && after < 0.70 } else { assert after > 0.95 && after < 1.02 }
+        }
+        assert roughness(heard[0], 96000, heard[0].len() - 2, 2) < 0.05
+    }
+}

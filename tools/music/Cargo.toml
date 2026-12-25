@@ -1,0 +1,23 @@
+[package]
+name = "qooked-music"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-2.0-or-later"
+description = "Writes and renders the music of ULTRAQOOKED with Pulsefern"
+publish = false
+
+# Its own workspace: nothing else in this repository is Rust.
+[workspace]
+
+[dependencies]
+pf-model = { git = "https://github.com/intra-secdsm/pulsefern", rev = "65c1df9adb7c5c4f639be9e61e6987ef8826795a" }
+pf-dsp = { git = "https://github.com/intra-secdsm/pulsefern", rev = "65c1df9adb7c5c4f639be9e61e6987ef8826795a" }
+pf-instruments = { git = "https://github.com/intra-secdsm/pulsefern", rev = "65c1df9adb7c5c4f639be9e61e6987ef8826795a" }
+pf-engine = { git = "https://github.com/intra-secdsm/pulsefern", rev = "65c1df9adb7c5c4f639be9e61e6987ef8826795a" }
+pf-content = { git = "https://github.com/intra-secdsm/pulsefern", rev = "65c1df9adb7c5c4f639be9e61e6987ef8826795a" }
+pf-project = { git = "https://github.com/intra-secdsm/pulsefern", rev = "65c1df9adb7c5c4f639be9e61e6987ef8826795a" }
+
+[profile.release]
+codegen-units = 16
+debug = false

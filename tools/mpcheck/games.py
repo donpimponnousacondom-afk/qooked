@@ -192,6 +192,26 @@ GAMES |= both("saw-duel", players="qqcq", map="start", saw=True, seconds=20, bot
               extra={0: [(1, "setpos -1152 -672 10 0 0 0"), (1.2, "noclip"), (1.4, "aim 1"), (1.5, "impulse 1"), (4, "+attack"), (14, "kill")],
                      1: [(1, "setpos -1100 -672 10 0 180 0"), (1.2, "noclip"), (4, "+forward")]},
               expect=expect(**{f"c{i}": [SAWED, "bot0 committed suicide"] for i in range(4)}))
+
+
+def told(folder, logs, server):
+    """A player of ULTRAQOOKED records what he gets: in front of the track of each map stands the line of the mode. No console says anything
+    of it. QuakeSpasm reads a comment."""
+    bad = []
+    demo = open(f"{folder}/client0.save/told.dem", "rb").read()
+    maps = demo.count(b"\x09//ultraqooked 1\n\0\x20")     # svc_stufftext, then svc_cdtrack
+    if maps != 2:
+        bad.append(f"client0: {maps} maps of ULTRAQOOKED in the recording instead of 2")
+    for who, log in logs.items():
+        # Before he joins, LibreQuake's settings name commands that QuakeSpasm does not have.
+        said = re.search("Unknown command.*|.*ultraqooked.*|^//.*", log.split("Connection accepted")[-1], re.M)
+        if said:
+            bad.append(f"{who}: {said[0]}")
+    return bad
+
+
+GAMES["mode"] = Game("q", "qccq", cvars="ultraqooked 1", expect=told,
+                     extra={"server": tour(4, ["lqdm2"], 4, 7), 0: [(4, "record told"), (7.5, "players 4 lqdm2"), (9, "stop")]})
 # Questions of other machines: test (players), test2 (rules), slist. QuakeSpasm's slist needs a network, there is none in a sandbox.
 ASKED = [r"^bot0\n  frags: +-?\d+  colors:0 0  time:0\n +127\.0\.0\.1:\d+", r"^sv_gravity +800", r"^fraglimit +7", r"^sv_maxspeed +320"]
 GAMES |= both("ask", players="qc", slots=5, bots=False, cvars="hostname Queried;fraglimit 7",

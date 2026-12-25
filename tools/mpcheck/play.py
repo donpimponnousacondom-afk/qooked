@@ -144,7 +144,7 @@ def play(name, g, keep, port):
         base = f"{folder}/base"
         os.makedirs(base)
         os.symlink(data + "/id1", base + "/id1")
-        shutil.copytree(ROOT + "/assets/qooked", base + "/qooked", ignore=shutil.ignore_patterns("shaders"))
+        shutil.copytree(ROOT + "/assets/qooked", base + "/qooked", ignore=shutil.ignore_patterns("shaders", "music"))
         data = base
     started, programs = [], []
 
