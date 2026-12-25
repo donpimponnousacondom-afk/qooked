@@ -56,6 +56,13 @@ static void write_to_log(void) {
     SetStdHandle(STD_ERROR_HANDLE, h);
 }
 
+/* SDL's own messages go where the text of the game goes. The way they take otherwise attaches the program to the terminal that it was
+ * started from, if there is one, and from then on the system sends everything there instead of into the file. */
+static void SDLCALL sdl_says(void *nothing, int category, SDL_LogPriority priority, const char *message) {
+    (void)nothing, (void)category, (void)priority;
+    fprintf(stderr, "SDL: %s\n", message);
+}
+
 static LONG WINAPI crashed(EXCEPTION_POINTERS *e) {
     static char path[1024], text[1600];
     void *at = e->ExceptionRecord->ExceptionAddress;
@@ -84,5 +91,6 @@ __attribute__((constructor)) static void before_main(void) {
     SetThreadStackGuarantee(&spare);
     SetUnhandledExceptionFilter(crashed);
     if (!writable(STD_OUTPUT_HANDLE) && !writable(STD_ERROR_HANDLE)) write_to_log();
+    SDL_SetLogOutputFunction(sdl_says, NULL);
 }
 #endif

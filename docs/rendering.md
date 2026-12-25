@@ -38,7 +38,16 @@ same light; it is fast: 60 frames a second at 1080p on an RTX 3060 or RX 6700 XT
   is in its head. Shadow rays from surfaces, bounces and mirrors meet it. Rays from the eye, also through water, those that start on the gun,
   those of the fog and those to the player's own lights pass through it. `LIGHT_OWN` are his flash, his powerups, his saw, his lightning, and
   whatever shines from inside of him: a rocket that he fires, a lamp that he walks through. `body_mask()` and `shadow_mask()` in `rays.glsl`
-  decide. The client lets it step back from a wall that its gun would stick in. `r_body 0` leaves it out.
+  decide. `r_body 0` leaves it out.
+  - The client lets it step back from a wall that its gun would stick in. When the gun points past a corner, that wall is there or gone from
+    one picture to the next. So the body goes evenly, and its shadow with it: back in 1/20 s at most, because the gun is in the wall until
+    then, and forward again in 1/10 s. A turn of the view counts like time, 29 degrees for the whole way. Without that he would see his own
+    dark outline on a wall right before him when he turns to it quickly, and while everything turns nobody sees the shadow jump. For the same
+    reason the body never follows him towards a wall, not even when an explosion throws him. After a cut it stands where it belongs at once:
+    a new map, a loaded game, a new life, a teleporter, the chase camera, an intermission.
+  - A rocket can leave only the head of the player (`h_player.mdl`; every `h_*.mdl` counts). The eye is inside of it then, and its shadow
+    would lie on most of the picture: no body until the next life. Every other model stays, also one that a mod gives him, and the eyes
+    (`eyes.mdl`) that are all one sees of him with the Ring of Shadows. Their shadow is too faint to notice.
 - **Jitter.** The picture is drawn shifted by `jitter` pixels. `px_uv()` takes that out again, `gb_motion` holds none.
 - **Colour.** Textures are display values; `to_linear()` is a 2.2 power, as Quake's palette wants, not sRGB. All light is linear, with the
   primaries of sRGB. 1.0 is paper white: a white wall with a light map value of 128.

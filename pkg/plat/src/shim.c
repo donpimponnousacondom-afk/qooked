@@ -22,6 +22,7 @@ static struct {
     bool focused, hidden, vulkan;
     bool want_grab, grabbed;
     Uint64 drained_ns, last_ns; /* when the queue was last emptied; the newest time stamp given out */
+    Uint64 sized_ns;            /* when the desktop was last asked for a size */
     Uint64 pressed_ns[32];      /* when each mouse button last went down */
     bool ghost[32];             /* that press was a repetition, so its release is one too */
     char text[256];             /* typed text not yet handed out */
@@ -65,10 +66,11 @@ static bool open_window(const char *title) {
         float fit = SDL_min((float)room.w / w, (float)room.h / h);
         if (fit < 1.0f) w *= fit, h *= fit;
     }
-    if (g.cfg.vulkan) g.win = SDL_CreateWindow(title, (int)w, (int)h, flags | SDL_WINDOW_VULKAN);
+    int cw = (int)SDL_lroundf(w), ch = (int)SDL_lroundf(h);
+    if (g.cfg.vulkan) g.win = SDL_CreateWindow(title, cw, ch, flags | SDL_WINDOW_VULKAN);
     g.vulkan = g.win != NULL;
     /* A test without a display also runs where no Vulkan driver is installed; a player's window must have one. */
-    if (!g.win && (g.cfg.headless || !g.cfg.vulkan)) g.win = SDL_CreateWindow(title, (int)w, (int)h, flags);
+    if (!g.win && (g.cfg.headless || !g.cfg.vulkan)) g.win = SDL_CreateWindow(title, cw, ch, flags);
     if (!g.win) return fail("window");
     SDL_SetWindowMinimumSize(g.win, 320, 200);
     return true;
@@ -150,6 +152,7 @@ void plat_info(HostInfo *out) {
         .sdr_white = SDL_GetFloatProperty(props, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 1.0f),
         .hdr_headroom = SDL_GetFloatProperty(props, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1.0f),
         .fullscreen = (SDL_GetWindowFlags(g.win) & SDL_WINDOW_FULLSCREEN) != 0,
+        .maximized = (SDL_GetWindowFlags(g.win) & SDL_WINDOW_MAXIMIZED) != 0,
         .focused = g.focused,
         .grabbed = g.grabbed,
         .hidden = g.hidden,
@@ -213,20 +216,24 @@ bool plat_set_icon(const uint32_t *argb, size_t n, uint32_t side) {
     return ok;
 }
 
+/* X11 and Wayland leave the last word to the desktop, and it may take its time: SDL_SyncWindow waits a tenth of a second
+ * for it on X11, and on Wayland until it answers. Whoever asks looks into plat_info to see what came of it. */
 bool plat_set_fullscreen(bool on) {
     if (!SDL_SetWindowFullscreen(g.win, on)) return fail("fullscreen");
-    SDL_SyncWindow(g.win); /* the switch is asynchronous on X11 and Wayland */
+    SDL_SyncWindow(g.win);
     return true;
 }
 
 bool plat_set_size(uint32_t w, uint32_t h) {
-    if (SDL_GetWindowFlags(g.win) & SDL_WINDOW_MAXIMIZED) { /* SDL ignores a size for such a window, without an error */
-        SDL_RestoreWindow(g.win);
-        SDL_SyncWindow(g.win);
-    }
+    /* SDL drops a size for a maximized window without an error. If the window is on its way back, X11 hands the size in
+     * later, however long that takes; so there is no waiting between the two. */
+    if (SDL_GetWindowFlags(g.win) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(g.win);
     if (!SDL_SetWindowSize(g.win, (int)SDL_clamp(w, 320u, 16384u), (int)SDL_clamp(h, 200u, 16384u)))
         return fail("window size");
-    SDL_SyncWindow(g.win);
+    /* Only the first question waits: the game repeats it every half second, and would stand still each time. */
+    Uint64 now = SDL_GetTicksNS();
+    if (now - g.sized_ns > SDL_NS_PER_SECOND) SDL_SyncWindow(g.win);
+    g.sized_ns = now;
     return true;
 }
 

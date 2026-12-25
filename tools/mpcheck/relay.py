@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """A bad line between Quake clients and a server on 127.0.0.1, as a UDP relay.
    relay.py PORT SERVER_PORT [--delay MS] [--jitter MS] [--loss PERCENT] [--dup PERCENT] [--seed N] [--cut FROM TO] [--mangle PERCENT]
-Players connect to PORT. Delay is for one direction; jitter adds 0..MS to each datagram, which also changes their order.
---cut: nothing passes between these seconds. A server may name another port when it accepts, as QuakeSpasm does: the relay opens a
-port of its own for it and changes the message. --mangle: so many datagrams of the game arrive with wrong bytes, but a right header."""
+            [--join PLAN ...]
+Players connect to PORT. A server may name another port when it accepts them, as QuakeSpasm does: the relay opens a port of its own for it
+and changes the message.
+--delay: for one direction. --jitter: adds 0..MS to each datagram, which also changes their order.
+--loss: so much of the game, in bursts. What is said again after a second is never lost more than twice in a row. What connects a player is
+  never lost by chance, because he asks three times and then gives up.
+--join: loses that by plan, see PLANS. The first plan is for the first player who appears, and so on.
+--cut: nothing passes between these seconds.
+--mangle: so many datagrams of the game arrive with wrong bytes, but a right header."""
 import argparse
+import collections
 import heapq
 import random
 import selectors
@@ -20,15 +27,27 @@ a.add_argument("server", type=int)
 for name, kind in (("delay", float), ("jitter", float), ("loss", float), ("dup", float), ("mangle", float), ("seed", int)):
     a.add_argument("--" + name, type=kind, default=0)
 a.add_argument("--cut", type=float, nargs=2, default=(0, 0))
-a.add_argument("--quiet-connect", action="store_true", help="control messages always pass")
+# Which requests of a player get lost, and which answers of the server. He repeats his request after 2.5 seconds and gives up when there is
+# no answer to the third. Our server answers every request. QuakeSpasm's server does not, if it accepted him more than 2 seconds ago: it
+# closes that connection, and only the next request opens another. So "both" is for our server only, with the other one he would not get in.
+PLANS = {"none": ((), ()), "request": ((1,), ()), "answer": ((), (1,)), "requests": ((1, 2), ()), "both": ((1,), (1,))}
+# After that each side loses something once for each of its first reliable messages, those of the signon: the message or what confirms it,
+# in turn.
+FIRST = 4
+a.add_argument("--join", nargs="+", choices=PLANS, default=())
 o = a.parse_args()
 r = random.Random(o.seed)
 sel = selectors.DefaultSelector()
 fronts = {}         # port of the server: the socket that players talk to
 backs = {}          # address of a player: the socket that talks to the server
 wait = []           # (when, number, socket, address, data)
-count = dict(passed=0, lost=0, doubled=0, damaged=0)
+count = dict(passed=0, lost=0, doubled=0, damaged=0, planned=0)
+still = 0.0         # for how many seconds a busy machine stopped this program
 begun = time.monotonic()
+# Of every PERIOD seconds a line that loses something is bad for BURST. What is said three times, a second apart, meets that twice at most.
+PERIOD, BURST = 0.8, 0.35
+asked = collections.Counter()       # (player, from him): how many datagrams of connecting
+gone = set()        # what the plan has lost already
 
 
 def udp(port=0):
@@ -46,10 +65,39 @@ def front(port, own=0):
     return fronts[port]
 
 
-def send(sock, to, data):
+def control(data):
+    return data[:1] >= b"\x80"
+
+
+def planned(player, his, data):
+    """Whether the plan of this player loses this datagram. `his`: it is from him, not to him."""
+    number = list(backs).index(player)
+    if number >= len(o.join) or len(data) < 8:
+        return False
+    if control(data):
+        if data[4] != (1 if his else 0x81):
+            return False
+        asked[player, his] += 1
+        return asked[player, his] in PLANS[o.join[number]][0 if his else 1]
+    message, confirms = data[1] & 1, data[1] & 2
+    sequence = struct.unpack(">I", data[4:8])[0]
+    if not message and not confirms or sequence >= FIRST:
+        return False
+    sender = his if message else not his
+    this = player, sender, sequence
+    if this in gone or bool(message) != ((sequence + sender) % 2 == 0):
+        return False
+    gone.add(this)
+    return True
+
+
+def send(sock, to, data, player, his):
     now = time.monotonic()
-    control = data[:1] == b"\x80"
-    if o.cut[0] <= now - begun < o.cut[1] or (r.uniform(0, 100) < o.loss and not (control and o.quiet_connect)):
+    if planned(player, his, data):
+        count["planned"] += 1
+        return
+    unlucky = not control(data) and (now - begun) % PERIOD < BURST and r.uniform(0, 100) < o.loss * PERIOD / BURST
+    if unlucky or o.cut[0] <= now - begun < o.cut[1]:
         count["lost"] += 1
         return
     n = 1
@@ -63,15 +111,21 @@ def send(sock, to, data):
 
 def stop(*_):
     print(count)
-    sys.exit(0)
+    print(f"stood still for {still:.2f} seconds")
+    left = sum(len(requests) + len(answers) + 2 * FIRST for requests, answers in map(PLANS.get, o.join)) - count["planned"]
+    if left:
+        print("the plan was to lose", left, "more")
+    sys.exit(left != 0)
 
 
 def damage(data):
     """Wrong bytes, pieces that are missing, doubled or cut off. The header says the new length, so that the program reads it."""
-    if len(data) < 12 or data[0] & 0x80 or data[1] & 2 or r.uniform(0, 100) >= o.mangle:
+    if len(data) < 12 or control(data) or data[1] & 2 or r.uniform(0, 100) >= o.mangle:
         return data
     body = bytearray(data[8:])
     for _ in range(r.choice([1, 1, 2, 5])):
+        if not body:
+            break
         at = r.randrange(len(body))
         way = r.randrange(6)
         if way < 2:
@@ -91,8 +145,10 @@ def damage(data):
 
 signal.signal(signal.SIGTERM, stop)
 front(o.server, o.port)
+print("ready", flush=True)
 while True:
-    pause = 1.0 if not wait else max(0, wait[0][0] - time.monotonic())
+    before = time.monotonic()
+    pause = min(0.05, max(0, wait[0][0] - before)) if wait else 0.05
     for key, _ in sel.select(pause):
         side, who = key.data
         for _ in range(200):
@@ -104,13 +160,14 @@ while True:
                 if peer not in backs:
                     backs[peer] = udp()
                     sel.register(backs[peer], selectors.EVENT_READ, ("back", peer))
-                send(backs[peer], ("127.0.0.1", who), damage(data))
+                    print("player", len(backs), flush=True)
+                send(backs[peer], ("127.0.0.1", who), damage(data), peer, True)
             else:
-                if len(data) >= 9 and data[0] == 0x80 and data[4] == 0x81:
+                if len(data) >= 9 and control(data) and data[4] == 0x81:
                     port = struct.unpack("<i", data[5:9])[0]
                     data = data[:5] + struct.pack("<i", front(port).getsockname()[1]) + data[9:]
                 if peer[1] in fronts:
-                    send(fronts[peer[1]], who, damage(data))
+                    send(fronts[peer[1]], who, damage(data), who, False)
     now = time.monotonic()
     while wait and wait[0][0] <= now:
         _, _, sock, to, data = heapq.heappop(wait)
@@ -118,3 +175,6 @@ while True:
             sock.sendto(data, to)
         except OSError:
             pass
+    late = time.monotonic() - before - pause
+    if late > 0.25:
+        still += late

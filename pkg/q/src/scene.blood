@@ -97,7 +97,7 @@ pub struct Scene {
     /// The weapon in the player's hands. It is drawn with its own narrow depth range.
     pub gun: Option<DrawEnt> = .None
     /// The player's own body while the camera looks out of its head. Never draw it for the eye: it is there for its effects (muzzle flash,
-    /// light of powerups), its shadow and its mirror image.
+    /// light of powerups), its shadow and its mirror image. `.None` also when a rocket left only the head of him.
     pub body: Option<DrawEnt> = .None
     /// The chainsaw in the hands of `body`, as others see it.
     pub body_saw: Option<DrawEnt> = .None

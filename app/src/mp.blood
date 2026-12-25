@@ -2,18 +2,25 @@
 // QuakeSpasm's code, and both write the same report, so that tools/mpcheck/check.py can compare every pair of them.
 //
 //   mp -basedir DIR [-game NAME] [-dedicated N | -listen N] [-port P] [-time SECONDS] [-speed X] [-fps N] [-script FILE] [-report FILE]
-//      [-smooth] [+command ...]
+//      [-smooth] [-once] [+command ...]
 //
-// A script has lines "seconds command", counted from the start of the program. Three of its commands belong to this program: `aim 1`
-// looks at the nearest player, `die` ends the program without a goodbye, `hang SECONDS` stops it for a while.
+// -once: a player whose server has said goodbye ends too.
+// A script has lines "seconds command", counted from the start of the program. Some of its commands belong to this program: `aim 1`
+// looks at the nearest player, `die` ends the program without a goodbye, `hang SECONDS` stops it for a while. `players N MAP` waits until
+// N players are in the game on that map, 30 seconds in all; the clocks of the script and of -time stand still meanwhile.
 //
 // The report has lines of words; t is sv.time as the bits of a f32, which a client gets with every message:
 //   M t protocol maxclients map            a map runs (server), the client is in it (client)
 //   S t slot frags health armor items weapon ammo shells nails rockets cells gun model frame skin effects colormap x y z ax ay dead
 //   C t entity health armor items weapon ammo shells nails rockets cells gun
 //   E t entity model frame skin effects colormap x y z ax ay
-//   P t slot frags colors name             whenever it changes
+//   P t slot frags colors name             whenever it changes; a line break in a damaged name is a blank here
 //   N t entity channel x y z name          a sound begins (client)
+//   Q t milliseconds                       the player goes, so long after his last message (client); his goodbye to the server may get lost
+//   W t slot                               somebody is connected and not in the game yet (server)
+//   T t text                               a line on the console (server)
+//   Z t                                    a pause: the clock stands still, and more messages with this time follow (server)
+//   H t milliseconds                       this program stood still for so long, because the script said so or the machine was busy
 //   F realtime cltime entity x y z         where a player is shown, for every frame (-smooth)
 // The muzzle flash is left out of the effects, because the server forgets it as soon as it was sent.
 namespace qooked.mp
@@ -29,8 +36,13 @@ priv struct Run {
     /// The last time a line was written for.
     st: f32 = -1.0
     ct: f32 = -1.0
+    /// When the last message came, on the clock of the script.
+    heard: f64 = 0.0
     map: str = ""
     told: Vec<str> = []
+    /// What the server has written about each player for the time `st`: nothing, that he waits, or his state.
+    noted: Vec<u8> = []
+    paused: bool = false
 }
 
 priv fn get(args: Vec<str>, name: str, otherwise: str) -> str {
@@ -78,19 +90,29 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
     let last: f64 = 0.0
     let next: u64 = 0
     let slowest: f64 = 0.0
+    let held: f64 = 0.0
+    let played: bool = false
     while !r.g.quit {
         let now: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e9 * speed
-        if now >= limit { break }
+        if now - last > 0.25 { r.stood_still(now - last) }
+        // If the machine stopped this program near its end, the script still gets its turn.
+        if now >= limit + held && (next == script.len() || script[next].at > limit) { break }
         if now - last < step {
             std.sys.Clock.sleep(std.time.nanos(std.num.max(((step - (now - last)) / speed * 1.0e9).to_u64(), 100_000)))
             continue
         }
-        while next < script.len() && script[next].at <= now {
+        while next < script.len() && script[next].at + held <= now {
             let text: str = script[next].text.clone()
+            if text.starts_with("players ") && held < 30.0 && !r.together(text) {
+                held = now - script[next].at
+                break
+            }
             next += 1
+            if text == "die" || text == "disconnect" { r.leave(now) }
             if text == "die" { save(report, r.out)?; return 0 }
             if text.starts_with("hang ") { std.sys.Clock.sleep(std.time.millis((q.atof(text[5..]) / speed * 1000.0).to_i64())); continue }
             if text.starts_with("aim ") { r.aim = text != "aim 0"; continue }
+            if text.starts_with("players ") { continue }
             r.g.cx.cmd.add("$text\n")
         }
         if r.aim { aim(mut r.g) }
@@ -99,13 +121,20 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clo
         last = now
         net.pump(mut r.g.net, mut s, r.g.cx.realtime)
         if ran {
-            r.note()
-            if r.g.log.len() > 0 { std.sys.Stdio.write_out(plain(r.g.log))? }
+            r.note(now)
+            if r.g.log.len() > 0 {
+                let text: str = plain(r.g.log)
+                if r.server { r.note_console(text) }
+                std.sys.Stdio.write_out(text)?
+            }
         }
         let took: f64 = (std.sys.Clock.now() - begun).to_f64() / 1.0e9 * speed - now
         if took > slowest { slowest = took }
+        if r.g.cl.cls.signon == 4 { played = true }
+        if played && r.g.cl.cls.state != .Connected && args.contains("-once") { break }
         let _ = qooked.gamedir.serve(mut r.g, mut setup)
     }
+    r.leave(last)
     r.g.shutdown()
     net.pump(mut r.g.net, mut s, r.g.cx.realtime)
     s.close()
@@ -118,6 +147,21 @@ priv fn save(path: str, out: std.bytes.Bytes) needs { std.sys.Fs } fails { std.s
     let data: Vec<u8> = []
     data.push_bytes(out.view_of())
     std.sys.Fs.write(path, data)?
+}
+
+/// Whether the script can go on after a line `players N MAP`: what it said before is done, and so many are in the game there. A player
+/// counts the names on his list once he is in the game himself. Everybody is called "unconnected" until he has said his name, shortly
+/// before he comes in.
+priv fn Run.together(r: Run, line: str) -> bool {
+    let a: q.Args = q.tokenize(line)
+    if !r.g.cx.cmd.text.is_empty() { return false }
+    let n: i32 = 0
+    if r.server {
+        if r.g.sv.name == a.at(2) { for c in r.g.sv.clients { if c.active && c.spawned { n += 1 } } }
+    } else if r.g.cl.cls.signon == 4 && r.g.cl.st.mapname == a.at(2) {
+        for s in r.g.cl.st.scores { if !s.name.is_empty() && s.name != "unconnected" { n += 1 } }
+    }
+    n >= q.atoi(a.at(1))
 }
 
 /// Turns to the nearest player in sight.
@@ -159,15 +203,15 @@ priv fn turn(mut b: std.bytes.Bytes, v: q.Vec3) {
     for i in 0..2 { b.push_byte(' '); hex(mut b, v.at(i)) }
 }
 
-priv fn Run.note(mut r: Run) {
-    if r.server { r.note_server() } else { r.note_client() }
+priv fn Run.note(mut r: Run, now: f64) {
+    if r.server { r.note_server() } else { r.note_client(now) }
     if r.g.dedicated { return }
     if r.g.cl.cls.signon != 4 { return }
     for s in r.g.sounds {
         if s is .Start { ent, channel, name, org, .. } {
             put(mut r.out, 'N', r.g.cl.st.mtime[0].to_f32(), [ent, channel])
             place(mut r.out, org)
-            r.out.push_str(" $name\n")
+            r.out.push_str(" ${name.replace("\n", " ")}\n")
         }
     }
     if !r.smooth { return }
@@ -189,14 +233,29 @@ priv fn Run.note_server(mut r: Run) {
         put(mut r.out, 'M', t, [r.g.sv.protocol, r.g.sv.maxclients.to_i32()])
         r.out.push_str(" ${r.map}\n")
     }
-    if t == r.st { return }
+    if t != r.st { r.noted.clear(); r.paused = false }
+    else if !r.paused {
+        r.paused = true
+        put(mut r.out, 'Z', t, [])
+        r.out.push_byte('\n')
+    }
     r.st = t
     for i in 0..r.g.sv.clients.len() {
         let c: u32 = i.to_u32()
         let on: bool = r.g.sv.clients[i].active
         let e: u32 = c + 1
         r.tell_player(t, i, r.g.sv.clients[i].old_frags, r.g.sv.clients[i].colors, if on { r.g.sv.clients[i].name.clone() } else { "" })
-        if !on || !r.g.sv.clients[i].spawned { continue }
+        let now: u8 = if !on { 0 } else if !r.g.sv.clients[i].spawned { 1 } else { 2 }
+        if r.noted.len() <= i { r.noted.push(0) }
+        // Players come and go in a pause too.
+        if r.noted[i] == now { continue }
+        r.noted[i] = now
+        if now == 0 { continue }
+        if now == 1 {
+            put(mut r.out, 'W', t, [c.to_i32()])
+            r.out.push_byte('\n')
+            continue
+        }
         let v: [i32; 19] = [0; 19]
         v[0] = c.to_i32()
         let cells: [u32; 11] = [progs.E_FRAGS, progs.E_HEALTH, progs.E_ARMORVALUE, progs.E_ITEMS, progs.E_WEAPON, progs.E_CURRENTAMMO,
@@ -217,7 +276,7 @@ priv fn Run.note_server(mut r: Run) {
     }
 }
 
-priv fn Run.note_client(mut r: Run) {
+priv fn Run.note_client(mut r: Run, now: f64) {
     if r.g.cl.cls.signon != 4 { r.map = ""; return }
     let t: f32 = r.g.cl.st.mtime[0].to_f32()
     if r.map.is_empty() {
@@ -228,6 +287,7 @@ priv fn Run.note_client(mut r: Run) {
     }
     if t == r.ct { return }
     r.ct = t
+    r.heard = now
     for i in 0..r.g.cl.st.scores.len() {
         let name: str = r.g.cl.st.scores[i].name.clone()
         r.tell_player(t, i, r.g.cl.st.scores[i].frags, r.g.cl.st.scores[i].colors, name)
@@ -247,8 +307,28 @@ priv fn Run.note_client(mut r: Run) {
     }
 }
 
+/// `text` is what the console of this server has just said.
+priv fn Run.note_console(mut r: Run, text: str) {
+    for line in text.lines() {
+        put(mut r.out, 'T', r.st, [])
+        r.out.push_str(" $line\n")
+    }
+}
+
+/// The player goes.
+priv fn Run.leave(mut r: Run, now: f64) {
+    if r.server || r.map.is_empty() { return }
+    put(mut r.out, 'Q', r.ct, [((now - r.heard) * 1000.0).to_i32()])
+    r.out.push_byte('\n')
+}
+
+priv fn Run.stood_still(mut r: Run, seconds: f64) {
+    put(mut r.out, 'H', if r.server { r.st } else { r.ct }, [(seconds * 1000.0).to_i32()])
+    r.out.push_byte('\n')
+}
+
 priv fn Run.tell_player(mut r: Run, t: f32, slot: u64, frags: i32, colors: i32, name: str) {
-    let line: str = if name.is_empty() { "-" } else { "$frags $colors $name" }
+    let line: str = if name.is_empty() { "-" } else { "$frags $colors $name".replace("\n", " ") }
     while r.told.len() <= slot { r.told.push("-") }
     if r.told[slot] == line { return }
     r.told[slot] = line.clone()

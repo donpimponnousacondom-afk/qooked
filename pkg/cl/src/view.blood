@@ -19,6 +19,8 @@ pub struct ViewState {
     pub angles: q.Vec3 = q.Vec3 {}
     pub gun_org: q.Vec3 = q.Vec3 {}
     pub gun_angles: q.Vec3 = q.Vec3 {}
+    /// Where the player looked then. In a pause the keys still turn `cl.viewangles`.
+    pub aim: q.Vec3 = q.Vec3 {}
     pub have_view: bool = false
     /// The client forgot its state: a new map, or the same one again.
     pub fresh: bool = true
@@ -49,7 +51,13 @@ pub struct ViewState {
     pub last_time: f64 = 0.0
     pub last_mode: i32 = -1
     pub cut: bool = true
+    /// The player's own body in the last frame. `.None`: it was not there.
+    pub body: Option<Stand> = .None
 }
+
+/// The player's own body: where he was and looked, how far behind him it stood, how far its gun reached, and whether he was dead.
+@derive(Copy)
+pub struct Stand { pub org: q.Vec3, pub ahead: q.Vec3, pub back: f32, pub reach: f32, pub dead: bool }
 
 /// V_CalcRoll: leaning into sideways movement.
 pub fn calc_roll(cx: q.Ctx, angles: q.Vec3, velocity: q.Vec3) -> f32 {
@@ -297,6 +305,7 @@ priv fn player_view(mut cx: q.Ctx, mut c: Client) {
     // It keeps these angles: `damage` measures the next hit against them, before the server's next angles arrive.
     let own: i32 = c.st.viewentity
     if own >= 0 && own.to_u64() < c.ents.len() { c.ents[own.to_u64()].angles = body }
+    c.v.aim = finite_or(c.st.viewangles, q.Vec3 {})
     let bob: f32 = calc_bob(cx, c.st.time, c.st.velocity)
 
     // 1/32 more, so that the eye never lies exactly on the surface of water.
