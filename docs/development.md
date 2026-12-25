@@ -69,7 +69,7 @@ Tests live beside the code in files that end in `_tests.blood`. CI runs them in 
 
 ```sh
 tools/ci/tests.sh --list       # which packages are in which group
-tools/ci/tests.sh server       # one group, compiled anew
+tools/ci/tests.sh server       # one group, compiled anew. Several names run one after the other
 ```
 
 - They read the game data through the link `data`. A missing file fails a test; it never skips it.
@@ -91,6 +91,16 @@ Larger checks play whole games. CI runs all of them except the last on every pus
 | `build/soak --minutes 60` | a player who presses keys at random, for an hour of game time on each map: does it crash, hang or eat memory? That takes half a minute a map. `--map lq_e1m1` plays only one |
 
 `soak` is a program of its own: `blood build qooked.soak.main --release -o build/soak`. The top of `app/src/soak.blood` lists what else it can do.
+
+### What CI does with them
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs all this for every pull request and every push to `main`, on 20 computers at once. For a branch without a pull request: `gh workflow run ci.yml --ref BRANCH`. No job waits for another, so the longest one decides how long it takes. If you change something there, keep it so:
+
+- **Long checks are cut into parts.** `PART=2/4 tools/mpcheck.sh` plays the second quarter of the network games. They run in real time, so only more computers make them faster. `tools/play-check.sh --list` names the parts of the play with real keys, and `tools/ci/tests.sh scenes` runs the tests with `@tag("scenes")`, which draw whole maps and take long.
+- **Nothing gets lost by that.** `tools/ci/complete.sh`, which `tools/ci/lint.sh` calls, compares the lists in the workflow with what there is. A group, a game or a part that no job runs is an error, and so is one that runs twice.
+- **What a job needs comes side by side.** `tools/ci/together.sh` installs packages, compiles the shaders and builds the program at the same time. But only one Blood command at a time.
+- **Nothing that Blood compiled is ever kept**, because of the bug above. Only downloads, Ubuntu's packages and SDL3 come out of a cache.
+- **Only a release may leave tests out**, and only if the same files have passed all of them before. `tools/ci/proven.sh` says what counts as a proof.
 
 ## Playing without a window
 
@@ -139,6 +149,7 @@ Whole network games, with players and servers of both programs in one game:
 export DATA=~/.cache/qooked/librequake/full
 tools/mpcheck.sh --list                              # the names of the games
 tools/mpcheck.sh mix saw                             # some of them; all of them without a name
+PART=2/4 tools/mpcheck.sh                            # the second quarter of them all, as CI does
 ```
 
 And for single parts:

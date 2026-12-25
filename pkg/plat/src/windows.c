@@ -114,8 +114,8 @@ static HANDLE copy_to(HANDLE to) {
     return NULL;
 }
 
-/* What the server said last still has to arrive in the file or the pipe. The program calls this at its end, for a program in Blood ends on
- * Windows without the functions that atexit() was given. */
+/* What the server said last still has to arrive in the file or the pipe. The program calls this at every end, for std.sys.Process.exit does
+ * without the functions that atexit() was given. */
 void plat_finish(void) {
     if (!ending) return;
     SetEvent(ending);

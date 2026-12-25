@@ -14,7 +14,7 @@ files="LICENSE Makefile cmdlib.h comprout.c decomp.c execloop.h gui.h hash.c has
 pr_edict.c pr_exec.c pr_multi.c pr_x86.c progsint.h progslib.h progtype.h qcc.h qcc_cmdlib.c qcc_pr_comp.c qcc_pr_lex.c
 qccguistuff.c qccmain.c qcctui.c qcd.h qcd_main.c qcdecomp.c"
 for f in $files; do
-    [ -s "$src/$f" ] || curl -fsS -m 60 --retry 2 -o "$src/$f" \
+    [ -s "$src/$f" ] || curl -fsS -m 60 --retry 6 -o "$src/$f" \
         "https://raw.githubusercontent.com/fte-team/fteqw/$commit/engine/qclib/$f"
 done
 cc=${CC:-cc}

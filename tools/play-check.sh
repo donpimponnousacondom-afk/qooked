@@ -1,7 +1,7 @@
 #!/bin/bash
 # Plays Qooked the way a person does, with real keys on a private X display, and says what went wrong.
 #
-#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|mode|restart|window|late|fresh]...
+#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|slots|mode|restart|window|late|fresh]...
 #
 # Side by side, by default the first three:
 #   play   the menu, a new game, walking, shooting, the chainsaw, saving, loading, the console, another map, window sizes,
@@ -9,7 +9,8 @@
 #          then a second start: the settings are still there, and SIGTERM
 #   net    a dedicated server on the terminal and a player who joins it
 #   bare   without display, sound, Vulkan and game data, and the words for wrong options
-#   menus  key bindings, video settings, slots, the next level, a demo, quitting by menu
+#   menus  key bindings, video settings, quitting by menu
+#   slots  saving and loading by menu, the next level, a demo
 #   mode   ULTRAQOOKED from both menus: its songs over death and new levels, saved games, a demo, and a normal game after it
 #   restart  a new renderer in the middle of a game
 #   window a window that is dragged, hidden and brought back, rays off and on, and quitting in the middle of loading
@@ -19,13 +20,15 @@
 # It goes on after a failed step and counts what went wrong, so a value may well come from a command that failed.
 # shellcheck disable=SC2155,SC2164,SC2206
 set -u
+known=(play net bare menus slots mode restart window late fresh)
+if [ "${1:-}" = --list ]; then printf '%s\n' "${known[@]}"; exit 0; fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(mkdir -p "$1" && cd "$1" && pwd)
 shift
 parts=("$@")
 [ $# -gt 0 ] || parts=(play net bare)
 for part in "${parts[@]}"; do
-  case $part in play | net | bare | menus | mode | restart | window | late | fresh) ;; *) echo "play-check: there is no part $part" >&2; exit 64 ;; esac
+  case " ${known[*]} " in *" $part "*) ;; *) echo "play-check: there is no part $part" >&2; exit 64 ;; esac
 done
 bin=$root/build/qooked
 export QOOKED_DATA=${QOOKED_DATA:-$(readlink -f "$root/data/../full" 2>/dev/null)}
@@ -39,8 +42,8 @@ map=${MAP:-lq_e1m1}   # e1m1 with the data of the original
 pids=() bad=0
 stop() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; kill -CONT "$p" 2>/dev/null; done; }   # one that is asleep has to wake up to hear it
 trap stop EXIT
-wrong() { echo "WRONG ($part): $*"; bad=1; }
-ok() { echo "ok ($part): $*"; }
+wrong() { echo "WRONG ($part, $SECONDS s): $*"; bad=1; }
+ok() { echo "ok ($part, $SECONDS s): $*"; }
 xd() { timeout 5 xdotool "$@"; sleep 0.12; }
 
 desk() { # NUMBER: a private screen with a window manager
@@ -246,15 +249,22 @@ sized() { # WIDTHxHEIGHT: until the window has that size
   wrong "the window is $(size) instead of $1"
   return 1
 }
-menus() { # what the first part leaves out, on a map from the command line
+on_map() { # SCREEN: a new player on a map from the command line
   export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
   rm -rf "$here/data"; mkdir -p "$(game)"
   printf 'r_quality "0"\nvid_vsync "0"\nvid_width "480"\nvid_height "270"\n' > "$(game)/config.cfg"
-  desk 484
-  start menus -condebug --validate +map "$map"
-  window || return
-  await 'Using protocol' 60 || return
-  save 240 || return; snap 01_level                  # a game that can be saved is one that is drawn
+  desk "$1"
+  start "$part" -condebug --validate +map "$map"
+  window && await 'Using protocol' 60 && save 240 || return   # a game that can be saved is one that is drawn
+  snap 01_level
+}
+by_menu() { # it ends as the menu says
+  xd key Home; xd key Up; xd key Return; sleep 1.5; snap "$1"; xd key Left; xd key Return
+  finish 0
+  quiet
+}
+menus() { # what the first part leaves out: the options
+  on_map 484 || return
   keys Escape Down Down Return; sleep 1; snap 02_options
   keys Down Down Down Down Down Down Return; sleep 1; snap 03_controls
   xd key Return; sleep 1; keys k; snap 04_key_bound          # the first command gets the key K
@@ -265,22 +275,25 @@ menus() { # what the first part leaves out, on a map from the command line
   keys Down Right; sleep 0.5; snap 08_vsync
   keys Escape Down Return Right; sleep 3; snap 09_quality_medium
   keys Left; keys Escape Escape Escape; sleep 1; snap 10_back_in_game
+  keys Escape
+  by_menu 11_quit
+  grep -q 'vid_width "640"' "$(game)/config.cfg" && ok "the menu's size is in config.cfg" || wrong "config.cfg: $(grep vid_ "$(game)/config.cfg" | tr '\n' ' ')"
+  grep -qi '^bind "k"' "$(game)/config.cfg" && ok "$(grep -i '^bind "k"' "$(game)/config.cfg")" || wrong "the key K is not bound"
+}
+slots() { # and the saved games, the next level, a demo
+  on_map 489 || return
   keys F2; keys Down Down Return; await 'Saving game to .*s2' 20 && sleep 1; local at=$(saved origin)
   xd keydown w; sleep 2; xd keyup w; tick
   keys F2; keys Down Return; await 'Saving game to .*s3|Saving game to .*s1' 20; sleep 1
   [ "$at" != "$(saved origin)" ] && ok "two slots, at $at and $(saved origin)" || wrong "both slots are at $at"
-  keys F3; sleep 1; snap 11_load_page
+  keys F3; sleep 1; snap 02_load_page
   xd key Home; keys Down Down Return; await 'Loading game from .*s2' 20; await 'Using protocol' 20; sleep 1
   save 30; [ "$at" = "$(saved origin)" ] && ok "slot 2 brings the player back" || wrong "slot 2 leads to $(saved origin) instead of $at"
-  enter 'changelevel lq_e1m2'; await 'Using protocol' 40; save 40; tick; tick; snap 12_next_level
-  enter 'playdemo demo1'; await 'Playing demo from demo1' 20; await 'Using protocol' 40; tick; sleep 2; tick; snap 13_demo
+  enter 'changelevel lq_e1m2'; await 'Using protocol' 40; save 40; tick; tick; snap 03_next_level
+  enter 'playdemo demo1'; await 'Playing demo from demo1' 20; await 'Using protocol' 40; tick; sleep 2; tick; snap 04_demo
   enter 'stopdemo'; tick                             # there is nothing behind the console now
-  keys Escape; sleep 1; snap 14_menu
-  xd key Home; xd key Up; xd key Return; sleep 1.5; snap 15_quit; xd key Left; xd key Return
-  finish 0
-  quiet
-  grep -q 'vid_width "640"' "$(game)/config.cfg" && ok "the menu's size is in config.cfg" || wrong "config.cfg: $(grep vid_ "$(game)/config.cfg" | tr '\n' ' ')"
-  grep -qi '^bind "k"' "$(game)/config.cfg" && ok "$(grep -i '^bind "k"' "$(game)/config.cfg")" || wrong "the key K is not bound"
+  keys Escape; sleep 1; snap 05_menu
+  by_menu 06_quit
 }
 
 titles() { grep -c '^ULTRAQOOKED' "$log"; }

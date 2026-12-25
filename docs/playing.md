@@ -388,7 +388,7 @@ map lqdm1
 
 The page Start Game shows the address that others in your network can type. `status` in the console says it too, and who plays.
 
-**Join:** Online, Join Game. "Search for local games" finds games in your network. If it finds none, or the game is elsewhere, type the address under "Join game at", or `connect 192.0.2.7` in the console. `slist` searches there.
+**Join:** Online, Join Game. "Search for local games" finds games in your network. It asks the addresses that differ from yours only in the last number, so in a large network it may miss some. If it finds none, or the game is elsewhere, type the address under "Join game at", or `connect 192.0.2.7` in the console. `slist` searches there.
 
 **In the game:** `say hello` or the key T talks to all, `say_team` to your team. The one who runs the server can `kick NAME`, or `ban 192.0.2.7` to keep an address out.
 

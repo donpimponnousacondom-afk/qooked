@@ -1,4 +1,6 @@
-# What every push and every pull request must pass. The jobs run side by side, so the slowest decides how long it takes.
+# What every push and every pull request must pass. The jobs run side by side and wait for nobody, so the slowest decides how long it takes:
+# the long checks are cut into parts, and what a job needs is installed and built side by side. There are 20 jobs, for GitHub promises a
+# free account no more at once. tools/ci/complete.sh, which lint.sh calls, makes sure that no part of a check is forgotten.
 # The same commands work on your computer, see docs/development.md. This is all for Linux; Windows is on the roadmap, and
 # windows.yml runs the tests there and builds trial versions.
 name: CI
@@ -6,7 +8,13 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_call: # a release runs the same tests first
+  workflow_dispatch: # any branch, by hand
+  workflow_call: # a release runs the same tests
+    inputs:
+      skip-if-proven:
+        description: Run nothing if these very files have passed all of this before
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -18,10 +26,38 @@ defaults:
 env:
   # Compile everything anew. After a small change Blood 0.0.22 can link the old code (anomalyco/blood#2519).
   BLOOD_QUERY_V2_COLD: 1
+  # A checkout that crawls is cut off after 15 seconds and tried again, up to three times. One took 224 seconds instead of 2.
+  GIT_HTTP_LOW_SPEED_LIMIT: 500000
+  GIT_HTTP_LOW_SPEED_TIME: 15
 
 jobs:
+  # Only for a workflow that asks for it. tools/ci/proven.sh says what counts as a proof. If it finds none, or fails, all jobs run.
+  proven:
+    name: Has it passed already?
+    if: inputs.skip-if-proven
+    continue-on-error: true
+    permissions: { contents: read, actions: read }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs: { run: "${{ steps.find.outputs.run }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Look for a run that passed with these files
+        id: find
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          # A rehearsal of a release counts as well, if it has run all of these tests itself. It always leaves out the last two.
+          run=$(tools/ci/proven.sh find ci "Has it passed already?" "Draft the release" "Pack and window differ")
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ -n "$run" ]; then
+            echo "These files have passed all tests in [run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   check:
     name: Types, scripts, workflows
+    needs: proven
+    if: ${{ !cancelled() && !needs.proven.outputs.run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -45,20 +81,19 @@ jobs:
               sed -E 's/^ *([0-9]+) (.*)$/| \2 | \1 |/'
           } >> "$GITHUB_STEP_SUMMARY"
           cat lint.txt
-
-  sdl3:
-    name: SDL3
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: ./.github/actions/setup
-        with: { blood: "false", sdl: "true" }
+      # If all jobs of this run pass, a release of the same files does not have to test them again.
+      - name: Say which files these are
+        id: files
+        run: |
+          echo "name=$(tools/ci/proven.sh name ci)" >> "$GITHUB_OUTPUT"
+          git log -1 --format='%H, files %T' > files.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "${{ steps.files.outputs.name }}", path: files.txt, overwrite: true, retention-days: 14 }
 
   native:
     name: Shaders, C and QuakeC
-    needs: sdl3
+    needs: proven
+    if: ${{ !cancelled() && !needs.proven.outputs.run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -74,6 +109,11 @@ jobs:
           git diff --exit-code --stat -- pkg/gpu/test
       - name: C without a single warning
         run: tools/ci/c-warnings.sh
+      # The server with these 28 files is sometimes too busy. The script checks them also when they come out of the cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/qcc/src
+          key: qcc-source-${{ hashFiles('tools/deps/qcc.sh') }}
       # The compiled game code is part of the repository, so nobody needs the compiler. It has to belong to its sources.
       - name: The game code in the repository is what qc/ gives
         run: |
@@ -81,42 +121,44 @@ jobs:
           git diff --exit-code --stat -- assets/qooked/progs.dat
 
   test:
-    name: Test ${{ matrix.group }}
-    needs: sdl3
+    name: "Test ${{ matrix.groups }}"
+    needs: proven
+    if: ${{ !cancelled() && !needs.proven.outputs.run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         # Which packages these are stands in tools/ci/tests.sh. `rest` is what no other group names.
-        include:
-          - { group: base, sdl: "false", vulkan: "false" }
-          - { group: server, sdl: "false", vulkan: "false" }
-          - { group: client, sdl: "false", vulkan: "false" }
-          - { group: front, sdl: "false", vulkan: "false" }
-          - { group: host, sdl: "true", vulkan: "false" }
-          - { group: vulkan, sdl: "false", vulkan: "true" }
-          - { group: rest, sdl: "true", vulkan: "true" }
+        groups: [base client server, front host, rest, scenes, vulkan]
+    env:
+      VULKAN: ${{ contains(fromJSON('["rest", "scenes", "vulkan"]'), matrix.groups) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - uses: ./.github/actions/packages
+        if: env.VULKAN == 'true'
+        with: { sets: lavapipe }
       - uses: ./.github/actions/setup
-        with: { data: "true", sdl: "${{ matrix.sdl }}", vulkan: "${{ matrix.vulkan }}", lavapipe: "${{ matrix.vulkan }}" }
-      - name: Compile the shaders
-        if: matrix.vulkan == 'true'
-        run: tools/shaders.sh
+        with: { data: "true", sdl: "true", vulkan: "${{ env.VULKAN }}" }
+      - name: Install lavapipe, compile the shaders
+        if: env.VULKAN == 'true'
+        run: tools/ci/together.sh 'tools/ci/apt.sh wait lavapipe' tools/shaders.sh
       - name: Test
+        env: { GROUPS_HERE: "${{ matrix.groups }}" }
         run: |
           mkdir -p build/logs
-          tools/ci/tests.sh ${{ matrix.group }} 2>&1 | tee build/logs/test.txt
+          read -ra groups <<< "$GROUPS_HERE"
+          tools/ci/tests.sh "${groups[@]}" 2>&1 | tee build/logs/test.txt
       - name: Keep the log
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: "log-${{ matrix.group }}", path: build/logs, retention-days: 7 }
+        with: { name: "log ${{ matrix.groups }}", path: build/logs, retention-days: 7 }
 
   play:
     name: Play as the C program does
-    needs: sdl3
+    needs: proven
+    if: ${{ !cancelled() && !needs.proven.outputs.run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -139,49 +181,67 @@ jobs:
           build/soak --campaign --basedir ~/.cache/qooked/librequake/full
 
   network:
-    name: Network games with QuakeSpasm
-    needs: sdl3
+    name: "Network games with QuakeSpasm, ${{ matrix.games }}"
+    needs: proven
+    if: ${{ !cancelled() && !needs.proven.outputs.run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The games run in real time. These are quarters of all, about equally long.
+        games: [1/4, 2/4, 3/4, 4/4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - uses: ./.github/actions/packages
+        with: { sets: gl }
       - uses: ./.github/actions/setup
         with: { data: "true", sdl: "true", vulkan: "true" }
-      - name: Fetch QuakeSpasm's source
+      - name: Build both programs, QuakeSpasm from its source
+        env: { QUAKESPASM: 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f }
         run: |
-          sudo apt-get -qy --no-install-recommends install libgl-dev   # headers only, the server draws nothing
-          git init -q build/quakespasm
-          git -C build/quakespasm fetch -q --depth 1 https://github.com/sezero/quakespasm 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f
-          git -C build/quakespasm checkout -q FETCH_HEAD
+          mkdir -p build/mpcheck
+          # Of OpenGL only the headers: the server draws nothing.
+          tools/ci/together.sh 'blood build --release qooked.mp.main -o build/mpcheck/mp' '
+            tools/ci/apt.sh wait gl
+            git init -q build/quakespasm
+            for _ in 1 2 3; do git -C build/quakespasm fetch -q --depth 1 https://github.com/sezero/quakespasm "$QUAKESPASM" && break; sleep 10; done
+            git -C build/quakespasm checkout -q FETCH_HEAD
+            tools/mpcheck/build.sh'
       - name: Both programs as server and as players
+        env:
+          PART: ${{ matrix.games }}
+          MP: ${{ github.workspace }}/build/mpcheck/mp
+          MPREF: ${{ github.workspace }}/build/mpcheck/mpref
         run: DATA=~/.cache/qooked/librequake/full tools/ci/network.sh build/network
       - name: Keep the logs, also when the second try of a game was good
         if: failure() || hashFiles('build/network/second.txt') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: log-network, path: build/network, retention-days: 7 }
+        with: { name: "log-network-${{ strategy.job-index }}", path: build/network, retention-days: 7 }
 
   keys:
     name: "Real keys in a window: ${{ matrix.parts }}"
-    needs: sdl3
+    needs: proven
+    if: ${{ !cancelled() && !needs.proven.outputs.run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         # tools/play-check.sh says what they do.
-        parts: [play, net bare, menus, mode, restart fresh, window late]
+        parts: [play, net bare, menus, slots, mode, restart fresh, window late]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - uses: ./.github/actions/packages
+        with: { sets: lavapipe desktop }
       - uses: ./.github/actions/setup
-        with: { data: "true", sdl: "true", vulkan: "true", lavapipe: "true" }
-      - name: Install a desktop
-        run: sudo apt-get -qy --no-install-recommends install xvfb xdotool openbox ffmpeg
-      - name: Build the game
+        with: { data: "true", sdl: "true", vulkan: "true" }
+      - name: Install a desktop and lavapipe, compile the shaders, build the game
         run: |
-          tools/shaders.sh
-          blood build qooked.main --release -o build/qooked
+          tools/ci/together.sh 'tools/ci/apt.sh wait lavapipe desktop' tools/shaders.sh \
+            'blood build qooked.main --release -o build/qooked'
       - name: Play
         env: { PARTS: "${{ matrix.parts }}" }
         run: |
@@ -202,17 +262,21 @@ jobs:
 
   draw:
     name: Draw with the CPU
+    needs: proven
+    if: ${{ !cancelled() && !needs.proven.outputs.run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - uses: ./.github/actions/packages
+        with: { sets: lavapipe }
       - uses: ./.github/actions/setup
-        with: { data: "true", sdl: "true", vulkan: "true", lavapipe: "true" }
-      - name: Compile the shaders
-        run: tools/shaders.sh
-      - name: Build the program that draws a game into files
-        run: blood build qooked.film.main --release -o build/film
+        with: { data: "true", sdl: "true", vulkan: "true" }
+      - name: Install lavapipe, compile the shaders, build the program that draws a game into files
+        run: |
+          tools/ci/together.sh 'tools/ci/apt.sh wait lavapipe' tools/shaders.sh \
+            'blood build qooked.film.main --release -o build/film'
       # Any message of the validation layer ends it with an error, and so does a layer that is not there.
       - name: Draw, with the validation layer
         run: |

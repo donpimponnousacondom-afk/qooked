@@ -7,6 +7,7 @@
 # beside the including file and in SRC. Only what changed is compiled again, with everything that includes it; -f compiles all.
 # A shader that includes rays.glsl is compiled twice: with RAYS defined for cards that trace rays, and as NAME.comp.norays.spv
 # for the others. The game reads the .spv files from its game folder; git ignores them. Fetches the tools on the first run.
+# As many shaders at once as the computer has processors, or JOBS=<number>.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 force=
@@ -44,44 +45,49 @@ compile() { # FILE OUT [DEFINES...]
   "$tools/bin/glslang" "${flags[@]}" "$@" -I"$src" -I"$(dirname "$f")" "$f" -o "$tmp" &&
     "$tools/bin/spirv-val" --target-env vulkan1.3 --scalar-block-layout "$tmp" && mv "$tmp" "$to"
 }
+one() { # NUMBER FILE: its line for $sums goes to $work/NUMBER.sum, and only if all went well
+  local f=$2 rel=${2#"$src"/} hash spv tmp=$work/$1.spv
+  spv=$out/$rel.spv
+  hash=$(stamp "$f")
+  if [ -z "$force" ] && [ -f "$spv" ] && grep -qxF "$hash  $rel" "$sums"; then echo "$hash  $rel" > "$work/$1.sum"; return; fi
+  mkdir -p "$(dirname "$spv")"
+  seen=()
+  walk "$f"
+  if [ -n "${seen[$src/rays.glsl]:-}" ]; then
+    compile "$f" "$spv" -DRAYS=1 && compile "$f" "${spv%.spv}.norays.spv" || return
+  else
+    compile "$f" "$spv" || return
+  fi
+  echo made > "$work/$1.made"
+  echo "$hash  $rel" > "$work/$1.sum"
+}
 
 flags=(-V --target-env vulkan1.3 --target-env spirv1.6 --quiet)
 sums=$out/sources.sha256   # shader, hash of its sources
 touch "$sums"
-tmp=$out/.tmp.$$.spv   # its own name for every run: two at once must not mix their results
-new=$(mktemp "$out/.sums.XXXXXX")
-trap 'rm -f "$new" "$tmp"' EXIT
-bad=0 made=0 all=0
-while IFS= read -r -d '' f; do
-  rel=${f#"$src"/}
-  spv=$out/$rel.spv
-  hash=$(stamp "$f")
-  all=$((all + 1))
-  if [ -z "$force" ] && [ -f "$spv" ] && grep -qxF "$hash  $rel" "$sums"; then echo "$hash  $rel" >> "$new"; continue; fi
-  mkdir -p "$(dirname "$spv")"
-  ok=1 seen=()
-  walk "$f"
-  if [ -n "${seen[$src/rays.glsl]:-}" ]; then
-    compile "$f" "$spv" -DRAYS=1 && compile "$f" "${spv%.spv}.norays.spv" || ok=
-  else
-    compile "$f" "$spv" || ok=
-  fi
-  if [ -n "$ok" ]; then
-    echo "$hash  $rel" >> "$new"
-    made=$((made + 1))
-  else
-    echo "shaders: $rel failed" >&2
-    bad=$((bad + 1))
-  fi
-done < <(find "$src" -type f \( -name '*.comp' -o -name '*.vert' -o -name '*.frag' \) -print0 | sort -z)
+work=$(mktemp -d "$out/.work.XXXXXX")   # its own for every run: two at once must not mix their results
+trap 'rm -rf "$work"' EXIT
+jobs=${JOBS:-$(nproc)}
+mapfile -d '' -t files < <(find "$src" -type f \( -name '*.comp' -o -name '*.vert' -o -name '*.frag' \) -print0 | sort -z)
+for i in "${!files[@]}"; do
+  if [ "$i" -ge "$jobs" ]; then wait -n || true; fi
+  one "$i" "${files[$i]}" &
+done
+wait
+bad=0 made=0
+for i in "${!files[@]}"; do
+  if [ -f "$work/$i.made" ]; then made=$((made + 1)); fi
+  if [ -f "$work/$i.sum" ]; then cat "$work/$i.sum" >> "$work/sums"
+  else echo "shaders: ${files[$i]#"$src"/} failed" >&2; bad=$((bad + 1)); fi
+done
 
 # Results of shaders that are gone.
 while IFS= read -r -d '' spv; do
   rel=${spv#"$out"/}
   name=${rel%.spv}
   [ -f "$src/${name%.norays}" ] || { echo "shaders: removing $rel, its source is gone" >&2; rm "$spv"; }
-done < <(find "$out" -type f -name '*.spv' ! -name '.tmp.spv' -print0)
-mv "$new" "$sums"
-chmod 644 "$sums"
-echo "shaders: $made of $all compiled, $bad failed"
+done < <(find "$out" -type f -name '*.spv' ! -path '*/.work.*' -print0)
+touch "$work/sums"
+mv "$work/sums" "$sums"
+echo "shaders: $made of ${#files[@]} compiled, $bad failed"
 [ "$bad" = 0 ]

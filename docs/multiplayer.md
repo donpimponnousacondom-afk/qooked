@@ -75,6 +75,10 @@ What Windows does differently, and why it does no harm here:
   millisecond.
 - Blood's `Poll` watches only sockets there, no console and no pipe. A thread in `pkg/plat/src/windows.c` waits for what is typed, so that
   the server need not.
+- Whoever writes into a console window has to wait while somebody marks text there, and after the key Pause. So the server writes only into
+  its log, and another thread copies the text into the window, and into the file or the pipe that it is led to.
+- When somebody signs out, Windows ends a program as soon as its windows have answered. Those of a console and of SDL answer at once. One
+  more, which nobody sees, keeps Windows waiting until the program has said goodbye and ended.
 
 ## Playing with people who have QuakeSpasm
 

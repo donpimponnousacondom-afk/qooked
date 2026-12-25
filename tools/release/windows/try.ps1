@@ -1,24 +1,38 @@
 # Starts the unpacked Qooked on a Windows computer without a graphics card, as a player does, and keeps what is to be seen.
 #
-#   tools/release/windows/try.ps1 -Part play|title|mode|net|server|window|errors|measure -Zip FILE -Out FOLDER [-Player FILE]
+#   tools/release/windows/try.ps1 -Part play|title|mode|net|join|server|window|errors|measure -Zip FILE -Out FOLDER [-Player FILE]
 #
 #   play     loads a map, takes a picture, saves, ends by itself; then a second start that has to keep the settings
 #   title    a double click without any options, closed with the X of the window
 #   mode     ULTRAQOOKED from the menu with real keys: does its song play, does the player hop, does a saved game know the mode?
-#   net      two games side by side: one lets others join from the menu, the other finds it there; then the same with a server
+#   net      two games side by side: one lets others join from the menu, the other finds it there
+#   join     the same with a server, twice; then a game goes on with its window minimized, until its player signs out of Windows
 #   server   that server (-dedicated): its window, its log, commands and text from and to files, its pace, and the ways to end it
 #   window   sizes and the whole screen with real keys, drawn larger by hand, maximized: does the window get what the settings say?
 #   errors   no game data, and no Vulkan: a message has to appear
 #   measure  measure.bat in a small window until the first level is in the report, for the others take very long without a card
 #
-# -Player is app/src/mp.blood, a player without a window, who comes in a second. Only `net` and `server` need it.
+# -Player is app/src/mp.blood, a player without a window, who comes in a second. Only `net`, `join` and `server` need it.
 #
 # Made for GitHub's runners: it registers Mesa's software driver for the whole computer, which needs an administrator.
-param([string]$Part, [string]$Zip, [string]$Out, [string]$Player)
+param([ValidateSet("play", "title", "mode", "net", "join", "server", "window", "errors", "measure")][string]$Part, [string]$Zip, [string]$Out, [string]$Player)
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory $Out -Force | Out-Null
 $Out = (Resolve-Path $Out).Path
 $work = Join-Path $env:RUNNER_TEMP "try"
+$tools = Join-Path $env:RUNNER_TEMP "try-tools"
+# What comes from others is fetched, checked and unpacked while the zip is.
+$fetch = if ($Part -notin "errors", "server") {
+    @("mesa", "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z", "13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c", "x64\vulkan_lvp.dll", "x64\lvp_icd.x86_64.json"),
+    @("loader", "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/VulkanRT-X64-1.4.370.0-Components.zip", "c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f", "*") |
+        ForEach-Object -AsJob -Parallel {
+            $ErrorActionPreference = "Stop"; $name, $url, $sha, $files = $_; $to = "$using:tools\$name"
+            New-Item -ItemType Directory $to -Force | Out-Null
+            Invoke-WebRequest $url -OutFile "$to\download" -MaximumRetryCount 5 -RetryIntervalSec 10
+            $got = (Get-FileHash "$to\download").Hash.ToLower(); if ($got -ne $sha) { throw "$url has checksum $got" }
+            7z x "$to\download" "-o$to" -y $files | Out-Null; if ($LASTEXITCODE) { throw "$url cannot be unpacked" }
+        }
+}
 Expand-Archive $Zip $work
 $game = (Get-ChildItem $work -Directory | Select-Object -First 1).FullName
 $exe = "$game\qooked.exe"
@@ -27,10 +41,6 @@ $script:bad = 0
 function Wrong($t) { Write-Host "::error::$t"; $script:bad = 1 }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
-function Get-Pinned($url, $sha, $to) {
-    Invoke-WebRequest $url -OutFile $to -MaximumRetryCount 5 -RetryIntervalSec 10
-    $got = (Get-FileHash $to).Hash.ToLower(); if ($got -ne $sha) { throw "$to has checksum $got" }
-}
 function Desktop($name) {
     $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -52,7 +62,7 @@ function Log($what) {
     else { Wrong "${what}: there is no qooked.log" }
 }
 
-if ($Part -in "mode", "net", "server", "window") {
+if ($Part -in "mode", "net", "join", "server", "window") {
     Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class Win {
@@ -132,7 +142,7 @@ function Await($g, $text, [int]$seconds) {
     }
     Wrong "$($g.Name) never said: $text"; return $false
 }
-if ($Part -in "net", "server") {
+if ($Part -in "net", "join", "server") {
     # The player's program needs the same library as the game.
     Copy-Item $Player, "$game\SDL3.dll" $work
     $mp = Join-Path $work (Split-Path $Player -Leaf)
@@ -172,11 +182,14 @@ function Sees($g, $n) {
     $text = "$($g.Name) saw player $n in motion in $moved messages, in $fast faster than in a normal game"
     if ($fast -ge 3) { Write-Host "ok  $text" } else { Wrong $text }
 }
-# A server from a .bat file with this line, after a double click. There is no other Qooked at that time.
+# A server from a .bat file with this line, after a double click. There is no other Qooked at that time. Each has a file of its own, for the
+# window of the server before may still read its file.
+$script:bats = 0
 function Start-Bat($line) {
-    Set-Content "$game\server.bat" $line; Start-Process "$game\server.bat" -WorkingDirectory $game; $p = $null
+    $script:bats++; $bat = "$game\server-$script:bats.bat"
+    Set-Content $bat $line; Start-Process $bat -WorkingDirectory $game; $p = $null
     for ($i = 0; $i -lt 150 -and !$p; $i++) { Start-Sleep -Milliseconds 200; $p = Get-Process qooked -ErrorAction SilentlyContinue }
-    if (!$p) { throw "server.bat starts nothing: $line" }
+    if (!$p) { throw "$bat starts nothing: $line" }
     $null = $p.Handle; Running "the server" $p "$home_\server.log"
 }
 # A server as a shortcut starts it, with nothing but a window of its own.
@@ -217,13 +230,11 @@ function Enter-Line($g, $text) {
     Key 0x0D 20
 }
 
-if ($Part -notin "errors", "server") {
-    Get-Pinned "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z" "13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c" "$work\mesa.7z"
-    Get-Pinned "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/VulkanRT-X64-1.4.370.0-Components.zip" "c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f" "$work\loader.zip"
-    7z x "$work\mesa.7z" "-o$work\mesa" -y | Out-Null; Expand-Archive "$work\loader.zip" "$work\loader"
-    Copy-Item (Get-ChildItem "$work\loader" -Recurse -Filter vulkan-1.dll | Where-Object FullName -match "x64" | Select-Object -First 1).FullName $game
+if ($fetch) {
+    Receive-Job $fetch -Wait; if ($fetch.State -ne "Completed") { throw "Mesa or the loader of Vulkan is not there" }
+    Copy-Item (Get-ChildItem "$tools\loader" -Recurse -Filter vulkan-1.dll | Where-Object FullName -match "x64" | Select-Object -First 1).FullName $game
     New-Item -Path HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Force | Out-Null
-    New-ItemProperty -Path HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Name "$work\mesa\x64\lvp_icd.x86_64.json" -Value 0 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Name "$tools\mesa\x64\lvp_icd.x86_64.json" -Value 0 -PropertyType DWord -Force | Out-Null
     $env:SDL_AUDIO_DRIVER = "dummy"
 }
 "vulkan-1.dll of the system: $(Test-Path C:\Windows\System32\vulkan-1.dll)"
@@ -234,7 +245,7 @@ if ($Part -eq "play") {
     $w = "wait;" * 20
     Set-Content "$home_\id1\autoexec.cfg" "alias w20 `"$w`"`nalias show `"w20;w20;w20;screenshot;wait;wait;impulse 1;w20;w20;screenshot;wait;wait;save try;wait;wait;sensitivity 7;toggleconsole;wait;quit`""
     $p = Start-Game -options "-window", "-width", "320", "-height", "200", "-condebug", "+r_quality", "0", "+map", "lq_e1m1", "+show"
-    foreach ($s in 10, 30) { Start-Sleep $s; if (!$p.HasExited) { Desktop "play-$s" } }
+    foreach ($s in 10, 30) { if (!$p.WaitForExit($s * 1000)) { Desktop "play-$s" } }
     Ends $p 150 0 "play"
     Log "play"
     Get-ChildItem $home_ -Recurse -File | Format-Table FullName, Length -AutoSize | Out-String -Width 200
@@ -290,7 +301,7 @@ if ($Part -eq "mode") {
     $text = "sound: {0:f1} s, peak {1:f2}, heard in {2} of {3} twentieths of a second" -f ($n / 96000), $peak, $loud, $all
     if ($peak -gt 0.1 -and $peak -le 1.0 -and $loud -gt 200) { "ok  $text" } else { Wrong "mode: $text" }
 }
-if ($Part -eq "net") {
+if ($Part -in "net", "join") {
     New-Item -ItemType Directory "$home_\id1" -Force | Out-Null
     Set-Content "$home_\id1\config.cfg" "r_quality `"0`"`nvid_vsync `"0`""
     Set-Content "$home_\id1\autoexec.cfg" @"
@@ -312,10 +323,12 @@ bind F9 "disconnect; maxplayers 4; ultraqooked 1; map lqdm1"
             if ((Lines $g "^tick") -eq $n) { Wrong "$($g.Name) does not listen to the keyboard"; return }
         }
     }
-    function Start-Window($name, [int]$x) {
-        $g = Start-Beside $name $exe @("-window", "-width", "320", "-height", "200", "+name", $name)
-        $null = Await $g "Using protocol" 90; Drawn $g.P 120
-        $null = [Win]::MoveWindow($g.P.MainWindowHandle, $x, 0, 336, 239, $true); $g
+    function Open($name) { Start-Beside $name $exe @("-window", "-width", "320", "-height", "200", "+name", $name) }
+    # Until it shows a picture at its place beside the other window. It gets there as soon as the program listens to Windows.
+    function Show($g, [int]$x) {
+        $null = Await $g "Using protocol" 90
+        for ($i = 0; $i -lt 100 -and $g.P.MainWindowHandle -eq [IntPtr]::Zero -and !$g.P.HasExited; $i++) { Start-Sleep -Milliseconds 100; $g.P.Refresh() }
+        $null = [Win]::MoveWindow($g.P.MainWindowHandle, $x, 0, 336, 239, $true); Drawn $g.P 120
     }
     # A program is in the game, and it is ULTRAQOOKED for it: only then it says the name of a song.
     function In-Game($g) { if (!(Await $g "Using protocol 999" 60) -or !(Await $g "^ULTRAQOOKED" 60)) { Stuck $g } }
@@ -344,37 +357,47 @@ bind F9 "disconnect; maxplayers 4; ultraqooked 1; map lqdm1"
         Wrong "$($g.Name) does not run"
     }
 
-    # Online, New Game: the mode, and from the first group of maps one back to the last, those for playing against each other.
-    $h = Start-Window "Host" 0
-    Keys $h $ESC, $FIRST, $DOWN, $ENTER, $FIRST, $DOWN, $ENTER, $FIRST, $DOWN, $RIGHT, $UP, $UP, $UP, $LEFT; Desktop "net-1-new-game"
-    Keys $h $FIRST, $ENTER; In-Game $h; Answers "lqdm1 1/8" 30
-    # The other program starts faster while this one draws nothing. Its game goes on at its pace, as it must. When Windows holds a program
-    # back whose window is minimized, there are only 10 messages in a second, and everybody else in the game stutters.
-    $null = [Win]::ShowWindow($h.P.MainWindowHandle, 6); $m = Start-Player "Counts" -seconds 12
-    $c = Start-Window "Guest" 340; Ends $m.P 60 0 "Counts"; $gaps = @(Gaps $m | Sort-Object); $half = $gaps[[int]($gaps.Count / 2)]
-    $text = "a game with its window minimized sends every {0:f0} ms ({1} messages)" -f $half, $gaps.Count
-    if ($half -and $half -lt 50) { "ok  $text" } else { Wrong $text }
-    Search-And-Join $c "net-2-list"; $null = Await $h "^Guest joined the server" 30; Answers "lqdm1 2/8" 10
-    $null = [Win]::ShowWindow($h.P.MainWindowHandle, 9)
-    # To a map where all begin in the same hall and look to its middle, so that they see each other.
-    Keys $h $F4; In-Game $h; In-Game $c; Answers "start 2/8" 10
-    Runs $c 2 $h; Desktop "net-3-next-map"; Runs $h 1 $c
-    Keys $c $F6; $null = Await $h "^Guest left the server" 30; Answers "start 1/8" 10
-    Keys $c $F7; In-Game $c; $null = Await $h "^Guest joined the server" 30; Answers "start 2/8" 10
-    $null = $h.P.CloseMainWindow(); Ends $h.P 60 0 "Host"; $null = Await $c "^Server disconnected" 30; Keys $c $F8; Desktop "net-4-host-is-gone"
-
-    # The same with a server, where a player without a window is already.
-    $s = Start-Server; $o = Start-Player "Other"; Answers "lqdm1 1/8" 10
-    Search-And-Join $c "net-5-server"; Answers "lqdm1 2/8" 10
-    Enter-Line $s "changelevel start"; In-Game $c; $null = Await $o "Using protocol 999" 30; Answers "start 2/8" 10
-    Runs $c 2 $c; Desktop "net-6-on-a-server"
-    $a = Place $c 1; for ($i = 0; $i -lt 3 -and ($b = Place $c 1) -eq $a; $i++) { }; if ($b -eq $a) { Wrong "Guest does not see Other run" }
-    Enter-Line $s "quit"; Ends $s.P 30 0 "the server"; Ends $o.P 30 0 "Other"; $null = Await $o "^Server disconnected" 5; Sees $o 2; $null = Await $c "^Server disconnected" 30
-    # Somebody signs out of Windows while another one plays in his game, and that one hears of it.
-    Keys $c $F9; In-Game $c; $o = Start-Player "Last"; $null = Await $c "^Last joined the server" 30; Desktop "net-7-signs-out"
-    [Win]::SignOut($c.P.Id); Ends $c.P 60 0 "Guest, signed out"; Ends $o.P 10 0 "Last"; $null = Await $o "^Server disconnected" 5
-    if (Get-ChildItem $home_ -Recurse -Filter *.new) { Wrong "net: a file could not be replaced" }
-    Copy-Item "$home_\server.log", "$home_\id1\config.cfg" $Out
+    if ($Part -eq "net") {
+        # Both at the same time, for the first picture takes long without a graphics card.
+        $h = Open "Host"; $c = Open "Guest"; Show $h 0; Show $c 340
+        # Online, New Game: the mode, and from the first group of maps one back to the last, those for playing against each other.
+        Keys $h $ESC, $FIRST, $DOWN, $ENTER, $FIRST, $DOWN, $ENTER, $FIRST, $DOWN, $RIGHT, $UP, $UP, $UP, $LEFT; Desktop "net-1-new-game"
+        Keys $h $FIRST, $ENTER; In-Game $h; Answers "lqdm1 1/8" 30
+        # The other one finds it also while its window is minimized.
+        $null = [Win]::ShowWindow($h.P.MainWindowHandle, 6)
+        Search-And-Join $c "net-2-list"; $null = Await $h "^Guest joined the server" 30; Answers "lqdm1 2/8" 10
+        $null = [Win]::ShowWindow($h.P.MainWindowHandle, 9)
+        # To a map where all begin in the same hall and look to its middle, so that they see each other.
+        Keys $h $F4; In-Game $h; In-Game $c; Answers "start 2/8" 10
+        Runs $c 2 $h; Desktop "net-3-next-map"; Runs $h 1 $c
+        Keys $c $F6; $null = Await $h "^Guest left the server" 30; Answers "start 1/8" 10
+        Keys $c $F7; In-Game $c; $null = Await $h "^Guest joined the server" 30; Answers "start 2/8" 10
+        $null = $h.P.CloseMainWindow(); Ends $h.P 60 0 "Host"; $null = Await $c "^Server disconnected" 30; Keys $c $F8; Desktop "net-4-host-is-gone"
+    } else {
+        # A server, where a player without a window is already.
+        $c = Open "Guest"; Show $c 340; $s = Start-Server; $o = Start-Player "Other"; Answers "lqdm1 1/8" 10
+        Search-And-Join $c "join-1-server"; Answers "lqdm1 2/8" 10
+        Enter-Line $s "changelevel start"; In-Game $c; $null = Await $o "Using protocol 999" 30; Answers "start 2/8" 10
+        Runs $c 2 $c; Desktop "join-2-on-a-server"
+        $a = Place $c 1; for ($i = 0; $i -lt 3 -and ($b = Place $c 1) -eq $a; $i++) { }; if ($b -eq $a) { Wrong "Guest does not see Other run" }
+        Enter-Line $s "quit"; Ends $s.P 30 0 "the server"; Ends $o.P 30 0 "Other"; $null = Await $o "^Server disconnected" 5; Sees $o 2; $null = Await $c "^Server disconnected" 30
+        # Whoever has lost his game finds the next one.
+        $s = Start-Server; Search-And-Join $c "join-3-next-server"; Answers "lqdm1 1/8" 10
+        Enter-Line $s "quit"; Ends $s.P 30 0 "the next server"; $null = Await $c "^Server disconnected" 30
+        # Now he lets others join. When Windows holds a program back whose window is minimized, there are only 10 messages in a second, and
+        # everybody else in the game stutters. It has to go on at its pace.
+        Keys $c $F9; In-Game $c; $null = [Win]::ShowWindow($c.P.MainWindowHandle, 6)
+        $m = Start-Player "Counts" -seconds 12; Ends $m.P 60 0 "Counts"; $gaps = @(Gaps $m | Sort-Object); $half = $gaps[[int]($gaps.Count / 2)]
+        $text = "a game with its window minimized sends every {0:f0} ms ({1} messages)" -f $half, $gaps.Count
+        if ($half -and $half -lt 50) { "ok  $text" } else { Wrong $text }
+        $null = [Win]::ShowWindow($c.P.MainWindowHandle, 9)
+        # Somebody signs out of Windows while another one plays in his game, and that one hears of it.
+        $o = Start-Player "Last"; $null = Await $c "^Last joined the server" 30; Desktop "join-4-signs-out"
+        [Win]::SignOut($c.P.Id); Ends $c.P 60 0 "Guest, signed out"; Ends $o.P 10 0 "Last"; $null = Await $o "^Server disconnected" 5
+        Copy-Item "$home_\server.log" $Out
+    }
+    if (Get-ChildItem $home_ -Recurse -Filter *.new) { Wrong "${Part}: a file could not be replaced" }
+    Copy-Item "$home_\id1\config.cfg" $Out
 }
 if ($Part -eq "server") {
     # What stands in the window of a server. Only a program that belongs to a console can read it, so this is done by another one.
@@ -404,16 +427,16 @@ public static class Con {
     }
     function Shown($g) { Start-Job $read -ArgumentList $g.P.Id | Receive-Job -Wait -AutoRemoveJob }
 
-    # The search asks the neighbours in the network, too, not only this computer. A second address of this computer plays one of them. It is
-    # on the card for containers, for that of the network outside would lose the address that it was given.
-    $card = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -match "vEthernet" -and $_.PrefixOrigin -eq "Manual" } | Select-Object -First 1
-    $next = $card.IPAddress -replace "\d+$", "251"; $null = New-NetIPAddress -InterfaceIndex $card.InterfaceIndex -IPAddress $next -PrefixLength $card.PrefixLength -SkipAsSource $true
-    for ($i = 0; $i -lt 100 -and (Get-NetIPAddress -IPAddress $next).AddressState -ne "Preferred"; $i++) { Start-Sleep -Milliseconds 200 }
-    $u = New-Object System.Net.Sockets.UdpClient (New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Parse($next)), 26000); $u.Client.ReceiveTimeout = 20000
+    # The search asks the neighbours in the network, too, not only this computer. So for a moment the computer is a neighbour of itself, with
+    # two more addresses. They belong to no card, for a card would lose the address that the network has given it.
+    $near = 1, 251 | ForEach-Object { "192.168.213.$_" }
+    foreach ($n in $near) { $null = New-NetIPAddress -InterfaceAlias "Loopback Pseudo-Interface 1" -IPAddress $n -PrefixLength 24 -PolicyStore ActiveStore }
+    for ($i = 0; $i -lt 100 -and @((Get-NetIPAddress -IPAddress $near).AddressState -ne "Preferred").Count; $i++) { Start-Sleep -Milliseconds 200 }
+    $u = New-Object System.Net.Sockets.UdpClient (New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Parse($near[1])), 26000); $u.Client.ReceiveTimeout = 20000
     Set-Content "$work\asks.txt" "0 slist"; $a = Start-Beside "Asks" $mp @("-basedir", "`"$game`"", "-script", "`"$work\asks.txt`"", "-time", "30")
     $from = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any), 0
-    try { $null = $u.Receive([ref]$from); "ok  the search asks $next" } catch { Wrong "the search does not ask $next" }
-    $u.Close(); $a.P.Kill(); Remove-NetIPAddress -IPAddress $next -Confirm:$false
+    try { $null = $u.Receive([ref]$from); "ok  the search asks $($near[1])" } catch { Wrong "the search does not ask $($near[1])" }
+    $u.Close(); $a.P.Kill(); Remove-NetIPAddress -IPAddress $near -Confirm:$false
 
     # The line that README-WINDOWS.txt gives for a file server.bat.
     $s = Start-Bat (Select-String "^ *(start qooked\.exe -dedicated.*)" "$game\README-WINDOWS.txt").Matches[0].Groups[1].Value; Answers "lqdm1 0/8" 60
@@ -428,14 +451,15 @@ public static class Con {
 
     # Two players come, one of them to the address that the window gives to others. They go along to a map where all begin in the same hall, so
     # that they see each other. One is killed: his place is free after a time, which is made short here, and the other goes on.
-    $s = Start-Server; $a = Start-Player "Stays"; $b = Start-Player "Killed" $address; Answers "lqdm1 2/8" 10
+    # The server goes before all other programs meanwhile, so that only its own pace counts, and not what else this computer has to do.
+    $s = Start-Server; $s.P.PriorityClass = "High"; $a = Start-Player "Stays"; $b = Start-Player "Killed" $address; Answers "lqdm1 2/8" 10
     Enter-Line $s "changelevel start"; $null = Await $a "Using protocol 999" 30; $null = Await $b "Using protocol 999" 30
     Enter-Line $s "net_messagetimeout 5"; Start-Sleep 3; $b.P.Kill(); Answers "start 1/8" 60
     if (Front $s.P) { Key 0x11, 0x43 }; Ends $s.P 30 0 "Ctrl+C"; Ends $a.P 30 0 "Stays"; $null = Await $a "^Server disconnected" 5; Sees $a 2
-    # By its own clock it has 20 turns in a second and sends as many messages. If it waits as Windows likes to, in steps of 16 ms, one in a
-    # hundred comes in time. Else it is nearly every one, and still one in ten on a computer that has more to do than it can.
+    # By its own clock it has 20 turns in a second and sends as many messages, so each comes 50 ms after the one before. If it waits as Windows
+    # likes to, in steps of 15.6 ms, nearly none does.
     $gaps = @(Gaps $a); $good = @($gaps | Where-Object { [Math]::Abs($_ - 50) -lt 1 }).Count; $text = "$good of $($gaps.Count) messages came 50 ms after the one before"
-    if ($gaps.Count -gt 100 -and $good -gt $gaps.Count / 20) { "ok  $text" } else { Wrong "the pace of the server: $text" }
+    if ($gaps.Count -gt 100 -and $good * 2 -gt $gaps.Count) { "ok  $text" } else { Wrong "the pace of the server: $text" }
 
     # A slip in the name of the map: the server says so and takes the map `start`. Commands come from a file, and after that from the window.
     Set-Content "$game\commands.txt" "echo This was in the file"; $s = Start-Bat "qooked.exe -dedicated 8 +map nowhere < commands.txt"
@@ -506,8 +530,11 @@ bind F7 "vid_width $($screen.Width); vid_height $($screen.Height); vid_fullscree
         $text = "${what}: $got after $ms ms, settings $has"
         if ($got -ne $size -or $has -ne $settings) { Wrong "$text, instead of $size and $settings" } else { "ok  $text" }
     }
-    # The first picture of a map takes long without a graphics card. Ask until the game answers.
-    for ($i = 0; $i -lt 90 -and (Said).Count -eq 0; $i++) { Key 0x71; Start-Sleep 1 }
+    # The first picture of a map takes up to 50 seconds without a graphics card, and meanwhile the game hears nothing. Before that it shows
+    # that it loads, and may answer once. So ask until it has answered three times, for 90 seconds at most.
+    $n = $times = 0
+    for ($i = 0; $i -lt 90 -and $times -lt 3 -and !$p.HasExited; $i++) { Key 0x71; Start-Sleep 1; if ((Said).Count -gt $n) { $n = (Said).Count; $times++ } }
+    "the game has answered $times times after $i seconds"
     Start-Sleep 2
     $F3, $F4, $F5, $F6, $F7, $ALT, $ENTER = 0x72, 0x73, 0x74, 0x75, 0x76, 0x12, 0x0D
     $all = "$($screen.Width)x$($screen.Height)"

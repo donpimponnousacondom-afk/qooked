@@ -7,18 +7,26 @@
 # LibreQuake. ID1 is the folder id1 of LibreQuake; with it there is a second archive, ...-librequake.tar.gz, ready to play.
 #
 #   BLOOD=FOLDER             the unpacked Blood release, for its licences; by default the folder of `blood`
-#   SOURCE_DATE_EPOCH=TIME   date of all files; by default that of the last commit, so the same input gives the same bytes
+#   SOURCE_DATE_EPOCH=TIME   date of all files; by default the day that CHANGELOG.md gives this version, or the newest day in it
+#   PLAIN=1                  leave the last step out: OUT/NAME.tar is, byte for byte, what is compressed in NAME.tar.gz
 #
+# The same input gives the same bytes, whatever the commit, the hour and the number of processors.
 # Run tools/shaders.sh, tools/deps/sdl3.sh and tools/get-skies.sh first. It works without the skies, and then says so.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 version=$1 program=$2 out=$3 id1=${4:-}
 blood=${BLOOD:-$(dirname "$(readlink -f "$(command -v blood)")")}
-when=${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct)}
 files=$root/tools/release/files
 sdl=$root/pkg/plat/.deps/sdl3/licenses
 id=org.qooked.Qooked
 stop() { echo "package.sh: $1" >&2; exit 1; }
+
+day=$(sed -nE "s/^## \[${version//./\\.}\] - ([0-9]{4}-[0-9]{2}-[0-9]{2})\$/\1/p" "$root/CHANGELOG.md")
+[ -n "$day" ] || day=$(sed -nE 's/^## \[.*\] - ([0-9]{4}-[0-9]{2}-[0-9]{2})$/\1/p' "$root/CHANGELOG.md" | sort | sed -n '$p')
+when=${SOURCE_DATE_EPOCH:-$(date -u -d "${day:?CHANGELOG.md has no date}" +%s)}
+# pigz packs with all processors and gives the same bytes with any number of them, but not quite those of gzip.
+zip=(gzip -9n)
+if command -v pigz > /dev/null; then zip=(pigz -9n); fi
 
 mapfile -t shaders < <(find "$root/pkg/render/shaders" -name '*.comp' -o -name '*.vert' -o -name '*.frag')
 for s in "${shaders[@]}"; do
@@ -49,7 +57,9 @@ trap 'rm -rf "$work"' EXIT
 
 pack() { # NAME: makes the archive of the folder $work/NAME
   chmod -R u=rwX,go=rX "$work/$1"
-  tar --sort=name --mtime="@$when" --owner=0 --group=0 --numeric-owner -C "$work" -cf - "$1" | gzip -9n > "$out/$1.tar.gz"
+  local tar=(tar --sort=name --mtime="@$when" --owner=0 --group=0 --numeric-owner -C "$work" -cf - "$1")
+  if [ -n "${PLAIN:-}" ]; then "${tar[@]}" > "$out/$1.tar"; return; fi
+  "${tar[@]}" | "${zip[@]}" > "$out/$1.tar.gz"
   echo "$out/$1.tar.gz: $(stat -c %s "$out/$1.tar.gz") bytes, $(tar -tzf "$out/$1.tar.gz" | wc -l) entries"
 }
 readme() { # FILE DATA: README.txt, with the paragraph about the game data that fits

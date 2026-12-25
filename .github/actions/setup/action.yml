@@ -1,7 +1,8 @@
 name: Set up
-description: Installs the Blood compiler and, when asked, SDL3, the Vulkan tools with a software driver, and LibreQuake.
+description: Installs the Blood compiler and, when asked, SDL3, the Vulkan tools and LibreQuake.
 # Every download is checked against a SHA-256 in the script that makes it, Blood and LibreQuake also when they come out of the cache.
 # Only downloads and SDL3 are cached. Nothing that Blood compiled ever is: an old object could end up in a new program.
+# What takes longer than a few seconds is not here, so that a job can do it beside something else, see tools/ci/together.sh.
 inputs:
   blood:
     description: The Blood compiler
@@ -14,9 +15,6 @@ inputs:
     default: "false"
   vulkan:
     description: Vulkan headers, shader compiler and validation layer
-    default: "false"
-  lavapipe:
-    description: Vulkan on the CPU, with ray queries
     default: "false"
 runs:
   using: composite
@@ -49,6 +47,8 @@ runs:
       if: inputs.sdl == 'true' && steps.sdl.outputs.cache-hit != 'true'
       shell: bash
       run: |
+        # Only one can use apt at a time, and packages may be on their way in the background.
+        tools/ci/apt.sh idle
         sudo apt-get -q update
         tools/deps/sdl3.sh
 
@@ -63,12 +63,3 @@ runs:
       if: inputs.vulkan == 'true' && steps.vulkan.outputs.cache-hit != 'true'
       shell: bash
       run: tools/deps/vulkan.sh
-    - name: Install lavapipe
-      if: inputs.lavapipe == 'true'
-      shell: bash
-      run: |
-        sudo apt-get -q update
-        sudo apt-get -qy --no-install-recommends install libvulkan1 mesa-vulkan-drivers
-        driver=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json)
-        echo "VK_DRIVER_FILES=$driver" >> "$GITHUB_ENV"
-        dpkg-query -W libvulkan1 mesa-vulkan-drivers
