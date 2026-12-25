@@ -1,6 +1,6 @@
 // The menus (menu.c): which page is open, its keys, the mouse, and the pages that lead to the others.
 // Lists of settings are in menu_options.blood, their rows in menu_rows.blood, network pages in menu_multi.blood, the line ULTRAQOOKED in
-// menu_mode.blood.
+// menu_mode.blood, the manual in menu_manual.blood.
 namespace ui
 
 /// m_state_e, and the settings pages of Qooked.
@@ -67,6 +67,8 @@ pub struct Menu {
     maxplayers: i32 = 0
     /// The mode of the next multiplayer game.
     ultraqooked: bool = false
+    /// Mode and seats of the running game that the page of the next one has begun with.
+    offered: Option<(bool, i32)> = .None
     episodes: Vec<Episode> = []
     episode: i32 = 0
     level: i32 = 0
@@ -131,10 +133,12 @@ pub fn menu_open(mut cx: q.Ctx, mut u: Ui, c: cl.Client, name: str) -> bool {
         "menu_multiplayer" => show(mut u, .Multi)
         "menu_join" => open_join(mut u)
         "menu_newgame" => {
-            // Whoever plays begins with the mode and the seats of the game that runs, as with the other rows.
-            if playing(c) {
-                u.menu.ultraqooked = c.st.ultraqooked
-                u.menu.maxplayers = c.st.maxclients
+            // It begins with the mode and the seats of the game that runs. What the player chooses then stays until another game runs.
+            let runs: (bool, i32) = (c.st.ultraqooked, c.st.maxclients)
+            if playing(c) && u.menu.offered != .Some(runs) {
+                u.menu.offered = .Some(runs)
+                u.menu.ultraqooked = runs.0
+                u.menu.maxplayers = runs.1
             }
             open_new_game(mut cx, mut u)
         }

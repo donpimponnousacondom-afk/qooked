@@ -274,7 +274,14 @@ test "the page of a multiplayer game says which mode comes, by keys and by mouse
             assert commands(mut cx) == "disconnect\nlisten 0\nmaxplayers $offers\nultraqooked ${if mode { "1" } else { "0" }}\nmap \"start\"\n"
             u.loading = false
         }
-        u.menu.ultraqooked = false
+        // What he chooses then waits for him while this game goes on, and the next one has its say again.
+        assert menu_open(mut cx, mut u, game, "menu_newgame")
+        keys(mut cx, mut u, game, [q.K_HOME, q.K_DOWNARROW, q.K_RIGHTARROW, q.K_DOWNARROW, q.K_RIGHTARROW, q.K_HOME, q.K_ESCAPE])
+        assert menu_open(mut cx, mut u, game, "menu_newgame")
+        std.test.assert_msg(u.menu.ultraqooked && u.menu.maxplayers == 9, "${u.menu.ultraqooked} ${u.menu.maxplayers}")
+        game.st.maxclients = 4
+        assert menu_open(mut cx, mut u, game, "menu_newgame")
+        assert !u.menu.ultraqooked && u.menu.maxplayers == 4
         u.menu.maxplayers = 8
 
         // Right, left, enter: two values, around the ends.

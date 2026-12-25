@@ -14,20 +14,30 @@ const MANUAL_PAGES: i32 = 5
 /// As many pages the game data can have.
 const DATA_PAGES: i32 = 6
 
-/// The keys for a command in plain words, as many as fit into `most` letters. Keyboard and mouse first; a gamepad only if there is nothing else.
-priv fn key_words(u: Ui, command: str, most: i32) -> str {
+/// Names in one row: the first, and as many more as fit into `most` letters.
+priv fn in_a_row(names: Vec<str>, most: i32) -> str {
     let out: str = ""
-    for pad in [false, true] {
-        if !out.is_empty() { break }
-        for key in keys_for(u, command) {
-            if (key >= q.K_LTHUMB && key <= q.K_RTRIGGER) != pad { continue }
-            let word: str = key_word(key)
-            if !out.is_empty() && letters(out) + letters(word) + 2 > most { break }
-            if !out.is_empty() { out.push(", ") }
-            out.push(word)
-        }
+    for name in names {
+        if !out.is_empty() && letters(out) + letters(name) + 2 > most { break }
+        if !out.is_empty() { out.push(", ") }
+        out.push(name)
     }
     out
+}
+
+/// The keys for a command on the keyboard and the mouse, or those on a gamepad if there are no others.
+priv fn keys_first(u: Ui, command: str) -> Vec<i32> {
+    let keys: Vec<i32> = []
+    let pads: Vec<i32> = []
+    for key in keys_for(u, command) { if key >= q.K_LTHUMB && key <= q.K_RTRIGGER { pads.push(key) } else { keys.push(key) } }
+    if keys.is_empty() { pads } else { keys }
+}
+
+/// The keys for a command in plain words.
+priv fn key_words(u: Ui, command: str, most: i32) -> str {
+    let names: Vec<str> = []
+    for key in keys_first(u, command) { names.push(key_word(key)) }
+    in_a_row(names, most)
 }
 
 priv fn key_word(key: i32) -> str {
@@ -60,13 +70,24 @@ priv fn manual_keys(cx: q.Ctx, u: Ui) -> Vec<(str, str)> {
         if !walk.is_empty() { walk.push(" ") }
         walk.push(key_words(u, command, 1))
     }
+    if walk == "UPARROW LEFTARROW DOWNARROW RIGHTARROW" { walk = "arrow keys" }
     if letters(walk) > most { walk = key_words(u, "+forward", most) }
-    let others: str = key_words(u, "impulse 2", 1)
-    if !others.is_empty() { others.push(" to ${key_words(u, "impulse 8", 1)}") }
-    let saves: str = key_words(u, "save quick", 1)
-    let loads: str = key_words(u, "load quick", 1)
-    if !saves.is_empty() && !loads.is_empty() { saves.push(", ") }
-    saves.push(loads)
+    let weapons: Vec<str> = []
+    for n in 2..=8i32 {
+        let word: str = key_words(u, "impulse $n", 1)
+        if !word.is_empty() { weapons.push(word) }
+    }
+    let others: str = if weapons == ["2", "3", "4", "5", "6", "7", "8"] { "2 to 8" } else { in_a_row(weapons, most) }
+    // If these two do not fit, they are called as on the page of the controls: the buttons of a mouse have short names there.
+    let quick: Vec<str> = []
+    let short: Vec<str> = []
+    for command in ["save quick", "load quick"] {
+        let keys: Vec<i32> = keys_first(u, command)
+        quick.push(if keys.is_empty() { "no key" } else { key_word(keys[0]) })
+        short.push(if keys.is_empty() { "no key" } else { q.keynum_to_string(keys[0]) })
+    }
+    if letters(quick[0]) + letters(quick[1]) + 2 > most { quick = short }
+    let saves: str = if quick == ["no key", "no key"] { "" } else { in_a_row(quick, most) }
     let out: Vec<(str, str)> = [("walk", if std.text.trim(walk).is_empty() { "no key yet" } else { walk })]
     let rows: Vec<(str, str)> = [
         ("attack", "+attack")
@@ -93,22 +114,26 @@ priv fn manual_keys(cx: q.Ctx, u: Ui) -> Vec<(str, str)> {
 }
 
 /// Title and paragraphs of the other pages.
-priv fn manual_text(u: Ui, page: i32) -> (str, Vec<str>) {
+priv fn manual_text(cx: q.Ctx, u: Ui, page: i32) -> (str, Vec<str>) {
+    // The words of the big menus are pictures of the game data, and the original has others than LibreQuake.
+    let quake: bool = cx.files.has("maps/e1m1.bsp")
+    let online: str = if quake { "Multiplayer" } else { "Online" }
+    let start: str = if quake { "New Game" } else { "Start Game" }
     let jump: str = one_key(u, "+jump", "jump / swim up")
     let ahead: str = one_key(u, "+forward", "walk forward")
     let left: str = one_key(u, "+moveleft", "step left")
     let right: str = one_key(u, "+moveright", "step right")
     match page {
         1 => ("ULTRAQOOKED", [
-            "Alone: Solo, ULTRAQOOKED. With others: Online, Start Game, Mode."
+            "Alone: ${if quake { "Single Player" } else { "Solo" }}, ULTRAQOOKED. With others: $online, $start, Mode."
             "Hold $jump: you leave the floor in the moment you touch it, and every hop makes you faster."
             "Faster still: let go of $ahead, hold $left and turn slowly to the left while you fly. Then $right, to the right."
             "Stairs, beams and most doors do not stop you. Your speed stands at the bottom right."
             "Too fast for your stomach? Options, ULTRAQOOKED."
         ])
         2 => ("PLAYING TOGETHER", [
-            "One of you starts the game: Online, Start Game. The settings there count for everybody."
-            "The others: Online, Join Game, Search for local games."
+            "One of you starts the game: $online, $start. The settings there count for everybody."
+            "The others: $online, ${if quake { "Join a Game" } else { "Join Game" }}, Search for local games."
             "If the list stays empty, type the address of the first computer there, for example 192.168.1.5."
             "Over the internet, the router of the first computer has to pass UDP port 26000 on to it."
             "All of you need the same levels."
@@ -171,7 +196,7 @@ priv fn alike(a: q.Pic, b: q.Pic) -> bool {
     n * 100 < a.pixels.len()
 }
 
-/// Opens the manual. The game data does not change while the program runs, so its pages are looked at only once.
+/// Opens the manual. Its pages from the game data are looked at only once: other data comes with a new `Ui`.
 priv fn open_manual(mut cx: q.Ctx, mut u: Ui) {
     if u.menu.data_pages.is_none() { u.menu.data_pages = .Some(data_pages(mut cx)) }
     u.menu.help_page = 0
@@ -220,7 +245,7 @@ priv fn manual_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas) {
         m_print(mut out, k, MANUAL_X, y + 2.0, "To change them: Options, Controls.")
         return
     }
-    let (title, parts) = manual_text(u, n)
+    let (title, parts) = manual_text(cx, u, n)
     m_mid(mut out, k, 12.0, title, true)
     for part in parts {
         for line in broken(part, MANUAL_WIDE) {

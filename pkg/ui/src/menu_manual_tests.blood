@@ -71,11 +71,54 @@ test "the manual shows the keys that the player has, and all of it fits" {
         let hop: str = page_text(mut cx, mut u, c)
         std.test.assert_msg(hop.contains("Hold ABUTTON:") && hop.contains("UPARROW"), hop)
         assert page_fits(mut cx, mut u, c)
+        // Two buttons with long names, a weapon without a key, and one of two keys.
+        for key in [q.K_F6, q.K_F9, '8'] { set_binding(mut u, key, "") }
+        set_binding(mut u, q.K_MOUSE4, "save quick")
+        set_binding(mut u, q.K_MOUSE5, "load quick")
+        for key in [q.K_UPARROW, q.K_BACKSPACE, 's', 'd'] { set_binding(mut u, key, "") }
+        for (key, command) in [(q.K_UPARROW, "+forward"), (q.K_LEFTARROW, "+moveleft"), (q.K_DOWNARROW, "+back"), (q.K_RIGHTARROW, "+moveright")] { set_binding(mut u, key, command) }
+        assert menu_open(mut cx, mut u, c, "help")
+        save_shot(page_shot(mut cx, mut u, c), "manual_buttons")?
+        let some: str = page_text(mut cx, mut u, c)
+        for line in ["MOUSE4, MOUSE5", "2, 3, 4, 5, 6, 7", "arrow keys"] { std.test.assert_msg(some.contains(line), "$line is missing in $some") }
+        assert !some.contains("6, 7,") && page_fits(mut cx, mut u, c)
+        set_binding(mut u, q.K_MOUSE4, "")
+        assert page_text(mut cx, mut u, c).contains("no key, MOUSE5") && page_fits(mut cx, mut u, c)
+        // Seven weapons on the keys with the longest names: as many as there is room for.
+        for n in 2..=8i32 { set_binding(mut u, '0' + n, ""); set_binding(mut u, q.K_KP_HOME + n, "impulse $n") }
+        assert page_text(mut cx, mut u, c).contains("KP_PGUP, KP_PLUS") && page_fits(mut cx, mut u, c)
         // And none at all.
+        press(mut cx, mut u, c, q.K_ENTER)
         for key in 0..256i32 { set_binding(mut u, key, "") }
         assert page_text(mut cx, mut u, c).contains("Hold \"jump / swim up\":") && page_fits(mut cx, mut u, c)
         press(mut cx, mut u, c, q.K_LEFTARROW)
         assert page_text(mut cx, mut u, c).split("no key yet").len() == 17 && page_fits(mut cx, mut u, c)
+    }
+}
+
+test "the manual calls the big menus as the game data does" {
+    provide { std.sys.Host } {
+        // The words in the pictures gfx/mainmenu.lmp and gfx/mp_menu.lmp: LibreQuake has its own.
+        for (quake, words) in [
+            (false, ["Alone: Solo, ULTRAQOOKED.", "Online, Start Game, Mode.", "Online, Start", "The others: Online, Join Game,"])
+            (true, ["Alone: Single Player, ULTRAQOOKED.", "Multiplayer, New Game,", "Multiplayer, New Game. The", "The others: Multiplayer, Join a"])
+        ] {
+            let cx = test_ctx()?
+            if quake { cx.files.add_file("maps/e1m1.bsp", [0u8]) }
+            let u = Ui.new(mut cx)
+            let c = playing_client()
+            usual_keys(mut u)
+            assert menu_open(mut cx, mut u, c, "help")
+            let all: str = ""
+            for n in 0..MANUAL_PAGES {
+                std.test.assert_msg(page_fits(mut cx, mut u, c), "page ${n + 1}")
+                if quake { save_shot(page_shot(mut cx, mut u, c), "manual_quake_${n + 1}")? }
+                all.push(page_text(mut cx, mut u, c))
+                press(mut cx, mut u, c, q.K_RIGHTARROW)
+            }
+            for line in words { std.test.assert_msg(all.contains(line), "$line is missing in $all") }
+            assert all.contains("Solo") != quake && all.contains("Multiplayer") == quake
+        }
     }
 }
 
