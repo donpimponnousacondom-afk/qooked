@@ -51,6 +51,8 @@ film (--map M | --demo D) [--script FILE] [--size 1280x720] [--fps 60] [--frames
   --script FILE    lines "picture command": the console command runs before that picture. "picture @command" is for the director:
                    @list, @hunt A B, @fight A B, @walk A, @stay A, @put A x y z [yaw], @use A, @fire NAME, @away A,
                    @aim A [K] [UP], @look PITCH YAW [K], @free
+                   The stunt player: @run [STYLE] x y z; x y z; ..., @spin [left|right], @shoot A [WEAPON] [SECONDS],
+                   @rocketjump, @speed [why], @halt
   --camera FILE    a camera that flies along key positions, one on each line: picture, x y z, pitch yaw roll, field of view. It fails
                    when the way leads through a wall. The gun, the status bar and the player are gone.
   --dry            plays without drawing: for the sound, for @list, and to try a camera
@@ -180,6 +182,7 @@ priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clo
     g.exact = true
     g.audible = !o.wav.is_empty()
     g.cl.cls.demonum = -1
+    g.taught = true
     g.resize(o.w.to_f32(), o.h.to_f32())
     g.cx.rng.seed = o.seed.to_u32()
     g.cx.cv.set(.RQuality, "3")
@@ -190,6 +193,7 @@ priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clo
     let way: qooked.camera.Path = if flies { qooked.camera.read(q.from_bytes(std.sys.Fs.read(o.camera)?))? } else { qooked.camera.Path {} }
     let last: q.Vec3 = q.Vec3 {}
     let aim: qooked.director.Aim = qooked.director.Aim {}
+    let runner: qooked.stunt.Runner = qooked.stunt.Runner {}
     let states: str = ""
 
     if o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
@@ -197,7 +201,7 @@ priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clo
     let r: render.Renderer = if o.dry { render.Renderer {} } else { render.Renderer.new(mut g.cx, cfg)? }
     // Silence proves nothing when nobody is listening.
     if o.validate && !o.dry && r.info.validation == 0 { fail FilmError { why: "the validation layer is not there, tools/deps/vulkan.sh fetches it" } }
-    let dt: f64 = 1.0 / o.fps.to_f64()
+    let whole: f64 = 1.0 / o.fps.to_f64()
     let sound: Vec<f32> = []
     let part: Vec<f32> = Vec.filled((48000 / o.fps * 2).to_u64(), 0.0)
     let next: u64 = 0
@@ -207,9 +211,13 @@ priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clo
     let played: bool = false
     let start: u64 = std.sys.Clock.now()
     while n < o.to && !g.quit {
+        // Slow motion: the game goes a shorter way from picture to picture. The sound goes on at its own speed.
+        let slow: f64 = g.cx.cv.f(.HostTimescale).to_f64()
+        let dt: f64 = if slow > 0.0 { whole * slow } else { whole }
         while next < script.len() && script[next].at <= n {
             if script[next].text.starts_with("@") {
-                let why: str = qooked.director.order(mut g, mut aim, script[next].text[1..].clone())
+                let line: str = script[next].text[1..].clone()
+                let why: str = if qooked.stunt.knows(line) { runner.order(mut g, line) } else { qooked.director.order(mut g, mut aim, line) }
                 if !why.is_empty() { fail FilmError { why: "picture $n, ${script[next].text}: $why" } }
             } else { g.cx.cmd.add("${script[next].text}\n") }
             next += 1
@@ -218,7 +226,10 @@ priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clo
         if flies {
             eye = way.view(n.to_f32(), o.w.to_f32(), o.h.to_f32())
             qooked.director.carry(mut g, eye.org, eye.angles)
-        } else { qooked.director.turn(mut g, mut aim, dt) }
+        } else {
+            qooked.director.turn(mut g, mut aim, dt)
+            runner.play(mut g, dt)
+        }
         let _ = g.frame(dt)
         if g.log.len() > 0 && !o.quiet { std.sys.Stdio.write_err_bytes(q.to_bytes(g.log).view_of())? }
         for w in std.mem.take(mut g.wants) {
@@ -229,6 +240,8 @@ priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clo
             }
         }
         if g.halted { continue }
+        runner.note(g, dt)
+        if runner.speeds && !o.state.is_empty() { states.push("$n ${runner.line(g)}\n") }
         if g.audible {
             g.mixer.mix(mut part)
             if n >= o.from { for s in part { sound.push(s) } }
@@ -250,7 +263,7 @@ priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clo
             if flies { qooked.director.look(mut g, eye, drawn == 0) }
             if o.skip > 1 { g.scene.dt = (dt * o.skip.to_f64()).to_f32() }
             if drawn == 0 { g.scene.cut = true }
-            if !o.state.is_empty() { states.push("$n ${qooked.director.state(g)}\n") }
+            if !o.state.is_empty() && !runner.speeds { states.push("$n ${qooked.director.state(g)}\n") }
             let quads: Vec<q.Quad> = if o.ui { g.quads.clone() } else { [] }
             let st: u32 = r.frame(mut g.cx, g.cl.models, g.scene, quads, g.ui.pics, o.w, o.h)?
             if st != gpu.FRAME_OK { fail FilmError { why: "picture $n: state $st" } }
@@ -265,6 +278,7 @@ priv fn run(o: Film) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clo
     }
     if g.audible { write(o.wav, wav(sound, 48000))? }
     if !o.state.is_empty() { write(o.state, q.to_bytes(states))? }
+    if runner.notes.pictures > 0 { std.sys.Stdio.eprintln("the run: ${runner.notes.text()}") }
     if o.dry {
         std.sys.Stdio.eprintln("$n pictures played, ${g.errors} errors")
         return

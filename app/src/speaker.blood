@@ -5,15 +5,18 @@ pub struct Speaker {
     on: bool = false
     stock: qooked.pace.Stock = qooked.pace.Stock {}
     pcm: Vec<f32> = []
-    /// The sound that was mixed ahead, while a map loads.
+    /// What the card got last: at least half a second of it, as much as may wait.
+    last: Vec<f32> = []
+    /// The sound that was mixed ahead, while a map loads, and how many samples of music are in it.
     ahead: Vec<f32> = []
+    music: u64 = 0
 }
 
 pub fn Speaker.new(hz: u32) -> Speaker { Speaker { on: true, stock: qooked.pace.Stock { hz } } }
 
-/// Commands after which the picture stands still for a while.
-priv const SLOW: [str; 13] = [
-    "map", "changelevel", "load", "restart", "playdemo", "timedemo", "demos", "startdemos", "game", "connect", "reconnect", "randmap", "vid_restart"
+/// Commands after which the picture stands still for a while. `record` only when it names a map: then it loads that first.
+priv const SLOW: [str; 14] = [
+    "map", "changelevel", "load", "restart", "playdemo", "timedemo", "demos", "startdemos", "game", "connect", "reconnect", "randmap", "vid_restart", "record"
 ]
 
 /// Whether one of the commands that wait is a slow one. The same words may stand in a chat or in a name.
@@ -26,7 +29,7 @@ fn waits_for_slow(text: str) -> bool {
     let b: q.CmdBuf = q.CmdBuf { text: text.clone() }
     while b.next_line() is .Some(line) {
         let a: q.Args = q.tokenize(line)
-        for word in SLOW { if a.len() > 0 && q.same_nocase(a.argv[0], word) { return true } }
+        for word in SLOW { if a.len() > (if word == "record" { 2 } else { 0 }) && q.same_nocase(a.argv[0], word) { return true } }
     }
     false
 }
@@ -40,13 +43,19 @@ priv fn loads(g: host.Game) -> bool {
 pub fn Speaker.before(mut s: Speaker, mut g: host.Game, past: f64) needs { plat.Host } {
     if !s.on { return }
     if s.ahead.is_empty() && loads(g) {
-        // Two seconds of what plays now. What is not needed is thrown away, so music that goes on has a gap: only where it is worth it.
-        s.ahead = Vec.filled(s.stock.hz.to_u64() * 4, 0.0)
-        g.mixer.mix(mut s.ahead)
+        s.look_ahead(mut g)
         plat.Host.play(s.ahead) ?? ()
         return
     }
     if s.ahead.is_empty() { s.fill(mut g, past) }
+}
+
+/// Mixes what would play now for as long as nearly every map needs, also on a slow computer.
+fn Speaker.look_ahead(mut s: Speaker, mut g: host.Game) {
+    s.ahead = Vec.filled((s.stock.hz * snd.AHEAD).to_u64() * 2, 0.0)
+    let before: u64 = g.mixer.music.played
+    g.mixer.mix_ahead(mut g.cx, mut s.ahead)
+    s.music = g.mixer.music.played - before
 }
 
 priv fn Speaker.fill(mut s: Speaker, mut g: host.Game, past: f64) needs { plat.Host } {
@@ -55,6 +64,18 @@ priv fn Speaker.fill(mut s: Speaker, mut g: host.Game, past: f64) needs { plat.H
     s.pcm = Vec.filled(n * 2, 0.0)
     g.mixer.mix(mut s.pcm)
     plat.Host.play(s.pcm) ?? ()
+    s.keep()
+}
+
+/// Remembers what the card has just got. Only once a second what is too old goes, so that no frame has to copy much.
+priv fn Speaker.keep(mut s: Speaker) {
+    let most: u64 = s.stock.hz.to_u64()
+    if s.last.len() > most * 2 {
+        let young: Vec<f32> = []
+        for i in s.last.len() - most..s.last.len() { young.push(s.last[i]) }
+        s.last = young
+    }
+    s.last.append_copy(s.pcm)
 }
 
 /// After the picture: once the map is there, goes over to what is to be heard now.
@@ -62,12 +83,26 @@ pub fn Speaker.after(mut s: Speaker, mut g: host.Game) needs { plat.Host } {
     if s.ahead.is_empty() { return }
     let left: u64 = plat.Host.queued()
     if loads(g) && left > s.stock.hz.to_u64() / 10 { return }
-    let n: u64 = (s.stock.hz / 20).to_u64()
-    s.pcm = Vec.filled(n * 2, 0.0)
-    g.mixer.mix(mut s.pcm)
-    let from: u64 = s.ahead.len() - std.num.min(left * 2, s.ahead.len())
-    qooked.pace.cross_fade(s.ahead.view_of()[from..], mut s.pcm, n)
+    s.go_over(mut g.mixer, left)
     plat.Host.clear_sound() ?? ()
     plat.Host.play(s.pcm) ?? ()
+    s.last = s.pcm.clone()
     s.ahead = []
+}
+
+/// What follows when the last `left` samples that wait for the card are not played any more. Sounds that have ended meanwhile are lost,
+/// but music that still plays goes back to where the ears are. Music that has begun meanwhile begins.
+fn Speaker.go_over(mut s: Speaker, mut m: snd.Mixer, left: u64) {
+    let all: u64 = s.ahead.len() / 2
+    let heard: u64 = all - std.num.min(left, all)
+    if s.music > heard { m.music.step_back(s.music - heard) }
+    let n: u64 = (s.stock.hz / 20).to_u64()
+    let next: Vec<f32> = Vec.filled(n * 2, 0.0)
+    m.mix(mut next)
+    qooked.pace.cross_fade(s.ahead.view_of()[heard * 2..], mut next, n)
+    // The map was there so soon that something still waits from before all that was mixed ahead. It goes with the rest, so it comes again.
+    let again: u64 = if left > all { std.num.min((left - all) * 2, s.last.len()) } else { 0 }
+    s.pcm = []
+    for i in s.last.len() - again..s.last.len() { s.pcm.push(s.last[i]) }
+    s.pcm.append_copy(next)
 }

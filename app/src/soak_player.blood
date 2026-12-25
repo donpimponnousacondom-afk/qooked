@@ -21,6 +21,11 @@ pub struct Player {
     noclip_until: u64 = 0
     back_to_game: u64 = 0
     pause_until: u64 = 0
+    /// ULTRAQOOKED: until when he hops this way, and where he has to have come by then.
+    hop_until: u64 = 0
+    from: q.Vec3 = q.Vec3 {}
+    room: f32 = 0.0
+    judged_at: f64 = 0.0
 }
 
 priv const HOLD: [str; 13] = ["forward", "forward", "forward", "back", "left", "right", "moveleft", "moveright", "jump", "attack", "attack", "moveup", "movedown"]
@@ -37,7 +42,7 @@ pub fn Pace.next(p: Pace, mut r: Rig) -> f64 {
 }
 
 /// One frame of the random player.
-pub fn Player.play(mut p: Player, mut r: Rig, h: Habits) {
+pub fn Player.play(mut p: Player, mut r: Rig, h: Habits) needs { std.sys.Stdio } {
     let me_there: bool = r.g.sv.active && r.g.cl.cls.signon == 4
     let dead: bool = me_there && r.g.sv.vm.f(ME, progs.E_HEALTH) <= 0.0
     // Somebody else opened it, or an error did.
@@ -52,12 +57,14 @@ pub fn Player.play(mut p: Player, mut r: Rig, h: Habits) {
     }
     if p.noclip_until > 0 && r.frames >= p.noclip_until { p.noclip_until = 0; r.land() }
 
-    // Looks around.
-    if r.once_in(30) { p.turn = q.v3(r.between(-12.0, 12.0), r.between(-40.0, 40.0), 0.0) }
-    if r.once_in(60) { p.turn = q.Vec3 {} }
+    if me_there && !dead && r.g.sv.ultraqooked { p.hop(mut r) } else {
+        // Looks around.
+        if r.once_in(30) { p.turn = q.v3(r.between(-12.0, 12.0), r.between(-40.0, 40.0), 0.0) }
+        if r.once_in(60) { p.turn = q.Vec3 {} }
+        if r.once_in(12) { p.buttons(mut r) }
+    }
     r.g.mouse(p.turn.y, p.turn.x)
 
-    if r.once_in(12) { p.buttons(mut r) }
     if r.once_in(90) {
         let n: u64 = r.pick(12)
         // The saw more often than the others: 1 changes between it and the axe.
@@ -84,6 +91,32 @@ pub fn Player.play(mut p: Player, mut r: Rig, h: Habits) {
             if r.once_in(3) { r.say("map $m") } else { r.say("changelevel $m") }
         } else { r.say("restart") }
     }
+}
+
+/// ULTRAQOOKED as it wants to be played: where there is room, with jump held down, and forward, or to the side with the view turning the same
+/// way.
+fn Player.hop(mut p: Player, mut r: Rig) needs { std.sys.Stdio } {
+    if p.judged_at > 0.0 && r.played >= p.judged_at {
+        p.judged_at = 0.0
+        r.judge_way(p.from, p.room)
+    }
+    if r.frames < p.hop_until { return }
+    p.hop_until = r.frames + 80 + r.pick(100)
+    p.judged_at = 0.0
+    for b in p.held { r.say("-$b") }
+    p.held.clear()
+    p.turn = q.v3(0.0, r.between(-6.0, 6.0), 0.0)
+    let how: u64 = r.pick(10)
+    // Now and then like everybody else.
+    if how == 0 { p.buttons(mut r); return }
+    p.from = r.here()
+    p.room = r.face_room()
+    let key: str = if how < 6 { "forward" } else if how < 8 { "moveleft" } else { "moveright" }
+    for k in ["jump", key] { r.say("+$k"); p.held.push(k.clone()) }
+    if r.once_in(4) { r.say("+attack"); p.held.push("attack") }
+    if how < 6 { p.judged_at = r.played + 1.0; return }
+    let spin: f32 = r.between(10.0, 45.0)
+    p.turn.y = if how < 8 { 0.0 - spin } else { spin }
 }
 
 fn Player.buttons(mut p: Player, mut r: Rig) {
@@ -116,6 +149,54 @@ fn Player.trick(mut p: Player, mut r: Rig) {
 pub fn Rig.fits(r: Rig, at: q.Vec3) -> bool {
     let t: sv.Trace = sv.move_box(r.g.sv, at, q.v3(-16.0, -16.0, -24.0), q.v3(16.0, 16.0, 32.0), at, 0, ME)
     !t.startsolid && !t.allsolid && sv.point_contents(r.g.sv, at) != q.CONTENTS_SOLID
+}
+
+/// Whether the box of a player gets from one place to another without a wall, a door or a monster in the way.
+pub fn Rig.free_way(r: Rig, from: q.Vec3, to: q.Vec3) -> bool {
+    let t: sv.Trace = r.way(from, to)
+    !t.startsolid && !t.allsolid && t.fraction == 1.0
+}
+fn Rig.way(r: Rig, from: q.Vec3, to: q.Vec3) -> sv.Trace { sv.move_box(r.g.sv, from, q.v3(-16.0, -16.0, -24.0), q.v3(16.0, 16.0, 32.0), to, 0, ME) }
+
+/// Looks along one of the longest of eight ways. Returns its length.
+fn Rig.face_room(mut r: Rig) -> f32 {
+    let at: q.Vec3 = r.here()
+    let first: f32 = r.between(0.0, 360.0)
+    let best: f32 = -1.0
+    let room: f32 = 0.0
+    let yaw: f32 = first
+    for i in 0..8 {
+        let a: f32 = first + i.to_f32() * 45.0
+        let t: sv.Trace = r.way(at, at.ma(1500.0, q.angle_vectors(q.v3(0.0, a, 0.0)).forward))
+        let far: f32 = if t.startsolid { 0.0 } else { t.fraction * 1500.0 }
+        let liked: f32 = far * r.between(0.4, 1.0)
+        if liked > best { best = liked; room = far; yaw = a }
+    }
+    r.g.cx.cmd.add("viewangles 0 $yaw 0\n")
+    room
+}
+
+/// A second ago the way ahead was free for so many units, and he has held forward and jump since then: he must have left.
+fn Rig.judge_way(mut r: Rig, from: q.Vec3, room: f32) needs { std.sys.Stdio } {
+    if !r.playing() || r.g.ui.dest != .Game || r.g.sv.paused || r.g.cl.st.intermission != 0 { return }
+    if r.g.sv.vm.f(ME, progs.E_MOVETYPE).to_i32() != q.MOVETYPE_WALK || r.g.sv.vm.f(ME, progs.E_WATERLEVEL) >= 2.0 { return }
+    let d: q.Vec3 = r.here().sub(from)
+    let gone: f32 = std.f32.sqrt(d.x * d.x + d.y * d.y)
+    if room < 100.0 || gone >= std.f32.min(room, 300.0) * 0.5 { return }
+    r.stops += 1
+    if r.stops > 6 { return }
+    let at: q.Vec3 = r.here()
+    let vel: q.Vec3 = r.g.sv.vm.v(ME, progs.E_VELOCITY)
+    std.sys.Stdio.eprintln("NOTE ${r.g.sv.name} at ${r.g.sv.time}: STOP $room units were free from ${from.x} ${from.y} ${from.z}, but he came only $gone far, to ${at.x} ${at.y} ${at.z}, yaw ${r.g.cl.st.viewangles.y} speed ${vel.x} ${vel.y} ${vel.z}")
+    for up in [0.0f32, 24.0, -24.0] { r.say_way(at, r.wanted().scale(40.0), up) }
+}
+
+/// What a box meets that goes by `by` from `at`, `up` units higher than that.
+fn Rig.say_way(r: Rig, at: q.Vec3, by: q.Vec3, up: f32) needs { std.sys.Stdio } {
+    let start: q.Vec3 = at.add(q.v3(0.0, 0.0, up))
+    let t: sv.Trace = r.way(start, start.add(by))
+    let what: str = if t.ent is .Some(e) && e != 0 { "${r.g.sv.vm.s(e, progs.E_CLASSNAME)} at ${r.g.sv.vm.v(e, progs.E_ABSMIN).z}..${r.g.sv.vm.v(e, progs.E_ABSMAX).z}" } else { "the map" }
+    std.sys.Stdio.eprintln("    from $up: ${if t.startsolid { "inside of $what" } else if t.fraction == 1.0 { "free" } else { "${t.fraction * by.length()} until $what, normal ${t.normal.x} ${t.normal.y} ${t.normal.z}" }}")
 }
 
 /// Puts the player next to something of the map, on his own feet.

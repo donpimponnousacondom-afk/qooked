@@ -1,0 +1,40 @@
+# The normal game (ultraqooked 0): he wants up the stairs in jumps, as everybody does, and bumps into the second step. The first picture that is seen is 100.
+# He bumps at 196 and at 292, both on the first beat of a bar: 320 units a second, then 0. Then he takes the saw: the first pull is heard at 388, again on a beat.
+# 17 and 19 stop the view from drifting to the horizon by itself. The thud of a landing is played by hand: the game has no sound for a bump.
+10 god
+12 notarget
+14 @speed
+16 @put 1 900 763.44 48 180
+17 +lookdown
+19 -lookdown
+20 @look 7 178.8 20
+57 +forward
+76 @look 7 180 6
+90 @look 8 180 100
+124 +jump
+129 -jump
+136 @look 15 180 5
+166 +jump
+171 -jump
+194 play player/land.wav
+195 @look 31 180 15
+201 -forward
+212 +back
+220 @look 13 180 6
+248 -back
+249 +forward
+261 +jump
+266 -jump
+268 @look 16 180 5
+290 play player/land.wav
+291 @look 31 180 16
+297 -forward
+314 @look 1 180 4
+340 +back
+344 @look 12 180 5
+357 -back
+357 +forward
+363 -forward
+375 impulse 1
+395 stopsound
+398 pause
