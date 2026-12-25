@@ -59,6 +59,8 @@ pub struct Client {
     pub closing: bool = false
     /// `spawn` has run since the last serverinfo.
     pub entered: bool = false
+    /// The map changed before the client had answered the last question of its signon. It hears of the new map when it has.
+    pub late: bool = false
     /// The time of the map when it last killed itself.
     pub killed_at: f64 = -1.0
     /// Its text commands lately, counted down as time goes by, and the real time of the last one (user.blood).

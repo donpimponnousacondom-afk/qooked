@@ -112,8 +112,8 @@ pub fn signon_room(mut sv: Server, n: u64) -> u64 {
 /// SV_SendServerinfo: the first message to a client, when it connects and with every new map.
 fn send_serverinfo(mut cx: q.Ctx, mut sv: Server, c: u32) {
     let m: q.Msg = std.mem.replace(mut sv.clients[c].message, q.Msg.new(1))
-    // What was meant for the map before this one is of no use if it does not fit with the new names.
-    if m.overflowed { m.clear() }
+    // What was meant for the map before this one is of no use to somebody who was not there yet, or if it does not fit with the new names.
+    if m.overflowed || !sv.clients[c].spawned { m.clear() }
     m.flags = sv.protocolflags
     m.byte(q.SVC_PRINT)
     m.string("\u{2}\nFITZQUAKE 0.85 SERVER (${sv.vm.crc} CRC)\n")

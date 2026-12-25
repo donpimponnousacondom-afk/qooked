@@ -83,21 +83,34 @@ fn clear_map(mut sv: Server) {
     sv.signon = []
 }
 
-/// NET_SendToAll for a message that must not wait behind others.
-fn send_to_all(mut sv: Server, data: Vec<u8>) {
-    for i in 0..sv.clients.len() {
-        if !sv.clients[i].active { continue }
-        sv.clients[i].outbox.push(q.Packet { reliable: true, data: data.clone() })
-        sv.clients[i].can_send = false
+/// SV_SendReconnect: tells the clients that a new map comes. The host does the same with its own client.
+///
+/// Whoever still owes an answer from his signon hears of it when he has given it (`late`), because that answer is about the old map. For
+/// the new one "spawn" would throw away the serverinfo that waits, and "begin" would bring a world that he has not loaded: he would stand
+/// in the wrong map or wait for ever. C waits here for up to five seconds until everybody has the message, and ignores what they say until
+/// then. An answer that has to be sent twice comes after that. And QuakeSpasm ends its game at any message that comes while it loads.
+fn send_reconnect(mut sv: Server) {
+    for c in 0..sv.clients.len().to_u32() {
+        if !sv.clients[c].active { continue }
+        // The host makes the client in the same program forget its answer.
+        if !sv.clients[c].spawned && sv.clients[c].sendsignon == .None && !sv.clients[c].local { sv.clients[c].late = true }
+        else { tell_reconnect(mut sv, c) }
     }
 }
-
-/// SV_SendReconnect: tells the clients that a new map comes. The host does the same with its own client.
-fn send_reconnect(mut sv: Server) {
+/// The message must not wait behind others.
+fn tell_reconnect(mut sv: Server, c: u32) {
     let m = q.Msg.new(128)
     m.char(q.SVC_STUFFTEXT)
     m.string("reconnect\n")
-    send_to_all(mut sv, m.data)
+    sv.clients[c].outbox.push(q.Packet { reliable: true, data: m.data.clone() })
+    sv.clients[c].can_send = false
+}
+
+/// The answer of a client who was late has come: now he can hear of this map.
+fn catch_up(mut cx: q.Ctx, mut sv: Server, c: u32) {
+    sv.clients[c].late = false
+    tell_reconnect(mut sv, c)
+    send_serverinfo(mut cx, mut sv, c)
 }
 
 /// SV_SpawnServer: loads a map by its name without folder ("start") and runs two frames so that everything settles. Clients stay
@@ -208,7 +221,7 @@ pub fn spawn_server(mut cx: q.Ctx, mut sv: Server, name: str) fails { q.Stop } {
     if size > 63998 { cx.dprint("$size byte signon buffer exceeds QS limit of 63998.\n") }
     else if size > 7998 { cx.dprint("$size byte signon buffer exceeds standard limit of 7998.\n") }
 
-    for c in 0..sv.maxclients { if sv.clients[c].active { send_serverinfo(mut cx, mut sv, c) } }
+    for c in 0..sv.maxclients { if sv.clients[c].active && !sv.clients[c].late { send_serverinfo(mut cx, mut sv, c) } }
     cx.dprint("Server spawned.\n")
 }
 

@@ -21,6 +21,10 @@ pub fn client_command(mut cx: q.Ctx, mut sv: Server, c: u32, line: str) -> bool 
     if a.len() == 0 { return false }
     let name: str = std.text.ascii_lower_str(a.at(0))
     sv.host_client = c
+    if sv.clients[c].late && (name == "prespawn" || name == "spawn" || name == "begin") {
+        catch_up(mut cx, mut sv, c)
+        return true
+    }
     match name {
         "status" => status(mut cx, mut sv, .Some(c))
         "god" => toggle_flag(mut cx, mut sv, c, a, q.FL_GODMODE, "godmode", "god [value] : toggle god mode")

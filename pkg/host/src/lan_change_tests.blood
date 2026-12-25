@@ -1,0 +1,40 @@
+// The map changes again while players are still on their way into it.
+namespace host
+
+/// "" if everybody is in the game, in the map that the server runs, and sees its clock. Otherwise who is not.
+priv fn Lan.lost(lan: Lan) -> str {
+    for i in 0..lan.games.len() {
+        let g: Game = lan.games[i].clone()
+        let late: f64 = std.f64.abs(lan.games[0].sv.time - g.cl.st.mtime[0])
+        if g.dedicated || (g.cl.cls.signon == 4 && g.cl.st.mapname == lan.games[0].sv.name && late < 0.1 && !g.ui.loading && g.errors == 0) { continue }
+        return "$i: signon ${g.cl.cls.signon} in ${g.cl.st.mapname}, $late behind, ${g.errors} errors"
+    }
+    ""
+}
+
+/// A server and two players, for two maps.
+priv fn two_maps(server: Vec<str>) -> Lan needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lan: Lan = Lan.new("start", 2, server)?
+    lan.games[0].cx.cmd.text = "coop 1; map start\n"
+    for i in 0..3u64 { lan.games[i].cx.files.add_file("maps/lq_e0m1.bsp", std.sys.Fs.read("data/maps/lq_e0m1.bsp")?) }
+    lan.run(80)
+    lan
+}
+
+test "two changes of map at once or nearly so: everybody arrives, also whoever plays at the server, also over a bad line" {
+    provide { std.sys.Host } {
+        for (server, lose) in [("-dedicated", 0u64), ("-listen", 0), ("-dedicated", 6)] {
+            let lan: Lan = two_maps([server.clone(), "4"])?
+            std.test.assert_msg(lan.lost() == "", "$server: ${lan.lost()}")
+            lan.lose = lose
+            for gap in 0..16u64 {
+                lan.say(0, "changelevel lq_e0m1")
+                lan.run(gap)
+                lan.say(0, if gap % 2 == 0 { "changelevel start" } else { "restart" })
+                // What gets lost comes again after a second.
+                lan.run(if lose == 0 { 60 } else { 720 })
+                std.test.assert_msg(lan.lost() == "", "$server, one of $lose lost, $gap frames between: ${lan.lost()}")
+            }
+        }
+    }
+}
