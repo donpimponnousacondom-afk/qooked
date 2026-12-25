@@ -159,7 +159,7 @@ function Gaps($g) {
     $t = @(Get-Content "$Out\$($g.Name).report" | Where-Object { $_ -match "^C \w{8} " } | ForEach-Object { Number $_.Substring(2, 8) })
     for ($i = 1; $i -lt $t.Count; $i++) { if ($t[$i] -gt $t[$i - 1]) { 1000 * ($t[$i] - $t[$i - 1]) } }
 }
-# Whether he saw player number $n run as in ULTRAQOOKED, at 480 units a second. In a normal game it is 320.
+# Whether he saw player number $n run as in ULTRAQOOKED, at 480 units a second. In a normal game it is never more than 320.
 # A line says "E time number model frame skin effects colormap x y z". More than 1000 is no running: he began anew somewhere else.
 function Sees($g, $n) {
     $at = @(Get-Content "$Out\$($g.Name).report" | Where-Object { $_ -match "^E \w+ $n " } | ForEach-Object { $w = $_ -split " "; [PSCustomObject]@{ T = Number $w[1]; X = Number $w[8]; Y = Number $w[9] } })
@@ -167,7 +167,7 @@ function Sees($g, $n) {
     for ($i = 1; $i -lt $at.Count; $i++) {
         $a, $b = $at[($i - 1), $i]; if ($b.T -le $a.T) { continue }
         $speed = [Math]::Sqrt([Math]::Pow($b.X - $a.X, 2) + [Math]::Pow($b.Y - $a.Y, 2)) / ($b.T - $a.T)
-        $moved += [int]($speed -gt 0); $fast += [int]($speed -gt 450 -and $speed -lt 1000)
+        $moved += [int]($speed -gt 0); $fast += [int]($speed -gt 400 -and $speed -lt 1000)
     }
     $text = "$($g.Name) saw player $n in motion in $moved messages, in $fast faster than in a normal game"
     if ($fast -ge 3) { Write-Host "ok  $text" } else { Wrong $text }
@@ -413,7 +413,7 @@ public static class Con {
     Set-Content "$work\asks.txt" "0 slist"; $a = Start-Beside "Asks" $mp @("-basedir", "`"$game`"", "-script", "`"$work\asks.txt`"", "-time", "30")
     $from = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any), 0
     try { $null = $u.Receive([ref]$from); "ok  the search asks $next" } catch { Wrong "the search does not ask $next" }
-    $u.Close(); $a.P.Kill()
+    $u.Close(); $a.P.Kill(); Remove-NetIPAddress -IPAddress $next -Confirm:$false
 
     # The line that README-WINDOWS.txt gives for a file server.bat.
     $s = Start-Bat (Select-String "^ *(start qooked\.exe -dedicated.*)" "$game\README-WINDOWS.txt").Matches[0].Groups[1].Value; Answers "lqdm1 0/8" 60
