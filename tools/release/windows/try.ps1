@@ -182,11 +182,14 @@ function Sees($g, $n) {
     $text = "$($g.Name) saw player $n in motion in $moved messages, in $fast faster than in a normal game"
     if ($fast -ge 3) { Write-Host "ok  $text" } else { Wrong $text }
 }
-# A server from a .bat file with this line, after a double click. There is no other Qooked at that time.
+# A server from a .bat file with this line, after a double click. There is no other Qooked at that time. Each has a file of its own, for the
+# window of the server before may still read its file.
+$script:bats = 0
 function Start-Bat($line) {
-    Set-Content "$game\server.bat" $line; Start-Process "$game\server.bat" -WorkingDirectory $game; $p = $null
+    $script:bats++; $bat = "$game\server-$script:bats.bat"
+    Set-Content $bat $line; Start-Process $bat -WorkingDirectory $game; $p = $null
     for ($i = 0; $i -lt 150 -and !$p; $i++) { Start-Sleep -Milliseconds 200; $p = Get-Process qooked -ErrorAction SilentlyContinue }
-    if (!$p) { throw "server.bat starts nothing: $line" }
+    if (!$p) { throw "$bat starts nothing: $line" }
     $null = $p.Handle; Running "the server" $p "$home_\server.log"
 }
 # A server as a shortcut starts it, with nothing but a window of its own.
