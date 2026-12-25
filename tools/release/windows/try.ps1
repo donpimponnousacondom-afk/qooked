@@ -515,23 +515,23 @@ bind F7 "vid_width $($screen.Width); vid_height $($screen.Height); vid_fullscree
     $null = [Win]::SetForegroundWindow($w)
     function Size { $r = New-Object Win+Rect; $null = [Win]::GetClientRect($w, [ref]$r); "$($r.R)x$($r.B)" }
     function Said { @(Get-Content "$home_\qooked.log" | Select-String '^"vid_(width|height|fullscreen)" is "(\d+)"' | ForEach-Object { $_.Matches[0].Groups[2].Value }) }
-    function Settings { $n = (Said).Count; Key 0x71; for ($i = 0; $i -lt 600 -and (Said).Count -lt $n + 3; $i++) { Start-Sleep -Milliseconds 100 }; (Said | Select-Object -Last 3) -join " " }
-    # Up to a minute for the size, and once more 2 seconds later: a size that comes and goes is wrong too. The first change took 17 to 22
-    # seconds on one computer in three, for without a graphics card the driver has to translate the shaders.
+    function Settings { $n = (Said).Count; Key 0x71; for ($i = 0; $i -lt 100 -and (Said).Count -lt $n + 3; $i++) { Start-Sleep -Milliseconds 100 }; (Said | Select-Object -Last 3) -join " " }
+    # Up to 20 seconds for the size, and once more 2 seconds later: a size that comes and goes is wrong too.
     $script:step = 0
     function Want($size, $settings, $what) {
         $t = Get-Date
-        for ($i = 0; $i -lt 600 -and (Size) -ne $size; $i++) { Start-Sleep -Milliseconds 100 }
+        for ($i = 0; $i -lt 200 -and (Size) -ne $size; $i++) { Start-Sleep -Milliseconds 100 }
         $ms = [int]((Get-Date) - $t).TotalMilliseconds
         Start-Sleep 2; $got = Size; $has = Settings
         $script:step++; Desktop ("window-{0:d2}" -f $script:step)
         $text = "${what}: $got after $ms ms, settings $has"
         if ($got -ne $size -or $has -ne $settings) { Wrong "$text, instead of $size and $settings" } else { "ok  $text" }
     }
-    # The first picture of a map takes up to 50 seconds without a graphics card, and meanwhile the game hears no wish. It answers before that,
-    # too, so wait for the picture and then ask.
-    Drawn $p 90
-    for ($i = 0; $i -lt 90 -and (Said).Count -eq 0; $i++) { Key 0x71; Start-Sleep 1 }
+    # The first picture of a map takes up to 50 seconds without a graphics card, and meanwhile the game hears nothing. Before that it shows
+    # that it loads, and may answer once. So ask until it has answered three times, for 90 seconds at most.
+    $n = $times = 0
+    for ($i = 0; $i -lt 90 -and $times -lt 3 -and !$p.HasExited; $i++) { Key 0x71; Start-Sleep 1; if ((Said).Count -gt $n) { $n = (Said).Count; $times++ } }
+    "the game has answered $times times after $i seconds"
     Start-Sleep 2
     $F3, $F4, $F5, $F6, $F7, $ALT, $ENTER = 0x72, 0x73, 0x74, 0x75, 0x76, 0x12, 0x0D
     $all = "$($screen.Width)x$($screen.Height)"
