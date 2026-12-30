@@ -101,6 +101,11 @@ Something is wrong?
   To start in a window:        qooked.exe -window
   To choose another card:      qooked.exe -gpu 2
 
+  "The graphics card stopped answering": the driver of the card gave up, and Qooked could not go on. If you played alone, your
+  game is saved: the last line of the page Load is called "rescue". Update the driver, or choose a lower quality under Options,
+  Graphics. Please send us the log. If it happens again and again, start once with  qooked.exe -trail  and send that log:
+  it says which command the card was busy with.
+
 
 What was checked
 

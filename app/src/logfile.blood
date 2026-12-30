@@ -1,6 +1,9 @@
-// The console text as a file (-condebug, Con_DebugLog of console.c).
+// What the program says goes to three places: to the terminal, into the log that a player sends with a report (qooked.log, of a server
+// server.log), and with -condebug into qconsole.log, as Quake players know it (Con_DebugLog of console.c). pkg/plat/src/log.c writes the
+// log, and report.blood adds what a report needs besides.
 namespace qooked.logfile
 
+/// qconsole.log.
 pub struct Log { path: str = "" }
 
 /// Starts qconsole.log anew. Without `on` nothing is written.
@@ -13,11 +16,29 @@ pub fn open(on: bool, dir: str) -> Log needs { std.sys.Fs } {
 }
 
 /// Written at once, so that a crash loses nothing.
-pub fn Log.add(l: Log, text: str) needs { std.sys.Fs } {
+priv fn Log.add(l: Log, text: str) needs { std.sys.Fs } {
     if l.path.is_empty() { return }
     let _ = try {
         let fd: std.os.Fd = std.sys.Fs.open(l.path, .Append)?
         std.sys.Fs.write_all(fd, std.bytes.of_str(text)) catch { _ => () }
         std.sys.Fs.close(move fd)?
     }
+}
+
+/// Text of the console.
+pub fn Log.say(l: Log, text: str) needs { std.sys.Stdio, std.sys.Fs, plat.Log } {
+    if text.is_empty() { return }
+    let out: str = qooked.plain(text)
+    tell(out)
+    l.add(out)
+}
+
+/// Why the program does not go on, for stderr and the log.
+pub fn complain(why: str) needs { std.sys.Stdio, plat.Log } { if !plat.Log.error("qooked: $why\n") { std.sys.Stdio.eprintln("qooked: $why") } }
+
+/// Text of the program itself, for the terminal and the log. A program with a window has no terminal on Windows, so there the log is the
+/// only place where somebody finds it.
+pub fn tell(text: str) needs { std.sys.Stdio, plat.Log } {
+    let _ = plat.Log.write(text)
+    std.sys.Stdio.write_out(text) ?? ()
 }

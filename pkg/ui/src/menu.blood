@@ -355,12 +355,16 @@ priv fn start_new_game(mut cx: q.Ctx, mut u: Ui, leave: bool, ultraqooked: bool)
     cx.cmd.add("maxplayers 1\ndeathmatch 0\ncoop 0\n${mode_line(ultraqooked)}map start\n")
 }
 
+/// The place behind the twenty: the game that was saved when the graphics card gave up. Only the page Load has it, and only if there is one.
+const RESCUED: u64 = 20
+priv fn save_lines(u: Ui) -> u64 { if u.menu.page == .Load && save_line(u, RESCUED).is_some() { RESCUED + 1 } else { RESCUED } }
+
 /// M_Load_Key, M_Save_Key
 priv fn save_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
     if k == q.K_ESCAPE { show(mut u, .Single); return }
     // One cursor for both pages (load_cursor).
     let loading: bool = u.menu.page == .Load
-    if move_cursor(mut u, k, 20, true) {
+    if move_cursor(mut u, k, save_lines(u).to_i32(), true) {
         let n: i32 = at(u)
         u.menu.cursors[Page.Load.tag()] = n
         u.menu.cursors[Page.Save.tag()] = n
@@ -372,7 +376,7 @@ priv fn save_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
         local_sound(mut u, "misc/menu2.wav")
         if save_line(u, slot.to_u64()).is_none() { return }
         u.loading = true
-        cx.cmd.add("load s$slot\n")
+        cx.cmd.add(if slot.to_u64() == RESCUED { "load rescue\n" } else { "load s$slot\n" })
     } else { cx.cmd.add("save s$slot\n") }
     menu_close(mut u)
 }
@@ -381,7 +385,14 @@ priv fn save_key(mut cx: q.Ctx, mut u: Ui, c: cl.Client, k: i32) {
 priv fn save_line(u: Ui, slot: u64) -> Option<str> {
     if slot >= u.saves.len() { return .None }
     let .Some(s) = u.saves[slot].clone() else { return .None }
-    .Some(s.replace("_", " "))
+    let line: str = s.replace("_", " ")
+    if slot < RESCUED { return .Some(line) }
+    // Its name stands in front, so the name of the level gets fewer letters, and the kills stay where they are in the other lines.
+    let b: Vec<u8> = q.to_bytes(line)
+    let kills: u64 = std.num.min(b.len(), 22)
+    let level: Vec<u8> = q.to_bytes("rescue: ${std.text.trim(q.from_bytes(b.view_of()[0..kills]))}")
+    while level.len() < 21 { level.push(' ') }
+    .Some("${q.from_bytes(level.view_of()[0..21])} ${q.from_bytes(b.view_of()[kills..])}")
 }
 
 /// M_Quit_Key, and the same for "are you sure". Left and right choose, the cursor starts on "no".
@@ -549,15 +560,20 @@ priv fn draw_page(mut cx: q.Ctx, mut u: Ui, c: cl.Client, mut out: Vec<q.Quad>) 
 
 /// M_Load_Draw, M_Save_Draw
 priv fn saves_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, title: str) {
-    shade_strip(u, mut out, k, 28.0, 168.0)
+    let lines: u64 = save_lines(u)
+    // Who comes from the page Load, where there may be one line more
+    if at(u).to_u64() >= lines { put_at(mut u, lines.to_i32() - 1) }
+    // One line more fits if all begin right under the title.
+    let top: f32 = if lines > RESCUED { 26.0 } else { 32.0 }
+    shade_strip(u, mut out, k, top - 4.0, 8.0 * lines.to_f32() + 8.0)
     m_title(mut cx, mut u, mut out, k, title, 0.0)
-    for i in 0..20u64 {
-        let y: f32 = 32.0 + 8.0 * i.to_f32()
+    for i in 0..lines {
+        let y: f32 = top + 8.0 * i.to_f32()
         let line: str = save_line(u, i) ?? "--- UNUSED SLOT ---"
         if i.to_i32() == at(u) { m_white(mut out, k, 16.0, y, line) } else { m_print(mut out, k, 16.0, y, line) }
         hot(mut u, k, 8.0, y, 304.0, 8.0, i.to_i32())
     }
-    m_char(mut out, k, 8.0, 32.0 + 8.0 * at(u).to_f32(), arrow(cx))
+    m_char(mut out, k, 8.0, top + 8.0 * at(u).to_f32(), arrow(cx))
 }
 
 /// M_Quit_Draw, SCR_DrawNotifyString: a box with a question, "yes" and "no".

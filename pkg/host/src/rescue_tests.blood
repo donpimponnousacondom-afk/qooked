@@ -1,0 +1,44 @@
+// The game that is saved when the graphics card gives up: only what somebody plays alone, and only when it can go on from there.
+namespace host
+
+test "a running game can be rescued and goes on from there, but no demo, no game with others and nobody who is dead" {
+    provide { std.sys.Host } {
+        let g: Game = play("lq_e1m1")?
+        // The level is there, but the player is not in it yet.
+        let _ = g.frame(1.0 / 72.0)
+        assert g.sv.active && g.rescue().is_none()
+        settle(mut g, 40)
+        g.sv.vm.set_f(1, progs.E_HEALTH, 63.0)
+        let before: str = g.log.clone()
+        let .Some(text) = g.rescue() else { assert false; return }
+        assert text.starts_with("5\n") && text.contains("\"health\" \"63.000000\"")
+        // Nobody has asked for it, so nobody is told.
+        settle(mut g, 1)
+        assert !g.log.contains("sav") && !before.contains("sav")
+
+        g.sv.vm.set_f(1, progs.E_HEALTH, 0.0)
+        assert g.rescue().is_none()
+        g.sv.vm.set_f(1, progs.E_HEALTH, 63.0)
+        g.cl.st.intermission = 1
+        assert g.rescue().is_none()
+
+        // As the menu loads it.
+        let h: Game = play("lq_e1m1")?
+        h.cx.cmd.text = "load $RESCUE\n"
+        let _ = h.frame(1.0 / 72.0)
+        let asked: bool = false
+        for w in h.wants { if w is .Load { path } { asked = path == "rescue.sav" } }
+        assert asked
+        h.loaded("rescue.sav", .Some(q.to_bytes(text)))
+        settle(mut h, 40)
+        assert h.cl.cls.signon == 4 && h.sv.name == "lq_e1m1" && h.cl.st.stats[0] == 63
+
+        let many: Game = play("lq_e1m1")?
+        many.cx.cmd.text = "maxplayers 4\nmap lq_e1m1\n"
+        settle(mut many, 40)
+        assert many.sv.active && many.cl.cls.signon == 4 && many.rescue().is_none()
+        many.cx.cmd.add("disconnect\n")
+        settle(mut many, 2)
+        assert many.rescue().is_none()
+    }
+}

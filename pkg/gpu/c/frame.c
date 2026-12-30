@@ -51,10 +51,12 @@ static uint64_t patience(uint64_t seconds) { return (g.info.device_type == VK_PH
 
 static bool wait_for(uint64_t value) {
     if (!value) return true;
+    if (g.lost) return gk_fail("the graphics device was lost") != 0; /* each of these could take the whole time again */
     VkSemaphoreWaitInfo wi = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &g.timeline, .pValues = &value };
     VkResult r = vk.WaitSemaphores(g.dev, &wi, patience(20));
-    if (r == VK_TIMEOUT) { g.lost = true; return gk_fail("the graphics device does not answer") != 0; }
-    return gk_ok(r, "vkWaitSemaphores");
+    if (r != VK_TIMEOUT) return gk_ok(r, "vkWaitSemaphores");
+    gk_lost("vkWaitSemaphores", r);
+    return gk_fail("the graphics device does not answer") != 0;
 }
 
 /* The slot's last frame is done: take its times. */
@@ -79,6 +81,7 @@ bool gk_open_slot(void) {
     if (s->open) return true;
     if (g.lost) return gk_fail("the graphics device was lost") != 0;
     if (!wait_for(s->value)) return false;
+    s->value = 0;
     read_marks(s);
     gk_collect(false);
     s->up.at = s->up.spilled = s->scratch.at = s->scratch.spilled = 0;
@@ -179,7 +182,7 @@ static void look(uint32_t *w, uint32_t *h) {
 bool gk_swap_make(uint32_t w, uint32_t h) {
     if (g.in_frame || g.in_pass) return gk_fail("resize inside of a frame") != 0;
     if (g.slot[g.cur].open || g.sent) if (!gk_flush()) return false;
-    vk.DeviceWaitIdle(g.dev);
+    if (!gk_ok(vk.DeviceWaitIdle(g.dev), "vkDeviceWaitIdle")) return false;
     g.stale = false;
     g.info.swap_w = g.info.swap_h = 0;
     if (g.surface_lost && g.hooks.create_surface) {

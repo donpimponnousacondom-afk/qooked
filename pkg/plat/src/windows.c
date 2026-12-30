@@ -2,10 +2,10 @@
  * message of the first line of Blood is not lost.
  *
  * - No black window beside the game, and a stack as large as on Linux or larger: Windows gives 1 MB.
- * - Started with a double click there is nowhere to write to. Then all text of the game goes to qooked.log in the player's folder,
- *   and that of the time before stays as qooked.previous.log.
- * - A server (-dedicated) always writes to server.log, for whoever starts one often plays beside it. Threads copy that text to where it
- *   is wanted: into a console window, in which commands are typed, and into the file or the pipe that it was led to.
+ * - All text of the game goes to qooked.log in the player's folder, however it was started, and that of the time before stays as
+ *   qooked.previous.log. log.c writes it. What somebody has led into a file or a pipe goes there as well.
+ * - A server (-dedicated) writes to server.log, for whoever starts one often plays beside it. Threads copy that text to where it is wanted:
+ *   into a console window, in which commands are typed, and into the file or the pipe that it was led to.
  * - Whoever signs out, or ends the program from outside without killing it, is heard, so that it can say goodbye.
  * - A crash says so, in that file and in a message. */
 #ifdef _WIN32
@@ -88,11 +88,14 @@ static HANDLE open_log(const char *name) {
     return h;
 }
 
-/* Both kinds of output are led to the file: that of the system and that of the C library, whose stdout and stderr
- * are dead when the program began without them. */
-static void write_to_log(const char *name) {
+/* The C library writes there too, whose stdout and stderr are dead when the program began without them, and so does the system for whoever asks
+ * it for stderr. The game writes its text into the file itself, not to stdout: when the Explorer starts a program for a double click, it sets
+ * the flag 0x400 ("hStdOutput is the screen that was clicked on"), and then GetStdHandle(STD_OUTPUT_HANDLE) stays NULL on Windows 11, whatever
+ * SetStdHandle was told. */
+static void write_to_log(const char *name, bool server) {
     log_file = open_log(name);
     if (log_file == INVALID_HANDLE_VALUE) return;
+    plat_log_use(log_file, log_name, server);
     int fd = _open_osfhandle((intptr_t)log_file, _O_APPEND | _O_BINARY);
     if (fd >= 0) {
         if (freopen("NUL", "w", stdout)) _dup2(fd, _fileno(stdout));
@@ -102,15 +105,18 @@ static void write_to_log(const char *name) {
         setvbuf(stdout, NULL, _IONBF, 0);
         setvbuf(stderr, NULL, _IONBF, 0);
     }
-    SetStdHandle(STD_OUTPUT_HANDLE, log_file);
+    SetStdHandle(STD_OUTPUT_HANDLE, CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL));
     SetStdHandle(STD_ERROR_HANDLE, log_file);
 }
 
-/* SDL's own messages go where the text of the game goes. The way they take otherwise attaches the program to the terminal that it was
- * started from, if there is one, and from then on the system sends everything there instead of into the file. */
+/* SDL's own messages go where errors go. The way they take otherwise attaches the program to the terminal that it was started from, if there
+ * is one, and from then on the system sends everything there instead of into the file. */
 static void SDLCALL sdl_says(void *nothing, int category, SDL_LogPriority priority, const char *message) {
+    char text[1100];
+    DWORD done;
     (void)nothing, (void)category, (void)priority;
-    fprintf(stderr, "SDL: %s\n", message);
+    SDL_snprintf(text, sizeof text, "SDL: %s\n", message);
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, (DWORD)SDL_strlen(text), &done, NULL);
 }
 
 /* A server ------------------------------------------------------------------------------------ */
@@ -138,9 +144,8 @@ static HANDLE copy_to(HANDLE to) {
     return NULL;
 }
 
-/* What the server said last still has to arrive in the file or the pipe. The program calls this at every end, for std.sys.Process.exit does
- * without the functions that atexit() was given. */
-void plat_finish(void) {
+/* What the server said last still has to arrive in the file or the pipe. */
+void plat_server_finish(void) {
     if (!ending) return;
     SetEvent(ending);
     if (copying) WaitForSingleObject(copying, 1000);
@@ -207,7 +212,7 @@ static void before_server(void) {
     /* Without the window nobody can type to a server, or end it as it should be. Only a program that reads its text and gives it commands
      * does not need that. */
     bool window = on_a_desktop() && !(out && typing[0].from) && AllocConsole();
-    write_to_log("server");
+    write_to_log("server", true);
     ending = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (window) {
         SetConsoleTitleW(L"Qooked server");
@@ -216,7 +221,7 @@ static void before_server(void) {
         copy_to(CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL));
     }
     if (out) copying = copy_to(out);
-    if (errors) SetStdHandle(STD_ERROR_HANDLE, errors);
+    if (errors) SetStdHandle(STD_ERROR_HANDLE, errors), plat_log_overhear(errors);
     SetStdHandle(STD_INPUT_HANDLE, typing[1].from); /* so that the server knows whether it has the window */
 }
 
@@ -252,24 +257,17 @@ bool plat_told_to_end(void) {
     return InterlockedCompareExchange(&told, 0, 0) != 0;
 }
 
-static LONG WINAPI crashed(EXCEPTION_POINTERS *e) {
-    static char path[1024], text[2600];
-    static WCHAR shown[2600];
-    void *at = e->ExceptionRecord->ExceptionAddress;
-    HMODULE m = NULL;
-    DWORD done;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)at, &m);
-    if (!m || !GetModuleFileNameA(m, path, sizeof path)) SDL_strlcpy(path, "?", sizeof path);
-    const char *name = SDL_strrchr(path, '\\');
-    SDL_snprintf(text, sizeof text, "Qooked crashed: exception %08lx in %s at %llx.\n", (unsigned long)e->ExceptionRecord->ExceptionCode,
-                 name ? name + 1 : path, (unsigned long long)((uintptr_t)at - (uintptr_t)m));
-    WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, (DWORD)SDL_strlen(text), &done, NULL);
-    plat_finish();
-    size_t end = SDL_strlen(text);
-    SDL_snprintf(text + end, sizeof text - end, "\nPlease report it with the file %s.log. It is in the folder\n%s", log_name, log_folder);
+/* Blood has written into the log already what happened and where, "blood crash: exception 0xc0000005 ..." with the names of the modules, or
+ * "blood trap: ...". Whoever plays sees nothing of that: his window is gone. */
+void plat_say_it_crashed(void) {
+    static char text[1200];
+    static WCHAR shown[1200];
+    if (!plat_attended()) return;
+    size_t n = (size_t)SDL_snprintf(text, sizeof text, "Qooked crashed.");
+    if (log_file != INVALID_HANDLE_VALUE)
+        SDL_snprintf(text + n, sizeof text - n, "\n\nPlease report it with the file %s.log. It is in the folder\n%s", log_name, log_folder);
     MultiByteToWideChar(CP_UTF8, 0, text, -1, shown, ARRAYSIZE(shown));
-    if (plat_attended()) MessageBoxW(NULL, shown, L"Qooked", MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
-    return EXCEPTION_EXECUTE_HANDLER;
+    MessageBoxW(NULL, shown, L"Qooked", MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
 }
 
 /* Windows counts this in steps of about 16 ms: good for a whole demo, not for one frame. */
@@ -280,18 +278,19 @@ uint64_t plat_worked_ns(void) {
 }
 
 __attribute__((constructor)) static void before_main(void) {
-    ULONG spare = 65536; /* for crashed(), when it is the stack that ran out */
+    ULONG spare = 65536; /* for the message after a crash, when it is the stack that ran out */
     SetThreadStackGuarantee(&spare);
-    SetUnhandledExceptionFilter(crashed);
     SDL_SetLogOutputFunction(sdl_says, NULL);
     for (int i = 1; i < __argc; i++)
         if (!SDL_strcmp(__argv[i], "-dedicated")) {
             before_server();
             return;
         }
-    bool out = kind(STD_OUTPUT_HANDLE) != FILE_TYPE_UNKNOWN, errors = kind(STD_ERROR_HANDLE) != FILE_TYPE_UNKNOWN;
-    if (!out && !errors) write_to_log("qooked");
-    /* Somebody led only one of them into a file. The other one goes along, for there is no terminal that would show it. */
-    else if (out != errors) SetStdHandle(out ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE, GetStdHandle(out ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE));
+    HANDLE out = led(STD_OUTPUT_HANDLE), errors = led(STD_ERROR_HANDLE);
+    write_to_log("qooked", false);
+    /* Somebody led only one of them into a file or a pipe. The other one goes along, for there is no terminal that would show it. */
+    if (!out) out = errors;
+    if (!errors) errors = out;
+    if (out) SetStdHandle(STD_OUTPUT_HANDLE, out), SetStdHandle(STD_ERROR_HANDLE, errors), plat_log_overhear(errors);
 }
 #endif

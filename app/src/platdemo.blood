@@ -3,6 +3,8 @@
 // V copies the clipboard.
 //
 //   blood build qooked.platdemo.main -o build/platdemo && build/platdemo --tone
+//
+// `--trap DIR` tries only the log: it begins one in this folder and then makes a mistake that Blood ends the program for.
 namespace qooked.platdemo
 
 struct Options {
@@ -10,6 +12,7 @@ struct Options {
     /// Stop after this many frames; 0 runs until the window closes.
     frames: u64 = 0
     tone: bool = false
+    trap: str = ""
 }
 
 fn options(args: [str]) -> Option<Options> {
@@ -24,6 +27,10 @@ fn options(args: [str]) -> Option<Options> {
         else if word == "--tone" { o.tone = true }
         else if word == "--frames" && i < args.len() {
             o.frames = std.num.parse_u64(args[i]) ?? 0
+            i += 1
+        }
+        else if word == "--trap" && i < args.len() {
+            o.trap = args[i].clone()
             i += 1
         }
         else { return .None }
@@ -105,10 +112,15 @@ fn run(o: Options) needs { plat.Host, std.sys.Stdio } fails { plat.HostError, st
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, plat.Sdl, plat.TestKit } {
+    provide { std.sys.Host, plat.Sdl, plat.Log, plat.TestKit } {
         let .Some(o) = options(std.os.args()) else {
-            std.sys.Stdio.eprintln("platdemo [--headless] [--fullscreen] [--no-audio] [--tone] [--frames N]")
+            std.sys.Stdio.eprintln("platdemo [--headless] [--fullscreen] [--no-audio] [--tone] [--frames N] [--trap DIR]")
             return 2
+        }
+        if !o.trap.is_empty() {
+            let _ = plat.Log.open(o.trap, "platdemo")
+            let none: Vec<u64> = []
+            std.sys.Stdio.write_out("the first of nothing is ${none[o.frames]}\n") ?? ()
         }
         try {
             provide { plat.Host.Sdl("Qooked platform demo", "org.qooked.Qooked", o.cfg) } {

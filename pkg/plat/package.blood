@@ -8,7 +8,7 @@ Package {
     ffi: Ffi {
         symbols: ["plat_*"]
         common: Link {
-            c_sources: ["src/shim.c", "src/testkit.c"]
+            c_sources: ["src/shim.c", "src/log.c", "src/about.c", "src/testkit.c"]
             include_dirs: [".deps/sdl3/include"]
             c_flags: ["-std=c11", "-Wall", "-Wextra"]
         }
@@ -16,11 +16,12 @@ Package {
             lib_dirs: [".deps/sdl3/linux-x64"]
             libs: ["SDL3", "m"]
         }
-        // `user32` also makes Blood write a manifest for high DPI into the .exe. `shell32` knows the words of the command line.
+        // `user32` also makes Blood write a manifest for high DPI into the .exe. `shell32` knows the words of the command line, and `advapi32`
+        // reads the version of Windows.
         windows: Link {
             c_sources: ["src/windows.c"]
             lib_dirs: [".deps/sdl3/windows-x64"]
-            libs: ["SDL3", "user32", "shell32"]
+            libs: ["SDL3", "user32", "shell32", "advapi32"]
         }
     }
 }

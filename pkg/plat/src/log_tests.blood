@@ -1,0 +1,115 @@
+// The log that players send: what it takes in, what it leaves out, and which file it is. On Windows it is open before any of this runs, so
+// there tools/windows and a player try it.
+namespace plat
+
+/// The file as it is now. What goes to stderr comes by way of a thread.
+fn log_text(dir: str, file: str) -> str needs { std.sys.Fs } { q.from_bytes(std.sys.Fs.read("$dir/$file") ?? []) }
+fn log_has(dir: str, file: str, what: str) -> bool needs { std.sys.Fs, Sdl } {
+    for _ in 0..200 {
+        if log_text(dir, file).contains(what) { return true }
+        Sdl.sleep_ns(10_000_000)
+    }
+    false
+}
+fn count(text: str, what: str) -> u64 { text.split(what).len() - 1 }
+
+test "the log has the console, notes with the time, what others write to stderr, and each fault once with its number" {
+    provide { std.sys.Host, Sdl, Log, TestKit } {
+        if std.os.target() is .Windows { return }
+        let t = std.r#test.TempDir.with_prefix("qooked-log")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir: str = t.path()
+        TestKit.forget_log()
+        // Without a log nothing happens.
+        assert !Log.write("nobody hears this\n") && !Log.error("nor this\n") && log_file() == ""
+        assert Log.open(dir, "qooked") && log_file() == "qooked.log"
+        assert Log.write("Using protocol 999\n")
+        assert log_text(dir, "qooked.log") == "Using protocol 999\n"
+        Log.note("a note")
+        let note: str = log_text(dir, "qooked.log").lines()[1]
+        assert note.len() == "[05:12:33.123] a note".len() && note.starts_with("[") && note.ends_with("] a note") && note.byte(3) == ':'
+        TestKit.say("libsomething: something odd\n")
+        assert log_has(dir, "qooked.log", "\nlibsomething: something odd\n")
+        for _ in 0..123 { TestKit.fault("window: no such thing") }
+        TestKit.fault("another one")
+        Log.sum_up()
+        let text: str = log_text(dir, "qooked.log")
+        assert count(text, "Fault: window: no such thing") == 1 && count(text, "Fault: another one") == 1
+        assert text.contains("] 10 times by now: window: no such thing\n") && text.contains("] 100 times by now: window: no such thing\n")
+        assert text.contains("] 123 times in all: window: no such thing\n") && !text.contains("in all: another one")
+        // More kinds of faults than anybody wants to read.
+        for i in 0..500 { TestKit.fault("fault number $i") }
+        assert count(log_text(dir, "qooked.log"), "Fault: fault number") < 40 && log_text(dir, "qooked.log").contains("other faults")
+        TestKit.forget_log()
+    }
+}
+
+test "the log begins with the time and the computer" {
+    provide { Log } {
+        let lines: Vec<str> = system().lines()
+        assert lines.len() == 4
+        let time: str = lines[0].clone()
+        assert time.len() == "2026-12-30 05:12:33 +0100".len() && time.starts_with("20") && time.byte(10) == ' ' && time.byte(13) == ':' && (time.byte(20) == '+' || time.byte(20) == '-')
+        assert lines[1].contains(if std.os.target() is .Windows { "Windows 1" } else { "Linux " })
+        assert lines[2].contains(" threads, ") && lines[2].ends_with(" MB of memory") && !lines[2].contains("unknown processor")
+        assert lines[3].starts_with("The program lies at 0x") && lines[3].len() > "The program lies at 0x0".len()
+    }
+}
+
+test "the home folder of the player is not in the log, and no other name suffers" {
+    provide { std.sys.Host, Sdl, Log, TestKit } {
+        if std.os.target() is .Windows { return }
+        let t = std.r#test.TempDir.with_prefix("qooked-log")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        TestKit.forget_log()
+        Log.hide("/home/max")
+        // Too short to be anybody's.
+        Log.hide("/")
+        assert Log.open(t.path(), "server")
+        assert Log.write("Wrote /home/max/qooked/player/id1/a.png, \"/home/max\" and /home/max\n/home/maxwell /home/max-2 /srv/home/max/x /home/max")
+        assert Log.error("\nqooked: this is only a test: /home/max/nothing\n")
+        assert log_text(t.path(), "server.log") == "Wrote ~/qooked/player/id1/a.png, \"~\" and ~\n/home/maxwell /home/max-2 /srv/home/max/x ~\nqooked: this is only a test: ~/nothing\n"
+        TestKit.forget_log()
+    }
+}
+
+test "the log of the time before stays, and a second program takes a file of its own" {
+    provide { std.sys.Host, Sdl, Log, TestKit } {
+        if std.os.target() is .Windows { return }
+        let t = std.r#test.TempDir.with_prefix("qooked-log")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir: str = t.path()
+        TestKit.forget_log()
+        for text in ["one", "two", "three"] {
+            assert Log.open(dir, "qooked") && Log.write(text)
+            TestKit.forget_log()
+        }
+        assert log_text(dir, "qooked.log") == "three" && log_text(dir, "qooked.previous.log") == "two"
+        // Somebody else writes to it: the lock goes with the open file, also inside of one program.
+        let other: std.os.Fd = std.sys.Fs.open("$dir/qooked.log", .Append)?
+        assert (try std.sys.Fs.lock(other, .ExclusiveNonBlocking)).is_ok()
+        assert Log.open(dir, "qooked") && log_file() == "qooked-2.log" && Log.write("four")
+        TestKit.forget_log()
+        std.sys.Fs.close(move other) ?? ()
+        assert log_text(dir, "qooked.log") == "three" && log_text(dir, "qooked.previous.log") == "two" && log_text(dir, "qooked-2.log") == "four"
+        assert !Log.open("$dir/nowhere", "qooked") && log_file() == ""
+        TestKit.forget_log()
+    }
+}
+
+test "a mod that prints in every picture does not fill the disk, and notes always arrive" {
+    provide { std.sys.Host, Sdl, Log, TestKit } {
+        if std.os.target() is .Windows { return }
+        let t = std.r#test.TempDir.with_prefix("qooked-log")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        TestKit.forget_log()
+        assert Log.open(t.path(), "qooked")
+        // An hour of it at 72 pictures a second would be 12 MB. Here it all comes at once, which leaves no time for more room.
+        for i in 0..259200 { let _ = Log.write("the mod says that this is picture number $i\n") }
+        Log.note("the end")
+        let text: str = log_text(t.path(), "qooked.log")
+        assert text.len() > 440_000 && text.len() < 470_000
+        assert count(text, "Too much text for this log") <= 3 && text.contains("] the end\n")
+        TestKit.forget_log()
+    }
+}

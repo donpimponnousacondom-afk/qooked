@@ -1,0 +1,208 @@
+// The graphics card can give up in the middle of a game: a shader ran for too long, its driver has a fault, or somebody installs a new one. The
+// system then stops the driver and starts it again, which takes some seconds. So the game closes the card, asks again and again whether there is
+// one, and goes on when there is. Meanwhile its window answers. Alone the world waits, a game with others goes on without a picture.
+//
+// A card that gives up three times within a minute will do it again. Then the game ends, and nobody loses more than that: the settings are
+// written, and whoever played alone finds his game under the name "rescue".
+namespace qooked.play
+
+@derive(Copy, Eq)
+enum CardState {
+    Works
+    /// It is being closed, away from this thread: its driver may take its time.
+    Closes
+    /// There is none. It is asked for every now and then.
+    Away
+    /// The driver has not answered yet.
+    Asked
+}
+
+struct Card {
+    state: CardState = .Works
+    /// When it was lost within the last minute, the oldest first. A good picture in between does not count.
+    losses: Vec<u64> = []
+    /// Since when there is no picture, how long the next thing may take, and when to ask again.
+    since: u64 = 0
+    until: u64 = 0
+    next: u64 = 0
+    /// Why it was lost, and whether the card itself was, not only a picture of ours.
+    why: str = ""
+    gone: bool = false
+    /// The file with the saved game, the folder in which that of an earlier start was put aside, and its name there.
+    rescued: str = ""
+    aside: str = ""
+    older: str = ""
+}
+
+const MINUTE: u64 = 60_000_000_000
+const MOST_LOSSES: u64 = 3
+/// A driver starts again within a few seconds. After this time it does not.
+const COMES_BACK: u64 = 15_000_000_000
+/// Closing takes a moment. After this time the driver hangs.
+const CLOSES: u64 = 10_000_000_000
+
+/// One more loss. Returns how many there were in the last minute.
+fn Card.count(mut c: Card, now: u64) -> u64 {
+    c.losses.retain { at => now - at < MINUTE }
+    c.losses.push(now)
+    c.losses.len()
+}
+
+/// The card is lost, or no picture can be made with it.
+fn Desk.lose(mut d: Desk, why: str) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk } fails { Broken } {
+    let now: u64 = plat.Host.now_ns()
+    let l: gpu.Loss = gpu.Loss {}
+    gpu.Vk.loss(mut l)
+    let n: u64 = d.card.count(now)
+    if n == 1 { d.card.rescued = "" }
+    d.card.gone = l.said[0] != 0
+    // Whatever fails after that call fails because of it.
+    d.card.why = if d.card.gone { q.cstr(l.said, 0) } else { why.clone() }
+    d.card.since = now
+    // First of all what the log needs, and then what the player would miss: nobody knows what a driver in that state does to the program.
+    plat.Log.note(if d.card.gone { how_far(l) } else { "No picture can be made: $why" })
+    plat.Log.note(d.scene_now())
+    let file: str = d.rescue()
+    if !file.is_empty() { d.card.rescued = file }
+    if !d.bench.on { d.g.save_settings(); let _ = qooked.gamedir.serve(mut d.g, mut d.setup) }
+    if n >= MOST_LOSSES {
+        plat.Log.note("That was the third time within a minute, so the game ends.")
+        fail Broken { why: d.last_words() }
+    }
+    // The console of the game hears of it later, for it may stand still until then.
+    qooked.logfile.tell(if d.card.gone { "The graphics card stopped answering. Qooked opens it again.\n" } else { "The renderer failed and starts again: $why\n" })
+    plat.Host.set_title("Qooked waits for the graphics card") ?? ()
+    d.card.state = .Closes
+    d.close_apart()
+}
+
+/// Begins to close the card.
+priv fn Desk.close_apart(mut d: Desk) needs { plat.Host, gpu.Vk } {
+    d.alive = false
+    // Only from here on: a disk that is busy may have taken its time for the saved game.
+    d.card.until = plat.Host.now_ns() + CLOSES
+    gpu.Vk.quit_apart()
+}
+
+/// How far the card came with its last picture, as far as it can tell.
+fn how_far(l: gpu.Loss) -> str {
+    let jobs: str = if l.told == 1 { "It has done ${l.done} of ${l.sent} jobs" } else { "It got ${l.sent} jobs and does not tell how many of them it has done" }
+    let done: str = pass_name(l.finished)
+    let at: str = pass_name(l.begun)
+    if l.timed == 0 { return if l.told == 1 && l.done == l.sent { "$jobs, so it was not busy." } else { "$jobs, nor in which pass it was." } }
+    if at.is_empty() { return if done.is_empty() { "$jobs and has not begun with the next picture." } else { "$jobs and every pass of the last picture." } }
+    "$jobs. In the picture that is not finished ${if done.is_empty() { "no pass was done" } else { "the last pass that was done is \"$done\"" }}, and it was busy with \"$at\"."
+}
+priv fn pass_name(mark: u32) -> str { if mark == 0 || mark.to_u64() >= render.PASS_NAMES.len() { "" } else { render.PASS_NAMES[mark].clone() } }
+
+/// Gives the rescued game in this folder a name of its own, "rescue-2" and so on, and returns that. Empty if there is none.
+fn put_aside(dir: str) -> str needs { std.sys.Fs } {
+    let from: str = "$dir/${host.RESCUE}.sav"
+    if !(std.sys.Fs.exists(from) ?? false) { return "" }
+    for n in 2..10000 {
+        let name: str = "${host.RESCUE}-$n"
+        if std.sys.Fs.exists("$dir/$name.sav") ?? true { continue }
+        return if (try std.sys.Fs.rename(from, "$dir/$name.sav")).is_ok() { name } else { "" }
+    }
+    ""
+}
+
+/// Whoever plays alone finds his game here again. Empty if it cannot be saved.
+priv fn Desk.rescue(mut d: Desk) -> str needs { std.sys.Fs, plat.Log } {
+    let .Some(text) = d.g.rescue() else { return "" }
+    // One from an earlier start may be the only copy of a long game.
+    if d.card.aside != d.g.cx.files.save_dir {
+        d.card.aside = d.g.cx.files.save_dir.clone()
+        d.card.older = put_aside(d.card.aside)
+        if !d.card.older.is_empty() { d.g.saved.push(d.card.older.clone()); plat.Log.note("The game that was saved like that before is called ${d.card.older} now.") }
+    }
+    if !qooked.gamedir.write(mut d.g, "${host.RESCUE}.sav", q.to_bytes(text)) { return "" }
+    if !d.g.saved.contains(host.RESCUE) { d.g.saved.push(host.RESCUE.clone()) }
+    let file: str = "${d.g.cx.files.save_dir}/${host.RESCUE}.sav"
+    plat.Log.note("The game is saved: $file")
+    file
+}
+
+/// Nobody else plays along, so the world may wait.
+fn Desk.alone(d: Desk) -> bool { !d.hosting() && (d.g.cl.cls.state == .Disconnected || d.g.cl.cls.playing || d.g.cl.cls.own_server) }
+
+/// The next step on the way back, once in every frame. It never waits.
+fn Desk.bring_back(mut d: Desk) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk, render.Pod } fails { Broken } {
+    let now: u64 = plat.Host.now_ns()
+    match d.card.state {
+        .Works => {}
+        .Closes => {
+            if gpu.Vk.quitting() != 0 {
+                if now < d.card.until { return }
+                fail Broken { why: d.last_words() }
+            }
+            plat.Log.note("The card was closed after ${qooked.report.span(now - d.card.since)}.")
+            d.card.state = .Away
+            d.card.next = now
+            d.card.until = now + COMES_BACK
+        }
+        .Away | .Asked if now >= d.card.until => {
+            plat.Log.note("There is still no card after ${qooked.report.span(COMES_BACK)}, so the game ends.")
+            fail Broken { why: d.last_words() }
+        }
+        .Away => {
+            if now < d.card.next { return }
+            d.card.next = now + HALF_SECOND
+            d.card.state = .Asked
+            gpu.Vk.ask(plat.Host.vk_hooks())
+        }
+        .Asked => {
+            let answer: u32 = gpu.Vk.answer()
+            if answer == 0 { return }
+            d.card.state = .Away
+            if answer != 1 { return }
+            let why: str = try {
+                d.open_card()?
+                ""
+            } catch { render.RenderError { why } => why }
+            if !why.is_empty() { plat.Log.note("The driver is back, but the card is not: $why"); return }
+            d.card.state = .Works
+            d.new_game()
+            d.auto.rest()
+            let took: str = qooked.report.span(plat.Host.now_ns() - d.card.since)
+            plat.Log.note("The card works again after $took.")
+            d.g.cx.print(if d.card.gone { "The graphics card stopped answering and is back after $took.\n" } else { "The renderer works again after $took.\n" })
+        }
+    }
+}
+
+/// Closes the card for good, but waits only so long for its driver. The window answers meanwhile.
+fn Desk.let_go(mut d: Desk) needs { plat.Host, plat.Log, gpu.Vk } {
+    if d.alive { d.close_apart() }
+    while gpu.Vk.quitting() != 0 && plat.Host.now_ns() < d.card.until {
+        d.input.pump(false, d.g.cx.cv)
+        plat.Host.sleep_ns(2_000_000)
+    }
+    if gpu.Vk.quitting() != 0 { plat.Log.note("The driver does not come back from closing the card.") }
+}
+
+/// What the player reads when the game cannot go on without a card.
+priv fn Desk.last_words(d: Desk) -> str needs { plat.Log } {
+    let file: str = plat.log_file()
+    let log: str = if file.is_empty() { "" } else { "${d.setup.share}/$file" }
+    card_words(d.card, log, d.g.cx.files.has("maps/e1m1.bsp"), std.os.target() is .Windows)
+}
+
+/// `quake`: the words of the menu are those of the original. `windows`: there folders are written with another sign.
+fn card_words(c: Card, log: str, quake: bool, windows: bool) -> str {
+    let out: str = ""
+    if !c.gone { out.push("Qooked cannot draw any more, so it ends.\n${c.why}") }
+    else if c.losses.len() >= MOST_LOSSES { out.push("The graphics card stopped answering three times within a minute, so Qooked ends.\nWhat its driver says: ${c.why}") }
+    else { out.push("The graphics card stopped answering and did not come back, so Qooked ends.\nWhat its driver says: ${c.why}") }
+    if !c.rescued.is_empty() {
+        out.push("\n\nYour game is saved. You find it in the menu under ${if quake { "Single Player" } else { "Solo" }}, Load, in the last line:\n${c.rescued}")
+        if !c.older.is_empty() { out.push("\nThe one from before is still there. In the console  load ${c.older}  brings it back.") }
+    }
+    if !log.is_empty() { out.push("\n\nPlease report it at\nhttps://github.com/donpimponnousacondom-afk/qooked/issues\nand add this file, which says what the card was doing:\n$log") }
+    out.push("\n\nOften a new start is enough. If not, try the newest driver\nof your card, or a lower quality (Options, Graphics).")
+    if windows {
+        // Not in the address.
+        for name in [c.rescued.clone(), log.clone()] { if !name.is_empty() { out = out.replace(name, name.replace("/", "\\")) } }
+    }
+    out
+}

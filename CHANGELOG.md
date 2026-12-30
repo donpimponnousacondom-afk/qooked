@@ -4,6 +4,26 @@ What changed, for people who play Qooked and for those who build on it. The form
 
 ## [Unreleased]
 
+## [0.3.0-alpha.12] - 2026-12-30
+
+A trial version, for Linux and Windows 11: a log that says what a report needs, and a game that goes on when the graphics card gives up. For your settings and saved games move the folder `player` over from alpha 11.
+
+### Added
+
+- When the graphics card gives up while you play alone, your game is saved as "rescue". The page Load has a line of its own for it.
+- The log says what a report needs: the version, the system, the processor and the memory, the graphics card with its driver, the screens, every setting that you have changed, and how long each map took to load. Instead of the name of your home folder it says `~`.
+- Linux: `player/qooked.log`, as on Windows, and `player/server.log` for a server. They have the text of the console from the start on, and those of the start before stay as `qooked.previous.log` and `server.previous.log`.
+- `-trail`: if the graphics card gives up, the log names the command that it was busy with. For hunting such faults; it costs speed.
+
+### Changed
+
+- A graphics card that stops answering has more time to come back: Qooked asks for up to 15 seconds, and its window answers meanwhile. A game with others goes on without a picture. The third time within a minute Qooked ends with a message that says what happened, where your saved game is, and which file belongs into a report. Before, it said that the card needs Vulkan 1.3, or tried again without end.
+
+### Fixed
+
+- Windows: `qooked.log` was nearly empty when the game was started with a double click on Windows 11. Now it is as full as after any other start, and what it says is on the disk within a moment.
+- Windows: after a crash the game says so again, and where the log is. Before, it was just gone.
+
 ## [0.3.0-alpha.11] - 2026-12-30
 
 A trial version, for Linux and Windows 11. The chainsaw works on AMD cards, your weapons and the dog have new skins, and the game writes only into its own folder.
@@ -22,9 +42,6 @@ A trial version, for Linux and Windows 11. The chainsaw works on AMD cards, your
 - Linux: the drivers of Mesa and NVIDIA no longer keep the shaders of the game a second time in your home folder.
 - Windows: old gamepads that speak only DirectInput are off, because Windows notes every program that uses it in its registry. With the variable `SDL_JOYSTICK_DIRECTINPUT=1` they work.
 - Nothing is made anew on the graphics card any more when you take or fire a weapon for the first time, when a shot first leaves a mark, or when air first shimmers. All of it is ready with the map.
-
-### Changed
-
 - Windows: the game needs only what is part of Windows 11. Nobody has to install `VCRUNTIME140.dll` any more.
 - We build all downloads on computers of our own now, and no longer at GitHub. `SHA256SUMS` covers the zip for Windows too. The signed record that came with the downloads for Linux is gone; [Releases](https://github.com/donpimponnousacondom-afk/qooked/blob/main/docs/releasing.md#check-a-download) says how to check a file instead.
 
@@ -182,6 +199,7 @@ The first version: all of Quake, for Linux.
 - You have no body of your own yet: you cast no shadow, and mirrors do not show you.
 - No replacement textures, no music as `.mp3`, `.flac` or `.opus`, no QuakeWorld.
 
+[0.3.0-alpha.12]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.12
 [0.3.0-alpha.11]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.11
 [0.3.0-alpha.10]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.10
 [0.3.0-alpha.9]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.9

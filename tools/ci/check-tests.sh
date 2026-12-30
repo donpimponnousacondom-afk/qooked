@@ -126,6 +126,8 @@ else
   networks=$(cat "$work"/out/{port-a,port-b,online}/network | sort -u | wc -l)
   [ "$networks" = 3 ] || wrong "three parts have $networks networks"
   [ "$(cat "$work/out/online/network")" = "$(readlink /proc/self/ns/net)" ] || wrong "a part that needs the network does not get it"
+  # Two X servers that both call themselves :0 would share the socket there, and the windows of one part would open on the other's.
+  [ "$(tools/ci/alone.sh stat -c %d /tmp/.X11-unix)" != "$(stat -c %d /tmp)" ] || wrong "two parts share the folder for the sockets of X servers"
 fi
 
 # Whoever stops it stops everything.

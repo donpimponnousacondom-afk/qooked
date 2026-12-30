@@ -203,6 +203,15 @@ fn Game.save(mut g: Game, a: q.Args) {
     g.saving.push(path.clone())
     g.write(path, text)
 }
+/// The name of the game that is saved when the graphics card gives up. The menu shows it under the twenty places.
+pub const RESCUE: str = "rescue"
+
+/// The text of a saved game, if somebody plays alone and it can be saved now. Without a word: nobody has asked for it.
+pub fn Game.rescue(mut g: Game) -> Option<str> {
+    if g.dedicated || g.cl.cls.signon < cl.SIGNONS || g.cl.st.intermission != 0 || sv.save_refused(g.sv).is_some() { return .None }
+    sv.save_game(mut g.cx, mut g.sv)
+}
+
 /// The answer to `Want.Write`: whether the file is there now. A saved game is done only then, and `load` finds it.
 pub fn Game.written(mut g: Game, path: str, ok: bool) {
     if ok && path == "condump.txt" { g.cx.print("Dumped console text to ${g.cx.files.save_dir}/condump.txt\n") }

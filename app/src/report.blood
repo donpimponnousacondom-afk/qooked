@@ -1,0 +1,67 @@
+// What the log tells besides the text of the console, so that nobody has to ask a player for it: the version, the computer, the command
+// line, where the files are, and which settings are not as they came.
+namespace qooked.report
+
+/// Opens the log in the player's folder and writes its head, before anything can go wrong. If nothing can be written there, there is no log.
+pub fn begin(o: qooked.Options, program: str, folder: str) needs { std.sys.Fs, std.sys.Env, plat.Log } {
+    for name in spellings(std.sys.Env.var(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }) ?? "") { plat.Log.hide(name) }
+    std.sys.Fs.make_dir_all(folder) ?? ()
+    if !plat.Log.open(folder, if o.dedicated { "server" } else { "qooked" }) { return }
+    let _ = plat.Log.write(head(plat.system(), program, o.args))
+}
+
+/// The home folder as it may stand in a text. The console knows only the letters of Quake's font, and Windows writes folders in two ways.
+fn spellings(home: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let one: str = home.replace("\\", "/")
+    while one.len() > 1 && one.ends_with("/") { one = one[..one.len() - 1].clone() }
+    // The home of a service may be the root of the disk, and that is in every path.
+    if one.len() < 3 { return out }
+    // What is printed there from the outside has gone through `latin`, and all of it goes through `plain` into the log.
+    for name in [one.clone(), one.replace("/", "\\"), qooked.plain(one), qooked.plain(one.replace("/", "\\")), qooked.latin(one)] { if !out.contains(name) { out.push(name.clone()) } }
+    out
+}
+
+/// The last line, so that everybody sees whether there was an end at all.
+pub fn end(code: u8, ran: u64) needs { plat.Log } {
+    plat.Log.sum_up()
+    plat.Log.note("Qooked ends after ${span(ran)} with exit code $code.")
+}
+
+fn head(system: str, program: str, args: Vec<str>) -> str {
+    let words: Vec<str> = []
+    for a in args { words.push(if a.is_empty() || a.contains(" ") { "\"$a\"" } else { a.clone() }) }
+    "Qooked ${ui.VERSION}, $system\nProgram: $program\nOptions: ${if words.is_empty() { "none" } else { std.text.join(words, " ") }}\n"
+}
+
+/// Which game data that is, and where it lies.
+pub fn data(s: qooked.gamedir.Setup, f: q.Files) -> str {
+    let kind: str = if f.has("maps/lq_e1m1.bsp") { "LibreQuake" } else if !f.has("maps/e1m1.bsp") { "unknown data" } else if f.has("gfx/pop.lmp") { "Quake" } else { "the shareware of Quake" }
+    let mods: str = if s.games.is_empty() { "no mods" } else { "with ${std.text.join(s.games, ", ")}" }
+    "Game: $kind in ${s.base}, $mods\nOver it: ${if s.own.is_empty() { "nothing of our own" } else { s.own.clone() }}\nSaved games and settings: ${s.save}\n"
+}
+
+/// The settings as the log knows them, at first as they come.
+pub struct Known { texts: Vec<str> = [], serial: u64 = 0, told: bool = false }
+
+/// The settings that are not what the log knows any more, `fov "100", volume "0.3"`. Empty if there are none.
+pub fn Known.news(mut k: Known, cv: q.Cvars) -> str {
+    if k.told && k.serial == cv.serial { return "" }
+    k.told = true
+    k.serial = cv.serial
+    let out: str = ""
+    for i in 0..cv.list.len() {
+        let old: str = if i < k.texts.len() { k.texts[i].clone() } else { cv.list[i].reset.clone() }
+        if i >= k.texts.len() { k.texts.push(old.clone()) }
+        if cv.list[i].text == old { continue }
+        out.push("${if out.is_empty() { "" } else { ", " }}${cv.list[i].name} ${q.quoted(cv.list[i].text)}")
+        k.texts[i] = cv.list[i].text.clone()
+    }
+    out
+}
+
+/// "0.35 s", "12 s", "3 min 5 s", from nanoseconds.
+pub fn span(ns: u64) -> str {
+    let s: u64 = ns / 1_000_000_000
+    if s < 10 { "${q.fmt_f(ns.to_f64() / 1.0e9, 0, 2)} s" } else if s < 60 { "$s s" } else { "${s / 60} min ${s % 60} s" }
+}

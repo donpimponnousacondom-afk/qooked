@@ -13,7 +13,9 @@ struct Typed {
     rest: str = ""
 }
 
-pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Windows } {
+pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Windows, plat.Log } {
+    let began: u64 = std.sys.Clock.now()
+    let _ = plat.Log.write(qooked.report.data(r.setup, r.files))
     let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
     let qooked.Ready { o, setup, files, news } = move r
     let args: Vec<str> = o.args.clone()
@@ -43,6 +45,8 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
     let pace: qooked.pace.Pace = qooked.pace.Pace {}
     let failed: str = ""
     let first: bool = true
+    let known: qooked.report.Known = qooked.report.Known {}
+    let looked: u64 = 0
     while !g.quit {
         let each: f32 = 1.0 / std.f32.clamp(g.cx.cv.f(.SysTicrate), 0.001, 0.1)
         let rest: u64 = pace.wait(std.sys.Clock.now(), qooked.pace.interval(each))
@@ -66,6 +70,7 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
             failed = "port ${g.net.port()} is in use, perhaps by another server. -port N takes another one."
             break
         }
+        let (map, time): (str, f64) = (g.sv.name.clone(), g.sv.time)
         let _ = g.frame(qooked.pace.step(now - last))
         last = now
         net.pump(mut g.net, mut sock, g.cx.realtime)
@@ -78,7 +83,16 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
             if std.sys.Stdio.is_tty(0) { g.log.push("Type commands here, for example  status  or  quit\n") }
         }
         first = false
-        say(g.log, log)
+        log.say(g.log)
+        // The clock of a map begins anew with it.
+        if g.sv.active && (g.sv.name != map || g.sv.time < time) {
+            plat.Log.note("Map ${g.sv.name}${if g.sv.ultraqooked { ", ULTRAQOOKED" } else { "" }}: loaded in ${qooked.report.span(std.sys.Clock.now() - now)}")
+        }
+        if now - looked >= 1_000_000_000 {
+            looked = now
+            let news: str = known.news(g.cx.cv)
+            if !news.is_empty() { plat.Log.note("Settings: $news") }
+        }
         let _ = qooked.gamedir.serve(mut g, mut setup)
     }
     let errors: u64 = g.errors
@@ -86,7 +100,7 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
     net.farewell(mut g.net, mut sock, g.cx.realtime)
     sock.close()
     let _ = qooked.gamedir.serve(mut g, mut setup)
-    say(g.cx.take_out(), log)
+    log.say(g.cx.take_out())
     std.sys.Poll.close(mut input) ?? ()
     let code: u8 = if failed.is_empty() { qooked.EXIT_OK } else { qooked.refuse(o, failed, qooked.EXIT_FAILED) }
     if errors > 0 {
@@ -98,7 +112,8 @@ pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Wind
         }
     }
     if std.os.target() is .Windows {
-        plat.finish()
+        qooked.report.end(code, std.sys.Clock.now() - began)
+        plat.Log.finish()
         // After the X of its window Windows ends a program as soon as it watches no longer, and calls that a failure. So this ends first.
         std.sys.Process.exit(code)
     }
@@ -116,13 +131,6 @@ fn ignores_hangup(status: str) -> bool {
         return "13579bdf".contains(last[last.len() - 1..])
     }
     false
-}
-
-priv fn say(text: str, log: qooked.logfile.Log) needs { std.sys.Stdio, std.sys.Fs } {
-    if text.is_empty() { return }
-    let out: str = qooked.plain(text)
-    std.sys.Stdio.write_out(out) ?? ()
-    log.add(out)
 }
 
 /// What has come since the last time, mostly nothing. `.None`: the end of the file, or the terminal is gone.

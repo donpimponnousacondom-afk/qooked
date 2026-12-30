@@ -1,7 +1,7 @@
 #!/bin/bash
 # Plays Qooked the way a person does, with real keys on a private X display, and says what went wrong.
 #
-#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|slots|mode|restart|window|late|fresh]...
+#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|slots|mode|restart|lost|hang|window|late|fresh]...
 #
 # Side by side, by default the first three:
 #   play   the menu, a new game, walking, shooting, the chainsaw, saving, loading, the console, another map, window sizes,
@@ -13,6 +13,8 @@
 #   slots  saving and loading by menu, the next level, a demo
 #   mode   ULTRAQOOKED from both menus: its songs over death and new levels, saved games, a demo, and a normal game after it
 #   restart  a new renderer in the middle of a game
+#   lost   a graphics card that gives up, once and three times in a row; the game that is saved then; what the log says
+#   hang   one whose driver never comes back from that, and one that takes the program down
 #   window a window that is dragged, hidden and brought back, rays off and on, and quitting in the middle of loading
 #   late   a window manager that takes two seconds for its answers: the window gets its size and mode, and the settings keep them
 #   fresh  a player who never saw it, from the title on foot to the first shot in the first level
@@ -20,7 +22,7 @@
 # It goes on after a failed step and counts what went wrong, so a value may well come from a command that failed.
 # shellcheck disable=SC2155,SC2164,SC2206
 set -u
-known=(play net bare menus slots mode restart window late fresh)
+known=(play net bare menus slots mode restart lost hang window late fresh)
 if [ "${1:-}" = --list ]; then printf '%s\n' "${known[@]}"; exit 0; fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -239,6 +241,7 @@ net() {
   for _ in $(seq 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.1; done
   wait "$server"; local code=$?
   [ $code = 0 ] && ok "SIGINT ends the server" || wrong "the server ended with $code"
+  save=$here/server logs 'hello from the terminal' server
   await 'Server disconnected' 10 && ok "the player reads that the server ended"
   sleep 1; snap 02_server_gone
   timeout 10 xdotool type --delay 25 'quit'; xd key Return   # the console is open already
@@ -372,6 +375,79 @@ restart() { # the renderer closes and starts again in the middle of a game, as a
   enter quit
   finish 0
   quiet
+}
+logs() { # TEXT [FILE]: the log that a player would send has it
+  local file=$(dirname "$(game)")/${2:-qooked}.log line
+  line=$(grep -m1 -E -- "$1" "$file")
+  [ -n "$line" ] && ok "$(basename "$file"): $line" || wrong "$(basename "$file") does not say: $1"
+}
+closes() { # CODE TEXT: the game says why it ends in a window of its own, and goes when somebody has read that
+  await "$2" 240 || return 1
+  local n   # not `xdotool search`: it does not find a message of SDL, whose WM_NAME has a type that it does not know
+  for ((n = 0; n < 50; n++)); do [ "$(timeout 2 xdotool getactivewindow getwindowname 2> /dev/null)" = Qooked ] && break; sleep 0.1; done
+  [ $n -lt 50 ] || wrong "there is no message in a window"
+  sleep 1; snap "$part.message"
+  for _ in $(seq 40); do xd key Return; sleep 0.3; kill -0 "$run" 2>/dev/null || break; done
+  finish "$1" 60
+}
+small() { # a new player with a small window
+  save=$here/data
+  export SDL_AUDIO_DRIVER=dummy
+  rm -rf "$here/data"; mkdir -p "$(game)"
+  printf 'r_quality "0"\nvid_vsync "0"\nvid_width "320"\nvid_height "200"\n' > "$(game)/config.cfg"
+}
+lost() { # --lose pretends all of this. The times count from the first picture, and what is due happens as soon as there is a card
+  small
+  desk 491
+  # Once, and the driver needs six seconds. The world waits, and the player goes on from where he was.
+  start once --validate --lose 20+6 +map "$map"
+  window && await 'The graphics card stopped answering. Qooked opens it again' 240 || return
+  xd key F8; snap 01_away                             # the window hears that, and the game answers when it goes on
+  await 'The graphics card stopped answering and is back after' 60 && await '^tick' 60 && save 240; snap 02_back
+  local at=$(saved origin)
+  # A second one at the same time has a log of its own.
+  local first=$run
+  start second; await 'ray tracing' 60; kill -TERM "$run"; finish 0
+  logs 'Qooked ends after .* with exit code 0' qooked-2
+  run=$first log=$here/once.txt
+  xd windowactivate "$win"
+  enter quit
+  finish 0
+  quiet
+  logs '^Qooked [0-9].*, 20[0-9-]+ [0-9:]+ [+-][0-9]{4}$'
+  logs 'Settings that are not as they come: .*vid_width "320"'
+  logs "Map $map .*: loaded in"
+  logs 'The graphics card is lost: vk[A-Za-z0-9]+: .* \(VkResult -4\)'
+  logs 'In the picture: map '
+  logs 'The card works again after'
+  logs 'Qooked ends after .* with exit code 0'
+  # Three times in a row: that ends it, and the game is saved.
+  start three --lose 20,21,22 +map "$map"
+  closes 1 'stopped answering three times within a minute' || return
+  logs 'That was the third time within a minute'
+  logs 'Qooked ends after .* with exit code 1'
+  logs 'exit code 0' qooked.previous
+  [ -s "$(game)/rescue.sav" ] || { wrong "the game was not saved"; return; }
+  at=$(saved origin)
+  # The next start finds it in the last line of the page Load.
+  start rescue
+  window && drawn 03_demo || return
+  keys Escape F3; sleep 1; snap 04_load_page; keys Home Up Return
+  await 'Loading game from .*rescue' 30 && await 'Using protocol' 60 && save 240; snap 05_rescued
+  [ "$at" = "$(saved origin)" ] && ok "the player is back at $at" || wrong "the player is at $(saved origin) instead of $at"
+  enter quit
+  finish 0
+}
+hang() { # when the card is closed, so nothing that belongs to it can end as usual
+  small
+  desk 492
+  start hang --lose 20+hang +map "$map"
+  closes 1 'stopped answering and did not come back'
+  logs 'The driver does not come back from closing the card'
+  # And one that takes the program down: Blood says where, and that is in the log.
+  start crash --lose 20+crash +map "$map"
+  wait_end 240; [ $code -gt 1 ] && ok "a crash: exit code $code" || wrong "a crash ended with exit code $code"
+  logs '^blood crash: '
 }
 window_() { # what a window manager does to a swapchain, and ends at bad moments
   save=$here/data

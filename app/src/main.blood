@@ -33,7 +33,9 @@ usage: qooked [options] [+command ...]
                      or, for the mode ULTRAQOOKED,  +ultraqooked 1 +map start
   --bench [DEMO]     play the demos as fast as possible and write a report
   --measure [DEMO]   the same with demo1 at every level of quality, and take pictures: folder measure beside the settings
+  -trail             if the graphics card gives up, the log names the command that it was busy with; costs speed
   --validate         check the use of Vulkan (for developers; needs the validation layer)
+  --lose S[+A][,...] pretend that the graphics card gives up after S seconds and stays away for A (for developers)
   --help, --version
 
 Whatever Qooked writes lies in the folder "player" beside the program: settings, saved games, pictures,
@@ -59,6 +61,11 @@ pub struct Options {
     pub measure: bool = false
     pub demos: Vec<str> = []
     pub validate: bool = false
+    pub trail: bool = false
+    /// Losses of the graphics card on purpose: after how many milliseconds, for how many there is none, and what the driver does (gpu.TestKit).
+    pub losses: Vec<[u32; 3]> = []
+    /// Errors show on a terminal.
+    pub terminal: bool = false
     pub help: bool = false
     pub version: bool = false
 }
@@ -79,6 +86,24 @@ priv fn number(args: Vec<str>, i: u64) -> u32 fails { Usage } {
     let n: u64 = std.num.parse_u64(v) catch { _ => fail Usage { why: "${args[i]} needs a number, not \"$v\"" } }
     if n == 0 || n > 65535 { fail Usage { why: "${args[i]} $v is out of range" } }
     n.to_u32()
+}
+
+/// "5,8.5+6,12+hang": the card gives up after 5, 8.5 and 12 seconds. The second time its driver comes back after 6, the third time closing the
+/// card never ends. With "crash" the driver takes the program down there.
+priv fn losses(text: str) -> Vec<[u32; 3]> fails { Usage } {
+    let out: Vec<[u32; 3]> = []
+    for one in text.split(",") {
+        let p: Vec<str> = one.split("+")
+        let how: u32 = match if p.len() == 2 { p[1].clone() } else { "" } { "hang" => gpu.LOSE_HANG, "crash" => gpu.LOSE_CRASH, _ => gpu.LOSE_ONLY }
+        let ms: [u32; 2] = [0, 0]
+        for i in 0..std.num.min(p.len(), 2) {
+            if i == 1 && how != gpu.LOSE_ONLY { break }
+            let s: f64 = std.num.parse_f64(p[i]) catch { _ => fail Usage { why: "--lose needs seconds, not \"$one\"" } }
+            ms[i] = (s * 1000.0).to_u32()
+        }
+        out.push([ms[0], ms[1], how])
+    }
+    out
 }
 
 pub fn options(args: Vec<str>) -> Options fails { Usage } {
@@ -120,7 +145,9 @@ pub fn options(args: Vec<str>) -> Options fails { Usage } {
                 o.measure = a == "--measure"
                 while value(args, i + used - 1) is .Some(d) { o.demos.push(d.clone()); used += 1 }
             }
+            "-trail" => o.trail = true
             "--validate" => o.validate = true
+            "--lose" => { o.losses = losses(needed(args, i)?)?; used = 2 }
             _ => fail Usage { why: "unknown option \"$a\"" }
         }
         i += used
@@ -146,14 +173,23 @@ priv struct Ended { code: u8 }
 priv struct Refused { why: str, code: u8 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, plat.Sdl, plat.Windows, gpu.Vk, render.Pod } {
+    provide { std.sys.Host, plat.Sdl, plat.Windows, plat.Log, gpu.Vk, render.Pod } {
+        let began: u64 = std.sys.Clock.now()
         let code: u8 = try {
-            let r: Ready = start(options(std.os.args())?)?
+            let asked: Options = options(std.os.args())?
+            // Before the log begins: from then on it reads along what is written there, and what leads to it is no terminal any more.
+            asked.terminal = std.sys.Stdio.is_tty(2)
+            let r: Ready = start(asked)?
             if r.o.dedicated { qooked.dedicated.run(move r) } else {
                 let o: Options = r.o.clone()
                 let failed: str = ""
+                provide { gpu.TestKit } { for l in o.losses { gpu.TestKit.lose(l[0], l[1], l[2]) } }
                 try {
-                    provide { plat.Host.Sdl("Qooked", "org.qooked.Qooked", qooked.play.window_config(r)) } { failed = qooked.play.run(move r) }
+                    provide { plat.Host.Sdl("Qooked", "org.qooked.Qooked", qooked.play.window_config(r)) } {
+                        failed = qooked.play.run(move r)
+                        // A thread hangs in the driver of the graphics card. Whoever closes the window or ends the program as usual waits for it.
+                        if gpu.Vk.stuck() != 0 { leave(o, failed, began) }
+                    }
                 } catch {
                     plat.HostError { why } => { failed = qooked.play.no_window(why) }
                 }
@@ -161,21 +197,30 @@ pub fn main() -> u8 {
             }
         } catch {
             Usage { why } => {
-                std.sys.Stdio.eprintln("qooked: $why\nTry  qooked --help")
+                qooked.logfile.complain("$why\nTry  qooked --help")
                 if std.os.target() is .Windows { let _ = plat.alert("Qooked", why) }
                 EXIT_USAGE
             }
             Ended { code } => code
         }
-        plat.finish()
+        qooked.report.end(code, std.sys.Clock.now() - began)
+        plat.Log.finish()
         code
     }
 }
 
+/// The end without asking anybody.
+priv fn leave(o: Options, failed: str, began: u64) needs { std.sys.Stdio, std.sys.Clock, plat.Sdl, plat.Log } {
+    let code: u8 = if failed.is_empty() { EXIT_OK } else { refuse(o, failed, EXIT_FAILED) }
+    qooked.report.end(code, std.sys.Clock.now() - began)
+    plat.Log.finish()
+    plat.Log.leave(code)
+}
+
 /// Reads the command line, looks for the folders and reads the game files.
-priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, plat.Sdl } fails { Ended } {
-    if o.help { std.sys.Stdio.write_out("$HELP\n") ?? (); fail Ended { code: EXIT_OK } }
-    if o.version { std.sys.Stdio.write_out("Qooked ${ui.VERSION}, a port of Quake 1.09 to Blood\n") ?? (); fail Ended { code: EXIT_OK } }
+priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, plat.Sdl, plat.Log } fails { Ended } {
+    if o.help { qooked.logfile.tell("$HELP\n"); fail Ended { code: EXIT_OK } }
+    if o.version { qooked.logfile.tell("Qooked ${ui.VERSION}, a port of Quake 1.09 to Blood\n"); fail Ended { code: EXIT_OK } }
     let p: qooked.folders.Places = qooked.folders.places(o.args)
     if std.os.target() is .Windows { qooked.folders.on_windows(mut p, plat.program_folder(), std.sys.Env.var("APPDATA") ?? "") }
     let player: str = qooked.folders.player(p)
@@ -185,9 +230,10 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
     if qooked.folders.refuses(player) is .Some(why) {
         let code: u8 = refuse(o, cannot_write(p, why), EXIT_FAILED)
         // The terminal may be gone with the program, and this one has to be read.
-        if std.sys.Stdio.is_tty(2) && !o.dedicated && !(std.os.target() is .Windows) { let _ = plat.alert("Qooked", cannot_write(p, why)) }
+        if o.terminal && !o.dedicated && !(std.os.target() is .Windows) { let _ = plat.alert("Qooked", cannot_write(p, why)) }
         fail Ended { code }
     }
+    qooked.report.begin(o, p.program, player)
     // Whoever names a folder wants it as it is.
     let taken: qooked.old_files.Taken = if p.savedir.is_empty() {
         qooked.old_files.take(qooked.folders.old(p), player) catch {
@@ -196,7 +242,7 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
     } else { qooked.old_files.Taken {} }
     let r: Ready = read_game(o, p) catch {
         Refused { why, code } => {
-            std.sys.Stdio.write_out(taken.text("")) ?? ()
+            qooked.logfile.tell(taken.text(""))
             fail Ended { code: refuse(o, why, code) }
         }
     }
@@ -231,10 +277,10 @@ priv fn read_game(o: Options, p: qooked.folders.Places) -> Ready needs { std.sys
 }
 
 /// Says why the program does not start, or cannot go on: on the terminal, and in a window for those who have none.
-pub fn refuse(o: Options, text: str, code: u8) -> u8 needs { std.sys.Stdio, plat.Sdl } {
-    std.sys.Stdio.eprintln("qooked: $text")
+pub fn refuse(o: Options, text: str, code: u8) -> u8 needs { std.sys.Stdio, plat.Sdl, plat.Log } {
+    qooked.logfile.complain(text)
     // On Windows nobody has one, and `alert` knows whether somebody is there.
-    if !o.bench && (std.os.target() is .Windows || (!o.dedicated && !std.sys.Stdio.is_tty(2))) { let _ = plat.alert("Qooked", text) }
+    if !o.bench && (std.os.target() is .Windows || (!o.dedicated && !o.terminal)) { let _ = plat.alert("Qooked", text) }
     code
 }
 
