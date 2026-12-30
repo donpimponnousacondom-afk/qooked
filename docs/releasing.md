@@ -91,6 +91,7 @@ The rest of that text is `tools/release/windows/NOTES.md`, for Windows and Linux
 | `try-ubuntu-24.04` | the same with the archive without data, on Ubuntu 24.04: does it say what is missing, and does `get-data.sh` bring it? |
 | `try-window` | plays in a window there, drawn by the processor, and keeps a picture |
 | `try-windows` | `tools/windows/try.sh` plays from the zip with Wine: the first and the second start, the title, ULTRAQOOKED from the menu, two games that find each other, a server with commands, `measure.bat`, and the messages when something is missing. Then it looks whether anything is left behind outside of the folder |
+| `try-folder-linux`, `try-folder-windows` | play whole sessions as somebody who had an older version, while `strace` notes every file. Whatever the game, a server or a script writes outside of its own folder is a fault: `tools/release/own-folder.sh`, `tools/windows/own-folder.sh` |
 
 The other systems are folders with the files of Debian and Ubuntu, in `.deps/systems`. `tools/release/system.sh` gets them from Docker's public registry and starts commands in them, without Docker and without anybody being root. They see nothing of the computer but one folder, and have no network. So whatever an archive needs and does not say shows there.
 

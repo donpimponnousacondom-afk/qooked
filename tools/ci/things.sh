@@ -30,10 +30,11 @@ has() { # THING
 from() { # THING: the package of Debian, or the script that gets it
   case $1 in
     blood) echo "see docs/development.md" ;;
-    gcc | clang | git | zip | unzip | openbox | ffmpeg | xdotool | python3 | cargo | hostname) echo "package $1" ;;
+    gcc | clang | git | zip | unzip | openbox | ffmpeg | xdotool | python3 | cargo | hostname | strace) echo "package $1" ;;
     unshare) echo "package util-linux" ;;
     ip) echo "package iproute2" ;;
     import) echo "package imagemagick" ;;
+    xwininfo) echo "package x11-utils" ;;
     ld.lld) echo "package lld" ;;
     readelf | objdump) echo "package binutils" ;;
     Xvfb) echo "package xvfb" ;;
