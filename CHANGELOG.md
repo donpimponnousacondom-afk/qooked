@@ -7,6 +7,16 @@ What changed, for people who play Qooked and for those who build on it. The form
 ### Added
 
 - New skins for the weapons in your hand and for the dog, several times finer than the old ones. They were made from the old pictures with an image model and fitted by scripts. `r_newtextures 0` shows the old ones again.
+- `-savedir FOLDER` keeps settings, saved games, pictures and logs in another folder, for a program that lies where you cannot write.
+
+### Changed
+
+- **Qooked writes only into its own folder.** Settings, saved games, demos, pictures and the log are in the folder `player` beside the program, on Windows and on Linux. Nothing goes into `%APPDATA%`, your home folder or the registry any more: delete the folder of the game, and everything is gone. For a newer version, move `player` over.
+- The first start copies your settings, saved games, demos and pictures from the folder of the older version, and the console says so. The old folder stays as it was. `remove-old-files.bat`, on Linux `remove-old-files.sh`, shows what is in it, asks, and deletes it.
+- If the game cannot write into its folder, in "Program Files" for example, it says so at once and ends.
+- Linux: the archives no longer have a script for the menu of the desktop, because such an entry lies outside of the folder. `remove-old-files.sh` takes out an old one. `get-data.sh` puts LibreQuake beside the program.
+- Linux: the drivers of Mesa and NVIDIA no longer keep the shaders of the game a second time in your home folder.
+- Windows: old gamepads that speak only DirectInput are off, because Windows notes every program that uses it in its registry. With the variable `SDL_JOYSTICK_DIRECTINPUT=1` they work.
 
 ### Fixed
 

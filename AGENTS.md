@@ -31,7 +31,8 @@ The game, its server and every script in a release write only into the folder th
 
 - If the game cannot write into its folder, it says so. It does not choose another place by itself.
 - Never tell a player to look for a file outside of that folder.
-- Versions up to 0.3.0 alpha 10 still write to `%APPDATA%\qooked` and `~/.local/share/qooked`. The next version has to stop that and take the player's settings and saved games along.
+- Versions up to 0.3.0 alpha 10 wrote to `%APPDATA%\qooked` and `~/.local/share/qooked`. Since then the first start copies the player's files from there. Nothing may write there again; game data may still be read there.
+- Before a release run `tools/release/own-folder.sh` and `tools/windows/own-folder.sh`. They play it and list every file that was written elsewhere.
 
 ## Before you write Blood
 

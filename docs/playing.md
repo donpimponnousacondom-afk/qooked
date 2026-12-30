@@ -24,7 +24,7 @@ cd qooked-*-linux-x86_64-librequake
 ./qooked
 ```
 
-`./add-to-menu.sh` puts Qooked into the menu of your desktop, `./add-to-menu.sh --remove` takes it out again.
+There is nothing to install. Qooked writes only into its own folder, so unpack it where you may write, for example in your home folder. Settings, saved games and pictures are in the folder `player` there ([your files](#saved-games-demos-and-pictures)). To remove Qooked, delete its folder.
 
 Then choose Solo and New Game. The first map is a hall: three gates set the skill, the gates behind them lead to the episodes. The red line below New Game starts the same game as [ULTRAQOOKED](#ultraqooked).
 
@@ -32,14 +32,21 @@ The words of the big menus are pictures of the game data. With the original it s
 
 **Manual**, or F1, shows this page in short: your keys as you have set them, the mode ULTRAQOOKED, playing together, and what to do if something is not right. The help pages of the game data follow, as far as they show something.
 
+### A newer version
+
+Unpack it and move the folder `player` from the old version into the new one.
+
+Versions up to 0.3.0-alpha.10 kept your files elsewhere: in `~/.local/share/qooked`, on Windows in `%APPDATA%\qooked`. The first start of a newer one copies settings, saved games, demos and pictures from there, and the console says what it took along. It changes nothing in the old folder and writes nothing there any more. What it does not copy is what you had added yourself: move maps and skies into `player/id1`, and the folders of mods into `player`. The script `remove-old-files.sh`, on Windows `remove-old-files.bat`, deletes the old folder. It shows what is there and asks first.
+
 ### The alpha for Windows
 
-It is for trying, and only for Windows 11. Take the file of the [latest release](https://github.com/donpimponnousacondom-afk/qooked/releases/latest) that ends in `-windows-x64.zip`; LibreQuake is inside. Unpack all of it into one folder and start `qooked.exe`. Windows warns you, because the program is not signed: click "More info", then "Run anyway".
+It is for trying, and only for Windows 11. Take the file of the [latest release](https://github.com/donpimponnousacondom-afk/qooked/releases/latest) that ends in `-windows-x64.zip`; LibreQuake is inside. Unpack all of it into one folder of your own, not into "Program Files", and start `qooked.exe`. Windows warns you, because the program is not signed: click "More info", then "Run anyway".
 
 This page is written for Linux, but most of it holds for Windows too. What differs:
 
-- Settings, saved games and pictures lie in `%APPDATA%\qooked`. The file `qooked.log` beside them has the text of the console, also without `-condebug`, and `server.log` that of a [server](#a-server-without-a-picture).
+- `player\qooked.log` has the text of the console, also without `-condebug`, and `player\server.log` that of a [server](#a-server-without-a-picture).
 - `measure.bat` does what `--measure` does, and opens the folder with the report.
+- Qooked writes nothing outside of its folder, but the driver of the graphics card keeps translated shaders in a store of its own, as for every game, and Windows takes notes of every program that runs, for the firewall for example. A program cannot prevent that.
 - The processor needs AVX2.
 - Of Steam it finds only the usual folders on drive C. For any other copy of Quake use `-basedir`.
 - When you let others join your game, the firewall of Windows [has a question](#multiplayer).
@@ -100,11 +107,11 @@ When a song begins, its title is at the top of the screen for a moment. It goes 
 
 Qooked is a program. Levels, monsters, sounds and pictures are separate files, in a folder with the name `id1`.
 
-**LibreQuake** is free and complete: 40 maps for the story, 13 for deathmatch, all monsters and weapons, music. It lies in the larger archive. If you took the smaller one or built Qooked yourself, a script fetches it (116 MB) into `~/.local/share/qooked`:
+**LibreQuake** is free and complete: 40 maps for the story, 13 for deathmatch, all monsters and weapons, music. It lies in the larger archive. If you took the smaller one or built Qooked yourself, a script fetches it (116 MB) and puts it into the folder `id1` beside the program:
 
 ```sh
 ./get-data.sh           # in the archive
-tools/get-data.sh       # in the source code
+tools/get-data.sh       # in the source code, for build/qooked
 ```
 
 **Your own Quake** works too. Qooked finds the one of Steam by itself, as long as no other data comes first in the list below. For any other copy, name the folder that holds `id1`:
@@ -119,9 +126,10 @@ Qooked takes the first of these places that holds a game:
 
 1. the folder after `-basedir`, or else the one in the variable `QOOKED_DATA`. If one of them is given and holds no game, Qooked stops and says so
 2. the folder of the program, and `../share/qooked` beside it
-3. `~/.local/share/qooked`
-4. `/usr/share/qooked`, `/usr/share/games/quake`
-5. the Quake of Steam, the old version or that of 2021, also when Steam comes from Flatpak or Snap
+3. the folder `player`
+4. `~/.local/share/qooked`, where older versions had it, on Windows `%APPDATA%\qooked`
+5. `/usr/share/qooked`, `/usr/share/games/quake`
+6. the Quake of Steam, the old version or that of 2021, also when Steam comes from Flatpak or Snap
 
 The chainsaw comes along with every one of them. Its files lie in `assets/qooked` beside the program and go over those of `id1`; files of a mod go over both.
 
@@ -154,7 +162,8 @@ There is no key for the zoom until you choose one: Options, Controls, "zoom".
 
 **Gamepad:** left stick walks, right stick looks. Right trigger attacks, left trigger, A and B jump. The shoulder buttons change the weapon, the directional pad picks a kind of weapon
 (up shotguns, right nail guns, left explosives, down lightning). Pressing the left stick walks slowly, pressing the right one takes the chainsaw or the axe and attacks at once. Y saves, X loads.
-If it does nothing, SDL does not know it: put a `gamecontrollerdb.txt` with a line for it into the folder that holds `id1` or into `~/.local/share/qooked`. [This list](https://github.com/mdqinc/SDL_GameControllerDB) has most of them.
+If it does nothing, SDL does not know it: put a `gamecontrollerdb.txt` with a line for it into the folder that holds `id1` or into `player`. [This list](https://github.com/mdqinc/SDL_GameControllerDB) has most of them.
+On Windows some old gamepads speak only DirectInput. Windows notes every program that uses it in its registry, so Qooked does without. If you need it, start Qooked with the variable `SDL_JOYSTICK_DIRECTINPUT=1`.
 
 With your own copy of Quake its `default.cfg` counts at the first start: Ctrl attacks, the arrow keys walk. Keys that you have used before stay as they are.
 
@@ -197,7 +206,7 @@ Cheats do not work in deathmatch.
 
 ## Settings
 
-Everything here can be typed in the console, for example `fov 100`. Without a value the console tells you the current one. Most settings are also in the menu under Options. Qooked keeps them in `~/.local/share/qooked/id1/config.cfg`. Put your own lines into a file `autoexec.cfg` beside it: it runs after `config.cfg` at every start.
+Everything here can be typed in the console, for example `fov 100`. Without a value the console tells you the current one. Most settings are also in the menu under Options. Qooked keeps them in `player/id1/config.cfg`. Put your own lines into a file `autoexec.cfg` beside it: it runs after `config.cfg` at every start.
 
 LibreQuake sets some of them itself before that. With its data you begin with 1 for `scr_sbaralpha` and `r_viewmodel_quake`, 0.2 for `r_waterwarp`, and with the name "LQ Player". What it says about the size of menu, console, status bar and crosshair does not count: they fit the window until you choose a size under Options, Video, Menu size.
 
@@ -261,7 +270,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_reference` | 0 | for still pictures: 1 follows the light along all its ways and gathers it while nothing moves and no lamp flickers (`pause` helps). Needs ray tracing, is slow |
 | `r_speeds` | 0 | 1 prints once a second how many milliseconds the graphics card needs for each part of the picture |
 
-**Photographed skies.** A panorama can take the place of the sky, and its sun or moon then lights the map. The downloads bring four: moon, night clouds, storm and dusk. Choose one under Options, Graphics, Sky. For another one put a file `NAME.hdr` (Radiance's format, twice as wide as high) into `~/.local/share/qooked/id1/gfx/env`; [Poly Haven](https://polyhaven.com/hdris) gives away many of them. If you built Qooked yourself, `tools/get-skies.sh` fetches the four.
+**Photographed skies.** A panorama can take the place of the sky, and its sun or moon then lights the map. The downloads bring four: moon, night clouds, storm and dusk. Choose one under Options, Graphics, Sky. For another one put a file `NAME.hdr` (Radiance's format, twice as wide as high) into `player/id1/gfx/env`; [Poly Haven](https://polyhaven.com/hdris) gives away many of them. If you built Qooked yourself, `tools/get-skies.sh` fetches the four.
 
 These have a name, but they change nothing yet:
 
@@ -407,7 +416,7 @@ QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's 
 
 It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. If you start it with `nohup`, it goes on when its terminal is closed. If the port is in use, it says so and ends.
 
-On Windows it opens a window for its text and your commands, whether a terminal, a `.bat` file or a shortcut starts it. Close that window and the server ends, as with `quit`; it also says goodbye when you sign out of Windows. What it said stays in `%APPDATA%\qooked\server.log`, and what the server before said in `server.previous.log`. A second server at the same time writes `server-2.log`. You can lead its text into a file as well (in PowerShell with `| Out-File server.txt`, because `>` leaves the file empty there), and commands may come from one. Only when another program reads the text and gives the commands does no window open: `quit` ends that server, or `taskkill /PID` with its number.
+On Windows it opens a window for its text and your commands, whether a terminal, a `.bat` file or a shortcut starts it. Close that window and the server ends, as with `quit`; it also says goodbye when you sign out of Windows. What it said stays in `player\server.log`, and what the server before said in `server.previous.log`. A second server at the same time writes `server-2.log`. You can lead its text into a file as well (in PowerShell with `| Out-File server.txt`, because `>` leaves the file empty there), and commands may come from one. Only when another program reads the text and gives the commands does no window open: `quit` ends that server, or `taskkill /PID` with its number.
 
 Without `+map` it takes the map `start`. For a game against the monsters:
 
@@ -425,7 +434,7 @@ It reads `autoexec.cfg`, too, but not `config.cfg`: what you have set for yourse
 - `record name` writes everything from now on into `name.dem`, piece by piece while you play, `record name lq_e1m1` starts that map first, `stop` ends it. `playdemo name` plays it, `timedemo name` plays it as fast as possible and tells the frame rate. Demos of Quake and QuakeSpasm work.
 - `screenshot` or F12 writes a PNG file.
 
-All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its name beside that:
+All of it lies in the folder `player` beside the program, in `player/id1`, and for a mod in the folder with its name beside that:
 
 | File | |
 |---|---|
@@ -435,13 +444,17 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 | `condump.txt`, `qconsole.log` | the text of the console: what `condump` wrote, or all of it if you started with `-condebug` |
 | `bench.txt`, `measure/` | the last report of `--bench`, and what `--measure` found |
 
-Two files lie one folder higher, because all games share them: `history.txt`, what you typed in the console, and `shaders.bin`, which makes the next start faster. You may delete both.
+In `player` itself lies what all games share: `qooked.log`, what the program said at the last start, `history.txt`, what you typed in the console, and `shaders.bin`, which makes the next start faster. You may delete them.
 
-If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too.
+Qooked writes nowhere else, neither in your home folder nor in one for temporary files. On Linux it also tells the drivers of Mesa and NVIDIA not to keep the shaders of this game in stores of their own, for `shaders.bin` does the same. (If you want them all the same, set `MESA_SHADER_CACHE_DISABLE=false` or `__GL_SHADER_DISK_CACHE=1`.) What other libraries of the system would leave in your home folder lies in `player` too, a folder `fontconfig` for example, which belongs to the frame of the window on some desktops.
+
+`-savedir FOLDER` names another place for all this, if the program has to lie where you cannot write. That folder is used as it is: from an older version nothing is copied then, but you may name the old folder itself.
+
+Saved games that another Quake left in the folder of the game show up in the menu too.
 
 ## Mods
 
-A mod is a folder with files that replace those of the game or add to them. Put it beside `id1`, or into `~/.local/share/qooked`. Start with it, or change to it in the console:
+A mod is a folder with files that replace those of the game or add to them. Put it beside `id1`, or into `player`. Start with it, or change to it in the console:
 
 ```sh
 ./qooked -game mymod
@@ -453,7 +466,7 @@ game mymod
 game id1          // back
 ```
 
-A mod begins with your settings of `id1` and keeps its own from then on. What you put into your own folder for `id1`, maps for example, is there in every mod too. Qooked reads the files of a game when it starts, or when `game` changes to it. What you put into a folder later is there the next time.
+A mod begins with your settings of `id1` and keeps its own from then on. What you put into your own folder for `id1`, maps for example, is there in every mod too. Qooked reads the files of a game when it starts, or when `game` changes to it. What you put into a folder later is there the next time. A mod that still lies in the folder of an older version (`~/.local/share/qooked`, on Windows `%APPDATA%\qooked`) is found there too.
 
 The mission packs of the original are such folders, too: `./qooked -hipnotic` starts the first, `./qooked -rogue` the second. A mod that builds on one of them needs both: `./qooked -hipnotic -game mymod`, or `game mymod -hipnotic` in the console, also with `-rogue` and `-quoth`.
 
@@ -475,6 +488,7 @@ Mods for QuakeSpasm that need its extensions should work: more entities, big map
 | `-gpu N` | use graphics card number N, 1 is the first; otherwise Qooked takes the fastest |
 | `-nosound` | no sound |
 | `-condebug` | write the text of the console into `qconsole.log` |
+| `-savedir DIR` | keep settings, saved games, pictures and logs in this folder instead of `player` |
 | `-listen N` | play, and let up to N players join |
 | `-dedicated N` | a server for N players without a picture; 8 if you leave out the number |
 | `-port N` | the network port, 26000 |
@@ -487,7 +501,7 @@ Mods for QuakeSpasm that need its extensions should work: more entities, big map
 
 Two variables help packages and scripts: `QOOKED_DATA` names the folder of the game data, `QOOKED_ASSETS` that of Qooked's own files when they do not lie beside the program.
 
-The program ends with 0 when all was well, 1 when the game could not go on (no window, no Vulkan), 2 for a wrong option and 3 without game data.
+The program ends with 0 when all was well, 1 when the game could not go on (no window, no Vulkan, a folder that it cannot write to), 2 for a wrong option and 3 without game data.
 
 **How fast is it?** `./qooked --bench` plays LibreQuake's three demos without a limit, then prints frames per second, the slowest hundredth, and the time of every part of the picture. `./qooked --bench demo1 -fullscreen +r_quality 3` measures one of them your way. Your settings stay as they are.
 
@@ -496,6 +510,7 @@ The program ends with 0 when all was well, 1 when the game could not go on (no w
 ## When it does not work
 
 - **"Qooked found no game data":** the message lists the folders where it looked. See [game data](#game-data).
+- **"Qooked cannot write into the folder":** it keeps your files and its log in its own folder and takes no other place by itself. Move the whole folder of the game to a place of your own. On Windows "Program Files" is none.
 - **It says something about Vulkan:** install the Vulkan driver of your card (package `mesa-vulkan-drivers`, `vulkan-radeon`, `vulkan-intel` or `nvidia-utils`, depending on the distribution). The program `vulkaninfo` tells whether it works and which version it has; you need 1.3.
 - **There are two graphics cards.** Qooked takes the one that is not built into the processor, and names it in the console at the start. `./qooked -gpu 2` takes the second one.
 - **It is too slow:** choose a lower quality under Options, Graphics. A smaller "Render scale" there helps most at high resolutions. `./qooked --bench` shows what takes the time.
