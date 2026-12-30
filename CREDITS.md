@@ -92,6 +92,7 @@ The nine songs in `assets/qooked/music` were written for Qooked and are part of 
 |---|---|
 | [Blood](https://github.com/anomalyco/blood), the language with its standard library, copyright (c) 2026 Anomaly. Its guide for writing Blood is in `.claude/skills/blood` | MIT, with parts by others |
 | [SDL 3](https://github.com/libsdl-org/SDL): window, input, sound card, copyright (C) 1997-2026 Sam Lantinga and others | zlib, with parts by others |
+| [mingw-w64](https://www.mingw-w64.org), only in the version for Windows: the first steps of the program and a few functions of its C library, copyright (c) 2009-2013 by the mingw-w64 project | [its own](tools/release/windows/mingw-w64.txt), much like BSD, with parts by others |
 
 The folder `licenses` of every download holds their full texts. The decoder for music was written from the [Vorbis I specification](https://xiph.org/vorbis/doc/Vorbis_I_spec.html) of the Xiph.Org Foundation.
 
@@ -104,7 +105,8 @@ They help to build and test Qooked and are not part of it.
 | [FTEQCC](https://github.com/fte-team/fteqw) | compiles the QuakeC | GPL-2.0-or-later |
 | [glslang](https://github.com/KhronosGroup/glslang), [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools), [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers), [validation layer](https://github.com/KhronosGroup/Vulkan-ValidationLayers) by Khronos and LunarG | shaders, checks of Vulkan | BSD-3-Clause and others, Apache-2.0, the headers also MIT |
 | [Mesa](https://mesa3d.org) with lavapipe | draws the test pictures on the CPU | MIT |
-| [actionlint](https://github.com/rhysd/actionlint), [ShellCheck](https://github.com/koalaman/shellcheck) | check workflows and scripts | MIT, GPL-3.0 |
+| [ShellCheck](https://github.com/koalaman/shellcheck) | checks the scripts | GPL-3.0 |
+| [Wine](https://www.winehq.org) | stands in for Windows in the trials | LGPL-2.1-or-later |
 
 Created in [T3 Code](https://t3.codes).
 

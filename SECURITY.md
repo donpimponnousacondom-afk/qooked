@@ -23,4 +23,4 @@ A broken file that ends the program with `blood trap:` is a bug and belongs in a
 - All game code is Blood without `Unsafe`: every index is checked, also in release builds.
 - About 4,000 lines of C talk to SDL and Vulkan. They see no file of the game, only the numbers that Blood gives them.
 - Tests feed broken files and packets to the loaders, the QuakeC machine and the network code.
-- GitHub builds the files of a release for Linux from the tag, with checksums and a signed record of where they come from. [docs/releasing.md](docs/releasing.md) says how to check that. The alphas for Windows have a checksum, but no such record yet.
+- We build the files of a release on a computer of our own and publish their checksums. They are not signed. The same source gives the same files, byte for byte, so anybody can make them again and compare: [docs/releasing.md](docs/releasing.md#check-a-download) says how.

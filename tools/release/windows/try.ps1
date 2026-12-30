@@ -1,6 +1,7 @@
-# Starts the unpacked Qooked on a Windows computer without a graphics card, as a player does, and keeps what is to be seen.
+# Starts the unpacked Qooked on a computer with Windows, as a player does, and keeps what is to be seen. For somebody who has such a computer:
+# nothing runs this by itself. tools/windows/try.sh does a part of it on Linux, with Wine.
 #
-#   tools/release/windows/try.ps1 -Part play|title|mode|net|join|server|window|errors|measure -Zip FILE -Out FOLDER [-Player FILE]
+#   tools\release\windows\try.ps1 -Part play|title|mode|net|join|server|window|errors|measure -Zip FILE -Out FOLDER [-Player FILE] [-Software]
 #
 #   play     loads a map, takes a picture, saves, ends by itself; then a second start that has to keep the settings
 #   title    a double click without any options, closed with the X of the window
@@ -12,17 +13,22 @@
 #   errors   no game data, and no Vulkan: a message has to appear
 #   measure  measure.bat in a small window until the first level is in the report, for the others take very long without a card
 #
-# -Player is app/src/mp.blood, a player without a window, who comes in a second. Only `net`, `join` and `server` need it.
+# -Player is app/src/mp.blood, a player without a window, who comes in a second. Only `net`, `join` and `server` need it. On Linux
+# `tools/windows/build.sh qooked.mp.main dist/mp.exe` builds it.
+# -Software draws with the processor, for a computer without a graphics card: it fetches Mesa's driver and the Vulkan loader. Not in a terminal of
+# an administrator, for there Vulkan does not listen to VK_DRIVER_FILES. `server` needs such a terminal, because it gives the computer two more addresses.
 #
-# Made for GitHub's runners: it registers Mesa's software driver for the whole computer, which needs an administrator.
-param([ValidateSet("play", "title", "mode", "net", "join", "server", "window", "errors", "measure")][string]$Part, [string]$Zip, [string]$Out, [string]$Player)
+# It needs PowerShell 7, and 7-Zip for -Software. The game is unpacked into FOLDER\work. Keep your hands off the keyboard and the mouse meanwhile.
+# It plays with your settings and your saved games, if there are any, and changes them: copy them first.
+param([ValidateSet("play", "title", "mode", "net", "join", "server", "window", "errors", "measure")][string]$Part, [string]$Zip, [string]$Out, [string]$Player, [switch]$Software)
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory $Out -Force | Out-Null
 $Out = (Resolve-Path $Out).Path
-$work = Join-Path $env:RUNNER_TEMP "try"
-$tools = Join-Path $env:RUNNER_TEMP "try-tools"
+$work = "$Out\work"
+$tools = "$Out\tools"
+if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 # What comes from others is fetched, checked and unpacked while the zip is.
-$fetch = if ($Part -notin "errors", "server") {
+$fetch = if ($Software -and $Part -notin "errors", "server") {
     @("mesa", "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z", "13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c", "x64\vulkan_lvp.dll", "x64\lvp_icd.x86_64.json"),
     @("loader", "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/VulkanRT-X64-1.4.370.0-Components.zip", "c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f", "*") |
         ForEach-Object -AsJob -Parallel {
@@ -38,7 +44,7 @@ $game = (Get-ChildItem $work -Directory | Select-Object -First 1).FullName
 $exe = "$game\qooked.exe"
 $home_ = "$env:APPDATA\qooked"
 $script:bad = 0
-function Wrong($t) { Write-Host "::error::$t"; $script:bad = 1 }
+function Wrong($t) { Write-Host "WRONG: $t" -ForegroundColor Red; $script:bad = 1 }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 function Desktop($name) {
@@ -233,8 +239,7 @@ function Enter-Line($g, $text) {
 if ($fetch) {
     Receive-Job $fetch -Wait; if ($fetch.State -ne "Completed") { throw "Mesa or the loader of Vulkan is not there" }
     Copy-Item (Get-ChildItem "$tools\loader" -Recurse -Filter vulkan-1.dll | Where-Object FullName -match "x64" | Select-Object -First 1).FullName $game
-    New-Item -Path HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Force | Out-Null
-    New-ItemProperty -Path HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Name "$tools\mesa\x64\lvp_icd.x86_64.json" -Value 0 -PropertyType DWord -Force | Out-Null
+    $env:VK_DRIVER_FILES = "$tools\mesa\x64\lvp_icd.x86_64.json"
     $env:SDL_AUDIO_DRIVER = "dummy"
 }
 "vulkan-1.dll of the system: $(Test-Path C:\Windows\System32\vulkan-1.dll)"
@@ -587,6 +592,7 @@ if ($Part -eq "errors") {
     }
     Message "no-data" 3 @("-basedir", "C:\nothing")
     Message "wrong-option" 2 @("-hepl")
+    $env:VK_DRIVER_FILES = "C:\nothing.json"
     Message "no-vulkan" 1 @("-window")
 }
 exit $script:bad

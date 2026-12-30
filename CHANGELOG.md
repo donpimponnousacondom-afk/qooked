@@ -8,6 +8,11 @@ What changed, for people who play Qooked and for those who build on it. The form
 
 - New skins for the weapons in your hand and for the dog, several times finer than the old ones. They were made from the old pictures with an image model and fitted by scripts. `r_newtextures 0` shows the old ones again.
 
+### Changed
+
+- Windows: the game needs only what is part of Windows 11. Nobody has to install `VCRUNTIME140.dll` any more.
+- We build all downloads on computers of our own now, and no longer at GitHub. `SHA256SUMS` covers the zip for Windows too. The signed record that came with the downloads for Linux is gone; [Releases](https://github.com/donpimponnousacondom-afk/qooked/blob/main/docs/releasing.md#check-a-download) says how to check a file instead.
+
 ### Fixed
 
 - The chainsaw no longer takes the graphics driver down with it on AMD cards. Where its running chain lay beside a puff of smoke, the driver's own code for that effect read from a wild address.
