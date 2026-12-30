@@ -60,6 +60,11 @@ same light; it is fast: 60 frames a second at 1080p on an RTX 3060 or RX 6700 XT
 - **Shaders** start with `#version 460` and `#extension GL_GOOGLE_include_directive : require`, then `common.glsl`, then `PUSH(...)`, then the other headers
   they need (`rays.glsl` last but `material.glsl` and `lights.glsl` before it). Groups of 8 x 8. Push constants: at most 30 numbers.
   Names start with the pass: `direct_shadow.comp`, `post_bloom_down.comp`.
+- **`discard`** stands only in `main()`, as `if (...) discard;`, outside of every other branch, loop and switch and before the first `return` inside
+  of one. `tools/shaders.sh` refuses any other, and `tools/ci/discard.sh` tests that it does. AMD's cards run pixels in groups of 64. When the last
+  pixel at work in a group is thrown away while others have returned before or wait in another branch, the code of AMD's compiler goes on with
+  nobody, reads the address of the next image out of old registers, and the graphics driver goes down. Effects return with a colour of 0
+  instead, which leaves the picture as it was (`fx_saw.frag`).
 - `tools/shaders.sh` compiles everything into `assets/qooked/shaders/`; the game loads `shaders/<name>.spv` from its game files. `check_headers.comp`
   uses every shared header, so a broken header shows at once.
 - **Buffers** that change every frame have one part for each `gpu.Vk.frame_index()`, or are GPU buffers filled with `put_*`.

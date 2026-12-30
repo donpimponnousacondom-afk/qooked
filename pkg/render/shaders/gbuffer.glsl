@@ -11,6 +11,8 @@ layout(location = 4) out float out_viewz;
 layout(location = 5) out vec3 out_glow;
 void main() {
   uint flags = F.insts.at[pc.inst].flags;
+#ifndef HOLES
+  // Here and not for surfaces with holes: the sky is none, and after a `return` in a branch no `discard` may follow (tools/shaders.sh).
   if ((flags & INST_MODEL) == 0 && F.faces.at[in_face].kind == KIND_SKY) {
     // The sky is endlessly far away, whatever its faces are.
     vec3 dir = view_ray(px_uv(ivec2(gl_FragCoord.xy)));
@@ -23,9 +25,9 @@ void main() {
     out_glow = vec3(0);
     return;
   }
+#endif
   Drawn d = drawn_surface();
 #ifdef HOLES
-  // One `discard`, and no image is looked up after it: see fx_saw.frag.
   float chance = d.inst.alpha < 0.999 ? blue(ivec2(gl_FragCoord.xy), 7u).x : -1.0;
   if (((d.kind == KIND_FENCE || (flags & INST_FENCE) != 0) && d.s.opacity < 0.5) || d.inst.alpha <= chance) discard;
 #endif

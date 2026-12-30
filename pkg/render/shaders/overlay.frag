@@ -36,7 +36,8 @@ void main() {
     ivec2 q = ivec2(floor(t));
     vec4 s = mix(mix(texel(p, clamp(q, lo, hi)), texel(p, clamp(q + ivec2(1, 0), lo, hi)), f.x),
                  mix(texel(p, clamp(q + ivec2(0, 1), lo, hi)), texel(p, clamp(q + 1, lo, hi)), f.x), f.y);
-    if (s.a <= 0.0) discard;
+    // Without cover the picture stays as it is. No `discard` inside of a branch: tools/shaders.sh says why.
+    if (s.a <= 0.0) { color = vec4(0); return; }
     c *= vec4(s.rgb / s.a, s.a);
   }
   if (pc.gamma != 1.0) c.rgb = pow(c.rgb, vec3(pc.gamma));
