@@ -26,8 +26,9 @@ your card, please report the text it prints; on Windows `measure.bat` in the gam
   left out or searched in the picture. `r_rt 0` gives the same on any card.
 - **Without an HDR screen** the picture is shown as usual. `vid_hdr` turns HDR on where the screen and the system offer it.
 - **Two cards**: the fast one is taken (a card of its own before one inside of the processor, with rays before without, more memory before less). `-gpu 2` takes the second.
-- **Memory**: the game asks for 0.6 GB at 1080p and `r_quality 2`, 1 GB at 3 (LibreQuake's first level; at 3 and 4 textures are twice as large in each direction). With 2 GB on the
-  card take 2 or less.
+- **Memory**: the game asks for 1.4 GB at 1080p and `r_quality 2`, 1.9 GB at 3 (LibreQuake's first level; at 3 and 4 textures are twice as large in each direction). 0.7 GB of
+  that are the new skins. On a card with less than about 6 GB they take 0.2 GB, with less than 1.5 GB still less, and none with `r_newtextures 0`. With 2 GB on the card take
+  `r_quality 2` or less.
 - **Too slow?** `r_quality 1` or `r_renderscale 0.6`. `r_speeds 1` prints what each pass costs.
 
 ## What the program asks of Vulkan
@@ -62,10 +63,14 @@ of the Windows drivers were not checked against a card: vulkan.gpuinfo.org refus
 
 ## Choices that count on a real card
 
-- **All images stay in the layout GENERAL.** On AMD cards before RDNA 3 the driver then keeps images that compute shaders write without colour compression (DCC), and depth is
-  compressed only for as long as it is drawn. It costs memory traffic, by a rough guess 5 to 10 % of the passes that draw, and saves every mistake with layouts.
+- **All images stay in the layout GENERAL.** That saves every mistake with layouts. On AMD cards before RDNA Mesa's driver then leaves out the compression of colours (DCC), which
+  costs memory traffic, by a rough guess 5 to 10 % of the passes that draw. On later ones it does not (`radv_layout_dcc_compressed`). What AMD's own driver does was not looked up.
 - **One barrier for everything** between passes (`gpu.Vk.barrier`). It waits for all that was sent before, some 45 times a frame. After compute shaders it says so, and the card
   leaves its caches for colour and depth alone. Passes that do not need each other could share one.
+- **Drawn into, or written by compute shaders, or both.** Mesa's driver leaves an image that can be both without compression on AMD cards before RDNA, and on all of them if it is
+  R32F. AMD's own guide speaks of cards before GCN 3. The validation layer warns of every one (`validate_best_practices_amd`). Eight images need both: `hdr` (compose writes it,
+  the effects draw into it), `result` (post writes it, the 2D layer draws into it), and the four images of the surfaces, two of them twice, that take the marks of a fight. Without
+  another copy of the whole picture that cannot change. Seven others are only drawn into, the three with depths in R32F among them, and say so when they are made.
 - **New memory is not empty.** Images that shaders write start black and buffers start with zeros; lavapipe hands out zeros anyway, so nobody would notice it is missing.
 - **Numbers that are none** (NaN, infinite) spread through pictures that are gathered over time and never go away. `sane()` in `common.glsl` stands before every write into the past.
 - **Shaders are written for registers.** A ray loop is several KB of machine code: a shader calls `trace()` and `light_gets()` in as few places as possible, writes results as
@@ -90,7 +95,8 @@ Measured on two server cards without a window. The NVIDIA L4 at 1920 x 1080 with
 That is enough for 60 pictures a second (16.7 ms) at 1080p: at levels 1 to 3 in every view that was measured, at 4 in the only one. What the processor does for a frame, and showing it,
 come on top. The views stand still, without sparks, smoke and
 monsters on the move, and none has water all over the picture: a fight costs more. Level 0 took 4.2 ms at start, more than 1, because it computes every pixel; it is meant for cards
-without rays. At 2560 x 1440 the same place took 9 ms at level 2, 14 at 3 and 26 at 4. After five maps the renderer held 0.6 GB of the card's memory at level 1 and 1.1 GB at 3.
+without rays. At 2560 x 1440 the same place took 9 ms at level 2, 14 at 3 and 26 at 4. After five maps the renderer held 0.6 GB of the card's memory at level 1 and 1.1 GB at 3
+(there were no new skins yet).
 
 Six places of a running game at level 4, with the gun in the hands, took 15 to 18 ms. The player's own body is nearly free in them: with `r_body` 1 and 0 the same
 picture took between 0.2 ms less and 0.5 ms more.
@@ -142,6 +148,9 @@ needs more, one and a half to two times as much as a guess. Milliseconds at 1920
 With drawing and ray structures that would be 8 to 10 ms at `r_quality 2` and 12 to 15 ms at 3. The two cards cannot be compared directly, but the shares can: next to direct light,
 which took a fifth more than was calculated for the other card, the L4 spent twice as much on compose and post, which move many large images, and a third on fog. For comparison, Quake II RTX, which traces more rays for each pixel, reached 44 to 57 pictures
 a second at 1080p on that card in [a result that somebody uploaded](https://openbenchmarking.org/result/2311187-MVRK-RX6700X52).
+
+The same count for the new skins, when a map loads: the smallest chip of AMD that traces rays, the one in Ryzen 7000 processors with two compute units (`raphael_mendocino`, 2.2 GHz), needs
+0.02 s for a skin of 2048 x 2048, on a real one perhaps twice as much. All twelve together would be 0.25 to 0.5 s in one piece. Windows resets a card after two seconds. So each goes on its own.
 
 What costs most, and what would still help:
 

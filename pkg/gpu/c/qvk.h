@@ -163,6 +163,7 @@ struct Gpu {
 
     char error[1024], first_message[2048];
     uint32_t errors, messages;
+    uint32_t made; /* memory blocks, buffers, images, views, pipelines and ray structures since the start */
 };
 extern struct Gpu g;
 

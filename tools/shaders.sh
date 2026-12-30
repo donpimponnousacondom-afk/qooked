@@ -8,6 +8,8 @@
 # A shader that includes rays.glsl is compiled twice: with RAYS defined for cards that trace rays, and as NAME.comp.norays.spv
 # for the others. The game reads the .spv files from its game folder; git ignores them. Fetches the tools on the first run.
 # As many shaders at once as the computer has processors, or JOBS=<number>.
+#
+# A `discard` that takes the graphics driver of an AMD card down is an error; `discards` below says which, and what to do.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 force=
@@ -36,12 +38,52 @@ walk() { # FILE
 stamp() { # FILE
   seen=()
   walk "$1"
-  { grep -m1 -E '^flags=' "${BASH_SOURCE[0]}"; printf '%s\n' "${!seen[@]}" | sort | xargs -d '\n' cat; } | sha256sum | cut -d' ' -f1
+  { grep -m1 -E '^flags=' "${BASH_SOURCE[0]}"; if [ "${1##*.}" = frag ]; then echo "$bad_discards"; fi; printf '%s\n' "${!seen[@]}" | sort | xargs -d '\n' cat; } | sha256sum | cut -d' ' -f1
+}
+
+# Reads the words of a compiled shader and names every `discard` that does not stand in main() as `if (...) discard;`, outside of every
+# other branch, loop and switch and before the first `return` inside of one.
+bad_discards='
+  NR <= 5 { next }                                            # the head of the file
+  !left { op = $1 % 65536; left = int($1 / 65536); n = 0 }    # an instruction: its number, and how many words it has
+  { w[n++] = $1 }
+  --left { next }
+  op == 7 {                                                   # OpString: the name of a file
+    s = ""
+    for (i = 2; i < n; i++) for (k = 0; k < 4; k++) { c = w[i] % 256; w[i] = int(w[i] / 256); if (c) s = s sprintf("%c", c) }
+    file[w[1]] = s
+  }
+  op == 8 { at = file[w[1]] ":" w[2] }                        # OpLine
+  op == 15 { main = w[2] }                                    # OpEntryPoint
+  op == 54 { f = w[2]; depth = 0; gone = "" }                 # OpFunction
+  op == 248 { while (depth && over[depth] == w[1]) depth-- }  # OpLabel: a branch or a loop is over
+  op == 246 { over[++depth] = w[1]; kind[depth] = "loop" }    # OpLoopMerge
+  op == 247 { over[++depth] = w[1]; kind[depth] = "branch" }  # OpSelectionMerge
+  op == 251 { kind[depth] = "switch" }                        # OpSwitch
+  op == 253 && depth && !gone { gone = at }                   # OpReturn
+  op == 252 || op == 4416 || op == 5380 {                     # OpKill, OpTerminateInvocation, OpDemoteToHelperInvocation: discard
+    why = ""
+    if (depth > 1) why = "inside of a branch"
+    for (i = 1; i <= depth; i++) if (kind[i] != "branch") why = "inside of a " kind[i]
+    if (gone) why = "after a return inside of a branch, " gone
+    if (f != main) why = "in a function that is not main()"
+    if (why) print at ": discard " why
+  }'
+discards() { # FILE [DEFINES...]: is there none of those? Compiled once more, with the numbers of the lines
+  local f=$1 lines=${tmp%.spv}.lines.spv found
+  shift
+  "$tools/bin/glslang" "${flags[@]}" -g "$@" -I"$src" -I"$(dirname "$f")" "$f" -o "$lines" || return
+  found=$(od -An -v -tu4 -w4 "$lines" | awk "$bad_discards" | sort -u)
+  [ -n "$found" ] || return 0
+  sed 's/^/shaders: /' <<< "${found//"$src/"/}" >&2
+  touch "$work/discard"
+  return 1
 }
 
 compile() { # FILE OUT [DEFINES...]
   local f=$1 to=$2
   shift 2
+  if [ "${f##*.}" = frag ]; then discards "$f" "$@" || return; fi
   "$tools/bin/glslang" "${flags[@]}" "$@" -I"$src" -I"$(dirname "$f")" "$f" -o "$tmp" &&
     "$tools/bin/spirv-val" --target-env vulkan1.3 --scalar-block-layout "$tmp" && mv "$tmp" "$to"
 }
@@ -89,5 +131,17 @@ while IFS= read -r -d '' spv; do
 done < <(find "$out" -type f -name '*.spv' ! -path '*/.work.*' -print0)
 touch "$work/sums"
 mv "$work/sums" "$sums"
+if [ -f "$work/discard" ]; then
+  cat >&2 <<'EOF'
+shaders: why not every discard is allowed
+  AMD's cards run pixels in groups of 64. After a discard their compiler ends the group only if none of its pixels is left, and it counts
+  those that have returned before, or wait in another branch, as left. The group then goes on with nobody at work, whatever looks up an
+  image or a table next reads the address out of old registers, and the graphics driver goes down. The chainsaw did that on a Radeon 780M.
+  What to do:
+  - Where the colour is added to the picture or covers a part of it, leave without discard: `o = vec4(0); return;` changes nothing.
+    Look up the images that everybody needs before that. fx_saw.frag does both.
+  - Else write `if (...) discard;` in main(), outside of every other branch, loop and switch and before the first return inside of one.
+EOF
+fi
 echo "shaders: $made of ${#files[@]} compiled, $bad failed"
 [ "$bad" = 0 ]

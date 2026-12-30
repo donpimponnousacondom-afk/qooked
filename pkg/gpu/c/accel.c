@@ -31,6 +31,7 @@ static bool make(uint64_t size, VkAccelerationStructureTypeKHR type, GBuf *b, Vk
     if (!gk_ok(vk.CreateAccelerationStructureKHR(g.dev, &ci, NULL, h), "vkCreateAccelerationStructureKHR")) { gk_trash_buf(b); *h = VK_NULL_HANDLE; return false; }
     VkAccelerationStructureDeviceAddressInfoKHR ai = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, .accelerationStructure = *h };
     if (addr) *addr = vk.GetAccelerationStructureDeviceAddressKHR(g.dev, &ai);
+    g.made++;
     return true;
 }
 

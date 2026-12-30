@@ -475,4 +475,5 @@ void qvk_stats(Stats *s) {
     gk_accel_count(&s->blases, &s->tlases);
     s->validation = g.messages;
     s->errors = g.errors;
+    s->made = g.made;
 }

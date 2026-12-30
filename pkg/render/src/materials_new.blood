@@ -28,6 +28,10 @@ pub struct TruePicture {
 /// The widest and highest a new picture may be, and the largest factor over the old size.
 const NEW_MOST: u32 = 2048
 const NEW_SCALE_MOST: u32 = 16
+/// For want of memory a new skin gets this small, and no smaller: as large as the old one.
+const NEW_LEAST: u32 = 256
+/// All new skins together may take this part of the card's memory.
+const NEW_SHARE: u64 = 8
 
 /// FNV-1a, 32 bits.
 @overflow(wrap)
@@ -241,9 +245,55 @@ fn nearest_colours(rgba: [u8], px: [u8], rgb: [[f32; 3]], holes: bool) -> Vec<u8
 }
 
 /// Reads the list, or forgets it while r_newtextures is 0.
-fn Materials.read_new(mut m: Materials, cx: q.Ctx) {
+fn Materials.read_new(mut m: Materials, mut cx: q.Ctx) {
     m.new_on = cx.cv.on(.RNewtextures)
     m.new_list = if m.new_on { read_new_list(cx.files.load_text("textures/list.txt") ?? "") } else { [] }
+    m.fit_new_skins(mut cx)
+}
+
+/// How many times larger than the old picture of w x h a new one of `new` pixels becomes: at most `most` times, and no wider or higher
+/// than `side`.
+priv fn new_scale(w: u32, h: u32, new: (u32, u32), most: u32, side: u32) -> u32 {
+    let scale: u32 = std.num.max((new.0 + w / 2) / w, (new.1 + h / 2) / h)
+    scale = std.num.clamp(scale, 1, std.num.min(most, NEW_SCALE_MOST))
+    while scale > 1 && std.num.max(w, h) * scale > side { scale -= 1 }
+    scale
+}
+
+/// What all new skins take when none is wider or higher than `side`: their number, bytes on the card, and the size of the widest.
+fn Materials.new_skins_at(m: Materials, cx: q.Ctx, side: u32) -> (u64, u64, u32) {
+    let many: u64 = 0
+    let bytes: u64 = 0
+    let widest: u32 = 0
+    let most: u32 = m.largest_new_skin(cx)
+    for p in m.new_list {
+        if !p.skin || p.w == 0 || p.h == 0 { continue }
+        let .Some(at) = cx.files.find("textures/${p.file}") else { continue }
+        let .Some(new) = picture_size(p.file, cx.files.view(at)) else { continue }
+        let scale: u32 = new_scale(p.w, p.h, new, most, side)
+        many += 1
+        bytes += material_bytes(p.w, p.h, scale)
+        widest = std.num.max(widest, std.num.max(p.w, p.h) * scale)
+    }
+    (many, bytes, widest)
+}
+
+/// Chooses how large the new skins are on this card. If all of them together take more than an eighth of its memory, they become half as
+/// wide and high, which is a quarter of the bytes, and so on. The console says what came of it.
+fn Materials.fit_new_skins(mut m: Materials, mut cx: q.Ctx) {
+    m.new_side = NEW_MOST
+    let all: (u64, u64, u32) = m.new_skins_at(cx, m.new_side)
+    let room: u64 = m.card_mb.to_u64() * 1_048_576 / NEW_SHARE
+    while m.card_mb > 0 && all.1 > room && m.new_side > NEW_LEAST {
+        m.new_side /= 2
+        all = m.new_skins_at(cx, m.new_side)
+    }
+    if all.0 == 0 { return }
+    let card: str = if m.card_mb > 0 { " of the ${m.card_mb} MB of the graphics card" } else { "" }
+    let say: str = "${all.0} new skins, up to ${all.2} pixels wide, take ${(all.1 + 524_288) / 1_048_576} MB$card\n"
+    // The first picture of a map makes them, when the game has begun already.
+    if say != m.new_said { cx.note(say) }
+    m.new_said = say
 }
 
 /// The new picture for these old pixels: its number in the list and the factor over the old size, at most `most`.
@@ -255,10 +305,7 @@ fn Materials.new_for(m: Materials, cx: q.Ctx, skin: bool, name: str, index: u32,
         if m.new_list[i].name != name || m.new_list[i].sum != pixel_sum(px[0..size]) { continue }
         let .Some(at) = cx.files.find("textures/${m.new_list[i].file}") else { continue }
         let .Some(new) = picture_size(m.new_list[i].file, cx.files.view(at)) else { continue }
-        let scale: u32 = std.num.max((new.0 + w / 2) / w, (new.1 + h / 2) / h)
-        scale = std.num.clamp(scale, 1, std.num.min(most, NEW_SCALE_MOST))
-        while scale > 1 && std.num.max(w, h) * scale > NEW_MOST { scale -= 1 }
-        return .Some((i, scale))
+        return .Some((i, new_scale(w, h, new, most, if skin { m.new_side } else { NEW_MOST })))
     }
     .None
 }

@@ -270,10 +270,13 @@ priv fn Game.show(mut g: Game) {
         g.cx.print("load failed.\n")
     }
     if cl.next_piece(mut g.cl, g.cx.realtime) is .Some(p) { g.write_piece(p) }
+    let aside: str = std.mem.take(mut g.cx.aside)
     let text: str = g.cx.take_out()
-    if text.len() > 0 { g.log.push(text) }
+    g.log.push(aside)
+    g.log.push(text)
     if g.dedicated { return }
-    if text.len() > 0 { ui.print(mut g.cx, mut g.ui, text) }
+    ui.print_aside(mut g.ui, aside)
+    ui.print(mut g.cx, mut g.ui, text)
     if g.arrived {
         // What came while the map loaded is in the console, but not over the game that begins.
         g.arrived = false

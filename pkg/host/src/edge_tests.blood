@@ -160,6 +160,13 @@ test "what is said while a map loads does not lie over the game that begins" {
         let seen: u64 = 0
         for t in g.ui.con.note_time { if t != 0.0 { seen += 1 } }
         assert seen == 1
+        // What the renderer notes when it draws the first picture is for the console and the log alone.
+        g.cx.note("twelve new skins\n")
+        settle(mut g, 1)
+        assert g.log.contains("twelve new skins")
+        let still: u64 = 0
+        for t in g.ui.con.note_time { if t != 0.0 { still += 1 } }
+        assert still == 1
         // Text of the old map goes with it.
         g.cx.cmd.add("echo hello; changelevel start\n")
         settle(mut g, 3)

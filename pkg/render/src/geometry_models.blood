@@ -20,6 +20,8 @@ pub struct Slot {
     pub used: u32 = 0
     /// Moved so many times since it was built from scratch.
     pub moves: u32 = 0
+    /// It stays until the next map.
+    pub kept: bool = false
 }
 
 /// Things that hold a light: rays for shadows pass through them, or a torch would darken its own room.
@@ -138,15 +140,13 @@ priv fn Geometry.find_slot(mut g: Geometry, e: q.DrawEnt, alias: u32, m: AliasMe
         }
     }
     for i in 0..g.slots.len() {
-        if g.slots[i].alias == alias && g.slots[i].blas != 0 && g.slots[i].used + 1 < g.count {
+        // Used in the last frame, it may still be asked for by its owner. One that shows nothing yet has none.
+        if g.slots[i].alias == alias && g.slots[i].blas != 0 && g.slots[i].used != g.count && (!g.slots[i].built || g.slots[i].used + 1 < g.count) {
             g.slots[i].used = g.count
             return i.to_u32()
         }
     }
-    let geom: gpu.Geom = gpu.Geom { stride: 32, vertices: m.corners, triangles: m.indices / 3, is_opaque: if m.holey { 0 } else { 1 } }
-    let blas: u32 = gpu.Vk.blas_new([geom], gpu.BLAS_FAST_BUILD | gpu.BLAS_UPDATABLE)
-    if blas == 0 { fail RenderError { why: "no ray structure for a model: ${gpu.error_text()}" } }
-    let made: Slot = Slot { blas, alias, used: g.count }
+    let made: Slot = Slot { blas: model_blas(m)?, alias, used: g.count, kept: m.corners <= SMALL_MODEL }
     for i in 0..g.slots.len() {
         if g.slots[i].blas == 0 {
             g.slots[i] = made
@@ -155,6 +155,25 @@ priv fn Geometry.find_slot(mut g: Geometry, e: q.DrawEnt, alias: u32, m: AliasMe
     }
     g.slots.push(made)
     (g.slots.len() - 1).to_u32()
+}
+
+priv fn model_blas(m: AliasMesh) -> u32 needs { gpu.Vk } fails { RenderError } {
+    let geom: gpu.Geom = gpu.Geom { stride: 32, vertices: m.corners, triangles: m.indices / 3, is_opaque: if m.holey { 0 } else { 1 } }
+    let blas: u32 = gpu.Vk.blas_new([geom], gpu.BLAS_FAST_BUILD | gpu.BLAS_UPDATABLE)
+    if blas == 0 { fail RenderError { why: "no ray structure for a model: ${gpu.error_text()}" } }
+    blas
+}
+
+/// So many corners have nails, rockets, grenades and gibs at the most. They come and go all the time, and their ray structures are small.
+priv const SMALL_MODEL: u32 = 100
+
+/// Makes ray structures with the map for what a player brings into the picture when he takes a weapon and fires it: his own body and the saw
+/// in its hands (Scene.body, Scene.body_saw), and four for each small thing. More of those at once get theirs when they fly, and keep it.
+pub fn Geometry.keep_slots(mut g: Geometry, a: model.Alias, alias: u32) needs { gpu.Vk } fails { RenderError } {
+    let m: AliasMesh = g.alias[alias]
+    if !g.trace || m.indices == 0 || is_bolt(a.name) { return }
+    let n: u32 = if a.name == "progs/player.mdl" || a.name == "progs/g_saw.mdl" { 1 } else if m.corners <= SMALL_MODEL { 4 } else { 0 }
+    for _ in 0..n { g.slots.push(Slot { blas: model_blas(m)?, alias, kept: true }) }
 }
 
 /// Blends all poses of this frame and brings the ray structures up to date.
@@ -205,7 +224,7 @@ pub fn Geometry.run_poses(mut g: Geometry) needs { gpu.Vk } fails { RenderError 
 /// Frees ray structures that nobody has used for ten seconds or so.
 pub fn Geometry.sweep_slots(mut g: Geometry) needs { gpu.Vk } {
     for i in 0..g.slots.len() {
-        if g.slots[i].blas != 0 && g.slots[i].used + 600 < g.count {
+        if g.slots[i].blas != 0 && !g.slots[i].kept && g.slots[i].used + 600 < g.count {
             gpu.Vk.blas_free(g.slots[i].blas)
             g.slots[i] = Slot {}
         }

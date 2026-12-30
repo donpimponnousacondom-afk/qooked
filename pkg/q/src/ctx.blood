@@ -18,6 +18,8 @@ pub struct Ctx {
     pub files: Files = Files {}
     /// Text printed and not yet taken by the console. The host moves it there every frame.
     pub out: str = ""
+    /// The same for what nobody has to read right now: it goes into the console and the log, and not over the game.
+    pub aside: str = ""
     pub rng: Rand = Rand {}
     /// Seconds since the program started (realtime in the C source).
     pub realtime: f64 = 0.0
@@ -34,8 +36,14 @@ pub fn Ctx.print(mut cx: Ctx, s: str) { cx.out.push(s) }
 pub fn Ctx.dprint(mut cx: Ctx, s: str) { if cx.cv.on(.Developer) { cx.out.push(s) } }
 /// Con_Warning.
 pub fn Ctx.warn(mut cx: Ctx, s: str) { cx.out.push("Warning: $s") }
+/// Into the console and the log, but not over the game.
+pub fn Ctx.note(mut cx: Ctx, s: str) { cx.aside.push(s) }
 /// Takes everything printed since the last call.
-pub fn Ctx.take_out(mut cx: Ctx) -> str { std.mem.take(mut cx.out) }
+pub fn Ctx.take_out(mut cx: Ctx) -> str {
+    let all: str = std.mem.take(mut cx.aside)
+    all.push(std.mem.take(mut cx.out))
+    all
+}
 
 /// rand() of the C library, 0..32767, always the same sequence for the same seed. The C reference
 /// build that tools/parity compares with uses exactly this one.

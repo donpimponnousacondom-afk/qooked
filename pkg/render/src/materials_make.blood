@@ -62,6 +62,8 @@ struct MatMaker {
     rgb: Vec<[f32; 3]> = []
     pixels: Vec<u8> = []
     orders: Vec<MatOrder> = []
+    /// Work that is recorded and not sent yet, see `work_of`.
+    unsent: u64 = 0
     /// Base colours of the pictures that the last `run` could not draw. Whoever ordered them frees their images.
     failed: Vec<u32> = []
 }
@@ -243,8 +245,22 @@ fn mip_count(w: u32, h: u32) -> u32 {
     n
 }
 
-/// How many textures go through the passes together: enough to keep the GPU busy, few enough for the working images.
+/// What goes to the card in one submission: as many pixels as a picture of 2048x2048 has. Whatever is sent is waited for, so that its
+/// working images are gone before the next ones come: a large picture needs 60 MB of them, and there are a dozen. And Windows takes a card
+/// for dead that works on one submission for more than two seconds. The smallest of AMD's would need about half a second for the dozen
+/// (docs/hardware.md), a slower or busy one more.
+const AT_ONCE: u64 = 4_194_304
+/// So many small pictures fill a submission too: they take little time, but each needs two working images and some 30 views.
 const TOGETHER: u64 = 48
+
+/// The share of a picture in AT_ONCE.
+fn work_of(o: MatOrder) -> u64 { AT_ONCE / TOGETHER + o.w.to_u64() * o.h.to_u64() * o.scale.to_u64() * o.scale.to_u64() }
+
+/// Sends what is recorded and waits until the card is through with it. Only then what was freed before is really gone.
+fn MatMaker.send(mut k: MatMaker) needs { gpu.Vk } {
+    let _ = gpu.Vk.wait_idle()
+    k.unsent = 0
+}
 
 /// Draws everything that was ordered. False: there was no memory for the pictures in `failed`.
 fn MatMaker.run(mut k: MatMaker) -> bool needs { gpu.Vk } {
@@ -260,13 +276,21 @@ fn MatMaker.run(mut k: MatMaker) -> bool needs { gpu.Vk } {
             let from: u64 = 0
             let many: u64 = TOGETHER
             while from < k.orders.len() {
-                let to: u64 = std.num.min(from + many, k.orders.len())
+                let to: u64 = from + 1
+                let work: u64 = work_of(k.orders[from])
+                while to < k.orders.len() && to - from < many && work + work_of(k.orders[to]) <= AT_ONCE {
+                    work += work_of(k.orders[to])
+                    to += 1
+                }
+                // Skins come one by one: small ones share a submission, a large one gets its own.
+                if k.unsent > 0 && k.unsent + work > AT_ONCE { k.send() }
                 let ok: bool = k.run_some(from, to, src, jobs)
+                k.unsent += work
                 // Views and working images come back only when the GPU is through with them.
                 if to < k.orders.len() || !ok {
                     // What was freed goes with the next work that is sent, so there has to be some.
                     gpu.Vk.buf_fill(jobs, 0, 4, 0)
-                    let _ = gpu.Vk.wait_idle()
+                    k.send()
                 }
                 // Fewer at a time need less memory.
                 if !ok && to - from > 1 {
@@ -279,6 +303,8 @@ fn MatMaker.run(mut k: MatMaker) -> bool needs { gpu.Vk } {
         }
         gpu.Vk.buf_free(src)
         gpu.Vk.buf_free(jobs)
+        // Nothing small fits beside a large picture, so nobody waits for more.
+        if k.unsent > AT_ONCE / 2 { k.send() }
     }
     k.orders.clear()
     k.pixels.clear()

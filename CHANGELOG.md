@@ -6,11 +6,15 @@ What changed, for people who play Qooked and for those who build on it. The form
 
 ### Added
 
-- New skins for the weapons in your hand and for the dog, several times finer than the old ones. They were made from the old pictures with an image model and fitted by scripts. `r_newtextures 0` shows the old ones again.
+- New skins for the weapons in your hand and for the dog, several times finer than the old ones. They were made from the old pictures with an image model and fitted by scripts. All of them together take at most an eighth of the graphics card's memory: with less than about 6 GB they are half as wide and high, below 1.5 GB a quarter. The console says what was chosen. `r_newtextures 0` shows the old ones again.
+
+### Changed
+
+- Nothing is made anew on the graphics card any more when you take or fire a weapon for the first time, when a shot first leaves a mark, or when air first shimmers. All of it is ready with the map.
 
 ### Fixed
 
-- The chainsaw no longer takes the graphics driver down with it on AMD cards. Where its running chain lay beside a puff of smoke, the driver's own code for that effect read from a wild address.
+- The chainsaw no longer takes the graphics driver down with it on AMD cards. Where its running chain lay beside a puff of smoke, the driver's own code for that effect read from a wild address. The same trap is gone from flashes and lightning, from fences and fading things, and from the letters and pictures over the game.
 
 ## [0.3.0-alpha.10] - 2026-12-25
 

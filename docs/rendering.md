@@ -60,8 +60,18 @@ same light; it is fast: 60 frames a second at 1080p on an RTX 3060 or RX 6700 XT
 - **Shaders** start with `#version 460` and `#extension GL_GOOGLE_include_directive : require`, then `common.glsl`, then `PUSH(...)`, then the other headers
   they need (`rays.glsl` last but `material.glsl` and `lights.glsl` before it). Groups of 8 x 8. Push constants: at most 30 numbers.
   Names start with the pass: `direct_shadow.comp`, `post_bloom_down.comp`.
+- **`discard`** stands only in `main()`, as `if (...) discard;`, outside of every other branch, loop and switch and before the first `return` inside
+  of one. `tools/shaders.sh` refuses any other, and `tools/ci/discard.sh` tests that it does. AMD's cards run pixels in groups of 64. When the last
+  pixel at work in a group is thrown away while others have returned before or wait in another branch, the code of AMD's compiler goes on with
+  nobody, reads the address of the next image out of old registers, and the graphics driver goes down. Effects return with a colour of 0
+  instead, which leaves the picture as it was (`fx_saw.frag`).
 - `tools/shaders.sh` compiles everything into `assets/qooked/shaders/`; the game loads `shaders/<name>.spv` from its game files. `check_headers.comp`
   uses every shared header, so a broken header shows at once.
+- **Nothing new in the middle of a fight.** To make an image, a buffer or a ray structure takes time just when a player has none to spare. So images are
+  made with the size of the picture (`resize`), and with the map come the materials of all that it may show, the room for posed corners, and ray
+  structures for the player's own body and for what flies. `gpu.Vk.stats` counts everything that was ever made in `made`; `build/shot --play --made`
+  names each picture that made something. `renderer_made_tests.blood` takes and fires every weapon and wants nothing new. What is left: a ray
+  structure for a monster that comes into sight, the skin of a player who joins with other colours, and tables that a mod outgrows.
 - **Buffers** that change every frame have one part for each `gpu.Vk.frame_index()`, or are GPU buffers filled with `put_*`.
 - Images stay in one layout; call `gpu.Vk.barrier()` after a pass whose results the next one reads (`over()` does).
 
@@ -172,6 +182,12 @@ mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, bla
 | 2 | 77 % | 1 | half size, 1 ray | 0.45 | medium | 2x |
 | 3 | full | 1 | half size, 1 ray | 0.55 | medium | 4x |
 | 4 | full | 2 | full size, 2 rays | 0.7 | large | 4x |
+
+New skins (`assets/qooked/textures/list.txt`, `r_newtextures`) are as large as their files, 2048 x 2048 at the most, and below level 2 four times as wide as the old
+ones. All of them together may take an eighth of the card's memory, `Info.memory_mb`. If that is too little they are half as wide and high, a quarter of the bytes, and
+so on: twelve skins take 736 MB at full size (on cards with 5.8 GB and more), 184 MB at half and 35 MB at a quarter. The console says what came of it when the first map
+loads. Materials are made in portions: one submission has no more pixels than one such skin (`AT_ONCE` in `materials_make.blood`), and the next one waits for it, so that the working images
+of one skin at a time are alive and not those of a dozen, 0.7 GB.
 
 `r_skyhdr NAME` puts the panorama `gfx/env/NAME.hdr` in the place of every map's sky (menu: Graphics, Sky); `0` draws the sky from the map's texture.
 `tools/get-skies.sh` fetches four: `moon`, `night_clouds`, `storm`, `dusk`. Its sun or moon becomes the map's sun with real shadows and is taken out of the cube,

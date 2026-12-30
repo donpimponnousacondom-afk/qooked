@@ -207,16 +207,22 @@ priv fn model.Bsp.first_solid(b: model.Bsp, node: i32, from: q.Vec3, to: q.Vec3,
     b.first_solid(n.children[1 - near], mid, to, if near == 0 { pl.normal } else { pl.normal.neg() })
 }
 
+/// The three images that the marks are drawn into, if they are not there in this size.
+pub fn Effects.fit_marks(mut e: Effects, fr: Frame) needs { gpu.Vk } fails { RenderError } {
+    if e.marks.img[0] != 0 && e.marks.size[0] == fr.d.size[0] && e.marks.size[1] == fr.d.size[1] { return }
+    for i in 0..3 {
+        if e.marks.img[i] != 0 { gpu.Vk.img_free(e.marks.img[i]) }
+        e.marks.img[i] = 0
+        e.marks.img[i] = new_image(fr.d.size[0], fr.d.size[1], if i == 2 { gpu.FMT_RGBA16F } else { gpu.FMT_RGBA8 }, gpu.USE_SAMPLED | gpu.USE_TARGET)?
+    }
+    e.marks.size = fr.d.size
+}
+
 /// After the scene is drawn and before light: puts the marks into gb_albedo, gb_surface, gb_normal and gb_glow.
 pub fn Effects.draw_marks(mut e: Effects, fr: Frame) needs { gpu.Vk } fails { RenderError } {
     if e.marks.shown.is_empty() || fr.d.img.gb_albedo == 0 || fr.d.img.gb_viewz == 0 { return }
-    if e.marks.img[0] == 0 || e.marks.size[0] != fr.d.size[0] || e.marks.size[1] != fr.d.size[1] {
-        for i in 0..3 {
-            if e.marks.img[i] != 0 { gpu.Vk.img_free(e.marks.img[i]) }
-            e.marks.img[i] = new_image(fr.d.size[0], fr.d.size[1], if i == 2 { gpu.FMT_RGBA16F } else { gpu.FMT_RGBA8 }, gpu.USE_SAMPLED | gpu.USE_TARGET)?
-        }
-        e.marks.size = fr.d.size
-    }
+    // They are there already, unless r_decals came on just now.
+    e.fit_marks(fr)?
     let at: u64 = gpu.Vk.buf_addr(e.marks.buf) + gpu.Vk.frame_index().to_u64() * MARKS * 64
     let p: Vec<u32> = push(fr, [gpu.lo(at), gpu.hi(at), e.noise, 0])
     gpu.Vk.barrier()
