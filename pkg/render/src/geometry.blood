@@ -153,36 +153,36 @@ pub fn Geometry.begin(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, sc: q.Scene
 priv fn same_images(a: Quality, b: Quality) -> bool { a.level == b.level && a.scale == b.scale && a.fog == b.fog }
 pub fn linear(c: f32) -> f32 { std.f32.pow(std.f32.max(c, 0.0), 2.2) }
 
-/// Makes the gb_, prev_ and fr_ images for `fr.d.size`.
+/// Makes the gb_, prev_ and fr_ images for `fr.d.size`. A compute shader puts the marks of a fight into four of them (fx_mark_apply.comp), so
+/// they are storage images too. The others are only drawn into, and say so: fewer images that can be both are compressed on an AMD card
+/// (docs/hardware.md).
 pub fn Geometry.resize(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
     for i in g.made { gpu.Vk.img_free(i) }
     g.made.clear()
     let w: u32 = fr.d.size[0]
     let h: u32 = fr.d.size[1]
     let im: Images = fr.d.img
-    im.gb_albedo = g.image(w, h, gpu.FMT_RGBA8)?
-    im.gb_normal = g.image(w, h, gpu.FMT_RGBA16F)?
-    im.gb_surface = g.image(w, h, gpu.FMT_RGBA8)?
-    im.gb_motion = g.image(w, h, gpu.FMT_RGBA16F)?
-    im.gb_viewz = g.image(w, h, gpu.FMT_R32F)?
-    im.gb_glow = g.image(w, h, gpu.FMT_RG11B10F)?
-    im.gb_depth = g.image(w, h, gpu.FMT_D32F)?
-    im.prev_normal = g.image(w, h, gpu.FMT_RGBA16F)?
-    im.prev_surface = g.image(w, h, gpu.FMT_RGBA8)?
-    im.prev_viewz = g.image(w, h, gpu.FMT_R32F)?
-    im.fr_color = g.image(w, h, gpu.FMT_RGBA8)?
-    im.fr_normal = g.image(w, h, gpu.FMT_RGBA16F)?
-    im.fr_surface = g.image(w, h, gpu.FMT_RGBA8)?
-    im.fr_viewz = g.image(w, h, gpu.FMT_R32F)?
+    im.gb_albedo = g.image(w, h, gpu.FMT_RGBA8, gpu.USE_STORAGE)?
+    im.gb_normal = g.image(w, h, gpu.FMT_RGBA16F, gpu.USE_STORAGE)?
+    im.gb_surface = g.image(w, h, gpu.FMT_RGBA8, gpu.USE_STORAGE)?
+    im.gb_motion = g.image(w, h, gpu.FMT_RGBA16F, 0)?
+    im.gb_viewz = g.image(w, h, gpu.FMT_R32F, 0)?
+    im.gb_glow = g.image(w, h, gpu.FMT_RG11B10F, gpu.USE_STORAGE)?
+    im.gb_depth = g.image(w, h, gpu.FMT_D32F, 0)?
+    im.prev_normal = g.image(w, h, gpu.FMT_RGBA16F, gpu.USE_STORAGE)?
+    im.prev_surface = g.image(w, h, gpu.FMT_RGBA8, gpu.USE_STORAGE)?
+    im.prev_viewz = g.image(w, h, gpu.FMT_R32F, 0)?
+    im.fr_color = g.image(w, h, gpu.FMT_RGBA8, 0)?
+    im.fr_normal = g.image(w, h, gpu.FMT_RGBA16F, 0)?
+    im.fr_surface = g.image(w, h, gpu.FMT_RGBA8, 0)?
+    im.fr_viewz = g.image(w, h, gpu.FMT_R32F, 0)?
     fr.d.img = im
     gpu.Vk.img_clear(im.prev_viewz, [SKY_Z, 0.0, 0.0, 0.0])
     gpu.Vk.img_clear(im.prev_normal, [0.0, 0.0, 0.0, 0.0])
     gpu.Vk.img_clear(im.prev_surface, [0.0, 0.0, 0.0, 0.0])
 }
-pub fn Geometry.image(mut g: Geometry, w: u32, h: u32, format: u32) -> u32 needs { gpu.Vk } fails { RenderError } {
-    let usage: u32 = gpu.USE_SAMPLED | gpu.USE_TARGET
-    if format != gpu.FMT_D32F { usage = usage | gpu.USE_STORAGE }
-    let i: u32 = new_image(w, h, format, usage)?
+pub fn Geometry.image(mut g: Geometry, w: u32, h: u32, format: u32, more: u32) -> u32 needs { gpu.Vk } fails { RenderError } {
+    let i: u32 = new_image(w, h, format, gpu.USE_SAMPLED | gpu.USE_TARGET | more)?
     g.made.push(i)
     i
 }

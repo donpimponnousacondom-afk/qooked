@@ -62,10 +62,14 @@ of the Windows drivers were not checked against a card: vulkan.gpuinfo.org refus
 
 ## Choices that count on a real card
 
-- **All images stay in the layout GENERAL.** On AMD cards before RDNA 3 the driver then keeps images that compute shaders write without colour compression (DCC), and depth is
-  compressed only for as long as it is drawn. It costs memory traffic, by a rough guess 5 to 10 % of the passes that draw, and saves every mistake with layouts.
+- **All images stay in the layout GENERAL.** That saves every mistake with layouts. On AMD cards before RDNA Mesa's driver then leaves out the compression of colours (DCC), which
+  costs memory traffic, by a rough guess 5 to 10 % of the passes that draw. On later ones it does not (`radv_layout_dcc_compressed`). What AMD's own driver does was not looked up.
 - **One barrier for everything** between passes (`gpu.Vk.barrier`). It waits for all that was sent before, some 45 times a frame. After compute shaders it says so, and the card
   leaves its caches for colour and depth alone. Passes that do not need each other could share one.
+- **Drawn into, or written by compute shaders, or both.** Mesa's driver leaves an image that can be both without compression on AMD cards before RDNA, and on all of them if it is
+  R32F. AMD's own guide speaks of cards before GCN 3. The validation layer warns of every one (`validate_best_practices_amd`). Eight images need both: `hdr` (compose writes it,
+  the effects draw into it), `result` (post writes it, the 2D layer draws into it), and the four images of the surfaces, two of them twice, that take the marks of a fight. Without
+  another copy of the whole picture that cannot change. Seven others are only drawn into, the three with depths in R32F among them, and say so when they are made.
 - **New memory is not empty.** Images that shaders write start black and buffers start with zeros; lavapipe hands out zeros anyway, so nobody would notice it is missing.
 - **Numbers that are none** (NaN, infinite) spread through pictures that are gathered over time and never go away. `sane()` in `common.glsl` stands before every write into the past.
 - **Shaders are written for registers.** A ray loop is several KB of machine code: a shader calls `trace()` and `light_gets()` in as few places as possible, writes results as
