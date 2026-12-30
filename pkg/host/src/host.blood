@@ -11,7 +11,7 @@ pub enum Want {
     Append { path: str, data: Vec<u8>, first: bool }
     /// Host_Loadgame_f: read this file from the same folder and answer with `loaded`. Commands wait until then.
     Load { path: str }
-    /// The menu lists saved games: read s0.sav to s19.sav and answer with `saves`.
+    /// The menu lists saved games: read s0.sav to s19.sav and the one that is called RESCUE, and answer with `saves`.
     Saves
     /// Keep a picture of the window under this name, after this frame was drawn.
     Shot { path: str }
@@ -220,7 +220,7 @@ pub fn Game.loaded(mut g: Game, path: str, move data: Option<Vec<u8>>) {
     g.answer = .Some(Answer { path: path.clone(), data: move data })
 }
 
-/// The answer to `Want.Saves`: the text of each file, `.None` for a free slot.
+/// The answer to `Want.Saves`: the text of each file, `.None` for one that is not there. The last one is RESCUE.
 pub fn Game.saves(mut g: Game, texts: Vec<Option<str>>) {
     g.ui.saves.clear()
     for t in texts {

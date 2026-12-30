@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_vulkan.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <time.h>
 #ifndef _WIN32
@@ -174,6 +175,24 @@ const char *plat_driver(uint32_t which) {
     return which == 0 ? SDL_GetCurrentVideoDriver() : g.audio ? SDL_GetCurrentAudioDriver() : NULL;
 }
 
+/* A line for each screen, for the log. Returns how many bytes they are. */
+uint32_t plat_screens(uint8_t *out, size_t cap) {
+    int n = 0;
+    size_t at = 0;
+    SDL_DisplayID mine = SDL_GetDisplayForWindow(g.win), *d = SDL_GetDisplays(&n);
+    for (int i = 0; d && i < n; i++) {
+        const SDL_DisplayMode *m = SDL_GetDesktopDisplayMode(d[i]);
+        const char *name = SDL_GetDisplayName(d[i]);
+        if (!m) continue;
+        at += (size_t)SDL_snprintf((char *)out + at, cap - at, "%sScreen %d: %s, %d x %d, %.0f Hz, scale %.0f %%, HDR %s%s", at ? "\n" : "", i + 1, name ? name : "without a name",
+                                   (int)((float)m->w * m->pixel_density), (int)((float)m->h * m->pixel_density), (double)m->refresh_rate, (double)SDL_GetDisplayContentScale(d[i]) * 100.0,
+                                   SDL_GetBooleanProperty(SDL_GetDisplayProperties(d[i]), SDL_PROP_DISPLAY_HDR_ENABLED_BOOLEAN, false) ? "on" : "off", d[i] == mine ? ", here" : "");
+        if (at >= cap) at = cap - 1;
+    }
+    SDL_free(d);
+    return (uint32_t)at;
+}
+
 /* Vulkan -------------------------------------------------------------------------------------- */
 
 static void *vk_proc(void *instance, const char *name) {
@@ -200,7 +219,7 @@ static void vk_size(uint32_t *w, uint32_t *h) {
 }
 
 uint64_t plat_vk_hooks(void) {
-    static const QvkHooks hooks = {vk_proc, vk_extensions, vk_surface, vk_size};
+    static const QvkHooks hooks = {vk_proc, vk_extensions, vk_surface, vk_size, plat_note, plat_fault};
     return g.vulkan ? (uint64_t)(uintptr_t)&hooks : 0;
 }
 
@@ -284,9 +303,14 @@ bool plat_alert(const uint8_t *title, size_t title_len, const uint8_t *text, siz
     char t[256], m[4096];
 #ifdef _WIN32
     if (!plat_attended()) return false;
+#else
+    /* While its window is open SDL listens for these and asks the game to end, but that does nothing any more. */
+    signal(SIGINT, SIG_DFL), signal(SIGTERM, SIG_DFL);
 #endif
+    /* A window that is still there has nothing to show any more, and on the whole screen it would hide the message. */
+    if (g.win) SDL_HideWindow(g.win);
     return SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, zstr(t, sizeof t, title, title_len),
-                                    zstr(m, sizeof m, text, text_len), g.win);
+                                    zstr(m, sizeof m, text, text_len), NULL);
 }
 
 /* Input --------------------------------------------------------------------------------------- */

@@ -110,10 +110,10 @@ Blood writes down what a function may do to the outside as part of its type: `ne
 
 ## Where C is used, and why
 
-Two packages contain C, about 4,000 lines together:
+Two packages contain C, about 5,000 lines together:
 
-- `pkg/plat/src/shim.c` talks to SDL3: window, keyboard, mouse, gamepad, sound card. `windows.c` beside it is for Windows alone: a file for the log, a console window for a server, a goodbye to the others when somebody signs out, a message after a crash, a larger stack.
-- `pkg/gpu/c/` talks to Vulkan: memory, images, pipelines, ray structures, frames.
+- `pkg/plat/src/shim.c` talks to SDL3: window, keyboard, mouse, gamepad, sound card. `log.c` beside it writes the [log](#the-log), and `about.c` knows the system, the processor and the memory for its first lines. `windows.c` is for Windows alone: a console window for a server, a goodbye to the others when somebody signs out, a message after a crash, a larger stack.
+- `pkg/gpu/c/` talks to Vulkan: memory, images, pipelines, ray structures, frames. `gone.c` handles a card that gives up.
 
 Both libraries describe themselves in C headers, with nested structs full of pointers, unions and callbacks. Blood can call C functions, but it does not read headers. Writing all those structs again in Blood would be a second, unchecked copy of them, in the part of the language where the compiler no longer helps (`Unsafe`). A small C file knows them exactly, and Blood sees a few functions with numbers, slices and flat structs. For the structs that both sides share a test compares every offset.
 
@@ -128,12 +128,25 @@ The rules for that C: it holds no game logic, it returns an error instead of end
 | quit | `q.Stop.Quit` | settings are saved, the program ends |
 | a broken file or packet | `.None`, or a failure of its own such as `q.BadPack` | a message; the file or packet is left out |
 | the window or the graphics card says no | `plat.HostError`, `render.RenderError` | a message in words, exit code 1 |
-| the graphics card is lost while playing | `gpu.FRAME_LOST` | the renderer starts again, at most three times in a row |
+| the graphics card is lost while playing | `gpu.FRAME_LOST` | [the renderer starts again](#when-the-graphics-card-gives-up), at most twice within a minute |
 | a mistake of ours: bad index, integer overflow | Blood ends the program | a report of the bug, please |
 
 `fails { q.Stop }` in the type of a function and `?` at each call take the place of C's `longjmp`. All of them end in `Game.stop`.
 
 Files and packets are never trusted: whoever reads one checks the length first. Tests feed the loaders and the network with thousands of damaged ones.
+
+### When the graphics card gives up
+
+A shader ran for too long, a driver has a fault, or somebody installs a new one: the system stops the driver and starts it again. Every call of Vulkan fails from then on, and some never return. `app/src/play_card.blood` has the way back:
+
+1. The log gets what is known: the call, the `VkResult`, how many jobs the card has done, the pass that it was busy with, and what was in the picture.
+2. The settings are written, and the game of a single player is saved as `rescue`. The page Load shows it as a line of its own.
+3. The card is closed in a thread, because the driver may take its time or hang. After ten seconds nobody waits for it any more.
+4. Every half second another thread asks whether there is a card, for up to 15 seconds. Then the renderer starts again and loads the map anew.
+
+Meanwhile the window answers. Alone the world waits; a game with others goes on without a picture, so nobody is thrown out. The third loss within a minute ends the program with a message, and so does a driver that does not come back. A good picture in between does not count, for a fault that comes back every few seconds shows many of them.
+
+`--lose` pretends all of this, see [development.md](development.md#finding-a-fault).
 
 ## Random numbers
 
@@ -167,11 +180,25 @@ A later layer wins. Only compiled shaders come from `assets/qooked` alone, becau
 
 Versions up to 0.3.0-alpha.10 wrote into `~/.local/share/qooked` and `%APPDATA%\qooked`. `app/src/old_files.blood` copies the files of the player from there when there are none in the new folder. Until all of them are there, a mark lies beside them, so a copy that was cut off is done again and never counts as complete.
 
+## The log
+
+A player sends `qooked.log` with a report, so it has to say by itself what somebody would otherwise ask him. `app/src/report.blood` writes the head (version, time, system, processor, memory, command line, folders), `play_log.blood` the rest: the card with its driver and memory, the screens, every setting that is not as it comes, the quality, each map and how long it took. The text of the console goes in as it is. Lines of the log's own begin with the time.
+
+`pkg/plat/src/log.c` writes the file, for the program and for the other parts in C:
+
+- **A text is in the file when the call returns**, so no crash takes it away. A thread then has the system bring it to the disk, for a graphics driver can freeze the whole computer. No picture waits for the disk.
+- **It goes straight into the file, not through stdout.** The Explorer sets a flag in `STARTUPINFO` after a double click, and Windows 11 then gives a program no stdout, whatever it does. Up to 0.3.0-alpha.11 most of the log was lost that way.
+- **stderr leads into it as well.** There Blood says why it stops the program, in the same moment. On Linux a small process of ours, `qooked-log`, listens to that and ends with the game.
+- **A fault is written once and then counted**, after 10, 100 and 1000 times and at the end. The text of the console has 448 KB and 8 KB more for each minute. So an hour of play stays below a megabyte, whatever a mod prints.
+- **The home folder becomes `~`**, because it often holds the name of the player.
+
 ## Threads
 
 Game, renderer and mixer run after each other in one thread, and the graphics card works on up to two frames beside it. That keeps runs repeatable and the code simple. When a map loads, five seconds of sound are mixed ahead. Music that goes on afterwards takes up what nobody has heard of them, so it has no gap.
 
-Only the start has helpers: up to 16 threads have the graphics driver translate the shaders (`pkg/gpu/c/pipe.c`). Whoever uses a shader waits until it is there, so nothing depends on their order. The result stays in `player/shaders.bin` for the next start. Mesa and NVIDIA's driver would keep it a second time, in the player's home, so on Linux `plat_leave_nothing` in `shim.c` switches those stores off for our process.
+At the start there are helpers: up to 16 threads have the graphics driver translate the shaders (`pkg/gpu/c/pipe.c`). Whoever uses a shader waits until it is there, so nothing depends on their order. The result stays in `player/shaders.bin` for the next start. Mesa and NVIDIA's driver would keep it a second time, in the player's home, so on Linux `plat_leave_nothing` in `shim.c` switches those stores off for our process.
+
+One thread waits for the disk in the place of the game, which only [writes its log](#the-log). And two short ones talk to a driver that may never answer, [after the card gave up](#when-the-graphics-card-gives-up).
 
 ## How we know that it works
 

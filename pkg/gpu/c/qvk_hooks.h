@@ -12,5 +12,9 @@ struct QvkHooks {
     int (*create_surface)(void *instance, uint64_t *surface);
     /* Size of the window in pixels, 0 while it is minimised. */
     void (*drawable_size)(uint32_t *w, uint32_t *h);
+    /* A line for the log, which is on the disk when this returns. */
+    void (*note)(const char *text);
+    /* The same for a fault. It may happen again and again: the log writes it once and counts. */
+    void (*fault)(const char *text);
 };
 #endif

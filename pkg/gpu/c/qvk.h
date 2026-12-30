@@ -52,7 +52,8 @@
     X(SetHdrMetadataEXT) X(CmdInsertDebugUtilsLabelEXT) X(CreateAccelerationStructureKHR) X(DestroyAccelerationStructureKHR) \
     X(GetAccelerationStructureBuildSizesKHR) X(GetAccelerationStructureDeviceAddressKHR) X(CmdBuildAccelerationStructuresKHR) \
     X(CmdCopyAccelerationStructureKHR) X(CmdWriteAccelerationStructuresPropertiesKHR) \
-    X(GetPipelineExecutablePropertiesKHR) X(GetPipelineExecutableStatisticsKHR)
+    X(GetPipelineExecutablePropertiesKHR) X(GetPipelineExecutableStatisticsKHR) X(CmdWriteBufferMarkerAMD) X(CmdSetCheckpointNV) \
+    X(GetQueueCheckpointDataNV) X(GetDeviceFaultInfoEXT)
 
 struct Funcs {
 #define X(n) PFN_vk##n n;
@@ -99,7 +100,7 @@ typedef struct { GarbageKind kind; uint64_t when, h; Mem m; } Garbage;
 typedef struct {
     VkCommandPool pool;
     VkCommandBuffer cmd, show; /* the frame, and its copy to the window */
-    uint64_t value;            /* what the timeline reads when the GPU is done with this slot */
+    uint64_t value;            /* what the timeline reads when the GPU is done with this slot; 0: nothing of it is under way */
     VkSemaphore acquired;
     Ring up, scratch;
     VkQueryPool queries;
@@ -109,7 +110,11 @@ typedef struct {
 
 typedef struct { uint64_t id, lo, hi; bool write; } Xfer;
 
+/* What the driver offers for the trail. */
+enum { TRAIL_ON = 1, TRAIL_MARKS = 2, TRAIL_POINTS = 4, TRAIL_FAULTS = 8 };
+
 struct Gpu {
+    uint32_t trail; /* TRAIL_*, 0 without -trail */
     bool up, lost, careful, validating, debug_utils, rt, posfetch, hdr_meta, bc, dry, stats;
     void *lib;
     struct QvkHooks hooks;
@@ -168,9 +173,12 @@ struct Gpu {
 extern struct Gpu g;
 
 /* device.c */
-uint32_t gk_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* keeps the reason, returns 0 */
+uint32_t gk_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* keeps the reason and tells the log, returns 0 */
 bool gk_ok(VkResult r, const char *what);                                      /* false and an error unless VK_SUCCESS */
+PFN_vkGetInstanceProcAddr gk_loader(void);                                     /* without a window that has one */
 const char *gk_result(VkResult r);
+void qvk_quit(void);
+uint32_t qvk_wait_idle(void);
 bool gk_grow(void *list, uint32_t *cap, uint32_t need, size_t size); /* list: address of the pointer */
 
 /* memory.c */
@@ -209,6 +217,22 @@ void gk_began(VkCommandBuffer cmd); /* state at the start of a command buffer */
 #define ID_BUF(h) ((uint64_t)(h))
 #define ID_IMG(h) ((uint64_t)(h) | 1ull << 40)
 
+/* gone.c */
+void gk_note(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* a line for the log */
+void gk_lost(const char *what, VkResult r);                               /* the card is lost: this call has said so */
+double gk_now_ms(void);
+
+/* trail.c, only with -trail */
+void gk_trail_begin(void); /* from now on every command leaves a trail */
+void gk_trail_end(void);
+void gk_trail_dump(void);
+const GBuf *gk_trail_marks(void); /* for the test */
+
+/* testkit.c. Without a loss on purpose they do nothing. */
+PFN_vkGetInstanceProcAddr gk_test_driver(PFN_vkGetInstanceProcAddr find);
+void gk_test_device(void);
+void gk_test_settle(void);
+
 /* frame.c */
 bool gk_frames_init(void);
 void gk_frames_quit(void);
@@ -228,6 +252,7 @@ void gk_pipes_quit(void);
 uint32_t gk_pipe_count(void);
 VkPipeline gk_pipe(uint32_t h, bool raster);
 VkPipeline gk_pipe_any(uint32_t h);
+uint32_t gk_pipe_number(VkPipeline p); /* 0 if it is none of ours */
 uint32_t gk_raster(const RasterDesc *d, const VkFormat *cf, const uint32_t *vs, size_t nvs, const uint32_t *fs, size_t nfs);
 
 /* dry.c */

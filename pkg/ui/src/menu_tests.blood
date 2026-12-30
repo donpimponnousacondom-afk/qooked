@@ -97,6 +97,35 @@ test "main, single player, load and save" {
     }
 }
 
+test "the game that was saved when the graphics card gave up is the last line of Load, and no place for Save" {
+    provide { std.sys.Host } {
+        let cx = test_ctx()?
+        let u = Ui.new(mut cx)
+        let game = playing_client()
+        assert menu_open(mut cx, mut u, game, "menu_load")
+        // Without such a game there are twenty lines.
+        u.saves = Vec.filled(21, .None)
+        assert !page_text(mut cx, mut u, game).contains("rescue") && u.menu.hot.len() == 20
+        keys(mut cx, mut u, game, [q.K_END])
+        assert at(u) == 19
+        // As id's Host_SavegameComment writes them: the kills begin at the 23rd letter, whatever the level is called.
+        u.saves[1] = .Some("The_Slipgate_Complex__kills:__3/_20____")
+        u.saves[20] = .Some("UQ_The_Slipgate_Complekills:_12/_31____")
+        let text: str = page_text(mut cx, mut u, game)
+        assert text.contains("The Slipgate Complex  kills:  3/ 20") && text.contains("rescue: UQ The Slipga kills: 12/ 31") && u.menu.hot.len() == 21
+        // All lines are in the picture, and none lies over another or over the title.
+        let k: Canvas = menu_canvas(cx, u)
+        for i in 0..21 { assert u.menu.hot[i].y >= k.py(24.0) && u.menu.hot[i].y + u.menu.hot[i].h <= k.py(200.0) && (i == 0 || u.menu.hot[i].y >= u.menu.hot[i - 1].y + u.menu.hot[i - 1].h - 0.01) }
+        keys(mut cx, mut u, game, [q.K_HOME, q.K_UPARROW, q.K_ENTER])
+        assert commands(mut cx) == "load rescue\n" && u.loading && u.dest == .Game
+        u.loading = false
+        // The page Save has the same cursor, but not that line.
+        assert menu_open(mut cx, mut u, game, "menu_save") && !page_text(mut cx, mut u, game).contains("rescue") && at(u) == 19
+        keys(mut cx, mut u, game, [q.K_ENTER])
+        assert commands(mut cx) == "save s19\n"
+    }
+}
+
 test "help pages and quitting" {
     provide { std.sys.Host } {
         let cx = test_ctx()?

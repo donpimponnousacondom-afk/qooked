@@ -49,13 +49,38 @@ typedef struct QvkHooks {
     const char *const *(*instance_extensions)(uint32_t *count);
     int (*create_surface)(void *instance, uint64_t *surface);
     void (*drawable_size)(uint32_t *w, uint32_t *h);
+    void (*note)(const char *text);
+    void (*fault)(const char *text);
 } QvkHooks;
 
 uint64_t plat_vk_hooks(void);
 const char *plat_error(void);
-#ifdef _WIN32 /* windows.c */
+
+/* log.c. A note is a line for the log alone, a fault is one that is told once and then counted. */
+void plat_note(const char *text);
+void plat_fault(const char *text);
+bool plat_log_write(const uint8_t *text, size_t n);
+bool plat_log_error(const uint8_t *text, size_t n);
+void plat_log_note(const uint8_t *text, size_t n);
+void plat_log_hide(const uint8_t *folder, size_t n);
+const char *plat_log_name(void);
+void plat_log_sum_up(void);
+void plat_log_forget(void);
+bool plat_log_open(const uint8_t *dir, size_t dir_len, const uint8_t *called, size_t called_len);
+void plat_log_overhear_no_more(void);
+void plat_finish(void);
+void plat_leave(uint8_t code);
+
+/* about.c */
+uint32_t plat_system(uint8_t *out, size_t cap);
+
+#ifdef _WIN32 /* log.c for windows.c. The files are HANDLEs. */
+void plat_log_use(void *file, const char *called);
+void plat_log_overhear(void *before);
+/* windows.c */
 bool plat_attended(void);
 bool plat_told_to_end(void);
-void plat_finish(void);
+void plat_server_finish(void);
+void plat_say_it_crashed(void);
 #endif
 #endif

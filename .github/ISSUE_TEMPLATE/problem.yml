@@ -43,6 +43,6 @@ body:
   - type: textarea
     id: log
     attributes:
-      label: Text of the console
-      description: Start with `./qooked -condebug`, let it happen again and paste `player/id1/qconsole.log`. On Windows paste `player\qooked.log`, or `player\server.log` if it was a server. A line with `blood trap:` is the most important one.
+      label: The log
+      description: Paste `qooked.log`, or `server.log` if it was a server. It lies in the folder `player` beside the program. If you have started Qooked again since then, it is `qooked.previous.log`. A line with `blood trap:` or `Fault:` is the most important one.
       render: text

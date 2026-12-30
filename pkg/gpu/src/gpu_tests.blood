@@ -3,7 +3,7 @@
 namespace gpu
 
 extern service Kit {
-    fn fill(mut c: Config, mut i: Info, mut s: Stats, mut d: ImageDesc, mut r: RasterDesc, mut p: PassDesc, mut q: Geom, mut t: Instance) = "qvk_test_fill"
+    fn fill(mut c: Config, mut i: Info, mut s: Stats, mut l: Loss, mut d: ImageDesc, mut r: RasterDesc, mut p: PassDesc, mut q: Geom, mut t: Instance) = "qvk_test_fill"
     fn window(w: u32, h: u32) = "qvk_test_window"
 }
 
@@ -39,18 +39,20 @@ test "Blood and C agree on every field" {
         let c = Config {}
         let i = Info {}
         let s = Stats {}
+        let l = Loss {}
         let d = ImageDesc {}
         let r = RasterDesc {}
         let p = PassDesc {}
         let q = Geom {}
         let t = Instance {}
-        Kit.fill(mut c, mut i, mut s, mut d, mut r, mut p, mut q, mut t)
-        assert c.hooks == 1 && c.width == 2 && c.height == 3 && c.vsync == 4 && c.hdr == 5 && c.validate == 6 && c.device == -7 && c.frames == 8 && c.careful == 9 && c.dry == 10
+        Kit.fill(mut c, mut i, mut s, mut l, mut d, mut r, mut p, mut q, mut t)
+        assert c.hooks == 1 && c.width == 2 && c.height == 3 && c.vsync == 4 && c.hdr == 5 && c.validate == 6 && c.device == -7 && c.frames == 8 && c.careful == 9 && c.dry == 10 && c.trail == 11
         assert i.name[0] == 1 && i.driver[0] == 2 && i.vendor == 3 && i.device_type == 4 && i.driver_version == 5 && i.api_version == 6
         assert i.ray_query == 7 && i.position_fetch == 8 && i.swap_w == 9 && i.swap_h == 10 && i.swap_hdr == 11 && i.hdr_offered == 12
         assert i.max_nits == 13.0 && i.memory_mb == 14 && i.validation == 15 && i.bc == 16 && i.subgroup == 17 && i.timestamps == 18 && i.devices == 19
         assert s.memory == 1 && s.buffers == 2 && s.images == 3 && s.pipes == 4 && s.blases == 5 && s.tlases == 6 && s.allocations == 7
         assert s.garbage == 8 && s.validation == 9 && s.errors == 10 && s.made == 11 && s.peak == 12
+        assert l.said[0] == 1 && l.said[127] == 2 && l.sent == 3 && l.done == 4 && l.told == 5 && l.timed == 6 && l.finished == 7 && l.begun == 8
         assert d.w == 1 && d.h == 2 && d.d == 3 && d.mips == 4 && d.layers == 5 && d.format == 6 && d.usage == 7 && d.cube == 8 && d.array == 9
         assert r.color_formats[0] == 1 && r.color_formats[5] == 2 && r.colors == 3 && r.depth_format == 4 && r.topology == 5 && r.cull == 6
         assert r.front_cw == 7 && r.depth_test == 8 && r.depth_write == 9 && r.depth_compare == 10 && r.blend[0] == 11 && r.blend[5] == 12

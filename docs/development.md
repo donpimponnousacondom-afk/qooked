@@ -224,11 +224,13 @@ Look at the pictures at full size before you call something good. `--validate` t
 
 ## Finding a fault
 
-- `developer 1` in the console prints what usually stays silent. `-condebug` writes the console into a file.
+- `qooked.log` has the text of the console, and what a player would otherwise have to be asked: [architecture.md](architecture.md#the-log) says what stands where. `developer 1` in the console prints what usually stays silent.
 - `edicts` lists all entities of the server, `edict 12` shows one with all its fields, `profile` which QuakeC functions take the time.
 - `r_debug 1` to `24` show one image of the renderer instead of the picture; the list is in [rendering.md](rendering.md). `build/shot --speeds` prints the milliseconds of each pass.
 - **Different from C, but where?** `tools/parity/compare.py` shows the first line that differs. `build/headless` with `--dump 512` prints every field of every entity in that frame, and [parity.md](parity.md) shows how to compare them with those of C. The file `calls` of the golden games tells in which order C worked inside the frame.
 - `blood build ... --dev --symbols` keeps names and line numbers for `gdb` and `perf`. `ASAN_OPTIONS=detect_leaks=0 blood test pkg/gpu --asan` finds bad memory in the C parts (without the variable it also counts what the graphics driver forgets to give back).
+- **The graphics card gives up** (`The graphics card is lost: vkWaitSemaphores: ...` in the log): the lines after it name the pass that the card was busy with. For the single command start with `-trail`. Then every command writes a number into memory when it begins and when it is done, and the log shows those around the place where the card stopped, with what the driver itself has to say (`VK_AMD_buffer_marker`, `VK_NV_device_diagnostic_checkpoints`, `VK_EXT_device_fault`). The markers of AMD are there in Mesa's drivers and in those for Windows. They keep the commands apart from each other, so the game gets slower, and a fault that needs two of them at once may stay away.
+- **Try what happens after that** without such a card: `build/qooked --lose 20 +map start` pretends that it gives up after 20 seconds. `20+6` keeps the driver away for six more seconds, `20,30,40` does it three times, `20+hang` never comes back from closing the card, `20+crash` takes the program down. `tools/play-check.sh OUT lost` goes through these cases.
 - When Blood stops a program it names the place, in release builds too: `blood trap: bounds_check in sv:sv.walk_move at pkg/sv/src/move.blood:120: index 7 out of bounds for len 3`. That is a mistake of ours, never of the player: a broken file must give a message instead.
 
 ## Adding things

@@ -1,0 +1,86 @@
+// What the log hears of a game in a window besides the text of the console: the card and the screens, the picture quality, settings that
+// change, and each map with the time that it took.
+namespace qooked.play
+
+/// What the log has heard already.
+struct Heard {
+    /// When the settings and the quality were looked at last.
+    at: u64 = 0
+    settings: qooked.report.Known = qooked.report.Known {}
+    quality_at: u64 = 0
+    quality: str = ""
+    card: str = ""
+    /// A map is on its way since then, 0: none is. And the one that the picture shows.
+    map_since: u64 = 0
+    map: u64 = 0
+}
+
+const SECOND: u64 = 1_000_000_000
+
+/// The card, once in full. After that it is enough that it is the same one.
+fn Desk.tell_card(mut d: Desk) needs { plat.Host, plat.Log, gpu.Vk } {
+    let about: str = "${text_of(d.r.info.name)}, ${text_of(d.r.info.driver)}\n${gpu.about()}${plat.Host.screens()}"
+    // A new renderer loads the map again.
+    d.heard.map = 0
+    if about == d.heard.card { plat.Log.note("The same card as before."); return }
+    d.heard.card = about.clone()
+    let _ = plat.Log.write("$about\n")
+}
+
+/// Which settings are not as the log says, before the picture that they are for. Once a second is enough: whoever drags a slider or the window
+/// changes them with every picture.
+fn Desk.tell_settings(mut d: Desk, now: u64) needs { plat.Log } {
+    // Before the files have been read every setting is as it comes.
+    if !d.g.settled || now - d.heard.at < SECOND { return }
+    d.heard.at = now
+    let first: bool = !d.heard.settings.told
+    let news: str = d.heard.settings.news(d.g.cx.cv)
+    if first { plat.Log.note("Settings that are not as they come: ${if news.is_empty() { "none" } else { news }}") } else if !news.is_empty() { plat.Log.note("Changed: $news") }
+}
+
+/// The settings say what is wished for, and this, after a picture, what came of it.
+fn Desk.tell_quality(mut d: Desk, now: u64) needs { plat.Log } {
+    if !d.alive || !d.g.settled || now - d.heard.quality_at < SECOND { return }
+    d.heard.quality_at = now
+    let k: render.Quality = d.r.fr.q
+    let size: [u32; 2] = d.r.fr.d.size
+    let drawn: str = if size[0] == 0 { "nothing drawn yet" } else { "drawn at ${size[0]} x ${size[1]}" }
+    let by: str = if d.g.cx.cv.on(.RAutoquality) { ", chosen by itself" } else { "" }
+    let quality: str = "Quality: ${ui.quality_name(d.g.cx)}$by, $drawn for a window of ${d.w} x ${d.h}, ${if d.r.fr.rays { "with rays" } else { "without rays" }}, textures up to ${k.texture_scale} times as fine"
+    if quality == d.heard.quality { return }
+    plat.Log.note(quality)
+    d.heard.quality = quality
+}
+
+/// Before and after the frame of the game: a map begins to load in the middle of it.
+fn Desk.watch_map(mut d: Desk, began: u64) {
+    if d.heard.map_since == 0 && d.g.ui.loading { d.heard.map_since = began }
+    // The connection failed, or there is no such map.
+    if !d.g.ui.loading && d.g.cl.cls.signon < 4 { d.heard.map_since = 0 }
+}
+
+/// After a picture that began at `began`: the first one of a map takes the longest.
+fn Desk.tell_map(mut d: Desk, began: u64) needs { plat.Host, plat.Log } {
+    if !d.r.has_map || d.r.map_serial == d.heard.map { return }
+    d.heard.map = d.r.map_serial
+    let now: u64 = plat.Host.now_ns()
+    let since: u64 = if d.heard.map_since == 0 { began } else { d.heard.map_since }
+    d.heard.map_since = 0
+    let what: str = if d.g.cl.cls.playing { ", a demo" } else if d.g.cl.st.ultraqooked { ", ULTRAQOOKED" } else { "" }
+    plat.Log.note("Map ${d.g.cl.st.mapname} (${std.text.trim(qooked.plain(d.g.cl.st.levelname))})$what: loaded in ${qooked.report.span(now - since)}, of that the first picture ${qooked.report.span(now - began)}")
+}
+
+/// What was to be seen when the card gave up: most faults of a driver need a certain thing in the picture.
+fn Desk.scene_now(d: Desk) -> str needs { gpu.Vk } {
+    let s: gpu.Stats = gpu.Stats {}
+    gpu.Vk.stats(mut s)
+    let used: str = "${s.memory / 1048576} MB of its memory in use"
+    let menu: str = if d.g.ui.dest == .Menu { "the menu ${d.g.ui.menu.page}".replace("Page.", "") } else { "${d.g.ui.dest}".replace("KeyDest.", "") }
+    if d.g.scene.world.is_none() { return "In the picture: no map, ${std.text.ascii_lower_str(menu)}, $used." }
+    let new: str = if d.r.has_map && d.r.map_serial == d.g.scene.map_serial { "" } else { ", which was just being loaded" }
+    let eye: q.Vec3 = d.g.scene.view.org
+    let to: q.Vec3 = d.g.scene.view.angles
+    let gun: str = if d.g.scene.gun is .Some(e) { if e.model.to_u64() < d.g.cl.models.list.len() { d.g.cl.models.list[e.model].name.clone() } else { "?" } } else { "nothing" }
+    let at: str = "${eye.x.to_i32()} ${eye.y.to_i32()} ${eye.z.to_i32()}, looking ${to.x.to_i32()} ${to.y.to_i32()}"
+    "In the picture: map ${d.g.cl.st.mapname}$new, at $at, $gun in the hands, ${d.r.geo.insts.len()} things, ${d.r.fx.sorted.len()} effects, ${d.g.scene.lights.len()} moving lights, ${std.text.ascii_lower_str(menu)}, $used."
+}

@@ -137,7 +137,7 @@ static void settle(void) {
 
 void gk_pipes_quit(void) {
     stop_helpers();
-    if (cache_file[0] && unsaved && g.cache) write_cache(cache_file);
+    if (cache_file[0] && unsaved && g.cache && !g.lost) write_cache(cache_file);
     unsaved = false;
     for (uint32_t i = 0; i < npipes; i++)
         if (pipes[i].live) vk.DestroyPipeline(g.dev, pipes[i].h, NULL);
@@ -167,6 +167,12 @@ VkPipeline gk_pipe_any(uint32_t h) {
         if (!busy && cache_file[0]) { write_cache(cache_file); unsaved = false; }
     }
     return gk_ok(pipes[h - 1].made, "the driver cannot translate a shader") ? pipes[h - 1].h : VK_NULL_HANDLE;
+}
+
+uint32_t gk_pipe_number(VkPipeline p) {
+    for (uint32_t i = 0; i < npipes; i++)
+        if (pipes[i].live && !pipes[i].waits && pipes[i].h == p) return i + 1;
+    return 0;
 }
 
 VkPipeline gk_pipe(uint32_t h, bool raster) {

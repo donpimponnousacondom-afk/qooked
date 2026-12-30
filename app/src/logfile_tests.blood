@@ -1,0 +1,21 @@
+namespace qooked.logfile
+
+test "whatever the game says to a terminal goes into the log as well" {
+    provide { std.sys.Host } {
+        // Programs of their own, for developers and their terminals.
+        let others: Vec<str> = ["film", "headless", "mp", "netpeer", "platdemo", "soak", "stunt"]
+        let seen: u64 = 0
+        let wrong: str = ""
+        for e in std.sys.Fs.list("app/src")? {
+            if !e.name.ends_with(".blood") || e.name.ends_with("_tests.blood") || e.name == "logfile.blood" { continue }
+            let its_own: bool = false
+            for name in others { if e.name.starts_with(name) { its_own = true } }
+            if its_own { continue }
+            seen += 1
+            // On Windows 11 nothing of that arrives anywhere after a double click.
+            if std.sys.Fs.read_text("app/src/${e.name}")?.contains("Stdio.write_out(") { wrong.push("app/src/${e.name} writes to the terminal alone: use qooked.logfile.tell\n") }
+        }
+        assert seen > 8
+        std.test.assert_msg(wrong.is_empty(), wrong)
+    }
+}

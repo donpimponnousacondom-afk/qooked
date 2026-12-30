@@ -13,7 +13,8 @@ pub struct Ui {
     pub scale: f32 = 3.0
     /// Pictures so far. The renderer uploads new ones; a changed picture gets a new entry. Entry 0 is "conchars" (128 x 128).
     pub pics: Vec<q.Pic> = []
-    /// Lines of saved games for the menu, slot 0..19; the host fills it when `wants_saves` is set.
+    /// Lines of saved games for the menu, slot 0..19, and behind them the one that was saved when the graphics card gave up; the host fills
+    /// it when `wants_saves` is set.
     pub saves: Vec<Option<str>> = []
     pub wants_saves: bool = false
     /// The game folders that `game` knows, for Tab in the console; the host fills it.
