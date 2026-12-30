@@ -240,7 +240,7 @@ net() {
   for _ in $(seq 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.1; done
   wait "$server"; local code=$?
   [ $code = 0 ] && ok "SIGINT ends the server" || wrong "the server ended with $code"
-  XDG_DATA_HOME=$here/server logs 'hello from the terminal' server
+  save=$here/server logs 'hello from the terminal' server
   await 'Server disconnected' 10 && ok "the player reads that the server ended"
   sleep 1; snap 02_server_gone
   timeout 10 xdotool type --delay 25 'quit'; xd key Return   # the console is open already
@@ -387,7 +387,8 @@ closes() { # CODE TEXT: the game says why it ends in a window of its own, and go
   finish "$1" 60
 }
 lost() { # --lose pretends all of this. The times count from the first picture, and what is due happens as soon as there is a card
-  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  save=$here/data
+  export SDL_AUDIO_DRIVER=dummy
   rm -rf "$here/data"; mkdir -p "$(game)"
   printf 'r_quality "0"\nvid_vsync "0"\nvid_width "320"\nvid_height "200"\n' > "$(game)/config.cfg"
   desk 491
