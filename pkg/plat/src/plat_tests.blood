@@ -126,6 +126,16 @@ test "without focus the mouse is free, keys are up and the sound is off" {
     }
 }
 
+test "drivers keep no shaders in the home of the player" {
+    if std.os.target() is .Windows { return }
+    provide { Sdl, std.sys.Host } {
+        driver_stores_off("/some/folder")
+        assert std.sys.Env.var("XDG_CACHE_HOME") == .Some("/some/folder")
+        // What the player has set himself stays, so these are not empty in any case.
+        assert std.sys.Env.var("MESA_SHADER_CACHE_DISABLE").is_some() && std.sys.Env.var("__GL_SHADER_DISK_CACHE").is_some()
+    }
+}
+
 test "time stamps never go back, although X11 gives wrong ones" {
     provide { Sdl, TestKit } {
         provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {

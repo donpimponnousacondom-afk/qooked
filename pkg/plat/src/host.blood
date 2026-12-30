@@ -56,9 +56,6 @@ pub service Host {
 
     fn clipboard() -> str
     fn set_clipboard(text: str) fails { HostError }
-    /// The player's folder for saves and settings, made if missing, with a `/` at the end. On Linux
-    /// `$XDG_DATA_HOME/org/app/`. `org` may be empty.
-    fn save_dir(org: str, app: str) -> str fails { HostError }
     /// The folder the program lies in, with a `/` at the end.
     fn program_dir() -> str fails { HostError }
     /// What SDL chose for video and sound, such as `x11/pipewire`.
@@ -95,7 +92,6 @@ pub layer Host.Sdl(move title: str, move app_id: str, config: HostConfig): Host 
     fn set_vsync(vsync: i32) { Sdl.set_vsync(vsync) }
     fn clipboard() -> str { sdl_text(Sdl.clipboard()) }
     fn set_clipboard(text: str) fails { HostError } { sdl_ok(Sdl.set_clipboard(text))? }
-    fn save_dir(org: str, app: str) -> str fails { HostError } { sdl_dir(Sdl.save_dir(org, app))? }
     fn program_dir() -> str fails { HostError } { sdl_dir(Sdl.program_dir())? }
     fn drivers() -> str { "${sdl_text(Sdl.driver(0))}/${sdl_text(Sdl.driver(1))}" }
 }
@@ -126,7 +122,6 @@ pub layer Host.Null: Host {
     fn set_vsync(_vsync: i32) {}
     fn clipboard() -> str { "" }
     fn set_clipboard(_text: str) fails { HostError } {}
-    fn save_dir(_org: str, _app: str) -> str fails { HostError } { "" }
     fn program_dir() -> str fails { HostError } { "" }
     fn drivers() -> str { "none/none" }
 }
@@ -137,8 +132,9 @@ pub fn alert(title: str, text: str) -> bool needs { Sdl } { Sdl.alert(title, tex
 
 /// The folder the program lies in, with `/` between the names and none at the end. Empty if the system does not say. Works without `Host`.
 pub fn program_folder() -> str needs { Sdl } { folder(sdl_text(Sdl.program_dir())) }
-/// The player's folder for `app`, written like `program_folder`. It is made if missing. On Windows %APPDATA%/app.
-pub fn save_folder(app: str) -> str needs { Sdl } { folder(sdl_text(Sdl.save_dir("", app))) }
+/// Drivers of graphics cards on Linux keep translated shaders in the player's home. Not for this program, from here on: call it before the
+/// window opens. What cannot be switched off goes into `dir`. On Windows nothing can be done about it.
+pub fn driver_stores_off(dir: str) needs { Sdl } { Sdl.driver_stores_off(dir) }
 /// What came for a server on Windows since the last call: 0 from the file or the pipe that its commands were led from, 1 typed in its
 /// window. Never waits, so mostly "". `.None`: nothing will come any more. Elsewhere the program can ask the system itself.
 pub fn typed(which: u32) -> Option<str> needs { Windows } {

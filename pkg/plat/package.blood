@@ -16,11 +16,11 @@ Package {
             lib_dirs: [".deps/sdl3/linux-x64"]
             libs: ["SDL3", "m"]
         }
-        // `user32` also makes Blood write a manifest for high DPI into the .exe.
+        // `user32` also makes Blood write a manifest for high DPI into the .exe. `shell32` knows the words of the command line.
         windows: Link {
             c_sources: ["src/windows.c"]
             lib_dirs: [".deps/sdl3/windows-x64"]
-            libs: ["SDL3", "user32"]
+            libs: ["SDL3", "user32", "shell32"]
         }
     }
 }

@@ -23,6 +23,7 @@ usage: qooked [options] [+command ...]
   -gpu N             use the graphics card number N, 1 for the first (otherwise the fastest)
   -nosound           no sound
   -condebug          write the console text to qconsole.log in the folder of your saved games
+  -savedir DIR       keep settings, saved games, pictures and logs in this folder, not in "player"
   -dedicated [N]     a server for N players (8), without picture and sound; commands come from the terminal,
                      on Windows from a window of its own
   -listen N          play and let up to N players join
@@ -35,8 +36,8 @@ usage: qooked [options] [+command ...]
   --validate         check the use of Vulkan (for developers; needs the validation layer)
   --help, --version
 
-Saved games, settings and pictures lie in $$XDG_DATA_HOME/qooked, usually ~/.local/share/qooked,
-on Windows in %APPDATA%\\qooked, together with qooked.log and, of a server, server.log.
+Whatever Qooked writes lies in the folder "player" beside the program: settings, saved games, pictures,
+the log (qooked.log, of a server server.log). It writes nowhere else.
 Exit codes: 0 fine, 1 the game could not go on, 2 wrong options, 3 no game data.
 """
 
@@ -97,7 +98,7 @@ pub fn options(args: Vec<str>) -> Options fails { Usage } {
         match a {
             "-h" | "-help" | "--help" => o.help = true
             "-version" | "--version" => o.version = true
-            "-basedir" => { let _ = needed(args, i)?; used = 2 }
+            "-basedir" | "-savedir" => { let _ = needed(args, i)?; used = 2 }
             "-game" => { o.games.push(needed(args, i)?); used = 2 }
             "-hipnotic" | "-rogue" | "-quoth" => packs.push(a[1..].clone())
             "-width" => { o.width = number(args, i)?; used = 2 }
@@ -139,6 +140,8 @@ pub struct Ready {
 }
 /// The program ends with this code; the player knows why.
 priv struct Ended { code: u8 }
+/// The same, and the player has to be told.
+priv struct Refused { why: str, code: u8 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, plat.Sdl, plat.Windows, gpu.Vk, render.Pod } {
@@ -167,43 +170,48 @@ pub fn main() -> u8 {
     }
 }
 
-/// Reads the command line and the game files.
+/// Reads the command line, looks for the folders and reads the game files.
 priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, plat.Sdl } fails { Ended } {
     if o.help { std.sys.Stdio.write_out("$HELP\n") ?? (); fail Ended { code: EXIT_OK } }
     if o.version { std.sys.Stdio.write_out("Qooked ${ui.VERSION}, a port of Quake 1.09 to Blood\n") ?? (); fail Ended { code: EXIT_OK } }
     let p: qooked.folders.Places = qooked.folders.places(o.args)
-    if std.os.target() is .Windows { qooked.folders.on_windows(mut p, plat.program_folder(), plat.save_folder("qooked")) }
-    let found: qooked.folders.Found = qooked.folders.base(p)
-    if found.base.is_empty() { fail Ended { code: refuse(o, no_data(p, found), EXIT_NO_DATA) } }
-    let share: str = std.path.parent(qooked.folders.save(p, "id1")) ?? ""
-    for name in o.games {
-        if qooked.folders.game(found.base, name).is_none() && qooked.folders.game(share, name).is_none() {
-            let there: str = std.text.join(qooked.folders.games(found.base, share), ", ")
-            fail Ended { code: refuse(o, "There is no game \"$name\" in ${found.base}.\n${if there.is_empty() { "There are no mods there." } else { "There are: $there" }}", EXIT_NO_DATA) }
-        }
+    if std.os.target() is .Windows { qooked.folders.on_windows(mut p, plat.program_folder(), std.sys.Env.var("APPDATA") ?? "") }
+    let player: str = qooked.folders.player(p)
+    // Before anything else: without this folder no saved game would stay, and not even the log could tell why.
+    if qooked.folders.refuses(player) is .Some(why) {
+        let code: u8 = refuse(o, cannot_write(p, why), EXIT_FAILED)
+        // The terminal may be gone with the program, and this one has to be read.
+        if std.sys.Stdio.is_tty(2) && !o.dedicated && !(std.os.target() is .Windows) { let _ = plat.alert("Qooked", cannot_write(p, why)) }
+        fail Ended { code }
     }
+    plat.driver_stores_off(player)
+    read_game(o, p) catch { Refused { why, code } => fail Ended { code: refuse(o, why, code) } }
+}
+
+/// Looks for the game data and reads it.
+priv fn read_game(o: Options, p: qooked.folders.Places) -> Ready needs { std.sys.Fs, std.sys.Env } fails { Refused } {
+    let found: qooked.folders.Found = qooked.folders.base(p)
+    if found.base.is_empty() { fail Refused { why: no_data(p, found), code: EXIT_NO_DATA } }
     let last: str = if o.games.len() > 0 { o.games[o.games.len() - 1].clone() } else { "id1" }
     let setup: qooked.gamedir.Setup = qooked.gamedir.Setup {
         base: found.base.clone(), own: qooked.folders.own(p) ?? "", games: o.games.clone(), save: qooked.folders.save(p, last)
-        share: share.clone(), music: o.sound && !o.dedicated
+        share: qooked.folders.player(p), old: if p.savedir.is_empty() { qooked.folders.old(p) } else { "" }, music: o.sound && !o.dedicated
     }
-    let files: Result<q.Files, str> = try { .Ok(qooked.gamedir.load(setup)?) } catch {
-        std.sys.IoError { path, .. } => .Err("The game data in ${found.base} cannot be read: $path")
-        q.BadPack { why } => .Err("The game data in ${found.base} is damaged: $why")
+    for name in o.games {
+        if setup.has(name) { continue }
+        let there: str = std.text.join(setup.mods(), ", ")
+        fail Refused { why: "There is no game \"$name\" in ${found.base}.\n${if there.is_empty() { "There are no mods there." } else { "There are: $there" }}", code: EXIT_NO_DATA }
     }
-    match move files {
-        .Err(why) => fail Ended { code: refuse(o, why, EXIT_NO_DATA) }
-        .Ok(f) => {
-            if !f.has("progs.dat") || !f.has("gfx.wad") {
-                fail Ended { code: refuse(o, "The game data in ${found.base} is not complete: progs.dat or gfx.wad is missing.", EXIT_NO_DATA) }
-            }
-            let gone: Vec<str> = qooked.bench.missing(f, o.demos)
-            if gone.len() > 0 {
-                fail Ended { code: refuse(o, "There is no demo ${gone[0]}. There are: ${std.text.join(f.list("", ".dem"), ", ")}", EXIT_USAGE) }
-            }
-            Ready { o: o.clone(), setup: move setup, files: move f }
-        }
+    let f: q.Files = qooked.gamedir.load(setup) catch {
+        std.sys.IoError { path, .. } => fail Refused { why: "The game data in ${found.base} cannot be read: $path", code: EXIT_NO_DATA }
+        q.BadPack { why } => fail Refused { why: "The game data in ${found.base} is damaged: $why", code: EXIT_NO_DATA }
     }
+    if !f.has("progs.dat") || !f.has("gfx.wad") {
+        fail Refused { why: "The game data in ${found.base} is not complete: progs.dat or gfx.wad is missing.", code: EXIT_NO_DATA }
+    }
+    let gone: Vec<str> = qooked.bench.missing(f, o.demos)
+    if gone.len() > 0 { fail Refused { why: "There is no demo ${gone[0]}. There are: ${std.text.join(f.list("", ".dem"), ", ")}", code: EXIT_USAGE } }
+    Ready { o: o.clone(), setup: move setup, files: move f }
 }
 
 /// Says why the program does not start, or cannot go on: on the terminal, and in a window for those who have none.
@@ -212,6 +220,17 @@ pub fn refuse(o: Options, text: str, code: u8) -> u8 needs { std.sys.Stdio, plat
     // On Windows nobody has one, and `alert` knows whether somebody is there.
     if !o.bench && (std.os.target() is .Windows || (!o.dedicated && !std.sys.Stdio.is_tty(2))) { let _ = plat.alert("Qooked", text) }
     code
+}
+
+/// `why` is what the system says.
+fn cannot_write(p: qooked.folders.Places, why: str) -> str {
+    let out: str = "Qooked cannot write into the folder\n${qooked.folders.player(p)}\n($why)\n\n"
+    out.push("Your settings, saved games, pictures and its log belong there, and it writes nowhere else.\n")
+    if !p.savedir.is_empty() { out.push("Name another folder with -savedir, or start it without that option."); return out }
+    out.push("Please move the whole folder of the game to a place of your own, ")
+    out.push(if p.windows { "for example to the desktop\nor to D:/Games, but not to \"Program Files\"" } else { "for example\ninto your home folder" })
+    out.push(". Then start it again.\n(-savedir FOLDER names another place for these files.)")
+    out
 }
 
 priv fn no_data(p: qooked.folders.Places, f: qooked.folders.Found) -> str {
@@ -225,7 +244,7 @@ priv fn no_data(p: qooked.folders.Places, f: qooked.folders.Found) -> str {
     }
     out.push("\n\nLibreQuake is a free game for it. The script get-data.sh fetches it, or download \"full\" from")
     out.push("\nhttps://github.com/lavenderdotpet/LibreQuake/releases and unpack it")
-    if p.share.len() > 0 { out.push(" so that there is a folder\n${p.share}/qooked/id1") } else { out.push(".") }
+    out.push(" so that there is a folder\n${p.program}/id1")
     out.push("\n\nIf you own Quake, Qooked finds the one of Steam by itself, or start it with\nqooked -basedir FOLDER  where FOLDER holds id1.")
     with_places(out, p, f)
 }

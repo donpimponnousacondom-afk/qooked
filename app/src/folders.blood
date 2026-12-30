@@ -1,5 +1,8 @@
 // Where things are on the disk: the folder with the game data (COM_InitFilesystem of common.c, Sys_Init of sys_sdl_unix.c), our own
 // files that belong to the program, and the player's folder. Everything is asked for through std.sys, so tests run it on a pretend disk.
+//
+// The game writes only into the player's folder, and that lies beside the program: whoever deletes the folder of the game has removed
+// everything. If it cannot write there it says so, and never takes another place by itself.
 namespace qooked.folders
 
 /// Places where the search looks, gathered once from the environment.
@@ -8,9 +11,11 @@ pub struct Places {
     pub given: str = ""
     /// QOOKED_DATA
     pub variable: str = ""
+    /// -savedir
+    pub savedir: str = ""
     /// The folder that the program lies in, without a slash at the end.
     pub program: str = ""
-    /// $XDG_DATA_HOME or ~/.local/share
+    /// $XDG_DATA_HOME or ~/.local/share, on Windows %APPDATA%. Only read: versions up to 0.3.0-alpha.10 wrote there, see `old`.
     pub share: str = ""
     pub home: str = ""
     pub windows: bool = false
@@ -25,15 +30,19 @@ pub fn places(args: Vec<str>) -> Places needs { std.sys.Env, std.sys.Fs } {
     // The specification says that a relative path there is to be ignored.
     if !share.starts_with("/") { share = if home.is_empty() { "" } else { "$home/.local/share" } }
     let p: Places = Places { variable: std.sys.Env.var("QOOKED_DATA") ?? "", program: program_folder(), share, home }
-    for i in 0..args.len() { if args[i] == "-basedir" && i + 1 < args.len() { p.given = args[i + 1].clone() } }
+    for i in 1..args.len() {
+        if args[i - 1] == "-basedir" { p.given = args[i].clone() }
+        if args[i - 1] == "-savedir" { p.savedir = without_slash(args[i]) }
+    }
     p
 }
 
-/// The same on Windows, where SDL knows both folders: that of the program and the player's own, %APPDATA%/qooked.
-pub fn on_windows(mut p: Places, program: str, save: str) {
+/// The same on Windows, where SDL knows the folder of the program. `appdata` is %APPDATA%. SDL knows that too, but it makes the folder
+/// that it is asked for.
+pub fn on_windows(mut p: Places, program: str, appdata: str) {
     p.windows = true
     p.program = program.clone()
-    p.share = std.path.parent(save) ?? ""
+    p.share = appdata.replace("\\", "/")
     p.home = ""
 }
 
@@ -59,7 +68,8 @@ pub fn base(p: Places) -> Found needs { std.sys.Fs } {
         list.push(p.program.clone())
         list.push("${up(p.program)}/share/qooked")
     }
-    if p.share.len() > 0 { list.push("${p.share}/qooked") }
+    if player(p).len() > 0 { list.push(player(p)) }
+    if p.share.len() > 0 { list.push(old(p)) }
     if p.windows {
         list.push("C:/Program Files (x86)/Steam/steamapps/common/Quake")
         list.push("C:/Program Files/Steam/steamapps/common/Quake")
@@ -86,10 +96,15 @@ priv fn first_of(mut f: Found, list: Vec<str>) -> Found needs { std.sys.Fs } {
     f.clone()
 }
 
-priv fn try_base(mut f: Found, dir: str) -> bool needs { std.sys.Fs } {
-    // Only slashes at the end go: with a link in the path, "link/../x" is another folder than "x", so nothing may be shortened as text.
+/// Only slashes at the end go: with a link in the path, "link/../x" is another folder than "x", so nothing may be shortened as text.
+priv fn without_slash(dir: str) -> str {
     let clean: str = dir.clone()
     while clean.len() > 1 && clean.ends_with("/") { clean = clean[..clean.len() - 1].clone() }
+    clean
+}
+
+priv fn try_base(mut f: Found, dir: str) -> bool needs { std.sys.Fs } {
+    let clean: str = without_slash(dir)
     if f.looked.contains(clean) { return false }
     f.looked.push(clean.clone())
     // It may be the folder id1 itself.
@@ -112,6 +127,8 @@ pub fn game(base: str, name: str) -> Option<str> needs { std.sys.Fs } {
 priv const DATA: [str; 2] = ["pak0.pak", "gfx.wad"]
 /// One of these makes a folder a mod. Many bring only models or sounds.
 priv const MOD: [str; 7] = ["pak0.pak", "progs.dat", "maps", "progs", "sound", "gfx", "autoexec.cfg"]
+/// Whether files for the game lie in this folder, and not only settings and saved games of the player.
+pub fn brings_files(dir: str) -> bool needs { std.sys.Fs } { has(dir, MOD[..6]) }
 priv fn has(dir: str, one_of: [str]) -> bool needs { std.sys.Fs } {
     for e in std.sys.Fs.list(dir) ?? [] {
         let name: str = std.text.ascii_lower_str(e.name)
@@ -120,10 +137,10 @@ priv fn has(dir: str, one_of: [str]) -> bool needs { std.sys.Fs } {
     false
 }
 
-/// The names of all games beside id1, for `mods` and `game` (Modlist_Init): in the folder of the game data and in that of the player.
-pub fn games(base: str, share: str) -> Vec<str> needs { std.sys.Fs } {
+/// The names of all games beside id1 in these folders (Modlist_Init).
+pub fn games(dirs: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
-    for dir in [base.clone(), share.clone()] {
+    for dir in dirs {
         if dir.is_empty() { continue }
         for e in std.sys.Fs.list(dir) ?? [] {
             if e.name.starts_with(".") || q.same_nocase(e.name, "id1") || q.same_nocase(e.name, "maps") || e.kind == .File { continue }
@@ -153,8 +170,31 @@ pub fn own(p: Places) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     .None
 }
 
-/// The player's folder for a game: settings, saved games, pictures. Never inside the base folder.
-pub fn save(p: Places, game: str) -> str {
-    let name: str = std.text.ascii_lower_str(game)
-    if p.share.is_empty() { "qooked-save/$name" } else { "${p.share}/qooked/$name" }
+/// The player's folder, for everything that is written: what belongs to all games lies in it, the log for example, and each game has a
+/// folder of its own there. pkg/plat/src/windows.c finds the same one, because the log begins before all this.
+/// Empty if the system does not say where the program is.
+pub fn player(p: Places) -> str {
+    if !p.savedir.is_empty() { return p.savedir.clone() }
+    if p.program.is_empty() { "" } else { "${p.program}/player" }
+}
+
+/// The player's folder for a game: settings, saved games, pictures.
+pub fn save(p: Places, game: str) -> str { "${player(p)}/${std.text.ascii_lower_str(game)}" }
+
+/// Where versions up to 0.3.0-alpha.10 wrote. Nothing goes there any more: old_files.blood takes along what belongs to the player.
+pub fn old(p: Places) -> str { if p.share.is_empty() { "" } else { "${p.share}/qooked" } }
+
+/// Whether something can be written into this folder, which is made if need be. If not, why, in the words of the system.
+pub fn refuses(dir: str) -> Option<str> needs { std.sys.Fs } {
+    if dir.is_empty() { return .Some("The system does not say where the program lies") }
+    // A name that no other Qooked has at this moment.
+    let (process, turn): (i32, u64) = std.sys.Fs.temp_seed("try")
+    let probe: str = "$dir/.try-$process-$turn"
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        // Some bytes, for a full disk still takes an empty file.
+        std.sys.Fs.write_atomic(probe, std.bytes.of_str("Can Qooked write here?"))?
+        std.sys.Fs.remove(probe)?
+        .None
+    } catch { std.sys.IoError { kind, .. } => .Some(kind.message()) }
 }

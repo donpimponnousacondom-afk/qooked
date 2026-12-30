@@ -28,7 +28,7 @@ test "a game whose folder is missing, went away or is broken leaves the old one 
         put("$root/good/there.cfg", "echo it is there\n")?
         let s: Setup = Setup { base: root.clone() }
         let g: host.Game = host.Game.new(load(s)?, [])
-        g.mods = qooked.folders.games(root, "")
+        g.mods = s.mods()
         for name in ["nosuch", "..", "../id1", "a/b", "", "\"\"", "con:", "good;game nosuch"] {
             let _ = say(mut g, mut s, "game $name")
             if name.starts_with("good") { let _ = say(mut g, mut s, "game id1") }
@@ -60,7 +60,7 @@ test "settings of id1 count in a mod until it has its own" {
         put("$root/mine/three/config.cfg", "sensitivity 5\n")?
         let s: Setup = Setup { base: "$root/base", save: "$root/mine/id1", share: "$root/mine" }
         let g: host.Game = host.Game.new(load(s)?, [])
-        g.mods = qooked.folders.games("$root/base", "")
+        g.mods = s.mods()
         for step in [("id1", 7.0f32), ("one", 7.0), ("two", 9.0), ("one", 7.0), ("id1", 7.0)] {
             let (name, want): (str, f32) = step
             let _ = say(mut g, mut s, "game $name")
@@ -111,7 +111,7 @@ test "a mission pack is one whatever its capitals and also under another mod" {
         defer std.r#test.TempDir.close_quiet(move t)
         let s: Setup = player(t.path())?
         let g: host.Game = host.Game.new(load(s)?, [])
-        g.mods = qooked.folders.games(s.base, s.share)
+        g.mods = s.mods()
         assert say(mut g, mut s, "game good -hipnosis").contains("invalid mission pack argument")
         assert say(mut g, mut s, "game id1 -hipnotic").contains("no mission pack arguments")
         assert say(mut g, mut s, "game good -rogue").contains("No such game directory \"rogue\"")
@@ -142,7 +142,7 @@ test "the names of the saved games are those of this game" {
         put("${s.base}/id1/Boss.sav", "x")?
         put("${s.share}/good/end.sav", "x")?
         let g: host.Game = host.Game.new(load(s)?, [])
-        g.mods = qooked.folders.games(s.base, s.share)
+        g.mods = s.mods()
         // What makes a folder the game data
         put("${s.base}/id1/gfx.wad", "x")?
         assert saved_games(g, s) == ["Boss", "s1"]
@@ -230,5 +230,34 @@ test "a game is saved when its file is there, and not before" {
         assert g.saved == []
         said = say(mut g, mut s, "save good")
         assert said.contains("Saving game to good.sav") && said.contains("done.") && g.saved == ["good"]
+    }
+}
+
+test "a mod in the folder of an older version is still found, until the player moves it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-game")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        put("$root/data/id1/progs.dat", "x")?
+        put("$root/data/both/progs.dat", "new")?
+        put("$root/old/both/progs.dat", "old")?
+        put("$root/old/far/progs.dat", "far")?
+        put("$root/old/far/gone.txt", "only in the old version of the mod")?
+        // What the first start has taken along. Settings alone do not make a mod.
+        put("$root/me/far/autoexec.cfg", "echo mine\n")?
+        let s: Setup = Setup { base: "$root/data", share: "$root/me", save: "$root/me/far", old: "$root/old", games: ["far"] }
+        assert s.mods() == ["both", "far"] && s.has("far") && !s.has("nosuch")
+        let f: q.Files = load(s)?
+        assert f.load_text("progs.dat") == .Some("far") && f.load_text("autoexec.cfg") == .Some("echo mine\n") && f.save_dir == "$root/me/far"
+        // He has put a newer version of it into the new folder: nothing of the old one gets between.
+        put("$root/me/far/progs.dat", "farther")?
+        f = load(s)?
+        assert f.load_text("progs.dat") == .Some("farther") && !f.has("gone.txt")
+        s.games = ["both"]
+        s.save = "$root/me/both"
+        assert load(s)?.load_text("progs.dat") == .Some("new")
+        // Whoever names a folder with -savedir gets nothing from there.
+        s.old = ""
+        assert s.mods() == ["both", "far"] && Setup { base: "$root/data", share: "$root/other" }.mods() == ["both"]
     }
 }

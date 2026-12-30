@@ -3,11 +3,12 @@
  *
  * Every function runs on the main thread. One that can fail returns false and leaves the reason in
  * plat_error(). Blood owns main(), so SDL_MAIN_HANDLED comes before SDL_main.h. */
-#define _POSIX_C_SOURCE 200809L /* clock_gettime */
+#define _POSIX_C_SOURCE 200809L /* clock_gettime, setenv */
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_vulkan.h>
+#include <stdlib.h>
 #include <time.h>
 #include "plat.h"
 
@@ -29,7 +30,6 @@ static struct {
     size_t text_at, text_len;
     Uint64 text_ns;
     char *clip;
-    char path[1024];
     char error[512];
 } g;
 
@@ -169,6 +169,22 @@ const char *plat_driver(uint32_t which) {
 }
 
 /* Vulkan -------------------------------------------------------------------------------------- */
+
+/* On Linux the drivers of graphics cards keep the shaders that they translated in stores of their own, in ~/.cache. The game keeps them
+ * too, in shaders.bin, and is to leave nothing behind on a computer. So this switches the stores off for this process, those of Mesa and of
+ * NVIDIA, unless the player has set these variables himself. `dir` is for what has no switch: Mesa before 25.0 stores the shaders that its
+ * driver for AMD brings along, and looks only at XDG_CACHE_HOME for a place. On Windows a program cannot say anything about it.
+ * Call it before a window or Vulkan is opened, for some drivers read this as soon as they are loaded. */
+void plat_driver_stores_off(const uint8_t *dir, size_t n) {
+#ifdef _WIN32
+    (void)dir, (void)n;
+#else
+    char path[4096];
+    setenv("MESA_SHADER_CACHE_DISABLE", "true", 0); /* 0: what is there stays */
+    setenv("__GL_SHADER_DISK_CACHE", "0", 0);
+    setenv("XDG_CACHE_HOME", zstr(path, sizeof path, dir, n), 1);
+#endif
+}
 
 static void *vk_proc(void *instance, const char *name) {
     typedef void *(*Get)(void *, const char *);
@@ -533,19 +549,6 @@ void plat_mute_unfocused(bool on) {
 float plat_audio_gain(void) { return g.audio ? SDL_GetAudioStreamGain(g.audio) : 0.0f; }
 
 /* Folders ------------------------------------------------------------------------------------- */
-
-/* The player's folder for saves, made if missing, with a separator at the end. */
-const char *plat_save_dir(const uint8_t *org, size_t org_len, const uint8_t *app, size_t app_len) {
-    char o[128], a[128];
-    char *dir = SDL_GetPrefPath(zstr(o, sizeof o, org, org_len), zstr(a, sizeof a, app, app_len));
-    if (!dir) {
-        fail("save folder");
-        return NULL;
-    }
-    SDL_strlcpy(g.path, dir, sizeof g.path);
-    SDL_free(dir);
-    return g.path;
-}
 
 /* The folder the program lies in, with a separator at the end. */
 const char *plat_program_dir(void) {
