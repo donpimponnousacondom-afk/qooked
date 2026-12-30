@@ -10,7 +10,7 @@ Where Qooked stands, what comes next and what will not come. The order is a plan
 - Sound with echo and music from `.ogg` and `.wav`.
 - A chainsaw.
 - A second mode, [ULTRAQOOKED](playing.md#ultraqooked), in both menus, in network games, saved games and demos: faster, with bunny hops, a wide view, a display of your speed, and songs and sounds of its own.
-- Linux on x86-64 and Windows 11, both built and tested on Linux.
+- Linux on x86-64: everything is tested before a change comes in, and releases are built and tried, all of it on computers of our own.
 
 ## Next
 

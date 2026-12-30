@@ -21,7 +21,9 @@
 #
 # WHAT THIS CANNOT SHOW, because Wine is not Windows:
 #   - whether a real Windows starts it: the warning about a program that is not signed, a virus scanner, a DLL that Wine brings and Windows does
-#     not (tools/ci/check-windows-binary.sh compares the list), and the Explorer, whose double click is only imitated here with `start`
+#     not (tools/ci/check-windows-binary.sh compares the list)
+#   - a double click in the Explorer. It is only imitated here with `start`. The Explorer starts a program in another way, and on Windows 11 the log
+#     of 0.3.0 alpha 10 was nearly empty after that, while it is complete here
 #   - how windows behave there: messages while somebody drags or maximizes a window, the whole screen, several screens, scaling, HDR. The
 #     windows here belong to an X server and to openbox. tools/play-check.sh looks at sizes and the whole screen, but for Linux
 #   - drivers of real graphics cards and sound cards, and their speed
