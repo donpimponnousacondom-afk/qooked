@@ -387,9 +387,11 @@ static void describe(void) {
     i->subgroup = v11.subgroupSize;
     i->timestamps = g.ts_bits > 0 && g.lim.timestampPeriod > 0;
     i->validation = g.validating;
+    /* A card in the processor calls only a small part its own, but all the memory of the computer is as fast for it. */
+    bool shared = pr.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     uint64_t best = 0;
     for (uint32_t h = 0; h < g.mem.memoryHeapCount; h++)
-        if ((g.mem.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && g.mem.memoryHeaps[h].size > best) best = g.mem.memoryHeaps[h].size;
+        if ((shared || (g.mem.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) && g.mem.memoryHeaps[h].size > best) best = g.mem.memoryHeaps[h].size;
     i->memory_mb = (uint32_t)(best >> 20);
 }
 

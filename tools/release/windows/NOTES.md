@@ -82,4 +82,4 @@ Please [report it](https://github.com/donpimponnousacondom-afk/qooked/issues) wi
 
 Wine is not Windows. How windows behave there, the question of the firewall and real drivers do not show in it, and the tests of the source code ran on Linux only. Nobody has played between two real computers with Windows yet, or over the internet.
 
-The renderer also ran on two rented server cards under Linux, an NVIDIA L4 and an RTX PRO 6000 (the same generation as the GeForce RTX 50 series). **We did not start it on a player's graphics card ourselves,** and nobody has listened to the sound from start to end.
+The renderer also ran on two rented server cards under Linux, an NVIDIA L4 and an RTX PRO 6000 (the same generation as the GeForce RTX 50 series). A player tried the repaired chainsaw on Windows 11 with an AMD Radeon 780M, in the second experimental version, and it works there. This version has the same shaders for it and was not started on a player's graphics card before it came out. Nobody has listened to the sound from start to end.

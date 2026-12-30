@@ -4,6 +4,10 @@ What changed, for people who play Qooked and for those who build on it. The form
 
 ## [Unreleased]
 
+## [0.3.0-alpha.11] - 2026-12-30
+
+A trial version, for Linux and Windows 11. The chainsaw works on AMD cards, your weapons and the dog have new skins, and the game writes only into its own folder.
+
 ### Added
 
 - New skins for the weapons in your hand and for the dog, several times finer than the old ones. They were made from the old pictures with an image model and fitted by scripts. All of them together take at most an eighth of the graphics card's memory: with less than about 6 GB they are half as wide and high, below 1.5 GB a quarter. Graphics built into the processor share the memory of the computer, and there that one counts. The console says what was chosen. `r_newtextures 0` shows the old ones again.
@@ -178,6 +182,7 @@ The first version: all of Quake, for Linux.
 - You have no body of your own yet: you cast no shadow, and mirrors do not show you.
 - No replacement textures, no music as `.mp3`, `.flac` or `.opus`, no QuakeWorld.
 
+[0.3.0-alpha.11]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.11
 [0.3.0-alpha.10]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.10
 [0.3.0-alpha.9]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.9
 [0.3.0-alpha.8]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.8
