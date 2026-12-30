@@ -169,6 +169,12 @@ VkPipeline gk_pipe_any(uint32_t h) {
     return gk_ok(pipes[h - 1].made, "the driver cannot translate a shader") ? pipes[h - 1].h : VK_NULL_HANDLE;
 }
 
+uint32_t gk_pipe_number(VkPipeline p) {
+    for (uint32_t i = 0; i < npipes; i++)
+        if (pipes[i].live && !pipes[i].waits && pipes[i].h == p) return i + 1;
+    return 0;
+}
+
 VkPipeline gk_pipe(uint32_t h, bool raster) {
     if (h && h <= npipes && pipes[h - 1].live && pipes[h - 1].raster != raster) {
         gk_fail(raster ? "pipeline %u is for dispatch, not for draw" : "pipeline %u is for draw, not for dispatch", h);

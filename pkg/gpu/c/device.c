@@ -180,7 +180,7 @@ typedef struct {
     VkPhysicalDeviceAccelerationStructureFeaturesKHR as;
     VkPhysicalDeviceRayQueryFeaturesKHR rq;
     VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR pf;
-    bool ext_as, ext_pf, ext_swap, ext_hdr, ext_stats;
+    bool ext_as, ext_pf, ext_swap, ext_hdr, ext_stats, ext_marks, ext_points, ext_faults;
     uint32_t family;
     int score;
     char missing[160], name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
@@ -221,6 +221,9 @@ static void probe(VkPhysicalDevice d, Probe *p) {
                 has_ext(e, n, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
     p->ext_stats = has_ext(e, n, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
     p->ext_pf = p->ext_as && has_ext(e, n, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
+    p->ext_marks = has_ext(e, n, VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
+    p->ext_points = has_ext(e, n, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+    p->ext_faults = has_ext(e, n, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
     free(e);
     chain(p, p->ext_as, p->ext_pf);
     vk.GetPhysicalDeviceFeatures2(d, &p->f);
@@ -327,7 +330,7 @@ static bool make_device(const Config *c) {
     w.as.accelerationStructure = w.as.descriptorBindingAccelerationStructureUpdateAfterBind = VK_TRUE;
     w.rq.rayQuery = w.pf.rayTracingPositionFetch = VK_TRUE;
 
-    const char *ext[10];
+    const char *ext[12];
     uint32_t next = 0;
     if (g.window) ext[next++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     if (g.hdr_meta) ext[next++] = VK_EXT_HDR_METADATA_EXTENSION_NAME;
@@ -341,9 +344,17 @@ static bool make_device(const Config *c) {
                                                                    .pNext = &w.f, .pipelineExecutableInfo = VK_TRUE };
     g.stats = c->dry && p.ext_stats;
     if (g.stats) ext[next++] = VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
+    const void *asked = g.stats ? (const void *)&pe : &w.f;
+    VkPhysicalDeviceFaultFeaturesEXT df = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, .pNext = (void *)(uintptr_t)asked, .deviceFault = VK_TRUE };
+    if (c->trail) {
+        g.trail = TRAIL_ON | (p.ext_marks ? TRAIL_MARKS : p.ext_points ? TRAIL_POINTS : 0) | (p.ext_faults ? TRAIL_FAULTS : 0);
+        if (g.trail & TRAIL_MARKS) ext[next++] = VK_AMD_BUFFER_MARKER_EXTENSION_NAME;
+        if (g.trail & TRAIL_POINTS) ext[next++] = VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME;
+        if (g.trail & TRAIL_FAULTS) ext[next++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME, asked = &df;
+    }
     float prio = 1;
     VkDeviceQueueCreateInfo qi = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g.family, .queueCount = 1, .pQueuePriorities = &prio };
-    VkDeviceCreateInfo di = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = g.stats ? (const void *)&pe : &w.f, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi,
+    VkDeviceCreateInfo di = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = asked, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi,
                               .enabledExtensionCount = next, .ppEnabledExtensionNames = ext };
     if (!gk_ok(vk.CreateDevice(g.phys, &di, NULL, &g.dev), "vkCreateDevice")) return false;
 #define X(n) vk.n = (PFN_vk##n)vk.GetDeviceProcAddr(g.dev, "vk" #n); if (!vk.n) return gk_fail("the driver has no vk" #n) != 0;
@@ -441,6 +452,7 @@ void qvk_quit(void) {
         /* Nothing runs on a card that is lost, and a driver may never come back from this then. */
         if (!g.lost) vk.DeviceWaitIdle(g.dev);
         else gk_test_settle();
+        gk_trail_end();
         gk_accel_quit();
         gk_image_quit();
         gk_frames_quit();
@@ -484,7 +496,7 @@ uint32_t qvk_init(const Config *c, Info *info) {
         else memcpy(&g.surface, &s, sizeof g.surface);
     }
     ok = ok && make_device(c);
-    if (ok) describe();
+    if (ok) describe(), gk_trail_begin();
     ok = ok && gk_pipes_init() && gk_frames_init() && gk_image_init();
     g.up = ok; /* a swapchain may need images and pipelines */
     if (ok && g.window) ok = gk_swap_make(c->width, c->height);

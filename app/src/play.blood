@@ -366,7 +366,7 @@ fn Desk.open_card(mut d: Desk) needs { plat.Host, plat.Log, gpu.Vk, render.Pod }
     gpu.Vk.cache_file(if d.setup.share.is_empty() { "" } else { "${d.setup.share}/shaders.bin" })
     let cfg: render.Config = render.Config {
         hooks: plat.Host.vk_hooks(), width: d.w, height: d.h, vsync: vsync_of(d.vsync), hdr: if d.hdr { 1 } else { 0 }, validate: if d.o.validate { 1 } else { 0 }
-        device: d.o.gpu.to_i32() - 1
+        device: d.o.gpu.to_i32() - 1, trail: if d.o.trail { 1 } else { 0 }
     }
     d.r = render.Renderer.new(mut d.g.cx, cfg) catch {
         render.RenderError { why } => {

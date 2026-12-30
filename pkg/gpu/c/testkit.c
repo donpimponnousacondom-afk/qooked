@@ -15,7 +15,7 @@ enum { LOSE_ONLY, LOSE_HANG, LOSE_CRASH };
 static struct { double at, away; uint32_t how; } plan[8];
 static uint32_t nplan, next;
 static double first, back;
-static uint32_t how;
+static uint32_t how, reach;
 static PFN_vkQueueSubmit2 submit;
 static PFN_vkGetInstanceProcAddr find_real;
 static PFN_vkCreateInstance create;
@@ -23,7 +23,7 @@ static PFN_vkCreateInstance create;
 void qvk_test_lose(uint32_t at_ms, uint32_t away_ms, uint32_t kind) {
     if (nplan < sizeof plan / sizeof *plan) plan[nplan].at = at_ms, plan[nplan].away = away_ms, plan[nplan++].how = kind;
 }
-void qvk_test_lose_no_more(void) { nplan = next = 0, first = back = 0, how = LOSE_ONLY; }
+void qvk_test_lose_no_more(void) { nplan = next = reach = 0, first = back = 0, how = LOSE_ONLY; }
 
 static VKAPI_ATTR VkResult VKAPI_CALL losing(VkQueue q, uint32_t n, const VkSubmitInfo2 *s, VkFence f) {
     double now = gk_now_ms();
@@ -48,8 +48,31 @@ PFN_vkGetInstanceProcAddr gk_test_driver(PFN_vkGetInstanceProcAddr real) {
     find_real = real;
     return find;
 }
+/* What only some drivers have, for the test of the trail: the card comes as far as command number `reach`, and has a report of the fault. */
+void qvk_test_reach(uint32_t command) { reach = command; }
+
+static const GBuf *marked;
+static VKAPI_ATTR void VKAPI_CALL mark(VkCommandBuffer c, VkPipelineStageFlagBits stage, VkBuffer b, VkDeviceSize at, uint32_t n) {
+    (void)c, (void)b;
+    bool there = stage == VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT ? n <= reach : n < reach;
+    if (!marked) marked = gk_trail_marks();
+    if (there) memcpy(marked->m.map + at, &n, sizeof n);
+}
+static VKAPI_ATTR VkResult VKAPI_CALL report(VkDevice d, VkDeviceFaultCountsEXT *c, VkDeviceFaultInfoEXT *i) {
+    (void)d;
+    c->addressInfoCount = c->vendorInfoCount = 1;
+    if (!i) return VK_SUCCESS;
+    strcpy(i->description, "an invented fault");
+    i->pAddressInfos[0] = (VkDeviceFaultAddressInfoEXT){ VK_DEVICE_FAULT_ADDRESS_TYPE_READ_INVALID_EXT, 0xdead0000, 0x1000 };
+    i->pVendorInfos[0] = (VkDeviceFaultVendorInfoEXT){ .description = "the unit for pictures", .vendorFaultCode = 7, .vendorFaultData = 8 };
+    return VK_SUCCESS;
+}
+
 void gk_test_device(void) {
     if (nplan) submit = vk.QueueSubmit2, vk.QueueSubmit2 = losing;
+    if (!reach || !g.trail) return;
+    marked = NULL, g.trail |= TRAIL_MARKS | TRAIL_FAULTS;
+    vk.CmdWriteBufferMarkerAMD = mark, vk.GetDeviceFaultInfoEXT = report;
 }
 
 /* A window that nobody sees, and a log that the test reads. */
@@ -108,7 +131,7 @@ void qvk_test_window(uint32_t w, uint32_t h) {
 /* Writes a different number into every field of every struct that crosses the border. */
 
 void qvk_test_fill(Config *c, Info *i, Stats *s, Loss *l, ImageDesc *d, RasterDesc *r, PassDesc *p, Geom *q, Instance *t) {
-    *c = (Config){ .hooks = 1, .width = 2, .height = 3, .vsync = 4, .hdr = 5, .validate = 6, .device = -7, .frames = 8, .careful = 9, .dry = 10 };
+    *c = (Config){ .hooks = 1, .width = 2, .height = 3, .vsync = 4, .hdr = 5, .validate = 6, .device = -7, .frames = 8, .careful = 9, .dry = 10, .trail = 11 };
     *i = (Info){ .name = { 1 }, .driver = { 2 }, .vendor = 3, .device_type = 4, .driver_version = 5, .api_version = 6, .ray_query = 7, .position_fetch = 8, .swap_w = 9,
                  .swap_h = 10, .swap_hdr = 11, .hdr_offered = 12, .max_nits = 13, .memory_mb = 14, .validation = 15, .bc = 16, .subgroup = 17, .timestamps = 18, .devices = 19 };
     *s = (Stats){ .memory = 1, .buffers = 2, .images = 3, .pipes = 4, .blases = 5, .tlases = 6, .allocations = 7, .garbage = 8, .validation = 9, .errors = 10 };

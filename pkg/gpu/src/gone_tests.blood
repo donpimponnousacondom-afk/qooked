@@ -1,13 +1,15 @@
-// A card that gives up, on purpose: what is known about it, the end that does not wait, and the question whether it is back.
+// A card that gives up, on purpose: what is known about it, the end that does not wait, the question whether it is back, and the trail.
 namespace gpu
 
 extern service GoneKit {
     /// A window that nobody sees and a log that is empty at first, for `Config.hooks`, and what the log has got.
     fn hooks() -> u64 = "qvk_test_hooks"
     fn said() -> std.ffi.CStr = "qvk_test_said"
+    /// The card has markers for the trail, but gets no further than this command.
+    fn reach(command: u32) = "qvk_test_reach"
 }
 
-fn gone_init(mut info: Info) -> u32 needs { Vk, GoneKit } { Vk.init(Config { hooks: GoneKit.hooks(), width: 160, height: 100 }, mut info) }
+fn gone_init(trail: u32, mut info: Info) -> u32 needs { Vk, GoneKit } { Vk.init(Config { hooks: GoneKit.hooks(), width: 160, height: 100, trail }, mut info) }
 fn gone_said() -> str needs { GoneKit } { GoneKit.said().to_str() ?? "?" }
 /// Until one of the threads is done.
 fn gone_wait(seconds: u64, done: () -> bool) -> bool needs { std.sys.Clock } {
@@ -37,7 +39,7 @@ test "a card that is lost says what is known, closes in a thread, stays away and
         TestKit.lose_no_more()
         TestKit.lose(300, 700, LOSE_ONLY)
         let info: Info = Info {}
-        assert gone_init(mut info) == 0
+        assert gone_init(0, mut info) == 0
         let pipe: u32 = Vk.compute_new(shader("add.comp")?)
         let (a, b): (u32, u32) = (Vk.buf_new(262144, GPU), Vk.buf_new(262144, GPU))
         let img: u32 = Vk.img_new(ImageDesc { w: 160, h: 100, usage: USE_STORAGE })
@@ -66,13 +68,13 @@ test "a card that is lost says what is known, closes in a thread, stays away and
         Vk.ask(hooks)
         assert gone_wait(5) { => Vk.stuck() == 0 } && Vk.answer() == 2 && Vk.answer() == 2
         assert gone_said().contains("The driver is not back yet: vkCreateInstance: no compatible driver (VkResult -9)")
-        assert gone_init(mut info) == 1
+        assert gone_init(0, mut info) == 1
         std.sys.Clock.sleep(std.time.millis(800))
         Vk.ask(hooks)
         let answer: u32 = 0
         for _ in 0..5000 { answer = Vk.answer(); if answer != 0 { break }; std.sys.Clock.sleep(std.time.millis(2)) }
         assert answer == 1
-        assert gone_init(mut info) == 0 && Vk.frame_begin() == FRAME_OK && Vk.frame_end(0) == FRAME_OK
+        assert gone_init(0, mut info) == 0 && Vk.frame_begin() == FRAME_OK && Vk.frame_end(0) == FRAME_OK
         // A card that works closes the same way.
         Vk.quit_apart()
         assert gone_wait(10) { => Vk.quitting() == 0 }
@@ -83,4 +85,32 @@ fn gone_what(l: Loss) -> str {
     let n: u64 = 0
     while n < 128 && l.said[n] != 0 { n += 1 }
     std.text.from_utf8_slice(l.said[0..n]) ?? ""
+}
+
+test "the trail names the command that the card was busy with, and has what the driver reports" {
+    provide { Vk, TestKit, GoneKit, std.sys.Host } {
+        TestKit.lose_no_more()
+        // The very first job is lost, and in it the card gets as far as command 20, one of the 40 with the shader.
+        TestKit.lose(0, 0, LOSE_ONLY)
+        GoneKit.reach(20)
+        let info: Info = Info {}
+        assert gone_init(1, mut info) == 0
+        assert gone_said().contains("trail: the driver has markers for every command and reports of faults\n")
+        let pipe: u32 = Vk.compute_new(shader("add.comp")?)
+        Vk.pipe_name(pipe, "fx_saw.frag")
+        let (a, b): (u32, u32) = (Vk.buf_new(262144, GPU), Vk.buf_new(262144, GPU))
+        assert gone_picture(pipe, a, b, Vk.img_new(ImageDesc { w: 160, h: 100, usage: USE_STORAGE })) == FRAME_LOST
+        let text: str = gone_said()
+        assert text.contains("trail: slot 0, sent as job 0: begun up to 20 (fx_saw.frag 4096x1x1), done up to 19 (fx_saw.frag 4096x1x1)\n")
+        assert text.contains("trail:       19 done    fx_saw.frag 4096x1x1\ntrail:       20 BEGUN   fx_saw.frag 4096x1x1\ntrail:       21 waits   fx_saw.frag 4096x1x1\n")
+        assert text.contains("trail: the driver says: an invented fault\ntrail:   a bad read at dead0000, give or take 1000\ntrail:   the unit for pictures: code 7, data 8\n")
+        Vk.quit()
+        TestKit.lose_no_more()
+
+        // Without the option there is no word of all this.
+        assert gone_init(0, mut info) == 0
+        assert gone_picture(Vk.compute_new(shader("add.comp")?), Vk.buf_new(262144, GPU), Vk.buf_new(262144, GPU), 0) == FRAME_OK
+        assert !gone_said().contains("trail")
+        Vk.quit()
+    }
 }

@@ -12,8 +12,8 @@ test "the command line" {
     assert o.full == 0
     o = options(["-game", "mymod", "-hipnotic", "-game", "Hipnotic"])?
     assert o.games == ["hipnotic", "mymod"]
-    o = options(["--lose", "5,8.5+6,12+hang,20+crash"])?
-    assert o.losses == [[5000, 0, gpu.LOSE_ONLY], [8500, 6000, gpu.LOSE_ONLY], [12000, 0, gpu.LOSE_HANG], [20000, 0, gpu.LOSE_CRASH]]
+    o = options(["-trail", "--lose", "5,8.5+6,12+hang,20+crash"])?
+    assert o.trail && o.losses == [[5000, 0, gpu.LOSE_ONLY], [8500, 6000, gpu.LOSE_ONLY], [12000, 0, gpu.LOSE_HANG], [20000, 0, gpu.LOSE_CRASH]]
     for wrong in ["-width", "-width wide", "-game +map", "--bnech", "-height 0", "-dedicated --bench", "--lose", "--lose soon", "--lose 5+later"] {
         assert (try options(wrong.split(" "))).is_err()
     }

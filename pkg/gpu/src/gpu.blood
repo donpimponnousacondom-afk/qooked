@@ -156,6 +156,8 @@ pub struct Config {
     pub careful: u32 = 0
     /// 1: compile and record, run nothing. For a driver that pretends to have a card; `pipe_stats` works with it.
     pub dry: u32 = 0
+    /// 1: every command leaves a trail, and after a loss the log says which one the card was busy with (c/trail.c). Costs speed.
+    pub trail: u32 = 0
 }
 
 /// What was started.
@@ -391,6 +393,8 @@ pub extern service Vk {
     fn compute_new(spirv: [u32]) -> u32 = "qvk_compute_new"
     fn raster_new(desc: RasterDesc, vs: [u32], fs: [u32]) -> u32 = "qvk_raster_new"
     fn pipe_free(pipe: u32) = "qvk_pipe_free"
+    /// What it is called in the trail (`Config.trail`).
+    fn pipe_name(pipe: u32, name: [u8]) = "qvk_pipe_name"
     /// With `Config.dry`: what the driver tells about its machine code, a line for each stage, `name;number=value;...`.
     /// Returns the length of the text.
     fn pipe_stats(pipe: u32, mut out: [u8]) -> u32 = "qvk_pipe_stats"

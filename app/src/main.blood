@@ -32,6 +32,7 @@ usage: qooked [options] [+command ...]
                      or, for the mode ULTRAQOOKED,  +ultraqooked 1 +map start
   --bench [DEMO]     play the demos as fast as possible and write a report
   --measure [DEMO]   the same with demo1 at every level of quality, and take pictures: folder measure beside the settings
+  -trail             if the graphics card gives up, the log names the command that it was busy with; costs speed
   --validate         check the use of Vulkan (for developers; needs the validation layer)
   --lose S[+A][,...] pretend that the graphics card gives up after S seconds and stays away for A (for developers)
   --help, --version
@@ -59,6 +60,7 @@ pub struct Options {
     pub measure: bool = false
     pub demos: Vec<str> = []
     pub validate: bool = false
+    pub trail: bool = false
     /// Losses of the graphics card on purpose: after how many milliseconds, for how many there is none, and what the driver does (gpu.TestKit).
     pub losses: Vec<[u32; 3]> = []
     /// Errors show on a terminal.
@@ -142,6 +144,7 @@ pub fn options(args: Vec<str>) -> Options fails { Usage } {
                 o.measure = a == "--measure"
                 while value(args, i + used - 1) is .Some(d) { o.demos.push(d.clone()); used += 1 }
             }
+            "-trail" => o.trail = true
             "--validate" => o.validate = true
             "--lose" => { o.losses = losses(needed(args, i)?)?; used = 2 }
             _ => fail Usage { why: "unknown option \"$a\"" }
