@@ -42,33 +42,39 @@ vec4 aura(FxItem p, ivec2 px) {
   return vec4(p.color * p.glow * beat * near * near * (0.5 + n), 0.0);
 }
 
+// Over how many units it fades where it touches a surface.
+float softness(FxItem p) {
+  return p.kind == FX_HALO ? p.size : p.kind == FX_GLOW ? p.size * 0.5 : p.kind == FX_STAR ? 8.0 : p.kind == FX_JET ? 3.0
+       : p.kind == FX_PICTURE ? max(2.0, 0.25 * length(p.dir)) : p.kind == FX_CORE || p.kind == FX_BUBBLE ? 2.0 : 6.0;
+}
+
+// No `discard`, and the images that everybody needs come first: see fx_saw.frag.
 void main() {
   FxItem p = pc.items.at[i_i];
   ivec2 px = ivec2(gl_FragCoord.xy);
+  o = vec4(0);
+  float shown = fx_visible(px, i_z, softness(p));
   float r = length(i_uv);
   vec3 add = vec3(0), lit = vec3(0);
-  float a = 0.0, soft = 6.0;
+  float a = 0.0;
   switch (p.kind) {
   case FX_CORE: {                                  // white heart, coloured skin
     float x = abs(i_uv.x);
     add = p.glow * (vec3(exp(-10.0 * x * x)) * mix(p.color, vec3(1), 0.75) + p.color * 0.35 * sq(max(0.0, 1.0 - x)));
-    soft = 2.0;
     break;
   }
   case FX_HALO: {
     float x = fx_bloom(min(abs(i_uv.x), 1.0));
     float n = fx_noise(vec3(p.pos * 0.01 + i_uv.y * 0.05) + F.time * 0.9).r;
     add = p.color * p.glow * x * (0.4 + 1.2 * n) * smoothstep(0.0, 1.0, p.life) * i_light.x;
-    soft = p.size;
     break;
   }
   case FX_GLOW:
-    if (r >= 1.0) discard;
+    if (r >= 1.0) return;
     add = p.color * p.glow * fx_bloom(r);
-    soft = p.size * 0.5;
     break;
   case FX_STAR: {                                  // hot gas that shoots out in a few tongues
-    if (r >= 1.0) discard;
+    if (r >= 1.0) return;
     float an = atan(i_uv.y, i_uv.x), k = 0.0;
     vec4 puff = fx_noise(vec3(i_uv * 0.55, float(p.seed & 255u) * 0.071));
     uint n = 5u + p.seed % 4u;
@@ -82,7 +88,6 @@ void main() {
     k = k * (0.25 + 1.5 * puff.r * puff.g * 1.6) + 1.3 * exp(-38.0 * r * r);
     k *= p.life;
     add = p.color * mix(fx_heat(k), vec3(k), 0.25) * p.glow;
-    soft = 8.0;
     break;
   }
   case FX_JET: {                                   // y -1 at the nozzle, 1 at the tip of the flame
@@ -94,13 +99,12 @@ void main() {
     float t = clamp(k * (1.25 - 0.9 * y), 0.0, 1.0);
     add = p.color * fx_heat(t) * p.glow + vec3(0.25, 0.45, 1.0) * p.glow * 0.25 * exp(-60.0 * (y * y + 0.15 * x * x));
     a = 0.4 * k * k;
-    soft = 3.0;
     break;
   }
   case FX_PICTURE: {
     vec2 uv = vec2(0.5 + 0.5 * i_uv.x, 0.5 - 0.5 * i_uv.y);
     vec2 dx = dFdx(uv), dy = dFdy(uv);
-    if (p.a == 0u) discard;
+    if (p.a == 0u) return;
     Material m = F.materials.at[p.a];
     vec4 c = textureGrad(S2D(m.albedo, ANISO_REPEAT), uv, dx, dy);
     float edge = smoothstep(0.15, 0.85, c.a) * min(1.0, 8.0 * min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y)) / max(1e-3, 1.0));
@@ -108,15 +112,14 @@ void main() {
     a = edge * p.life;
     lit = to_linear(c.rgb) * i_light;
     add = to_linear(c.rgb) * (m.glow * g + p.glow) * a;
-    soft = max(2.0, 0.25 * length(p.dir));
     break;
   }
   case FX_BUBBLE: {                                // a thin film: rim, sky in it, a glint
-    if (r >= 1.0) discard;
+    if (r >= 1.0) return;
     float w = 0.04 * sin(F.time * 7.0 + float(p.seed & 63u));
     vec2 b = i_uv * vec2(1.0 + w, 1.0 - w);
     float rr = dot(b, b);
-    if (rr >= 1.0) discard;
+    if (rr >= 1.0) return;
     vec3 n = F.right * b.x + F.up * b.y - F.fwd * sqrt(1.0 - rr);
     vec3 see = reflect(normalize(p.pos - F.eye), n);
     float f = 0.03 + 0.97 * pow(1.0 - sqrt(1.0 - rr), 3.0);
@@ -125,19 +128,17 @@ void main() {
     vec3 sky = F.img.env != 0 ? textureLod(SCUBE(F.img.env, LINEAR_CLAMP), see, 0.3 * float(max(F.img.env_mips, 1u) - 1u)).rgb : F.sky_average;
     add = f * film * (i_light * 1.3 + 0.25 * sky) + 6.0 * i_light * smoothstep(0.12, 0.0, length(b - vec2(-0.38, 0.42)));
     a = 0.35 * f;
-    soft = 2.0;
     break;
   }
   case FX_AURA: {
     vec4 c = aura(p, px);
-    if (max3(c.rgb) <= 0.0) discard;
+    if (max3(c.rgb) <= 0.0) return;
     o = vec4(c.rgb, 0.12 * min(max3(c.rgb), 1.0));
     return;
   }
   }
-  float see = fx_visible(px, i_z, soft);
-  if (see <= 0.0) discard;
-  a *= see;
-  add *= see;
+  if (shown <= 0.0) return;
+  a *= shown;
+  add *= shown;
   o = vec4((lit * a + add) * i_air.a + i_air.rgb * a, clamp(a + 0.2 * min(max3(add), 1.0), 0.0, 1.0));
 }

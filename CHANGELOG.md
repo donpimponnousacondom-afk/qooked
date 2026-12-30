@@ -4,6 +4,14 @@ What changed, for people who play Qooked and for those who build on it. The form
 
 ## [Unreleased]
 
+### Added
+
+- New skins for the weapons in your hand and for the dog, several times finer than the old ones. They were made from the old pictures with an image model and fitted by scripts. `r_newtextures 0` shows the old ones again.
+
+### Fixed
+
+- The chainsaw no longer takes the graphics driver down with it on AMD cards. Where its running chain lay beside a puff of smoke, the driver's own code for that effect read from a wild address.
+
 ## [0.3.0-alpha.10] - 2026-12-25
 
 A trial version, for Linux and Windows 11. Games with others on Windows end as they should, and a server there goes on whatever happens in its window. Settings and saved games of 0.2.1 and of the other trial versions go on working.

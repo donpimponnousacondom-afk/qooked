@@ -187,7 +187,7 @@ priv fn shot_files(mut cx: q.Ctx, o: ShotOptions) needs { std.sys.Fs } fails { S
     for m in o.also { read_map_files(mut cx, o.data, m)? }
     for d in ["maps", "progs", "gfx", "gfx/env"] { read_folder(mut cx, o.data, d)? }
     read_into(mut cx, o.data, "gfx.wad")?
-    for d in ["shaders", "gfx", "gfx/env", "env", "materials"] { read_folder(mut cx, "assets/qooked", d)? }
+    for d in ["shaders", "gfx", "gfx/env", "env", "materials", "textures"] { read_folder(mut cx, "assets/qooked", d)? }
 }
 priv fn read_map_files(mut cx: q.Ctx, root: str, map: str) needs { std.sys.Fs } fails { ShotError } {
     for end in ["bsp", "lit", "ent"] { read_into(mut cx, root, "maps/$map.$end")? }

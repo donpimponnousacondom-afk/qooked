@@ -38,6 +38,13 @@ const JOB_RAW: u32 = 4
 const JOB_SHINE: u32 = 8
 const JOB_SKYFRONT: u32 = 16
 const JOB_LAVA: u32 = 32
+/// The pixels are a true-colour picture at the full size, after the palette pixels.
+const JOB_TRUE: u32 = 64
+/// After the RGBA pixels comes a height map of the same size, one byte a pixel.
+const JOB_HEIGHT: u32 = 128
+/// How deep a height map is, black to white, in old texels, for the normals; and the share of its class's cavity darkening.
+const MAP_DEPTH: f32 = 4.0
+const MAP_CAVITY: f32 = 0.35
 
 /// Bytes of one material of this size: three images with all their mips.
 pub fn material_bytes(w: u32, h: u32, scale: u32) -> u64 {
@@ -166,8 +173,17 @@ fn MatMaker.new(mut cx: q.Ctx, mut sh: Shaders) -> MatMaker needs { gpu.Vk } fai
 }
 
 /// Takes a picture into the batch and makes its images. Nothing is drawn into them before `run`. `.None`: no memory.
-fn MatMaker.order(mut k: MatMaker, px: [u8], w: u32, h: u32, scale: u32, kind: u32, holes: bool, skin: bool) -> Option<MatOrder> needs { gpu.Vk } {
-    let stats: PicStats = measure(px, w.to_u64(), h.to_u64(), k.rgb, holes)
+/// `rgba`: a true-colour picture that takes the place of `px`, `scale` times as large, or empty. `high`: its height map, or empty.
+fn MatMaker.order(mut k: MatMaker, px: [u8], w: u32, h: u32, scale: u32, kind: u32, holes: bool, skin: bool, rgba: [u8], high: [u8]) -> Option<MatOrder> needs { gpu.Vk } {
+    let size: u64 = w.to_u64() * h.to_u64()
+    let stats: PicStats = if rgba.len() == 0 {
+        measure(px, w.to_u64(), h.to_u64(), k.rgb, holes)
+    } else {
+        // Judged at the old size, so that the recipes get the numbers they were made for.
+        let small: Vec<u8> = resize_rgba(rgba, w.to_u64() * scale.to_u64(), h.to_u64() * scale.to_u64(), w.to_u64(), h.to_u64())
+        let like: Vec<u8> = nearest_colours(small.view_of(), px[0..size], k.rgb.view_of(), holes)
+        measure(like.view_of(), w.to_u64(), h.to_u64(), k.rgb, holes)
+    }
     let flags: u32 = 0
     if holes { flags |= JOB_HOLES }
     if skin { flags |= JOB_CLAMP }
@@ -185,8 +201,18 @@ fn MatMaker.order(mut k: MatMaker, px: [u8], w: u32, h: u32, scale: u32, kind: u
         gpu.Vk.img_free(surface)
         return .None
     }
+    if rgba.len() > 0 {
+        flags |= JOB_TRUE
+        if high.len() > 0 { flags |= JOB_HEIGHT }
+        while k.pixels.len() % 4 != 0 { k.pixels.push(0) }
+    }
     let o: MatOrder = MatOrder { src: k.pixels.len().to_u32(), w, h, scale, kind, flags, albedo, normal, surface, stats }
-    k.pixels.push_bytes(px[0..w.to_u64() * h.to_u64()])
+    k.pixels.push_bytes(px[0..size])
+    if rgba.len() > 0 {
+        while k.pixels.len() % 4 != 0 { k.pixels.push(0) }
+        k.pixels.push_bytes(rgba)
+        k.pixels.push_bytes(high)
+    }
     k.orders.push(o.clone())
     .Some(o)
 }
@@ -194,6 +220,10 @@ fn MatMaker.order(mut k: MatMaker, px: [u8], w: u32, h: u32, scale: u32, kind: u
 /// The words of `struct Job` in shaders/mat_work.glsl.
 fn put_job(mut out: Vec<u32>, o: MatOrder, work: u32, height: u32) {
     let r: Recipe = recipe(o.kind)
+    if o.flags & JOB_HEIGHT != 0 {
+        r.bump = MAP_DEPTH
+        r.cavity *= MAP_CAVITY
+    }
     for x in [o.src, o.w, o.h, o.scale, o.flags, o.albedo, o.normal, o.surface, work, height] { out.push(x) }
     let shine: f32 = 1.0
     for x in [
