@@ -35,6 +35,9 @@ export QOOKED_DATA=${QOOKED_DATA:-$(readlink -f "$root/data/../full" 2>/dev/null
 [ -d "$QOOKED_DATA/id1" ] || { echo "play-check: set QOOKED_DATA to the folder that holds id1" >&2; exit 2; }
 [ -x "$bin" ] || { echo "play-check: build build/qooked first" >&2; exit 2; }
 export VK_DRIVER_FILES=${VK_DRIVER_FILES:-/usr/share/vulkan/icd.d/lvp_icd.json}
+# The game switches Mesa's own store of shaders off. That costs nothing on a graphics card, but lavapipe has no other, and would take a minute for
+# every start here.
+export MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_DIR=${MESA_SHADER_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}
 unset WAYLAND_DISPLAY
 cd "$root"
 map=${MAP:-lq_e1m1}   # e1m1 with the data of the original
@@ -61,7 +64,7 @@ start() { # ARGS...: the game, its terminal goes to $log
   log=$here/$1.txt seen=0
   shift
   [ -d "$(game)" ] && echo 'bind F8 "echo tick"' > "$(game)/autoexec.cfg"
-  timeout 500 "$bin" "$@" > "$log" 2>&1 < /dev/null & run=$!
+  timeout 500 "$bin" -savedir "$save" "$@" > "$log" 2>&1 < /dev/null & run=$!
   pids+=($run)
 }
 await() { # TEXT SECONDS: until a new line of the log has it, which is then in $said
@@ -122,7 +125,8 @@ tick() { # the game has worked off all keys up to here, however slow it is: F8 m
 open_console() { xd key grave; tick; tick; }          # twice: only after its frame does the window take text
 enter() { open_console; timeout 20 xdotool type --delay 25 -- "$1"; xd key Return; }  # a line that closes the console itself
 line() { enter "$1"; tick; xd key grave; tick; }
-game() { echo "$XDG_DATA_HOME/qooked/id1"; }
+save=   # the folder of the player in this part (-savedir), so that parts can run side by side and nobody's own settings change
+game() { echo "$save/id1"; }
 newest() { ls -t "$(game)"/*.sav 2>/dev/null | head -1; }
 saved() { # KEY of the player in the newest saved game
   python3 -I - "$(newest)" "$1" <<'P'
@@ -153,7 +157,8 @@ quiet() { # the validation layer and the game itself had nothing to complain abo
 }
 
 play() {
-  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=$here/sound.raw
+  save=$here/data
+  export SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=$here/sound.raw
   rm -rf "$here/data"; mkdir -p "$(game)"
   printf 'r_quality "0"\nvid_vsync "0"\n' > "$(game)/config.cfg"
   desk 481
@@ -216,12 +221,12 @@ again() { # after play: the settings are still there
 
 net() {
   desk 482
-  export XDG_DATA_HOME=$here/server
   mkfifo "$here/keys" 2>/dev/null
-  timeout 500 "$bin" -dedicated 4 -port 27555 +map $map < "$here/keys" > "$here/server.txt" 2>&1 & local server=$!
+  timeout 500 "$bin" -savedir "$here/server" -dedicated 4 -port 27555 +map $map < "$here/keys" > "$here/server.txt" 2>&1 & local server=$!
   pids+=($server)
   exec 8> "$here/keys"
-  export XDG_DATA_HOME=$here/player SDL_AUDIO_DRIVER=dummy
+  save=$here/player
+  export SDL_AUDIO_DRIVER=dummy
   mkdir -p "$(game)"; printf 'r_quality "0"\nname "Tester"\n' > "$(game)/config.cfg"
   start player -width 480 -height 300 --validate +connect 127.0.0.1:27555
   window
@@ -250,7 +255,8 @@ sized() { # WIDTHxHEIGHT: until the window has that size
   return 1
 }
 on_map() { # SCREEN: a new player on a map from the command line
-  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  save=$here/data
+  export SDL_AUDIO_DRIVER=dummy
   rm -rf "$here/data"; mkdir -p "$(game)"
   printf 'r_quality "0"\nvid_vsync "0"\nvid_width "480"\nvid_height "270"\n' > "$(game)/config.cfg"
   desk "$1"
@@ -308,7 +314,8 @@ is_mode() { # yes|no: what the newest saved game says of itself, in its first li
   [ $is = "$1" ] && ok "a saved game of ULTRAQOOKED: $is" || wrong "a saved game of ULTRAQOOKED: $is instead of $1"
 }
 mode() { # ULTRAQOOKED with keys only
-  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=$here/sound.raw
+  save=$here/data
+  export SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=$here/sound.raw
   local songs=0 n
   if [ -s "$root/assets/qooked/music/ultraqooked.ogg" ]; then songs=1; else echo "There are no songs here, so nobody looks for their titles."; fi
   rm -rf "$here/data"; mkdir -p "$(game)"
@@ -350,7 +357,8 @@ mode() { # ULTRAQOOKED with keys only
 
 less() { python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1] or 1e9) < float(sys.argv[2] or 0) else 1)' "$1" "$2"; }
 restart() { # the renderer closes and starts again in the middle of a game, as after a lost graphics card
-  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  save=$here/data
+  export SDL_AUDIO_DRIVER=dummy
   mkdir -p "$(game)"
   printf 'r_quality "0"\nvid_width "320"\nvid_height "200"\n' > "$(game)/config.cfg"
   desk 486
@@ -366,7 +374,8 @@ restart() { # the renderer closes and starts again in the middle of a game, as a
   quiet
 }
 window_() { # what a window manager does to a swapchain, and ends at bad moments
-  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  save=$here/data
+  export SDL_AUDIO_DRIVER=dummy
   rm -rf "$here/data"; mkdir -p "$(game)"
   printf 'r_quality "0"\nvid_vsync "0"\nvid_width "320"\nvid_height "200"\n' > "$(game)/config.cfg"
   desk 487
@@ -407,7 +416,8 @@ kept() { # WIDTH HEIGHT FULL: the settings, one second after the window got ther
   [ "$got" = "$*" ] && ok "the settings are $*" || wrong "the settings are $got instead of $*"
 }
 late() { # the window gets what was asked for, however long the desktop takes
-  export XDG_DATA_HOME=$here/data XDG_CONFIG_HOME=$here/config SDL_AUDIO_DRIVER=dummy
+  save=$here/data
+  export XDG_CONFIG_HOME=$here/config SDL_AUDIO_DRIVER=dummy
   rm -rf "$here/data"; mkdir -p "$(game)" "$here/config/openbox"
   # A key of the desktop makes the window as large as it goes.
   echo '<openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard><keybind key="F11"><action name="ToggleMaximize"/></keybind></keyboard></openbox_config>' \
@@ -467,7 +477,8 @@ print("there" if away == 0 else "more" if at < low else "less", 0.6 if away > 15
   return 1
 }
 fresh() { # somebody who has never seen it: from the title to the first shot in the first level, on foot
-  export XDG_DATA_HOME=$here/data SDL_AUDIO_DRIVER=dummy
+  save=$here/data
+  export SDL_AUDIO_DRIVER=dummy
   rm -rf "$here/data"; mkdir -p "$(game)"
   # Only a small window: the quality finds itself.
   printf 'vid_width "480"\nvid_height "270"\n' > "$(game)/config.cfg"
@@ -497,13 +508,14 @@ tell() { # NAME CODE COMMAND...: what it says and how it ends, without a window 
   sed 's/^/    /' "$here/$name.txt" | head -14
 }
 bare() {
-  export XDG_DATA_HOME=$here/data
+  save=$here/data
   tell help 0 "$bin" --help
   tell version 0 "$bin" --version
   tell wrong_option 2 "$bin" --hepl
-  tell no_data 3 env -u QOOKED_DATA QT_QPA_PLATFORM= DISPLAY= HOME="$here/nobody" "$bin" -basedir "$here/empty"
-  tell no_mod 3 env DISPLAY= "$bin" -game nosuchmod
-  tell no_display 1 env -u DISPLAY -u SDL_VIDEO_DRIVER "$bin"
+  tell no_data 3 env -u QOOKED_DATA QT_QPA_PLATFORM= DISPLAY= HOME="$here/nobody" "$bin" -savedir "$save" -basedir "$here/empty"
+  tell no_mod 3 env DISPLAY= "$bin" -savedir "$save" -game nosuchmod
+  tell no_display 1 env -u DISPLAY -u SDL_VIDEO_DRIVER "$bin" -savedir "$save"
+  tell no_folder 1 env DISPLAY= "$bin" -savedir "$here/help.txt"
   desk 483
   # Without a terminal the message comes in a window of its own.
   VK_DRIVER_FILES=/nonexistent start no_vulkan -width 320 -height 200
