@@ -1,7 +1,7 @@
 #!/bin/bash
 # Plays Qooked the way a person does, with real keys on a private X display, and says what went wrong.
 #
-#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|slots|mode|restart|lost|window|late|fresh]...
+#   tools/shaders.sh; blood build qooked.main --release -o build/qooked && tools/capped tools/play-check.sh OUT_DIR [play|net|bare|menus|slots|mode|restart|lost|hang|window|late|fresh]...
 #
 # Side by side, by default the first three:
 #   play   the menu, a new game, walking, shooting, the chainsaw, saving, loading, the console, another map, window sizes,
@@ -13,7 +13,8 @@
 #   slots  saving and loading by menu, the next level, a demo
 #   mode   ULTRAQOOKED from both menus: its songs over death and new levels, saved games, a demo, and a normal game after it
 #   restart  a new renderer in the middle of a game
-#   lost   a graphics card that gives up: once, three times, and for good while the driver hangs; the game that is saved then; what the log says
+#   lost   a graphics card that gives up, once and three times in a row; the game that is saved then; what the log says
+#   hang   one whose driver never comes back from that, and one that takes the program down
 #   window a window that is dragged, hidden and brought back, rays off and on, and quitting in the middle of loading
 #   late   a window manager that takes two seconds for its answers: the window gets its size and mode, and the settings keep them
 #   fresh  a player who never saw it, from the title on foot to the first shot in the first level
@@ -21,7 +22,7 @@
 # It goes on after a failed step and counts what went wrong, so a value may well come from a command that failed.
 # shellcheck disable=SC2155,SC2164,SC2206
 set -u
-known=(play net bare menus slots mode restart lost window late fresh)
+known=(play net bare menus slots mode restart lost hang window late fresh)
 if [ "${1:-}" = --list ]; then printf '%s\n' "${known[@]}"; exit 0; fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -386,11 +387,14 @@ closes() { # CODE TEXT: the game says why it ends in a window of its own, and go
   for _ in $(seq 40); do xd key Return; sleep 0.3; kill -0 "$run" 2>/dev/null || break; done
   finish "$1" 60
 }
-lost() { # --lose pretends all of this. The times count from the first picture, and what is due happens as soon as there is a card
+small() { # a new player with a small window
   save=$here/data
   export SDL_AUDIO_DRIVER=dummy
   rm -rf "$here/data"; mkdir -p "$(game)"
   printf 'r_quality "0"\nvid_vsync "0"\nvid_width "320"\nvid_height "200"\n' > "$(game)/config.cfg"
+}
+lost() { # --lose pretends all of this. The times count from the first picture, and what is due happens as soon as there is a card
+  small
   desk 491
   # Once, and the driver needs six seconds. The world waits, and the player goes on from where he was.
   start once --validate --lose 20+6 +map "$map"
@@ -430,7 +434,10 @@ lost() { # --lose pretends all of this. The times count from the first picture, 
   [ "$at" = "$(saved origin)" ] && ok "the player is back at $at" || wrong "the player is at $(saved origin) instead of $at"
   enter quit
   finish 0
-  # The driver hangs when the card is closed, so nothing that belongs to it can end as usual.
+}
+hang() { # when the card is closed, so nothing that belongs to it can end as usual
+  small
+  desk 492
   start hang --lose 20+hang +map "$map"
   closes 1 'stopped answering and did not come back'
   logs 'The driver does not come back from closing the card'
