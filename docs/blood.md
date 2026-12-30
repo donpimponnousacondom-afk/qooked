@@ -154,7 +154,7 @@ what it did before. It happens when both names have the same length. `blood test
 BLOOD_QUERY_V2_COLD=1 blood build --release -o game      # this does, and costs a few seconds
 ```
 
-We set it for every proof, for CI and for releases.
+We set it for every proof, for `tools/check.sh` and for releases.
 
 ## Different from C, on purpose
 

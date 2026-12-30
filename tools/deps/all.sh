@@ -2,18 +2,13 @@
 # Fetches everything that tools/check.sh and tools/release/make.sh are made with, so that both work without the network afterwards. What is here
 # already stays as it is.
 #
-#   tools/heavy tools/deps/all.sh [check|release]      by default for both. About 750 MB to download, most of it for a release
+#   tools/heavy tools/deps/all.sh [check|release]      by default for both. About 550 MB to download, 480 of them for a release
 #
 # To work on a computer that has no network, run it on one that has it, and take the whole checkout there: everything lies in folders with the name
 # .deps, in data and in assets/qooked/gfx/env, all of them ignored by git. Only LibreQuake for the tests lies elsewhere, in ~/.cache/qooked.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-for what in "${@:-check release}"; do
-  case $what in
-    *check* | *release*) ;;
-    *) sed -n '2,/^set /s/^# \{0,1\}//p' "$0" | sed '$d' >&2; exit 64 ;;
-  esac
-done
+case " $* " in "  " | " check " | " release " | " check release ") ;; *) sed -n '2,/^set /s/^# \{0,1\}//p' "$0" | sed '$d' >&2; exit 64 ;; esac
 what=" ${*:-check release} "
 
 tools/deps/vulkan.sh
