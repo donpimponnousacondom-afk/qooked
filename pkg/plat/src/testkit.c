@@ -14,6 +14,15 @@ bool plat_test_config(const HostConfig *c) {
            c->fullscreen && !c->headless && c->vulkan && !c->audio && c->mute_unfocused;
 }
 
+/* A variable of the environment, as the C library sees it. */
+bool plat_test_set_env(const uint8_t *name, size_t name_len, const uint8_t *value, size_t value_len) {
+    char n[256], v[1024];
+    if (name_len >= sizeof n || value_len >= sizeof v) return false;
+    SDL_memcpy(n, name, name_len), n[name_len] = 0;
+    SDL_memcpy(v, value, value_len), v[value_len] = 0;
+    return SDL_setenv_unsafe(n, v, 1) == 0;
+}
+
 static bool push(SDL_Event *e) {
     int n = 0;
     SDL_Window **w = SDL_GetWindows(&n);

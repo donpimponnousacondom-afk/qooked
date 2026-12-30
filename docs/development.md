@@ -3,6 +3,8 @@
 - [Set up a computer](#set-up-a-computer)
 - [Every day](#every-day)
 - [Tests](#tests)
+- [Everything before a merge](#everything-before-a-merge)
+- [The version for Windows](#the-version-for-windows)
 - [Playing without a window](#playing-without-a-window)
 - [Comparing with the C program](#comparing-with-the-c-program)
 - [Shaders and pictures](#shaders-and-pictures)
@@ -28,14 +30,14 @@ cd qooked
 tools/deps/sdl3.sh          # SDL3 as a static library: two minutes, 300 MB of temporary files
 tools/deps/vulkan.sh        # Vulkan headers, shader compiler, validation layer: 15 MB
 tools/shaders.sh            # the shaders, into assets/qooked/shaders
-tools/get-data.sh           # LibreQuake for playing, into ~/.local/share/qooked
+tools/get-data.sh           # LibreQuake for playing, into build/id1, beside the program
 tools/get-data.sh --dev     # LibreQuake for the tests, and the link `data`
 tools/get-skies.sh          # if you like: four photographed skies, 20 MB
 ```
 
-`workspace.blood` names the version of Blood, and `blood` fetches it if yours is another one. The scripts check every download against a SHA-256 and install nothing outside of the checkout, `~/.local/share/qooked` and `~/.cache/qooked`. `tools/deps/sdl3.sh` uses `apt` to fetch the headers of X11, Wayland, PipeWire and others; on a system without `apt` build SDL 3.4.22 as a static library yourself and put it into `pkg/plat/.deps/sdl3` in the same way.
+`tools/deps/all.sh check` runs all of these scripts and fetches what the [checks](#everything-before-a-merge) need besides. `workspace.blood` names the version of Blood, and `blood` fetches it if yours is another one. The scripts check every download against a SHA-256 and install nothing outside of the checkout and `~/.cache/qooked`, where the data for the tests lie. `tools/deps/sdl3.sh` uses `apt` to fetch the headers of X11, Wayland, PipeWire and others; on a system without `apt` build SDL 3.4.22 as a static library yourself and put it into `pkg/plat/.deps/sdl3` in the same way.
 
-For Windows the steps are in `.github/workflows/windows.yml`, for the game and for its tests. The scripts run there in Git Bash. Nobody has tried them outside of GitHub yet.
+The version for Windows is built on Linux as well, [see below](#the-version-for-windows).
 
 Then build and play:
 
@@ -43,6 +45,8 @@ Then build and play:
 blood build qooked.main --release -o build/qooked
 build/qooked
 ```
+
+Settings and saved games of this program are in `build/player`. For a second player, or a trial that shall not touch them, there is `-savedir FOLDER`; our own scripts use it too.
 
 If you share the computer with others, or run several builds at once, put `tools/heavy` in front of every build and test. [Good manners](#good-manners) says why.
 
@@ -57,6 +61,7 @@ If you share the computer with others, or run several builds at once, put `tools
 | `blood build qooked.main -o build/qooked` | the game, built fast for trying things |
 | `blood build qooked.main --release -o build/qooked` | the game as players get it |
 | `tools/shaders.sh` | after a change in `pkg/render/shaders` |
+| `tools/ci/discard.sh` | after a change in `tools/shaders.sh`: does it still refuse what takes AMD's driver down? |
 | `blood lint pkg/sv` | hints; not all of them fit a port of C |
 
 Run commands from the top folder of the checkout, one Blood command at a time in each checkout. For a second branch use `git worktree`, and `cp -rl` for the folders `.deps` (Blood refuses links in the paths of C libraries).
@@ -65,7 +70,7 @@ Run commands from the top folder of the checkout, one Blood command at a time in
 
 ## Tests
 
-Tests live beside the code in files that end in `_tests.blood`. CI runs them in groups, and so can you:
+Tests live beside the code in files that end in `_tests.blood`. They run in groups:
 
 ```sh
 tools/ci/tests.sh --list       # which packages are in which group
@@ -80,27 +85,64 @@ tools/ci/tests.sh server       # one group, compiled anew. Several names run one
 
 What makes a good test here: real files, real maps, broken input, and numbers that came out of the C program.
 
-Larger checks play whole games. CI runs all of them except the last on every push; run one yourself when your change touches what it looks at.
+Larger checks play whole games. `tools/check.sh` runs all of them except the last; run one alone when your change touches what it looks at.
 
 | | |
 |---|---|
 | `tools/parity/check.py build/headless` | nine games and every map [against the C program](#comparing-with-the-c-program): ten seconds |
 | `DATA=~/.cache/qooked/librequake/full tools/mpcheck.sh` | network games between Qooked and QuakeSpasm, also over bad lines and against attackers: five minutes with `JOBS=8` ([multiplayer.md](multiplayer.md)). A busy computer does not make them fail: whatever goes wrong has a reason |
 | `tools/play-check.sh OUT` | starts the real program on a private display and plays it with real keys: menu, shooting, saving, the console, window sizes, a network game. Look at the pictures in the folder `OUT`. More parts have names, for example `late`: a window manager that takes two seconds for each answer. Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe |
+| `tools/release/own-folder.sh GAME OUT` | plays whole sessions with an unpacked release under `strace`, and fails if the game, the server or a script writes anywhere but into its own folder. `tools/windows/own-folder.sh` does it for the Windows program with Wine. Run them when you add a library, a file that the game writes, or a script for players |
 | `build/soak --campaign` | goes from the first hall to the end of the last episode and writes a table: two minutes |
 | `build/soak --minutes 60` | a player who presses keys at random, for an hour of game time on each map: does it crash, hang or eat memory? That takes half a minute a map. `--map lq_e1m1` plays only one |
 
 `soak` is a program of its own: `blood build qooked.soak.main --release -o build/soak`. The top of `app/src/soak.blood` lists what else it can do.
 
-### What CI does with them
+## Everything before a merge
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs all this for every pull request and every push to `main`, on 20 computers at once. For a branch without a pull request: `gh workflow run ci.yml --ref BRANCH`. No job waits for another, so the longest one decides how long it takes. If you change something there, keep it so:
+GitHub compiles and tests nothing here: whoever wants to bring a change into `main` runs all checks on a computer of his own, and says in the pull request what they said. One command does it:
 
-- **Long checks are cut into parts.** `PART=2/4 tools/mpcheck.sh` plays the second quarter of the network games. They run in real time, so only more computers make them faster. `tools/play-check.sh --list` names the parts of the play with real keys, and `tools/ci/tests.sh scenes` runs the tests with `@tag("scenes")`, which draw whole maps and take long.
-- **Nothing gets lost by that.** `tools/ci/complete.sh`, which `tools/ci/lint.sh` calls, compares the lists in the workflow with what there is. A group, a game or a part that no job runs is an error, and so is one that runs twice.
-- **What a job needs comes side by side.** `tools/ci/together.sh` installs packages, compiles the shaders and builds the program at the same time. But only one Blood command at a time.
-- **Nothing that Blood compiled is ever kept**, because of the bug above. Only downloads, Ubuntu's packages and SDL3 come out of a cache.
-- **Only a release may leave tests out**, and only if the same files have passed all of them before. `tools/ci/proven.sh` says what counts as a proof.
+```sh
+tools/check.sh                      # all of it, side by side. Exit code 0 only if everything is good
+tools/check.sh --list               # the parts, and what each of them looks at
+tools/check.sh types test           # some parts: `test` means all whose name begins so
+tools/check.sh --do keys-mode       # one part alone, right here, with everything that it says, when its program is built already
+```
+
+It writes one line for each part, with its time:
+
+```
+ok       parity             9 s
+ok       network-1        150 s
+WRONG    test-front        18 s   exit code 1, see out/check/test-front.log
+```
+
+- **What is missing on your computer** it says before anything runs, with the package of Debian that has it. `tools/deps/all.sh check` fetches what no package has.
+- **The logs of the parts that went wrong** are in `out/check`, and what the parts keep: pictures of the game above all. Look at them, also when all is good.
+- **`-j 2`** runs two parts at a time. Without it there are as many as a third of your processors, and one for every 4 GB of free memory. With 12 threads everything takes about ten minutes. On a computer that others use too: `CAP_MB=12000 CAP_TASKS=2000 tools/heavy tools/check.sh -j 2`.
+- **The version for Windows** is built as well, and the parts that begin with `wine` [play it](#the-version-for-windows). Without Wine: `tools/check.sh -x wine`, and say so in the pull request.
+- **Nothing gets lost.** The names of the tests, of the plays with real keys, of the trials with Wine and of the network games come from the scripts that run them, so a new one is in a part by itself.
+- **Everything is compiled anew**, each part for itself, because of the bug above.
+- **`music`** runs only by name: `tools/check.sh music`, after a change in `tools/music` or `assets/qooked/music`. It needs Rust and fetches its packages from crates.io.
+
+The parts are in `tools/ci/parts.sh`: one line for what a part needs and one function for what it does. A check that has gone blind looks like a good one. So `tools/ci/spoil.sh` plants a fault for each kind of part and wants to see it turn red. Run it when you change a part.
+
+A computer without network can do all this too. Run `tools/deps/all.sh` on one that has it, and copy the checkout with its folders `.deps`.
+
+## The version for Windows
+
+It is compiled on Linux. Blood makes code for Windows (`--target windows-x64`), the headers and libraries come from mingw-w64, and LLVM links it:
+
+```sh
+sudo apt install clang lld mingw-w64-x86-64-dev gcc-mingw-w64-x86-64-posix wine64 xvfb
+tools/windows/build.sh                                       # dist/qooked.exe and dist/SDL3.dll, in half a minute
+export QOOKED_DATA=~/.cache/qooked/librequake/full
+tools/windows/wine.sh 60 dist/qooked.exe -window             # starts it for a minute with Wine, on a screen that nobody sees
+```
+
+`tools/windows/try.sh ZIP OUT` plays from the finished zip, as [make.sh](releasing.md) makes it, or from the unpacked folder: real keys, the menu, saved games, two games side by side, a server, and the messages when something is missing. It keeps pictures of everything. Each of its parts is also a part of `tools/check.sh`. Wine is not Windows, though, and the top of that script lists what does not show in it. For whoever has a computer with Windows, `tools/release/windows/try.ps1` does the same there, and more.
+
+The tests of the source code run on Linux only.
 
 ## Playing without a window
 
@@ -135,10 +177,7 @@ For more you need the C program itself, exactly this version:
 
 ```sh
 sudo apt install libgl-dev     # headers only, nothing is drawn
-git init build/quakespasm      # without its history it is 47 MB instead of 350
-git -C build/quakespasm fetch --depth 1 https://github.com/sezero/quakespasm 45ceb518f0f87c7c3bf141e5c6fb8d22d8251f9f
-git -C build/quakespasm checkout FETCH_HEAD
-export QS=$PWD/build/quakespasm
+tools/deps/quakespasm.sh       # into .deps/quakespasm
 tools/parity/build.sh
 tools/parity/beside.sh build/beside random 1 400     # random play on every map, in both programs: under a minute
 ```
@@ -149,16 +188,16 @@ Whole network games, with players and servers of both programs in one game:
 export DATA=~/.cache/qooked/librequake/full
 tools/mpcheck.sh --list                              # the names of the games
 tools/mpcheck.sh mix saw                             # some of them; all of them without a name
-PART=2/4 tools/mpcheck.sh                            # the second quarter of them all, as CI does
+PART=2/4 tools/mpcheck.sh                            # the second quarter of them all
 ```
 
 And for single parts:
 
 | | |
 |---|---|
-| `OUT=$PWD/build/vmref tools/vmref/build.sh build/quakespasm/Quake` | the QuakeC machine of C, which the tests of `pkg/progs` have their numbers from. `build/vmref/vmref_gcc data/progs.dat fuzz 200` runs 200 random programs, the head of `tools/vmref/main.c` lists the rest. With `bench` behind it the script measures the speed of both. |
-| `tools/parity/world/build.sh build/quakespasm/Quake build/world $PWD/data/maps/start` | physics and walking monsters of a map; the tests `world_ref_tests` and `world_odd_tests` of `pkg/sv` hold the same numbers |
-| `tools/netcheck/run build/quakespasm/Quake` | network messages, in both directions |
+| `OUT=$PWD/build/vmref tools/vmref/build.sh .deps/quakespasm/Quake` | the QuakeC machine of C, which the tests of `pkg/progs` have their numbers from. `build/vmref/vmref_gcc data/progs.dat fuzz 200` runs 200 random programs, the head of `tools/vmref/main.c` lists the rest. With `bench` behind it the script measures the speed of both. |
+| `tools/parity/world/build.sh .deps/quakespasm/Quake build/world $PWD/data/maps/start` | physics and walking monsters of a map; the tests `world_ref_tests` and `world_odd_tests` of `pkg/sv` hold the same numbers |
+| `tools/netcheck/run .deps/quakespasm/Quake` | network messages, in both directions |
 
 ## Shaders and pictures
 
@@ -236,7 +275,7 @@ Look at the pictures at full size before you call something good. `--validate` t
 
 **QuakeC**
 
-The game code is in `qc/`, LibreQuake's with our chainsaw, room for a party in coop, and a few repairs. `tools/assets/build_progs.sh` compiles it to `assets/qooked/progs.dat` with FTEQCC, which it fetches. Commit both together: CI compiles it again and compares. Mark every change to a file of LibreQuake with `// QOOKED`.
+The game code is in `qc/`, LibreQuake's with our chainsaw, room for a party in coop, and a few repairs. `tools/assets/build_progs.sh` compiles it to `assets/qooked/progs.dat` with FTEQCC, which it fetches. Commit both together: `tools/check.sh quakec` compiles it again and compares. Mark every change to a file of LibreQuake with `// QOOKED`.
 
 ## Good manners
 
@@ -249,7 +288,7 @@ The game code is in `qc/`, LibreQuake's with our chainsaw, room for a party in c
 
 For everything that goes into the repository:
 
-- Small commits with a message that says what changed and why. Tests are green before you push.
+- Small commits with a message that says what changed and why. `tools/check.sh` is green before you push.
 - No file of the original Quake, nothing from DOOM, no code under GPL-2.0-only. What comes from somewhere else is named in the file and in [CREDITS.md](../CREDITS.md).
 - Comments say why, not what. Text is short, friendly English.
 - `docs/` belongs to the change: if a command, a setting or a file name changes, change it there too.

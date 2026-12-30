@@ -14,9 +14,11 @@ Qooked itself is free software under the GNU General Public License, version 2 o
 | [DarkPlaces](https://github.com/DarkPlacesEngine/darkplaces): numbers and behaviour of the functions that mods look for with `checkextension`, some of them first in ZQuake | copyright (C) 2000-2021 DarkPlaces contributors | GPL-2.0-or-later |
 | [Ironwail](https://github.com/andrei-drexler/ironwail): whoever has his feet in a lift by a rounding error goes along (`sv_gameplayfix_elevators`) | Andrei Drexler and others | GPL-2.0-or-later |
 | [Quake III Arena](https://github.com/id-Software/Quake-III-Arena): the idea that a wall which a player meets twice pushes him away a little | copyright (C) 1999-2005 Id Software, Inc. | GPL-2.0-or-later |
-| [LibreQuake](https://github.com/lavenderdotpet/LibreQuake): the free game data that we play and test with (v0.09-beta), its QuakeC in the folder `qc`, the frames of the chainsaw's icons, the letters of the menu's title and of its line ULTRAQOOKED | contributors to LibreQuake, with parts of [Freedoom](https://github.com/freedoom/freedoom) | art, sound and maps BSD-3-Clause; QuakeC, `progs.dat` and `pop.lmp` GPL-2.0-or-later |
+| [LibreQuake](https://github.com/lavenderdotpet/LibreQuake): the free game data that we play and test with (v0.09-beta), its QuakeC in the folder `qc`, the frames of the chainsaw's icons, the letters of the menu's title and of its line ULTRAQOOKED, and the skins of its weapons and dog, out of which the finer ones in `assets/qooked/textures` are made | contributors to LibreQuake, with parts of [Freedoom](https://github.com/freedoom/freedoom) | art, sound and maps BSD-3-Clause; QuakeC, `progs.dat` and `pop.lmp` GPL-2.0-or-later |
 | Recordings of wind, cloth, leather, wings, boots, jets of air and passing cars, out of which `tools/assets/make_rush_sounds.py` makes the sound of speed: clips of [FSD50K](https://zenodo.org/records/4060432) by Eduardo Fonseca and others, first published on [Freesound](https://freesound.org). [SOURCES.tsv](assets/qooked/sound/ultra/SOURCES.tsv) names every clip | 1histori, 961_Studios, ani_music, Caitlin_100, carrigsound, ciaranm758, Claudio3R, dersinnsspace, ghettovan, Iamgiorgio, otreck, Ownederd, Planet-Leader, qubodup, Ryding, SamuelGremaud, sturmankin, Tomycatts | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | Recordings of chainsaws, chains, meat, steel and stone, out of which `tools/assets/make_saw_sounds.py` makes the voice of the chainsaw: clips of [FSD50K](https://zenodo.org/records/4060432) by Eduardo Fonseca and others, first published on [Freesound](https://freesound.org). [saw_SOURCES.tsv](assets/qooked/sound/weapons/saw_SOURCES.tsv) names every clip | Alexbuk, anim4tion564, esperri, fkurz, gprosser, Infernus2, ivolipa, Jedo, ldezem, melliug, mickyman5000, ProductionNow, spookymodem, Stefan021, thomaspettigrew, wjoojoo | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+
+The finer skins in `assets/qooked/textures` were made from the old ones (LibreQuake's, and our own for the chainsaw) with OpenAI's image model gpt-image-2.6-sunburst and then aligned and colour matched by scripts. [assets/qooked/CREDITS](assets/qooked/CREDITS) says so for the files.
 
 Pictures in `docs/images`, demos and recorded games for the tests show and hold parts of LibreQuake too.
 
@@ -34,6 +36,7 @@ Quake is a trademark of its owner. This project has no connection to id Software
 | [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR): the sharpening filter RCAS; the idea of EASU for enlarging textures | Advanced Micro Devices, Inc. | MIT |
 | [Baking Lab](https://github.com/TheRealMJP/BakingLab): tone curve 4 (ACES), fitted by Stephen Hill | MJP and David Neubelt | MIT |
 | [Minimal AgX](https://web.archive.org/web/2024/https://iolite-engine.com/blog_posts/minimal_agx_implementation): tone curve 3, after [AgX](https://github.com/sobotka/AgX) by Troy Sobotka | Benjamin Wrensch | MIT |
+| [stb_image](https://github.com/nothings/stb): the numbers of the integer inverse DCT in the JPEG reader, a transform of Loeffler, Ligtenberg and Moschytz; colours as [libjpeg](https://ijg.org) computes them | Sean Barrett and others | public domain |
 
 Ideas came from these papers and talks:
 
@@ -89,6 +92,7 @@ The nine songs in `assets/qooked/music` were written for Qooked and are part of 
 |---|---|
 | [Blood](https://github.com/anomalyco/blood), the language with its standard library, copyright (c) 2026 Anomaly. Its guide for writing Blood is in `.claude/skills/blood` | MIT, with parts by others |
 | [SDL 3](https://github.com/libsdl-org/SDL): window, input, sound card, copyright (C) 1997-2026 Sam Lantinga and others | zlib, with parts by others |
+| [mingw-w64](https://www.mingw-w64.org), only in the version for Windows: the first steps of the program and a few functions of its C library, copyright (c) 2009-2013 by the mingw-w64 project | [its own](tools/release/windows/mingw-w64.txt), much like BSD, with parts by others |
 
 The folder `licenses` of every download holds their full texts. The decoder for music was written from the [Vorbis I specification](https://xiph.org/vorbis/doc/Vorbis_I_spec.html) of the Xiph.Org Foundation.
 
@@ -101,7 +105,8 @@ They help to build and test Qooked and are not part of it.
 | [FTEQCC](https://github.com/fte-team/fteqw) | compiles the QuakeC | GPL-2.0-or-later |
 | [glslang](https://github.com/KhronosGroup/glslang), [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools), [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers), [validation layer](https://github.com/KhronosGroup/Vulkan-ValidationLayers) by Khronos and LunarG | shaders, checks of Vulkan | BSD-3-Clause and others, Apache-2.0, the headers also MIT |
 | [Mesa](https://mesa3d.org) with lavapipe | draws the test pictures on the CPU | MIT |
-| [actionlint](https://github.com/rhysd/actionlint), [ShellCheck](https://github.com/koalaman/shellcheck) | check workflows and scripts | MIT, GPL-3.0 |
+| [ShellCheck](https://github.com/koalaman/shellcheck) | checks the scripts | GPL-3.0 |
+| [Wine](https://www.winehq.org) | stands in for Windows in the trials | LGPL-2.1-or-later |
 
 Created in [T3 Code](https://t3.codes).
 

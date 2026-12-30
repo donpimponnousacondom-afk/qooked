@@ -1,44 +1,21 @@
 #!/usr/bin/env bash
-# Builds a program of a release from nothing, SDL3 and the program side by side. Run it as root in the container of release.yml,
-# after `tools/ci/debian-11.sh compiler`.
+# Builds the programs of a release for Linux from nothing: SDL3, the game, and the game without a window, which tries the archives and is not
+# part of them. make.sh runs this in the system debian-11-build, in a copy of the source that holds nothing compiled.
 #
-#   tools/release/build.sh ENTRY OUT      ENTRY as for `blood build`: qooked.main
+#   tools/release/system.sh run debian-11-build FOLDER source/tools/release/build.sh OUT
 #
-# Blood compiles its own files first and comes to SDL3 last, for two C files and to link. SDL3 takes longer, for most of that time with
-# work that keeps one processor busy. So both start at once, and the calls of the C compiler that name SDL3 wait until all of it is
-# there. The commands are the same as one after the other, and so is the program, byte for byte.
-# Needs Blood and the Vulkan headers. It deletes an SDL3 that is there already.
+# Needs Blood in PATH, the Vulkan headers in the source, and SDL's source in the folder DOWNLOADS, for there is no network.
 set -euo pipefail
+out=$(realpath -m "$1")
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-entry=$1 out=$2
-clang=$(command -v clang-19)
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-# Blood finds the compiler by this name, and takes the linker that belongs to it.
-cat > "$work/clang-19" <<END
-#!/bin/sh
-case " \$*" in
-  */.deps/sdl3/* | *" @"*)
-    until [ -e "$work/ended" ]; do sleep 0.1; done
-    [ "\$(cat "$work/ended")" = 0 ] || { echo "build.sh: there is no SDL3" >&2; exit 1; } ;;
-esac
-exec "$clang" "\$@"
-END
-chmod +x "$work/clang-19"
-
-rm -rf pkg/plat/.deps/sdl3
-sdl3() {
-  local code=0 start=$SECONDS
-  { tools/ci/debian-11.sh sdl3 && echo "Its packages took $((SECONDS - start)) seconds." && CC=$clang tools/deps/sdl3.sh /var/tmp/sdl3; } \
-    > "$work/log" 2>&1 || code=$?
-  echo "SDL3 took $((SECONDS - start)) seconds, exit code $code." >> "$work/log"
-  echo $code > "$work/code"
-  mv "$work/code" "$work/ended"   # it is there with its content or not at all
-}
-sdl3 &
-code=0 start=$SECONDS
-PATH=$work:$PATH blood build "$entry" --release -o "$out" || code=$?
-wait
-cat "$work/log"
-echo "Both took $((SECONDS - start)) seconds."
-[ $code = 0 ] && [ "$(cat "$work/ended")" = 0 ]
+# Any 64-bit PC. Built for CPUs with AVX2 the game logic is 1 to 4 % faster, a few microseconds of a frame.
+export BLOOD_CPU=x86-64 BLOOD_QUERY_V2_COLD=1
+mkdir -p "$out"
+start=$SECONDS
+CC=clang-19 JOBS=$(nproc) tools/deps/sdl3.sh "$out/sdl3"
+echo "SDL3 took $((SECONDS - start)) seconds."
+blood build qooked.main --release -o "$out/qooked"
+blood build qooked.headless.main --release -o "$out/headless"
+tools/ci/check-linux-binary.sh "$out/qooked" 2.31
+# SDL3 picks AVX code by itself where there is a CPU for it, but this program calls nothing of SDL3 and so holds none of it.
+NO_AVX=1 tools/ci/check-linux-binary.sh "$out/headless" 2.31

@@ -16,10 +16,11 @@ What you need
 
 Start
 
-  Unpack the whole zip, leave everything in one folder and double click qooked.exe.
+  Unpack the whole zip into a folder of your own, for example on the desktop, but not in "Program Files": the game writes into its own
+  folder. Leave everything in there together and double click qooked.exe.
 
   Windows will warn you, because the program is not signed: click "More info", then "Run anyway".
-@RUNTIME@
+
   The first start takes longer, because the graphics driver translates the shaders.
 
   Solo, New Game is Quake as it was. Solo, ULTRAQOOKED, the red line, is a mode of its own: half as fast again, with a wide
@@ -36,6 +37,9 @@ Keys
 
   Picture quality is in the menu under Options, Graphics, Quality. "Auto" finds out in the first seconds of play what
   your card can do.
+
+  This version has new, finer skins for your weapons and the dog. To see the old ones, open the console and type
+  r_newtextures 0 (1 brings the new ones back).
 
   The guide for players:  https://github.com/donpimponnousacondom-afk/qooked/blob/v@VERSION@/docs/playing.md
 
@@ -71,19 +75,27 @@ How fast is your card?
 
 Your files
 
-  Press Windows+R and open  %APPDATA%\qooked
+  Everything that Qooked writes lies in the folder  player  here:
 
     qooked.log            what the program said at the last start, with the name of your graphics card
     qooked.previous.log   the same for the start before
     server.log            what the last server without a picture said; a second one at the same time has server-2.log
-    id1                   settings (config.cfg), saved games and pictures
+    id1                   settings (config.cfg), saved games, pictures and demos
 
-  To remove Qooked, delete that folder and this one.
+  It writes nowhere else on your computer. To remove Qooked, delete this folder. Two things come from Windows and not from Qooked: the
+  driver of your graphics card keeps translated shaders in a store of its own, as for every game, and if you allowed Qooked in the
+  firewall, that entry stays there.
+
+  A newer version: move the folder  player  from the old one into the new one.
+
+  Versions up to 0.3.0 alpha 10 kept your files in %APPDATA%\qooked. At the first start this one copies settings, saved games, demos and
+  pictures from there and tells you so in the console. After that  remove-old-files.bat  deletes the old folder. It shows what is there and
+  asks first.
 
 
 Something is wrong?
 
-  Please report it at https://github.com/donpimponnousacondom-afk/qooked/issues with the file qooked.log, or server.log if
+  Please report it at https://github.com/donpimponnousacondom-afk/qooked/issues with the file player\qooked.log, or player\server.log if
   it was a server, and the name of your graphics card. If the game crashed, copy the log before you start it again twice.
 
   To start in a window:        qooked.exe -window
@@ -92,13 +104,13 @@ Something is wrong?
 
 What was checked
 
-  This version was built on a Windows computer of GitHub and started there with a software driver for Vulkan, which draws on
-  the processor: the title and its demos, a map, screenshots, a saved game, settings kept for the next start, the messages
-  when something is missing, and the first level of measure.bat in a small window. Two programs played together, in a game from
-  the menu and on a server, and a second, virtual computer came in through the firewall. The tests of the source code ran there
-  too, except those that need a graphics card.
-  Nobody listened to the sound. We did not start it on a real graphics card under Windows ourselves, and nobody has played
-  between two real computers with Windows yet, or over the Internet.
+  This version was compiled for Windows on a computer with Linux and started there with Wine, which stands in for Windows, and
+  with a software driver for Vulkan, which draws on the processor: the title and its demos, a map, ULTRAQOOKED from the menu,
+  screenshots, a saved game, settings kept for the next start, the messages when something is missing, and the first level of
+  measure.bat in a small window. Two programs played together, in a game from the menu and on a server.
+  Wine is not Windows: how windows behave there, the firewall and real drivers do not show in it. Nobody listened to the sound.
+  We did not start this version on a real graphics card under Windows ourselves, and nobody has played between two real
+  computers with Windows yet, or over the Internet.
 
 
 Licences
@@ -108,7 +120,8 @@ Licences
   above, under the tag v@VERSION@. That includes the QuakeC of assets/qooked/progs.dat, in the folder qc.
 
   assets/qooked/CREDITS says where the files there come from. The folder licenses holds the terms of SDL 3 (zlib licence, with
-  parts by others), which is SDL3.dll, and of Blood's standard library (MIT, with parts by others), which is in qooked.exe.
+  parts by others), which is SDL3.dll, and of Blood's standard library (MIT, with parts by others) and the runtime of mingw-w64,
+  which are in qooked.exe.
   The photographed skies (menu: Graphics, Sky) are from Poly Haven, licence CC0; licenses/Qooked-credits.md names the people.
 
   The game data in id1 is LibreQuake v0.09-beta: BSD-3-Clause, its game code progs.dat and pop.lmp are GPL-2.0-or-later. Its

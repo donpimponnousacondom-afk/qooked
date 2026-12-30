@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Starts an unpacked Qooked as a player does, in a window on an X server of its own, looks at it and closes it.
 #
-#   HOME=NEW_FOLDER tools/release/try.sh GAME OUT [OPTION ...]
+#   tools/release/try.sh GAME OUT [OPTION ...]
 #
 # GAME is the folder from the archive, OUT gets the pictures and game.log, OPTION goes to the game. Without a map the game
-# shows its demos. Passes if it finds data and graphics, plays, draws, saves the settings and ends well when its window is closed.
-# HOME should be a new folder, for the game writes there. Needs Xvfb, and ImageMagick or ffmpeg.
+# shows its demos. Passes if it finds data and graphics, plays, draws, saves the settings in its own folder, leaves nothing in the home
+# folder, and ends well when its window is closed. own-folder.sh looks closer at what it writes.
+# Needs Xvfb, and ImageMagick or ffmpeg.
 #
 #   LOAD=240   seconds it may take until the demo runs    PLAY=60   seconds it plays before the last picture
 set -euo pipefail
@@ -13,7 +14,11 @@ game=$(cd "$1" && pwd) out=$2
 shift 2
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-save=${XDG_DATA_HOME:-$HOME/.local/share}/qooked/id1
+save=$game/player/id1
+# A new player, whose home folder has nothing in it.
+unset XDG_DATA_HOME XDG_CACHE_HOME XDG_CONFIG_HOME
+HOME=$(mktemp -d "$out/home.XXXXXX")
+export HOME
 fail() { echo "try.sh: $1" >&2; tail -30 "$out/game.log" >&2 || true; exit 1; }
 
 version=$("$game/qooked" --version)
@@ -21,7 +26,7 @@ echo "$version"
 Xvfb -displayfd 3 -screen 0 1280x720x24 -nolisten tcp 3> "$out/display" 2> /dev/null &
 xserver=$!
 pid=''
-trap 'kill $pid $xserver 2> /dev/null || true' EXIT
+trap 'kill $pid $xserver 2> /dev/null || true; rm -rf "$HOME"' EXIT
 for _ in $(seq 100); do if [ -s "$out/display" ]; then break; fi; sleep 0.1; done
 DISPLAY=:$(cat "$out/display")
 export DISPLAY
@@ -53,5 +58,7 @@ code=0
 wait $pid || code=$?
 [ $code = 0 ] || fail "it ended with exit code $code"
 [ -s "$save/config.cfg" ] || fail "it saved no settings in $save"
+left=$(cd "$HOME" && find . -mindepth 1)
+[ -z "$left" ] || fail "it left files in the home folder: $left"
 grep -E '^(Window|.*(with|without) ray tracing)' "$out/game.log" || true
-echo "It starts, plays, draws, saves its settings and ends."
+echo "It starts, plays, draws, saves its settings in its own folder and ends."

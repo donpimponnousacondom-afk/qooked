@@ -11,8 +11,8 @@ typedef struct {
     uint32_t memory_mb, validation, bc, subgroup, timestamps, devices;
 } Info;
 typedef struct {
-    uint64_t memory;
-    uint32_t buffers, images, pipes, blases, tlases, allocations, garbage, validation, errors;
+    uint64_t memory, peak;
+    uint32_t buffers, images, pipes, blases, tlases, allocations, garbage, validation, errors, made;
 } Stats;
 typedef struct { uint32_t w, h, d, mips, layers, format, usage, cube, array; } ImageDesc;
 typedef struct {

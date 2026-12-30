@@ -9,7 +9,7 @@ out=$(mkdir -p "$1" && cd "$1" && pwd)
 demo=$(cd "$(dirname "$0")/.." && pwd)/build/platdemo
 d=${2:-479}
 export DISPLAY=:$d SDL_VIDEO_DRIVER=x11 SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=$out/tone.raw
-export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json XDG_DATA_HOME=$out/data
+export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
 unset WAYLAND_DISPLAY
 pids=()
 stop() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; }

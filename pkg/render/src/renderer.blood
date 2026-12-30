@@ -49,6 +49,7 @@ pub fn Renderer.new(mut cx: q.Ctx, cfg: Config) -> Renderer needs { gpu.Vk, Pod 
     if gpu.Vk.init(gc, mut r.info) != 0 { fail RenderError { why: gpu.error_text() } }
     r.sh.rays = r.info.ray_query != 0
     r.mats = Materials.new(mut cx, mut r.sh)?
+    r.mats.card_mb = r.info.memory_mb
     r.geo = Geometry.new(mut cx, mut r.sh)?
     r.lights = Lights.new(mut cx, mut r.sh)?
     r.direct = Direct.new(mut cx, mut r.sh)?
@@ -80,6 +81,7 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
         r.indirect.resize(mut cx, mut r.fr)?
         r.fog.resize(mut cx, mut r.fr)?
         r.compose.resize(mut cx, mut r.fr)?
+        r.fx.resize(mut cx, mut r.fr)?
         if r.spare != 0 {
             gpu.Vk.img_free(r.spare)
             r.fr.d.img.result = 0
@@ -96,6 +98,12 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
         r.post.resize(mut cx, mut r.fr)?
     }
     if sc.world is .Some(world) {
+        // Another choice of pictures: load the map's anew, and forget the skins.
+        if cx.cv.on(.RNewtextures) != r.mats.new_on {
+            r.mats.new_on = cx.cv.on(.RNewtextures)
+            r.mats.skins_failed = true
+            r.has_map = false
+        }
         if !r.has_map || r.map_serial != sc.map_serial {
             r.mats.clear_bsps()
             // The pictures of the old map are gone before those of the new one come.

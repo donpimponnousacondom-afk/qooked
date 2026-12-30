@@ -126,6 +126,26 @@ test "without focus the mouse is free, keys are up and the sound is off" {
     }
 }
 
+test "drivers and libraries leave nothing in the home of the player" {
+    if std.os.target() is .Windows { return }
+    provide { Sdl, TestKit, std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-home")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert TestKit.set_env("HOME", t.path()) && TestKit.set_env("XDG_CONFIG_HOME", "${t.path()}/set")
+        // What the player has set himself stays.
+        assert TestKit.set_env("__GL_SHADER_DISK_CACHE", "1")
+        std.sys.Fs.make_dir_all("${t.path()}/set/pulse")?
+        std.sys.Fs.write("${t.path()}/set/pulse/cookie", [1])?
+        leave_nothing("/some/folder")
+        assert std.sys.Env.var("XDG_CACHE_HOME") == .Some("/some/folder") && std.sys.Env.var("__GL_SHADER_DISK_CACHE") == .Some("1")
+        assert std.sys.Env.var("MESA_SHADER_CACHE_DISABLE") == .Some("true") && std.sys.Env.var("PULSE_COOKIE").is_none()
+        // Without a key for the sound server a new one goes into our folder.
+        std.sys.Fs.remove("${t.path()}/set/pulse/cookie")?
+        leave_nothing("/some/folder")
+        assert std.sys.Env.var("PULSE_COOKIE") == .Some("/some/folder/pulse-cookie")
+    }
+}
+
 test "time stamps never go back, although X11 gives wrong ones" {
     provide { Sdl, TestKit } {
         provide { Host.Sdl("test", "org.qooked.test", TEST_CFG) } {

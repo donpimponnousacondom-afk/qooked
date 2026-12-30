@@ -31,6 +31,7 @@ struct ShotOptions {
     ents: bool = true
     validate: bool = false
     speeds: bool = false
+    made: bool = false
     cpu: u32 = 0
     fx: str = ""
     fx_at: q.Vec3 = q.Vec3 {}
@@ -64,6 +65,8 @@ A running game, with everything that moves, instead of a map in which time stand
   --script "god; 60 give all; 90 impulse 1; 100 +attack"   commands, with the frame they are given in
   --pics "100 110 120"      pictures of these frames: out/x_100.png and so on
   --warm N                  frames that are drawn before each picture, so that light and antialiasing settle (12)
+  --made                    names the drawn frames that made something new on the card, how long they took and how much memory was in use:
+                            after the first ones none should, whatever happens in the game
 
   --speeds                  milliseconds of each pass
   --cpu N                   how long the processor works on the scene, over N frames of geometry alone
@@ -102,6 +105,10 @@ fn shot_options(args: Vec<str>) -> ShotOptions fails { ShotError } {
         }
         if a == "--speeds" {
             o.speeds = true
+            continue
+        }
+        if a == "--made" {
+            o.made = true
             continue
         }
         if i >= args.len() { fail ShotError { why: "$a needs a value\n$SHOT_HELP" } }
@@ -187,7 +194,7 @@ priv fn shot_files(mut cx: q.Ctx, o: ShotOptions) needs { std.sys.Fs } fails { S
     for m in o.also { read_map_files(mut cx, o.data, m)? }
     for d in ["maps", "progs", "gfx", "gfx/env"] { read_folder(mut cx, o.data, d)? }
     read_into(mut cx, o.data, "gfx.wad")?
-    for d in ["shaders", "gfx", "gfx/env", "env", "materials"] { read_folder(mut cx, "assets/qooked", d)? }
+    for d in ["shaders", "gfx", "gfx/env", "env", "materials", "textures"] { read_folder(mut cx, "assets/qooked", d)? }
 }
 priv fn read_map_files(mut cx: q.Ctx, root: str, map: str) needs { std.sys.Fs } fails { ShotError } {
     for end in ["bsp", "lit", "ent"] { read_into(mut cx, root, "maps/$map.$end")? }
@@ -323,7 +330,7 @@ priv fn try_map(mut cx: q.Ctx, mut r: render.Renderer, mut models: model.Models,
     gpu.Vk.stats(mut s)
     let read: u64 = (loaded - start) / 1_000_000
     let drawn: u64 = (std.sys.Clock.now() - loaded) / 1_000_000
-    std.sys.Stdio.eprintln("$map: read in $read ms, two frames $drawn ms, ${sc.ents.len()} things; ${s.memory / 1048576} MB, ${s.buffers} buffers, ${s.images} images, ${s.blases} structures, ${s.validation} messages, ${s.errors} errors")
+    std.sys.Stdio.eprintln("$map: read in $read ms, two frames $drawn ms, ${sc.ents.len()} things; ${s.memory / 1048576} MB, at most ${s.peak / 1048576} MB, ${s.buffers} buffers, ${s.images} images, ${s.blases} structures, ${s.validation} messages, ${s.errors} errors")
 }
 
 priv fn dump_depth(r: render.Renderer, file: str) needs { gpu.Vk, std.sys.Fs } fails { ShotError } {

@@ -5,7 +5,7 @@ program writes a report: the server what is true, each player what he was told a
 place, angles, model, frame, skin, colours, health, armour, items, weapon, ammunition, scores, names. It also reads the console texts.
 
 ```sh
-# QuakeSpasm's source lies in build/quakespasm and is only read. docs/development.md says which version, and how to get it.
+# tools/deps/quakespasm.sh gets the source of QuakeSpasm, exactly one version. It is only read.
 DATA=<folder with LibreQuake's id1> tools/mpcheck.sh                           # everything; with JOBS=8 in five minutes
 DATA=... KEEP=build/mpcheck/out tools/mpcheck.sh mix saw talk-q                # groups or single games, reports are kept
 tools/mpcheck.sh --list
@@ -49,7 +49,7 @@ every change of map until everybody has arrived (`players 3 lq_e1m1`). When a bu
 so, and that time does not count, nor does the second until a message comes again that got lost meanwhile. The time that the program
 computes does count. What a test needs happens on purpose: the relay loses the messages of joining by plan, and somebody walks into the
 chainsaw. `STOPS=2 tools/mpcheck.sh` puts that to the test: it stops the programs again and again for up to two seconds, and every game has
-to be good. If one fails now and then all the same, its logs have the reason. CI plays it once more and keeps the logs.
+to be good. If one fails now and then all the same, its logs have the reason. `tools/check.sh` plays it once more and keeps the logs.
 
 The copy of QuakeSpasm for these games differs from the original in two places (`build.sh`). The original takes everybody with the same
 address for one player who comes back; the copy looks at the port too. And while a player loads a map, the original sends a sign of life
@@ -60,8 +60,9 @@ QuakeSpasm's `slist` needs a real network and is not tested. Tests without socke
 
 ## On Windows
 
-`mpcheck` runs on Linux. Every build for Windows plays two shorter games there, `net` and `server` in `tools/release/windows/try.ps1`: with
-real keys in the menus of two programs, and against a server in its console window. [releasing.md](releasing.md#alphas) says more.
+`mpcheck` runs on Linux. With every zip for Windows `tools/windows/try.sh` plays two shorter games, `net` and `server`, with Wine in the place of
+Windows: with real keys in the menus of two programs, and against a server in its console window. What follows was found on real Windows
+computers in December 2026, with `tools/release/windows/try.ps1`, which does the same there and more.
 
 Once, in December 2026, the games of the table above ran on Windows as well, all whose server is not QuakeSpasm, and with Qooked in its
 place among the players. All were good. The scripts had to be changed for that: they end programs with signals, which Windows does not

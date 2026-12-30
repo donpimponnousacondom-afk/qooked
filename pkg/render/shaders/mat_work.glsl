@@ -17,10 +17,12 @@ const uint JOB_RAW = 4u;     // keep the pixels as they are: sky, signs of the e
 const uint JOB_SHINE = 8u;   // everything glows: teleporters
 const uint JOB_SKYFRONT = 16u; // the left half of a sky: index 0 is transparent
 const uint JOB_LAVA = 32u;   // bright is low: glowing cracks between dark crust
+const uint JOB_TRUE = 64u;   // a true-colour picture at the full size: RGBA after the palette pixels, alpha is glow
+const uint JOB_HEIGHT = 128u; // after the RGBA pixels, a height map of the same size, one byte a pixel
 
 // One texture. Written by Blood as 44 words, see Job.put in materials_make.blood.
 struct Job {
-  uint src;                  // first byte of its pixels
+  uint src;                  // first byte of its palette pixels, on a word for JOB_TRUE
   uint w, h, scale;          // size of the original, 1, 2 or 4
   uint flags;
   uint albedo, normal, surface;

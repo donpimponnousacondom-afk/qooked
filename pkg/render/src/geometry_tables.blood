@@ -24,6 +24,13 @@ pub fn Table.take(mut t: Table, more: u64) -> u64 needs { gpu.Vk } fails { Rende
     t.used = at + more
     at
 }
+/// Makes sure that `cap` elements fit, without anybody taking them. What was there need not stay.
+pub fn Table.reserve(mut t: Table, cap: u64) needs { gpu.Vk } fails { RenderError } {
+    if t.cap >= cap { return }
+    t.used = 0
+    let _ = t.take(cap)?
+    t.used = 0
+}
 pub fn Table.addr(t: Table) -> u64 needs { gpu.Vk } { if t.buf == 0 { 0 } else { gpu.Vk.buf_addr(t.buf) } }
 
 /// One submodel of a map (0 is the map itself) or a small brush model.

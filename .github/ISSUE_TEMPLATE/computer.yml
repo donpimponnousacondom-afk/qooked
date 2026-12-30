@@ -5,7 +5,7 @@ body:
     id: bench
     attributes:
       label: The report of `./qooked --measure -fullscreen`
-      description: It plays a demo at every level of quality, some minutes in all, and leaves `report.txt` and pictures in `~/.local/share/qooked/id1/measure`. On Windows start `measure.bat`, it opens the folder.
+      description: It plays a demo at every level of quality, some minutes in all, and leaves `report.txt` and pictures in the folder `player/id1/measure`. On Windows start `measure.bat`, it opens the folder.
       render: text
   - type: input
     id: system

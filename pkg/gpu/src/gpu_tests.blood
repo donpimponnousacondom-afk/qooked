@@ -50,7 +50,7 @@ test "Blood and C agree on every field" {
         assert i.ray_query == 7 && i.position_fetch == 8 && i.swap_w == 9 && i.swap_h == 10 && i.swap_hdr == 11 && i.hdr_offered == 12
         assert i.max_nits == 13.0 && i.memory_mb == 14 && i.validation == 15 && i.bc == 16 && i.subgroup == 17 && i.timestamps == 18 && i.devices == 19
         assert s.memory == 1 && s.buffers == 2 && s.images == 3 && s.pipes == 4 && s.blases == 5 && s.tlases == 6 && s.allocations == 7
-        assert s.garbage == 8 && s.validation == 9 && s.errors == 10
+        assert s.garbage == 8 && s.validation == 9 && s.errors == 10 && s.made == 11 && s.peak == 12
         assert d.w == 1 && d.h == 2 && d.d == 3 && d.mips == 4 && d.layers == 5 && d.format == 6 && d.usage == 7 && d.cube == 8 && d.array == 9
         assert r.color_formats[0] == 1 && r.color_formats[5] == 2 && r.colors == 3 && r.depth_format == 4 && r.topology == 5 && r.cull == 6
         assert r.front_cw == 7 && r.depth_test == 8 && r.depth_write == 9 && r.depth_compare == 10 && r.blend[0] == 11 && r.blend[5] == 12
@@ -107,6 +107,37 @@ test "buffers keep what is put into them" {
         assert Vk.buf_addr(0) == 0
         assert Vk.buf_new(1 << 50, GPU) == 0
         finish(4)
+    }
+}
+
+test "the statistics know how high memory went, and what was ever made" {
+    provide { Vk } {
+        start(0)
+        let small = Vk.buf_new(1024, GPU)
+        assert Vk.wait_idle() == 0
+        let a = Stats {}
+        Vk.stats(mut a)
+        assert a.peak >= a.memory && a.made > 0
+        let big = Vk.buf_new(30_000_000, GPU)
+        let img = Vk.img_new(ImageDesc { w: 256, h: 256, mips: 2, format: FMT_RGBA8, usage: USE_SAMPLED })
+        let view = Vk.img_view(img, 1)
+        Vk.img_free(view)
+        Vk.img_free(img)
+        Vk.buf_free(big)
+        // What is freed goes with the next work that is sent.
+        Vk.buf_fill(small, 0, 4, 1)
+        assert Vk.wait_idle() == 0
+        let b = Stats {}
+        Vk.stats(mut b)
+        assert b.memory == a.memory && b.peak >= a.memory + 30_000_000 + 256 * 256 * 4
+        // Buffer, image, view, and perhaps a block of memory for them.
+        assert b.made >= a.made + 3 && b.made <= a.made + 5
+        // Asked again, it begins anew.
+        Vk.buf_fill(small, 0, 4, 2)
+        assert Vk.wait_idle() == 0
+        Vk.stats(mut a)
+        assert a.peak == a.memory && a.made == b.made
+        finish(0)
     }
 }
 

@@ -53,7 +53,9 @@ void main() {
 
   // Light that was painted in: seams get lighter, edges darker, wide gradients flatter. The game draws them itself now.
   float eps = 0.03;
-  float even = pow((a4 + eps) / (mix(work.x, a1, 0.5) + eps), j.delight) * pow((j.mean + eps) / (a6 + eps), j.delight_wide);
+  // A true-colour picture was made without painted light; what is left of it is taken away only in part.
+  float painted = (j.flags & JOB_TRUE) != 0u ? 0.4 : 1.0;
+  float even = pow((a4 + eps) / (mix(work.x, a1, 0.5) + eps), j.delight * painted) * pow((j.mean + eps) / (a6 + eps), j.delight_wide * painted);
   even = clamp(even, 0.6, 1.7);
   vec3 rgb = col.rgb;
   if (work.z < 0.5) {

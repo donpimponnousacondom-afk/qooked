@@ -2,10 +2,12 @@
 # Builds SDL3 as a static library for Linux x86-64 and puts it where pkg/plat looks for it.
 #
 #   tools/heavy tools/deps/sdl3.sh [WORK_DIR]
+#   tools/deps/sdl3.sh --source                 only fetches SDL's source and prints where the archive lies
 #
 # WORK_DIR takes about 300 MB of sources and objects and is deleted at the end. It takes about two
 # minutes. Nothing is installed: development packages that the system lacks are unpacked into WORK_DIR.
-# Needs curl, cmake, ninja, a C compiler, pkg-config and apt (Debian 13 was used). KEEP=1 keeps WORK_DIR.
+# Needs curl, cmake, ninja, a C compiler, pkg-config and apt (Debian 13 was used). KEEP=1 keeps WORK_DIR, JOBS=4 is
+# the number of files that are compiled at once.
 # It has to lie inside the package: Blood refuses links and `..` in the paths of C libraries.
 # To use the result in a second checkout: cp -rl A/pkg/plat/.deps B/pkg/plat/.deps
 set -euo pipefail
@@ -14,6 +16,8 @@ sum=60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
 url=https://github.com/libsdl-org/SDL/releases/download/release-$ver/SDL3-$ver.tar.gz
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+source=$("$root/tools/deps/fetch.sh" "SDL3-$ver.tar.gz" $sum "$url")
+if [ "${1:-}" = --source ]; then echo "$source"; exit 0; fi
 deps=$root/pkg/plat/.deps/sdl3
 work=${1:-/var/tmp/qooked-sdl3-$$}
 mkdir -p "$work"
@@ -22,9 +26,7 @@ work=$(cd "$work" && pwd)
 
 mkdir -p "$work"/{src,debs,sysroot,build}
 cd "$work/src"
-[ -f "SDL3-$ver.tar.gz" ] || curl -fsSL --max-time 300 -o "SDL3-$ver.tar.gz" "$url"
-echo "$sum  SDL3-$ver.tar.gz" | sha256sum -c -
-rm -rf x && mkdir x && tar -xzf "SDL3-$ver.tar.gz" -C x
+rm -rf x && mkdir x && tar -xzf "$source" -C x
 
 # The development packages that SDL's manual names for Debian, those that are not installed.
 cd "$work/debs"
@@ -65,7 +67,7 @@ for want in SDL_VIDEO_DRIVER_X11 SDL_VIDEO_DRIVER_X11_XINPUT2 SDL_VIDEO_DRIVER_W
   grep -rqE "^#define $want 1" "$work/build/full/include-config-release/" ||
     { echo "sdl3.sh: SDL was configured without $want" >&2; exit 1; }
 done
-cmake --build "$work/build/full" -j4 > "$work/build/build.log" 2>&1 || { tail -40 "$work/build/build.log"; exit 1; }
+cmake --build "$work/build/full" -j"${JOBS:-4}" > "$work/build/build.log" 2>&1 || { tail -40 "$work/build/build.log"; exit 1; }
 cmake --install "$work/build/full" --prefix "$work/out" > /dev/null
 
 rm -rf "$deps/include" "$deps/linux-x64"

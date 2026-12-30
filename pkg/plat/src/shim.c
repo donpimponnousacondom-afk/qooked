@@ -3,12 +3,16 @@
  *
  * Every function runs on the main thread. One that can fail returns false and leaves the reason in
  * plat_error(). Blood owns main(), so SDL_MAIN_HANDLED comes before SDL_main.h. */
-#define _POSIX_C_SOURCE 200809L /* clock_gettime */
+#define _POSIX_C_SOURCE 200809L /* clock_gettime, setenv */
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_vulkan.h>
+#include <stdlib.h>
 #include <time.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include "plat.h"
 
 #define MAX_PADS 8
@@ -29,7 +33,6 @@ static struct {
     size_t text_at, text_len;
     Uint64 text_ns;
     char *clip;
-    char path[1024];
     char error[512];
 } g;
 
@@ -119,6 +122,9 @@ bool plat_open(const uint8_t *title, size_t title_len, const uint8_t *app_id, si
     SDL_SetAppMetadata(name, NULL, id);
     SDL_SetHint(SDL_HINT_APP_NAME, name); /* what the sound mixer of the desktop shows */
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, "game");
+    /* DirectInput makes a key in the registry of Windows for every program that uses it, and the game leaves nothing behind there. Only
+     * old gamepads need it. SDL_JOYSTICK_DIRECTINPUT=1 in the environment wins over this. */
+    SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "0");
     if (cfg->headless) { /* SDL_VIDEO_DRIVER and SDL_AUDIO_DRIVER in the environment win over these */
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen,dummy");
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
@@ -534,17 +540,30 @@ float plat_audio_gain(void) { return g.audio ? SDL_GetAudioStreamGain(g.audio) :
 
 /* Folders ------------------------------------------------------------------------------------- */
 
-/* The player's folder for saves, made if missing, with a separator at the end. */
-const char *plat_save_dir(const uint8_t *org, size_t org_len, const uint8_t *app, size_t app_len) {
-    char o[128], a[128];
-    char *dir = SDL_GetPrefPath(zstr(o, sizeof o, org, org_len), zstr(a, sizeof a, app, app_len));
-    if (!dir) {
-        fail("save folder");
-        return NULL;
-    }
-    SDL_strlcpy(g.path, dir, sizeof g.path);
-    SDL_free(dir);
-    return g.path;
+/* Libraries of a Linux system and the drivers keep things in the home of the player, and the game is to leave nothing there. Call this
+ * before a window, sound or Vulkan is opened, for some of them read these variables as soon as they are loaded. `dir` is the player's
+ * folder of the game, for what cannot be switched off. What the player has set himself stays as it is, but for the place of caches. */
+void plat_leave_nothing(const uint8_t *dir, size_t n) {
+#ifdef _WIN32
+    (void)dir, (void)n; /* there is nothing that a program could say about it */
+#else
+    char here[4000], path[4096], old[4096];
+    zstr(here, sizeof here, dir, n);
+    /* Shaders that were translated: shaders.bin has them already. */
+    setenv("MESA_SHADER_CACHE_DISABLE", "true", 0);
+    setenv("__GL_SHADER_DISK_CACHE", "0", 0);
+    /* Mesa before 25.0 keeps those that its driver for AMD brings along, whatever is switched off, and GTK, which draws the frame of the
+     * window on some desktops, a list of the fonts. */
+    setenv("XDG_CACHE_HOME", here, 1);
+    /* libpulse makes a key for the sound server if there is none yet. A server on this computer does not ask for it. */
+    const char *home = getenv("HOME"), *config = getenv("XDG_CONFIG_HOME");
+    if (!home) return;
+    SDL_snprintf(path, sizeof path, "%s%s/pulse/cookie", config ? config : home, config ? "" : "/.config");
+    SDL_snprintf(old, sizeof old, "%s/.pulse-cookie", home);
+    if (!access(path, F_OK) || !access(old, F_OK)) return;
+    SDL_snprintf(path, sizeof path, "%s/pulse-cookie", here);
+    setenv("PULSE_COOKIE", path, 0);
+#endif
 }
 
 /* The folder the program lies in, with a separator at the end. */

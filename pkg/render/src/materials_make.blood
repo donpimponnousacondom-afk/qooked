@@ -38,6 +38,13 @@ const JOB_RAW: u32 = 4
 const JOB_SHINE: u32 = 8
 const JOB_SKYFRONT: u32 = 16
 const JOB_LAVA: u32 = 32
+/// The pixels are a true-colour picture at the full size, after the palette pixels.
+const JOB_TRUE: u32 = 64
+/// After the RGBA pixels comes a height map of the same size, one byte a pixel.
+const JOB_HEIGHT: u32 = 128
+/// How deep a height map is, black to white, in old texels, for the normals; and the share of its class's cavity darkening.
+const MAP_DEPTH: f32 = 4.0
+const MAP_CAVITY: f32 = 0.35
 
 /// Bytes of one material of this size: three images with all their mips.
 pub fn material_bytes(w: u32, h: u32, scale: u32) -> u64 {
@@ -55,6 +62,8 @@ struct MatMaker {
     rgb: Vec<[f32; 3]> = []
     pixels: Vec<u8> = []
     orders: Vec<MatOrder> = []
+    /// Work that is recorded and not sent yet, see `work_of`.
+    unsent: u64 = 0
     /// Base colours of the pictures that the last `run` could not draw. Whoever ordered them frees their images.
     failed: Vec<u32> = []
 }
@@ -166,8 +175,17 @@ fn MatMaker.new(mut cx: q.Ctx, mut sh: Shaders) -> MatMaker needs { gpu.Vk } fai
 }
 
 /// Takes a picture into the batch and makes its images. Nothing is drawn into them before `run`. `.None`: no memory.
-fn MatMaker.order(mut k: MatMaker, px: [u8], w: u32, h: u32, scale: u32, kind: u32, holes: bool, skin: bool) -> Option<MatOrder> needs { gpu.Vk } {
-    let stats: PicStats = measure(px, w.to_u64(), h.to_u64(), k.rgb, holes)
+/// `rgba`: a true-colour picture that takes the place of `px`, `scale` times as large, or empty. `high`: its height map, or empty.
+fn MatMaker.order(mut k: MatMaker, px: [u8], w: u32, h: u32, scale: u32, kind: u32, holes: bool, skin: bool, rgba: [u8], high: [u8]) -> Option<MatOrder> needs { gpu.Vk } {
+    let size: u64 = w.to_u64() * h.to_u64()
+    let stats: PicStats = if rgba.len() == 0 {
+        measure(px, w.to_u64(), h.to_u64(), k.rgb, holes)
+    } else {
+        // Judged at the old size, so that the recipes get the numbers they were made for.
+        let small: Vec<u8> = resize_rgba(rgba, w.to_u64() * scale.to_u64(), h.to_u64() * scale.to_u64(), w.to_u64(), h.to_u64())
+        let like: Vec<u8> = nearest_colours(small.view_of(), px[0..size], k.rgb.view_of(), holes)
+        measure(like.view_of(), w.to_u64(), h.to_u64(), k.rgb, holes)
+    }
     let flags: u32 = 0
     if holes { flags |= JOB_HOLES }
     if skin { flags |= JOB_CLAMP }
@@ -185,8 +203,18 @@ fn MatMaker.order(mut k: MatMaker, px: [u8], w: u32, h: u32, scale: u32, kind: u
         gpu.Vk.img_free(surface)
         return .None
     }
+    if rgba.len() > 0 {
+        flags |= JOB_TRUE
+        if high.len() > 0 { flags |= JOB_HEIGHT }
+        while k.pixels.len() % 4 != 0 { k.pixels.push(0) }
+    }
     let o: MatOrder = MatOrder { src: k.pixels.len().to_u32(), w, h, scale, kind, flags, albedo, normal, surface, stats }
-    k.pixels.push_bytes(px[0..w.to_u64() * h.to_u64()])
+    k.pixels.push_bytes(px[0..size])
+    if rgba.len() > 0 {
+        while k.pixels.len() % 4 != 0 { k.pixels.push(0) }
+        k.pixels.push_bytes(rgba)
+        k.pixels.push_bytes(high)
+    }
     k.orders.push(o.clone())
     .Some(o)
 }
@@ -194,6 +222,10 @@ fn MatMaker.order(mut k: MatMaker, px: [u8], w: u32, h: u32, scale: u32, kind: u
 /// The words of `struct Job` in shaders/mat_work.glsl.
 fn put_job(mut out: Vec<u32>, o: MatOrder, work: u32, height: u32) {
     let r: Recipe = recipe(o.kind)
+    if o.flags & JOB_HEIGHT != 0 {
+        r.bump = MAP_DEPTH
+        r.cavity *= MAP_CAVITY
+    }
     for x in [o.src, o.w, o.h, o.scale, o.flags, o.albedo, o.normal, o.surface, work, height] { out.push(x) }
     let shine: f32 = 1.0
     for x in [
@@ -213,8 +245,22 @@ fn mip_count(w: u32, h: u32) -> u32 {
     n
 }
 
-/// How many textures go through the passes together: enough to keep the GPU busy, few enough for the working images.
+/// What goes to the card in one submission: as many pixels as a picture of 2048x2048 has. Whatever is sent is waited for, so that its
+/// working images are gone before the next ones come: a large picture needs 60 MB of them, and there are a dozen. And Windows takes a card
+/// for dead that works on one submission for more than two seconds. The smallest of AMD's would need about half a second for the dozen
+/// (docs/hardware.md), a slower or busy one more.
+const AT_ONCE: u64 = 4_194_304
+/// So many small pictures fill a submission too: they take little time, but each needs two working images and some 30 views.
 const TOGETHER: u64 = 48
+
+/// The share of a picture in AT_ONCE.
+fn work_of(o: MatOrder) -> u64 { AT_ONCE / TOGETHER + o.w.to_u64() * o.h.to_u64() * o.scale.to_u64() * o.scale.to_u64() }
+
+/// Sends what is recorded and waits until the card is through with it. Only then what was freed before is really gone.
+fn MatMaker.send(mut k: MatMaker) needs { gpu.Vk } {
+    let _ = gpu.Vk.wait_idle()
+    k.unsent = 0
+}
 
 /// Draws everything that was ordered. False: there was no memory for the pictures in `failed`.
 fn MatMaker.run(mut k: MatMaker) -> bool needs { gpu.Vk } {
@@ -230,13 +276,21 @@ fn MatMaker.run(mut k: MatMaker) -> bool needs { gpu.Vk } {
             let from: u64 = 0
             let many: u64 = TOGETHER
             while from < k.orders.len() {
-                let to: u64 = std.num.min(from + many, k.orders.len())
+                let to: u64 = from + 1
+                let work: u64 = work_of(k.orders[from])
+                while to < k.orders.len() && to - from < many && work + work_of(k.orders[to]) <= AT_ONCE {
+                    work += work_of(k.orders[to])
+                    to += 1
+                }
+                // Skins come one by one: small ones share a submission, a large one gets its own.
+                if k.unsent > 0 && k.unsent + work > AT_ONCE { k.send() }
                 let ok: bool = k.run_some(from, to, src, jobs)
+                k.unsent += work
                 // Views and working images come back only when the GPU is through with them.
                 if to < k.orders.len() || !ok {
                     // What was freed goes with the next work that is sent, so there has to be some.
                     gpu.Vk.buf_fill(jobs, 0, 4, 0)
-                    let _ = gpu.Vk.wait_idle()
+                    k.send()
                 }
                 // Fewer at a time need less memory.
                 if !ok && to - from > 1 {
@@ -249,6 +303,8 @@ fn MatMaker.run(mut k: MatMaker) -> bool needs { gpu.Vk } {
         }
         gpu.Vk.buf_free(src)
         gpu.Vk.buf_free(jobs)
+        // Nothing small fits beside a large picture, so nobody waits for more.
+        if k.unsent > AT_ONCE / 2 { k.send() }
     }
     k.orders.clear()
     k.pixels.clear()

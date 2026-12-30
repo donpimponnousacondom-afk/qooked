@@ -33,7 +33,7 @@ fn shot_play(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, g
         try { files.add_pack(path, d)? } catch { q.BadPack { why } => fail ShotError { why } }
     }
     let g: host.Game = host.Game.new(files, [])
-    for d in ["shaders", "gfx", "gfx/env", "env", "materials", "progs"] { read_folder(mut g.cx, "assets/qooked", d)? }
+    for d in ["shaders", "gfx", "gfx/env", "env", "materials", "textures", "progs"] { read_folder(mut g.cx, "assets/qooked", d)? }
     read_into(mut g.cx, "assets/qooked", "progs.dat")?
     g.exact = true
     g.cl.cls.demonum = -1
@@ -51,6 +51,7 @@ fn shot_play(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, g
     let set: bool = false
     let frame: u64 = 0
     let drawn: bool = false
+    let made: u32 = 0
     let start: u64 = std.sys.Clock.now()
     while frame <= last && !g.quit {
         // Settings come after config files have been read.
@@ -68,8 +69,10 @@ fn shot_play(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, g
         for p in pics { if frame <= p && frame + o.warm > p { near = true } }
         if near {
             if !drawn { g.scene.cut = true }
+            let before: u64 = std.sys.Clock.now()
             let st: u32 = r.frame(mut g.cx, g.cl.models, g.scene, g.quads, g.ui.pics, o.w, o.h)?
             if st != gpu.FRAME_OK { fail ShotError { why: "frame $frame: state $st" } }
+            if o.made { tell_made(g, frame, before, mut made) }
         }
         drawn = near
         if pics.contains(frame) {
@@ -85,4 +88,16 @@ fn shot_play(o: ShotOptions) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, g
     std.sys.Stdio.eprintln("$ms ms for $frame frames, ${g.errors} errors of the game")
     g.shutdown()
     end_renderer(mut r)?
+}
+
+/// Says what a frame made anew on the card, if it did. `made`: what there was before it.
+priv fn tell_made(g: host.Game, frame: u64, before: u64, mut made: u32) needs { std.sys.Stdio, std.sys.Clock, gpu.Vk } {
+    let _ = gpu.Vk.wait_idle()
+    let ms: u64 = (std.sys.Clock.now() - before) / 1_000_000
+    let s: gpu.Stats = gpu.Stats {}
+    gpu.Vk.stats(mut s)
+    if s.made == made { return }
+    let gun: str = if g.scene.gun is .Some(e) { g.cl.models.list[e.model].name.clone() } else { "no weapon" }
+    std.sys.Stdio.eprintln("frame $frame, $gun: ${s.made - made} new things on the card, $ms ms; ${s.memory / 1_048_576} MB, at most ${s.peak / 1_048_576} MB")
+    made = s.made
 }

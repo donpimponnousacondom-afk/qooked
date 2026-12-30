@@ -12,7 +12,9 @@ test "the command line" {
     assert o.full == 0
     o = options(["-game", "mymod", "-hipnotic", "-game", "Hipnotic"])?
     assert o.games == ["hipnotic", "mymod"]
-    for wrong in ["-width", "-width wide", "-game +map", "--bnech", "-height 0", "-dedicated --bench"] {
+    o = options(["-savedir", "my folder", "-window"])?
+    assert o.full == 0
+    for wrong in ["-width", "-width wide", "-game +map", "--bnech", "-height 0", "-dedicated --bench", "-savedir", "-savedir -window"] {
         assert (try options(wrong.split(" "))).is_err()
     }
 }

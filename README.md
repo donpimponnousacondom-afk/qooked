@@ -34,7 +34,7 @@ It is the red line in the menu below New Game, and the row "Mode" for games with
 1. Open the [latest release](https://github.com/donpimponnousacondom-afk/qooked/releases/latest) and download one file under "Assets". It holds the program and [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), a free game with its own maps, monsters and music.
    - **Windows 11:** the one that ends in `-windows-x64.zip`
    - **Linux:** the one that ends in `-linux-x86_64-librequake.tar.gz`
-2. Unpack all of it into one folder and start `qooked.exe`, on Linux `./qooked`. There is nothing to install. Windows warns you, because the program is not signed: click "More info", then "Run anyway".
+2. Unpack all of it into one folder and start `qooked.exe`, on Linux `./qooked`. There is nothing to install, and everything that the game writes stays in this folder: delete it, and Qooked is gone. Windows warns you, because the program is not signed: click "More info", then "Run anyway".
 3. Choose Solo, New Game, or the red line ULTRAQOOKED. (With the data of the original, Solo is called Single Player.)
 
 **You own Quake?** On Linux take the smaller file without LibreQuake. Qooked finds the Quake of Steam by itself. For any other copy, name the folder that holds `id1`:
@@ -104,7 +104,7 @@ git clone https://github.com/donpimponnousacondom-afk/qooked
 cd qooked
 tools/deps/sdl3.sh        # builds SDL3, about two minutes
 tools/shaders.sh          # compiles the shaders, fetches the tools for it
-tools/get-data.sh         # fetches LibreQuake
+tools/get-data.sh         # fetches LibreQuake into build/id1
 blood build qooked.main --release -o build/qooked
 build/qooked
 ```

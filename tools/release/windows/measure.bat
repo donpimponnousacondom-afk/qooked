@@ -3,7 +3,7 @@ rem Plays a demo at all five levels of quality on your graphics card, measures e
 rem It takes about five minutes. Leave the window in front meanwhile; Alt+F4 stops it.
 rem Options for qooked.exe may follow, for example:  measure.bat -width 1920 -height 1080
 cd /d "%~dp0"
-set "home=%APPDATA%\qooked"
+set "home=%~dp0player"
 set "out=%home%\id1\measure"
 if exist "%out%\report.txt" del "%out%\report.txt"
 start "" /wait qooked.exe --measure -fullscreen %*

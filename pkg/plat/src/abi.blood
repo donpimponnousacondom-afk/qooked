@@ -156,7 +156,7 @@ pub extern service Sdl {
     fn audio_clear() -> bool = "plat_audio_clear"
     fn audio_gain() -> f32 = "plat_audio_gain"
     fn mute_unfocused(on: bool) = "plat_mute_unfocused"
-    fn save_dir(org: [u8], app: [u8]) -> Option<std.ffi.CStr> = "plat_save_dir"
+    fn leave_nothing(dir: [u8]) = "plat_leave_nothing"
     fn program_dir() -> Option<std.ffi.CStr> = "plat_program_dir"
 }
 
@@ -185,6 +185,7 @@ pub extern service TestKit {
     fn pad_axis(a: u32, v: i32) -> bool = "plat_test_pad_axis"
     fn pad_rumbled() -> u32 = "plat_test_pad_rumbled"
     fn pad_detach() = "plat_test_pad_detach"
+    fn set_env(name: [u8], value: [u8]) -> bool = "plat_test_set_env"
     /// Instance, surface and devices through `vk_hooks`, in words.
     fn vulkan() -> std.ffi.CStr = "plat_test_vulkan"
 }

@@ -15,7 +15,7 @@ tools/parity/compare.py --skip gun build/parity/out/trace.txt build/mine.txt    
 tools/parity/compare.py --detail build/parity/out/detail.txt build/mine_detail.txt # "the same: 11147 values"
 ```
 
-`build.sh` needs the QuakeSpasm source (`QS=<folder>`, by default `build/quakespasm`) and the OpenGL headers. It
+`build.sh` needs the QuakeSpasm source (`tools/deps/quakespasm.sh` gets it, `QS=<folder>` names another place) and the OpenGL headers. It
 copies the source and changes the copy with `quakespasm.patch`. The results do not depend on the compiler: gcc `-O0`, gcc `-O2` and
 clang `-O3` give the same traces for all nine plays, and the address and undefined behaviour sanitizers find nothing in them (shifts
 and misaligned reads were not checked).

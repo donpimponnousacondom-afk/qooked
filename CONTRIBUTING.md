@@ -9,7 +9,7 @@ Thank you for looking. The most useful help right now:
 
 ## Report a problem
 
-Open an [issue](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose). Start the game with `-condebug`, make it go wrong once more, and add the file `qconsole.log` from `~/.local/share/qooked/id1`. If the program ends with a line that begins with `blood trap:`, that line is the most important one.
+Open an [issue](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose). Start the game with `-condebug`, make it go wrong once more, and add the file `qconsole.log` from the folder `player/id1` beside the program. If the program ends with a line that begins with `blood trap:`, that line is the most important one.
 
 Holes in security do not belong in an issue. [SECURITY.md](SECURITY.md) says where they go.
 
@@ -18,14 +18,14 @@ Holes in security do not belong in an issue. [SECURITY.md](SECURITY.md) says whe
 1. Set up your computer as in [docs/development.md](docs/development.md). It also explains how to add a setting, a command or a pass of the renderer.
 2. For anything bigger than a fix, open an issue first and say what you have in mind.
 3. Make a branch from `main` and keep the change small. One pull request, one thing.
-4. Run what CI runs:
+4. Run the checks. Nobody else does it for you: GitHub only keeps the source here.
 
    ```sh
-   blood check
-   tools/ci/tests.sh server          # the group that your change touches
-   blood build qooked.headless.main --release -o build/headless
-   tools/parity/check.py build/headless
+   tools/check.sh types test-server parity     # while you work: what your change touches
+   tools/check.sh                              # before you send it: everything, about ten minutes with 12 threads
    ```
+
+   Put the last lines into your pull request. If your computer cannot do all of it, say what you left out, and we run it.
 
 5. Add a line to [CHANGELOG.md](CHANGELOG.md) if players will notice.
 

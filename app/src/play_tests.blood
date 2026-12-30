@@ -29,7 +29,6 @@ layer Script(move events: Vec<plat.HostEvent>, i: plat.HostInfo, p: plat.PadStat
     fn set_vsync(_vsync: i32) {}
     fn clipboard() -> str { "pasted é" }
     fn set_clipboard(_text: str) {}
-    fn save_dir(_org: str, _app: str) -> str { "" }
     fn program_dir() -> str { "" }
     fn drivers() -> str { "none/none" }
 }
@@ -403,7 +402,6 @@ layer Moody: plat.Host, Desktop {
     fn set_vsync(_vsync: i32) {}
     fn clipboard() -> str { "" }
     fn set_clipboard(_text: str) {}
-    fn save_dir(_org: str, _app: str) -> str { "" }
     fn program_dir() -> str { "" }
     fn drivers() -> str { std.sync.Shared.with_mutex<Invented, str>(state, |mut s: Invented| -> str { match s.mood { .AtOnce => "windows/none", .Wayland => "wayland/none", _ => "x11/none" } }) }
 }
