@@ -27,6 +27,6 @@ grep -qE '^SizeOfStackReserve[[:space:]]+0*1000000$' <<< "$about" || fail "its s
 grep -qE 'HIGH_ENTROPY_VA|DYNAMIC_BASE' <<< "$about" || fail "it always lies at the same address in memory"
 # A part of the manifest that Blood puts in.
 LC_ALL=C grep -aq '>PerMonitorV2<' "$1" || fail "on a screen with large letters Windows would blow up its picture"
-paths=$(LC_ALL=C grep -aoE '/(home|root|Users|var/tmp)/[A-Za-z0-9_.-]+' "$1" | grep -vx /root/steamapps | sort -u | sed -n 1,5p | xargs || true)
+paths=$(LC_ALL=C grep -aoE '(^|[^A-Za-z0-9_./-])/(home|root|Users|var|tmp)/[A-Za-z0-9_./-]+' "$1" | sed 's|^[^/]||' | grep -vx /root/steamapps | sort -u | sed -n 1,5p | xargs || true)
 [ -z "$paths" ] || fail "it names folders of the computer that built it: $paths"
 [ "$bad" = 0 ]
