@@ -176,7 +176,7 @@ priv fn manual_text(cx: q.Ctx, u: Ui, page: i32) -> (str, Vec<str>) {
             "Dark: Options, Video, Brightness."
             "Small letters: Options, Video, Menu size, a larger number."
             "Dizzy: Options, Graphics, Motion blur, and Options, Game, View bob and View roll."
-            "Broken: tell us what you did and what the console says. The command condump writes that into a file and says where."
+            "Broken: tell us what you did, and send us the file qooked.log. It lies beside the folder of your settings, and says what your computer is and what happened."
             "github.com/donpimponnousacondom-afk/ qooked/issues"
         ])
         _ => ("WHO COOKED THIS", [

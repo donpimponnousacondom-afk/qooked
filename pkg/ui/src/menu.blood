@@ -564,7 +564,7 @@ priv fn saves_draw(mut cx: q.Ctx, mut u: Ui, mut out: Vec<q.Quad>, k: Canvas, ti
     if at(u).to_u64() >= lines { put_at(mut u, lines.to_i32() - 1) }
     // One line more fits if all begin right under the title.
     let top: f32 = if lines > RESCUED { 26.0 } else { 32.0 }
-    shade_strip(u, mut out, k, 28.0, 168.0)
+    shade_strip(u, mut out, k, top - 4.0, 8.0 * lines.to_f32() + 8.0)
     m_title(mut cx, mut u, mut out, k, title, 0.0)
     for i in 0..lines {
         let y: f32 = top + 8.0 * i.to_f32()

@@ -7,10 +7,20 @@ What changed, for people who play Qooked and for those who build on it. The form
 ### Added
 
 - New skins for the weapons in your hand and for the dog, several times finer than the old ones. They were made from the old pictures with an image model and fitted by scripts. `r_newtextures 0` shows the old ones again.
+- Linux: `qooked.log`, as on Windows, and `server.log` for a server. They have the text of the console from the start on, and those of the start before stay as `qooked.previous.log` and `server.previous.log`.
+- The log says what a report needs: the version, the system, the processor and the memory, the graphics card with its driver, the screens, every setting that you have changed, and how long each map took to load. Instead of the name of your home folder it says `~`.
+- When the graphics card gives up while you play alone, your game is saved as "rescue". The page Load has a line of its own for it.
+- `-trail`: if the graphics card gives up, the log names the command that it was busy with. For hunting such faults; it costs speed.
+
+### Changed
+
+- A graphics card that stops answering has more time to come back: Qooked asks for up to 15 seconds, and its window answers meanwhile. A game with others goes on without a picture. The third time within a minute Qooked ends with a message that says what happened, where your saved game is, and which file belongs into a report. Before, it said that the card needs Vulkan 1.3, or tried again without end.
 
 ### Fixed
 
 - The chainsaw no longer takes the graphics driver down with it on AMD cards. Where its running chain lay beside a puff of smoke, the driver's own code for that effect read from a wild address.
+- Windows: `qooked.log` was nearly empty when the game was started with a double click on Windows 11. Now it is as full as after any other start, and each line is on the disk at once.
+- Windows: after a crash the game says so again, and where the log is. Before, it was just gone.
 
 ## [0.3.0-alpha.10] - 2026-12-25
 

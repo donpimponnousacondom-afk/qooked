@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_vulkan.h>
+#include <signal.h>
 #include <time.h>
 #include "plat.h"
 
@@ -296,6 +297,9 @@ bool plat_alert(const uint8_t *title, size_t title_len, const uint8_t *text, siz
     char t[256], m[4096];
 #ifdef _WIN32
     if (!plat_attended()) return false;
+#else
+    /* While its window is open SDL listens for these and asks the game to end, but that does nothing any more. */
+    signal(SIGINT, SIG_DFL), signal(SIGTERM, SIG_DFL);
 #endif
     /* A window that is still there has nothing to show any more, and on the whole screen it would hide the message. */
     if (g.win) SDL_HideWindow(g.win);

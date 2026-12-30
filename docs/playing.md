@@ -38,7 +38,7 @@ It is for trying, and only for Windows 11. Take the file of the [latest release]
 
 This page is written for Linux, but most of it holds for Windows too. What differs:
 
-- Settings, saved games and pictures lie in `%APPDATA%\qooked`. The file `qooked.log` beside them has the text of the console, also without `-condebug`, and `server.log` that of a [server](#a-server-without-a-picture).
+- Settings, saved games, pictures and [logs](#saved-games-demos-and-pictures) lie in `%APPDATA%\qooked`.
 - `measure.bat` does what `--measure` does, and opens the folder with the report.
 - The processor needs AVX2.
 - Of Steam it finds only the usual folders on drive C. For any other copy of Quake use `-basedir`.
@@ -407,7 +407,9 @@ QuakeSpasm and other programs that speak Quake's own protocol (15), FitzQuake's 
 
 It needs no graphics card and no desktop. Commands come from the terminal: `status`, `say hello`, `changelevel lqdm2`, `kick NAME`. `quit` or Ctrl+C ends it and says goodbye to the players. If you start it with `nohup`, it goes on when its terminal is closed. If the port is in use, it says so and ends.
 
-On Windows it opens a window for its text and your commands, whether a terminal, a `.bat` file or a shortcut starts it. Close that window and the server ends, as with `quit`; it also says goodbye when you sign out of Windows. What it said stays in `%APPDATA%\qooked\server.log`, and what the server before said in `server.previous.log`. A second server at the same time writes `server-2.log`. You can lead its text into a file as well (in PowerShell with `| Out-File server.txt`, because `>` leaves the file empty there), and commands may come from one. Only when another program reads the text and gives the commands does no window open: `quit` ends that server, or `taskkill /PID` with its number.
+What it said stays in [`server.log`](#saved-games-demos-and-pictures), and what the server before said in `server.previous.log`. A second server at the same time writes `server-2.log`.
+
+On Windows it opens a window for its text and your commands, whether a terminal, a `.bat` file or a shortcut starts it. Close that window and the server ends, as with `quit`; it also says goodbye when you sign out of Windows. You can lead its text into a file as well (in PowerShell with `| Out-File server.txt`, because `>` leaves the file empty there), and commands may come from one. Only when another program reads the text and gives the commands does no window open: `quit` ends that server, or `taskkill /PID` with its number.
 
 Without `+map` it takes the map `start`. For a game against the monsters:
 
@@ -435,7 +437,16 @@ All of it lies in `~/.local/share/qooked/id1`, for a mod in the folder with its 
 | `condump.txt`, `qconsole.log` | the text of the console: what `condump` wrote, or all of it if you started with `-condebug` |
 | `bench.txt`, `measure/` | the last report of `--bench`, and what `--measure` found |
 
-Two files lie one folder higher, because all games share them: `history.txt`, what you typed in the console, and `shaders.bin`, which makes the next start faster. You may delete both.
+Some files lie one folder higher, because all games share them. You may delete them:
+
+| File | |
+|---|---|
+| `qooked.log` | what the program said since its last start, and what we need to know when something goes wrong: version, computer, graphics card, settings. `qooked.previous.log` is that of the start before |
+| `server.log` | the same for a [server](#a-server-without-a-picture) |
+| `history.txt` | what you typed in the console |
+| `shaders.bin` | makes the next start faster |
+
+When the graphics card stops answering while you play alone, Qooked saves your game as `rescue`. The page Load shows it below the 20 places; `load rescue` in the console does the same.
 
 If you have set `XDG_DATA_HOME`, that takes the place of `~/.local/share`. Qooked writes nowhere else. Saved games that another Quake left in the folder of the game show up in the menu too.
 
@@ -482,12 +493,14 @@ Mods for QuakeSpasm that need its extensions should work: more entities, big map
 | `+command` | what follows is a line for the console, up to the next `+` or `-`: `+map lq_e1m1 +fov 100` |
 | `--bench [DEMO]` | measures the speed, see below |
 | `--measure [DEMO]` | measures it at every level of quality, see below |
+| `-trail` | when [the graphics card stops answering](#when-it-does-not-work), the log says at which command. Costs speed |
 | `--validate` | for developers: the validation layer checks how Qooked uses Vulkan |
+| `--lose S` | for developers: pretends after S seconds that the graphics card stops answering |
 | `--help`, `--version` | |
 
 Two variables help packages and scripts: `QOOKED_DATA` names the folder of the game data, `QOOKED_ASSETS` that of Qooked's own files when they do not lie beside the program.
 
-The program ends with 0 when all was well, 1 when the game could not go on (no window, no Vulkan), 2 for a wrong option and 3 without game data.
+The program ends with 0 when all was well, 1 when the game could not go on (no window, no Vulkan, a graphics card that stopped answering), 2 for a wrong option and 3 without game data.
 
 **How fast is it?** `./qooked --bench` plays LibreQuake's three demos without a limit, then prints frames per second, the slowest hundredth, and the time of every part of the picture. `./qooked --bench demo1 -fullscreen +r_quality 3` measures one of them your way. Your settings stay as they are.
 
@@ -499,4 +512,5 @@ The program ends with 0 when all was well, 1 when the game could not go on (no w
 - **It says something about Vulkan:** install the Vulkan driver of your card (package `mesa-vulkan-drivers`, `vulkan-radeon`, `vulkan-intel` or `nvidia-utils`, depending on the distribution). The program `vulkaninfo` tells whether it works and which version it has; you need 1.3.
 - **There are two graphics cards.** Qooked takes the one that is not built into the processor, and names it in the console at the start. `./qooked -gpu 2` takes the second one.
 - **It is too slow:** choose a lower quality under Options, Graphics. A smaller "Render scale" there helps most at high resolutions. `./qooked --bench` shows what takes the time.
-- **It ends with `blood trap:`** or does something odd: that is our fault. Start with `-condebug`, make it happen again and [send us the text](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose).
+- **"The graphics card stopped answering":** its driver gave up. Qooked opens the card again and goes on, but the third time within a minute it ends, and so it does when the driver does not come back within 15 seconds. If you played alone, your game is saved as [`rescue`](#saved-games-demos-and-pictures). Try a lower quality or the newest driver, and please send us the log: this should not happen. If it happens again and again, one more start with `-trail` tells us much more.
+- **It ends with `blood trap:` or "Qooked crashed"**, or does something odd: that is our fault. [Send us `qooked.log`](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose), or `server.log` if it was a server. [They lie](#saved-games-demos-and-pictures) beside the folder with your settings. After the next start it is `qooked.previous.log`. The name of your home folder is not in it, but the address of a server that you joined is, and what the players said.
