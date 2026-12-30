@@ -25,8 +25,9 @@ void main() {
   }
   Drawn d = drawn_surface();
 #ifdef HOLES
-  if ((d.kind == KIND_FENCE || (flags & INST_FENCE) != 0) && d.s.opacity < 0.5) discard;
-  if (d.inst.alpha < 0.999 && d.inst.alpha <= blue(ivec2(gl_FragCoord.xy), 7u).x) discard;
+  // One `discard`, and no image is looked up after it: see fx_saw.frag.
+  float chance = d.inst.alpha < 0.999 ? blue(ivec2(gl_FragCoord.xy), 7u).x : -1.0;
+  if (((d.kind == KIND_FENCE || (flags & INST_FENCE) != 0) && d.s.opacity < 0.5) || d.inst.alpha <= chance) discard;
 #endif
   float viewz = dot(in_pos - F.eye, F.fwd);
   out_albedo = vec4(to_display(d.s.albedo), d.s.cavity);

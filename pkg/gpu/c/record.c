@@ -74,6 +74,7 @@ void qvk_barrier(void) {
 static bool set(VkCommandBuffer cmd, uint32_t pipe, bool raster, const uint32_t *push, size_t n) {
     VkPipeline p = gk_pipe(pipe, raster);
     if (!p) return false;
+    trail_bound(pipe, raster);
     if (n * 4 > MAX_PUSH) return gk_fail("push constants of %zu bytes, at most %d fit", n * 4, MAX_PUSH) != 0;
     if (g.bound[raster] != p) {
         vk.CmdBindPipeline(cmd, raster ? VK_PIPELINE_BIND_POINT_GRAPHICS : VK_PIPELINE_BIND_POINT_COMPUTE, p);
@@ -199,6 +200,7 @@ void qvk_draw_indexed_indirect(uint32_t pipe, const uint32_t *push, size_t n, ui
 }
 
 void qvk_label(const uint8_t *name, size_t n) {
+    if (trail_label(name, n)) return;
     if (!g.debug_utils || !vk.CmdInsertDebugUtilsLabelEXT) return;
     VkCommandBuffer cmd = gk_cmd();
     if (!cmd) return;

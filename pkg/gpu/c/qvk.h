@@ -52,7 +52,7 @@
     X(SetHdrMetadataEXT) X(CmdInsertDebugUtilsLabelEXT) X(CreateAccelerationStructureKHR) X(DestroyAccelerationStructureKHR) \
     X(GetAccelerationStructureBuildSizesKHR) X(GetAccelerationStructureDeviceAddressKHR) X(CmdBuildAccelerationStructuresKHR) \
     X(CmdCopyAccelerationStructureKHR) X(CmdWriteAccelerationStructuresPropertiesKHR) \
-    X(GetPipelineExecutablePropertiesKHR) X(GetPipelineExecutableStatisticsKHR)
+    X(GetPipelineExecutablePropertiesKHR) X(GetPipelineExecutableStatisticsKHR) X(CmdWriteBufferMarkerAMD) X(GetDeviceFaultInfoEXT)
 
 struct Funcs {
 #define X(n) PFN_vk##n n;
@@ -110,6 +110,7 @@ typedef struct {
 typedef struct { uint64_t id, lo, hi; bool write; } Xfer;
 
 struct Gpu {
+    bool has_marks, has_faults;
     bool up, lost, careful, validating, debug_utils, rt, posfetch, hdr_meta, bc, dry, stats;
     void *lib;
     struct QvkHooks hooks;
@@ -171,6 +172,13 @@ uint32_t gk_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /*
 bool gk_ok(VkResult r, const char *what);                                      /* false and an error unless VK_SUCCESS */
 const char *gk_result(VkResult r);
 bool gk_grow(void *list, uint32_t *cap, uint32_t need, size_t size); /* list: address of the pointer */
+
+/* trail.c: for finding the command that a card died in, only with QOOKED_TRAIL */
+bool trail_on(void);
+int trail_patience(void); /* so often the card may be asked again whether it is back */
+void trail_open(void), trail(const char *fmt, ...) __attribute__((format(printf, 1, 2))), trail_dead(const char *why), trail_device(bool marks, bool faults);
+void trail_quit(void), trail_frame(void), trail_bound(uint32_t pipe, bool raster);
+bool trail_label(const uint8_t *text, size_t n);
 
 /* memory.c */
 void qvk_buf_fill(uint32_t h, uint64_t at, uint64_t size, uint32_t value);

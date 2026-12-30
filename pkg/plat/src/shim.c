@@ -537,7 +537,15 @@ float plat_audio_gain(void) { return g.audio ? SDL_GetAudioStreamGain(g.audio) :
 /* The player's folder for saves, made if missing, with a separator at the end. */
 const char *plat_save_dir(const uint8_t *org, size_t org_len, const uint8_t *app, size_t app_len) {
     char o[128], a[128];
+#ifdef _WIN32
+    /* Everything stays in the folder of the game. */
+    char *dir = NULL;
+    (void)zstr(o, sizeof o, org, org_len);
+    if (SDL_GetBasePath()) SDL_asprintf(&dir, "%splayer\\%s\\", SDL_GetBasePath(), zstr(a, sizeof a, app, app_len));
+    if (dir) SDL_CreateDirectory(dir);
+#else
     char *dir = SDL_GetPrefPath(zstr(o, sizeof o, org, org_len), zstr(a, sizeof a, app, app_len));
+#endif
     if (!dir) {
         fail("save folder");
         return NULL;

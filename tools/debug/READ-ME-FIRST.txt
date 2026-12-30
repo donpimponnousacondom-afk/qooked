@@ -1,0 +1,8 @@
+Qooked, a version that tests itself. It is only for finding the fault with the chainsaw.
+
+1. Unpack the whole zip into one folder.
+2. Double click  saw-test.bat . If Windows warns you: "More info", then "Run anyway".
+3. Wait about three minutes. The game starts nine times by itself. Leave it alone.
+4. Send the file  qooked-debug.zip  that lies in this folder afterwards.
+
+Everything is written into this folder and nowhere else. Delete the folder and nothing is left.

@@ -47,7 +47,10 @@ static HANDLE log_file = INVALID_HANDLE_VALUE;
 static HANDLE open_log(const char *name) {
     char path[1024];
     WCHAR now[1024], before[1024];
-    char *dir = SDL_GetPrefPath("", "qooked");
+    /* Everything stays in the folder of the game. */
+    char *dir = NULL;
+    SDL_asprintf(&dir, "%splayer\\qooked\\", SDL_GetBasePath() ? SDL_GetBasePath() : "");
+    if (dir) SDL_CreateDirectory(dir);
     HANDLE h = INVALID_HANDLE_VALUE;
     SDL_strlcpy(log_name, name, sizeof log_name);
     for (int i = 2; dir && h == INVALID_HANDLE_VALUE && i < 10; i++) {
@@ -174,7 +177,7 @@ static bool on_a_desktop(void) {
 static bool unattended;
 
 /* Whether somebody can click a message away. Behind a server whose text is led elsewhere there may be a program that waits for its end. */
-bool plat_attended(void) { return !unattended && on_a_desktop(); }
+bool plat_attended(void) { return !unattended && !getenv("QOOKED_TRAIL") && on_a_desktop(); }
 
 static void before_server(void) {
     HANDLE out = led(STD_OUTPUT_HANDLE), errors = led(STD_ERROR_HANDLE);

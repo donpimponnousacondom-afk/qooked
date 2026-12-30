@@ -18,6 +18,8 @@ pub struct Config {
 }
 
 pub struct Renderer {
+    dbg_gun: str = ""
+    dbg_left: u32 = 0
     pub info: gpu.Info = gpu.Info {}
     pub cfg: Config = Config {}
     pub sh: Shaders = Shaders {}
@@ -73,6 +75,12 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
     if st != gpu.FRAME_OK { return st }
 
     r.fr.screen = r.info.swap_hdr
+    let gun: str = if sc.gun is .Some(e) { if e.model.to_u64() < models.list.len() { models.list[e.model].name.clone() } else { "?" } } else { "none" }
+    if gun != r.dbg_gun {
+        gpu.Vk.label(std.bytes.of_str("gun $gun, dbg_saw ${cx.cv.i(.DbgSaw)}, r_newtextures ${cx.cv.i(.RNewtextures)}, quality ${cx.cv.i(.RQuality)}, picture $w x $h"))
+        r.dbg_gun = gun
+        r.dbg_left = 40
+    }
     r.geo.begin(mut cx, mut r.fr, sc, w, h)?
     if r.fr.cut_size {
         r.geo.resize(mut cx, mut r.fr)?
@@ -125,6 +133,10 @@ pub fn Renderer.frame(mut r: Renderer, mut cx: q.Ctx, models: model.Models, sc: 
         r.lights.update(mut cx, mut r.fr, sc)?
         r.fx.update(mut cx, mut r.fr, models, sc, mut r.mats)?
         r.mats.flush()
+        if r.dbg_left > 0 {
+            r.dbg_left -= 1
+            gpu.Vk.label(std.bytes.of_str("  hot air ${r.fx.heats}, effects ${r.fx.sorted.len()}, lights ${sc.lights.len()}, things ${r.geo.insts.len()}, corners ${r.geo.dyn_used}, drawn at ${r.fr.d.size[0]} x ${r.fr.d.size[1]}, saws ${sc.saws.len()}"))
+        }
         r.fr.d.materials = if r.mats.buf == 0 { 0 } else { gpu.Vk.buf_addr(r.mats.buf) }
         r.fr.d.tex_now = if r.mats.now == 0 { 0 } else { gpu.Vk.buf_addr(r.mats.now) }
         r.fog.look(cx, mut r.fr)

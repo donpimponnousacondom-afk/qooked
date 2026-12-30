@@ -54,6 +54,8 @@ pub struct Effects {
     /// Light of the map around things that fly, by place, for a tenth of a second.
     pub marks: FxMarks = FxMarks {}
     pub saw: FxSaw = FxSaw {}
+    pub dbg: i32 = 0
+    pub copied: bool = false
     pub still: Map<u64, u32> = Map.new()
     pub still_until: f64 = 0.0
 }
@@ -105,6 +107,7 @@ pub fn Effects.update(mut e: Effects, mut cx: q.Ctx, mut fr: Frame, models: mode
         e.still.clear()
         e.still_until = sc.time + 0.1
     }
+    e.dbg = cx.cv.i(.DbgSaw)
     if cx.cv.on(.RDrawparticles) { e.add_particles(sc) }
     e.add_things(mut cx, mut fr, models, sc, mut mats)?
     e.add_saws(models, sc)
@@ -192,8 +195,10 @@ pub fn Effects.draw(mut e: Effects, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Po
             if e.copy != 0 { gpu.Vk.img_free(e.copy) }
             e.copy = new_image(fr.d.size[0], fr.d.size[1], gpu.FMT_RGBA16F, RW)?
             e.copy_size = fr.d.size
+            e.copied = false
         }
-        gpu.Vk.img_copy(fr.d.img.hdr, e.copy)
+        if e.dbg & 32 == 0 || !e.copied { gpu.Vk.img_copy(fr.d.img.hdr, e.copy) }
+        e.copied = true
     }
     let at: u64 = gpu.Vk.buf_addr(e.buf) + gpu.Vk.frame_index().to_u64() * FX_MAX * FX_BYTES
     let p: Vec<u32> = push(fr, [gpu.lo(at), gpu.hi(at), e.noise, e.copy])
@@ -207,7 +212,7 @@ pub fn Effects.draw(mut e: Effects, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Po
         let pipe: u32 = e.pipe_of(e.sorted[first].kind)
         let end: u64 = first + 1
         while end < e.sorted.len() && e.pipe_of(e.sorted[end].kind) == pipe { end += 1 }
-        gpu.Vk.draw(pipe, p, (end - first).to_u32() * 6, 1, first.to_u32() * 6, 0)
+        if !(e.dbg & 16 != 0 && pipe == e.heat_pipe) { gpu.Vk.draw(pipe, p, (end - first).to_u32() * 6, 1, first.to_u32() * 6, 0) }
         first = end
     }
     gpu.Vk.pass_end()

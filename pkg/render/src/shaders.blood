@@ -29,6 +29,7 @@ pub fn Shaders.compute(mut sh: Shaders, cx: q.Ctx, name: str) -> u32 needs { gpu
     let code: Vec<u32> = sh.code(cx, name)?
     let pipe: u32 = gpu.Vk.compute_new(code.view_of())
     if pipe == 0 { fail RenderError { why: "$name: ${gpu.error_text()}" } }
+    gpu.Vk.label(std.bytes.of_str("pipe $pipe $name"))
     sh.made.insert(name.clone(), pipe)
     sh.all.push((name.clone(), pipe))
     pipe
@@ -40,6 +41,7 @@ pub fn Shaders.raster(mut sh: Shaders, cx: q.Ctx, desc: gpu.RasterDesc, vs: str,
     let f: Vec<u32> = sh.code(cx, fs)?
     let pipe: u32 = gpu.Vk.raster_new(desc, v.view_of(), f.view_of())
     if pipe == 0 { fail RenderError { why: "$vs, $fs: ${gpu.error_text()}" } }
+    gpu.Vk.label(std.bytes.of_str("pipe $pipe $fs"))
     sh.all.push(("$vs $fs", pipe))
     pipe
 }

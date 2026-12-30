@@ -209,6 +209,7 @@ priv fn saw_lights(cx: q.Ctx, c: Client, saws: [q.Saw], mut out: Vec<q.DynLight>
     if !cx.cv.on(.RDynamic) { return }
     let time: f64 = c.st.time
     for i in 0..saws.len() {
+        if cx.cv.i(.DbgSaw) & 8 != 0 { break }
         let s: q.Saw = saws[i]
         let id: u32 = 610000 + s.id * 4
         let own: bool = s.id.to_i64() == c.st.viewentity.to_i64()

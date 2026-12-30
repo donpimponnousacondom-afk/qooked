@@ -21,6 +21,7 @@ uint32_t gk_fail(const char *fmt, ...) {
     vsnprintf(g.error, sizeof g.error, fmt, ap);
     va_end(ap);
     g.errors++;
+    trail("fault: %s", g.error);
     return 0;
 }
 
@@ -49,6 +50,7 @@ bool gk_ok(VkResult r, const char *what) {
     const char *t = gk_result(r);
     if (t) gk_fail("%s: %s", what, t);
     else gk_fail("%s: VkResult %d", what, (int)r);
+    if (r == VK_ERROR_DEVICE_LOST) trail_dead(what);
     return false;
 }
 
@@ -178,7 +180,7 @@ typedef struct {
     VkPhysicalDeviceAccelerationStructureFeaturesKHR as;
     VkPhysicalDeviceRayQueryFeaturesKHR rq;
     VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR pf;
-    bool ext_as, ext_pf, ext_swap, ext_hdr, ext_stats;
+    bool ext_as, ext_pf, ext_swap, ext_hdr, ext_stats, ext_mark, ext_fault;
     uint32_t family;
     int score;
     char missing[160], name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
@@ -218,6 +220,7 @@ static void probe(VkPhysicalDevice d, Probe *p) {
     p->ext_as = has_ext(e, n, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && has_ext(e, n, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
                 has_ext(e, n, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
     p->ext_stats = has_ext(e, n, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+    p->ext_mark = has_ext(e, n, VK_AMD_BUFFER_MARKER_EXTENSION_NAME), p->ext_fault = has_ext(e, n, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
     p->ext_pf = p->ext_as && has_ext(e, n, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
     free(e);
     chain(p, p->ext_as, p->ext_pf);
@@ -325,8 +328,11 @@ static bool make_device(const Config *c) {
     w.as.accelerationStructure = w.as.descriptorBindingAccelerationStructureUpdateAfterBind = VK_TRUE;
     w.rq.rayQuery = w.pf.rayTracingPositionFetch = VK_TRUE;
 
-    const char *ext[10];
+    const char *ext[14];
     uint32_t next = 0;
+    bool marks = trail_on() && p.ext_mark, faults = trail_on() && p.ext_fault;
+    if (marks) ext[next++] = VK_AMD_BUFFER_MARKER_EXTENSION_NAME;
+    if (faults) ext[next++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
     if (g.window) ext[next++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     if (g.hdr_meta) ext[next++] = VK_EXT_HDR_METADATA_EXTENSION_NAME;
     if (g.rt) {
@@ -339,9 +345,11 @@ static bool make_device(const Config *c) {
                                                                    .pNext = &w.f, .pipelineExecutableInfo = VK_TRUE };
     g.stats = c->dry && p.ext_stats;
     if (g.stats) ext[next++] = VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
+    VkPhysicalDeviceFaultFeaturesEXT df = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, .pNext = &w.f, .deviceFault = VK_TRUE };
+    g.has_marks = marks, g.has_faults = faults;
     float prio = 1;
     VkDeviceQueueCreateInfo qi = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g.family, .queueCount = 1, .pQueuePriorities = &prio };
-    VkDeviceCreateInfo di = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = g.stats ? (const void *)&pe : &w.f, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi,
+    VkDeviceCreateInfo di = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = g.stats ? (const void *)&pe : faults ? (const void *)&df : &w.f, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi,
                               .enabledExtensionCount = next, .ppEnabledExtensionNames = ext };
     if (!gk_ok(vk.CreateDevice(g.phys, &di, NULL, &g.dev), "vkCreateDevice")) return false;
 #define X(n) vk.n = (PFN_vk##n)vk.GetDeviceProcAddr(g.dev, "vk" #n); if (!vk.n) return gk_fail("the driver has no vk" #n) != 0;
@@ -408,6 +416,7 @@ void qvk_layer_path(const uint8_t *folder, size_t n) {
 void qvk_quit(void) {
     if (g.dev) {
         vk.DeviceWaitIdle(g.dev);
+        trail_quit();
         gk_accel_quit();
         gk_image_quit();
         gk_frames_quit();
@@ -427,7 +436,7 @@ void qvk_quit(void) {
     g.errors = old.errors, g.messages = old.messages;
 }
 
-uint32_t qvk_init(const Config *c, Info *info) {
+static uint32_t init(const Config *c, Info *info) {
     if (g.up) { gk_fail("init was called twice"); return 1; }
     memset(&g, 0, sizeof g);
     if (c->hooks > 1) memcpy(&g.hooks, (const void *)(uintptr_t)c->hooks, sizeof g.hooks);
@@ -450,13 +459,29 @@ uint32_t qvk_init(const Config *c, Info *info) {
         else memcpy(&g.surface, &s, sizeof g.surface);
     }
     ok = ok && make_device(c);
-    if (ok) describe();
+    if (ok) describe(), trail_device(g.has_marks, g.has_faults);
     ok = ok && gk_pipes_init() && gk_frames_init() && gk_image_init();
     g.up = ok; /* a swapchain may need images and pipelines */
     if (ok && g.window) ok = gk_swap_make(c->width, c->height);
     if (!ok) { qvk_quit(); return 1; }
     *info = g.info;
     return 0;
+}
+
+uint32_t qvk_init(const Config *c, Info *info) {
+    trail_open();
+    uint32_t bad = init(c, info);
+    /* After a crash the driver needs a while until it answers again. */
+    for (int i = 0; bad && i < trail_patience(); i++) {
+#ifdef _WIN32
+        Sleep(2000);
+#else
+        break;
+#endif
+        trail("another try to open the card, number %d", i + 2);
+        bad = init(c, info);
+    }
+    return bad;
 }
 
 uint32_t qvk_resize(uint32_t w, uint32_t h, uint32_t vsync, uint32_t hdr, Info *info) {

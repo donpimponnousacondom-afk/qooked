@@ -408,6 +408,7 @@ priv fn Desk.picture(mut d: Desk, now: u64, shots: Vec<str>) needs { std.sys.Fs,
         }
     }
     if st == gpu.FRAME_LOST {
+        if d.g.cx.cv.i(.DbgSaw) & 256 != 0 { fail Broken { why: "The graphics card gave up: ${gpu.error_text()}" } }
         d.lost += 1
         if d.lost > 3 { fail Broken { why: "The graphics card was lost again and again.\n${gpu.error_text()}" } }
         d.restart_renderer()?

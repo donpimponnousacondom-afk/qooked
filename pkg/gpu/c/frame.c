@@ -53,7 +53,7 @@ static bool wait_for(uint64_t value) {
     if (!value) return true;
     VkSemaphoreWaitInfo wi = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &g.timeline, .pValues = &value };
     VkResult r = vk.WaitSemaphores(g.dev, &wi, patience(20));
-    if (r == VK_TIMEOUT) { g.lost = true; return gk_fail("the graphics device does not answer") != 0; }
+    if (r == VK_TIMEOUT) { g.lost = true; gk_fail("the graphics device does not answer"); trail_dead("no answer for 20 seconds"); return false; }
     return gk_ok(r, "vkWaitSemaphores");
 }
 
@@ -305,6 +305,7 @@ uint32_t qvk_frame_end(uint32_t img) {
     s->timed = s->queries != VK_NULL_HANDLE;
     if (!submit(s, g.window)) return FRAME_LOST;
     g.cur = (g.cur + 1) % g.nslots;
+    trail_frame();
     if (!g.window) return FRAME_OK;
     VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &g.finished[g.image], .swapchainCount = 1,
                             .pSwapchains = &g.swap, .pImageIndices = &g.image };
