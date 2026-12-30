@@ -23,7 +23,7 @@ To stop everything that runs under the limits at once: `sudo systemctl stop qook
 GitHub keeps the source, the pull requests and the releases. It compiles and tests nothing: the owner switched GitHub Actions off on 30 December 2026, after two days with more than 230 runs. Do not switch it on again, do not add or start workflows, and do not rent other computers for builds.
 
 - Both the Linux and the Windows version are compiled here. Blood does it with `--target windows-x64`, together with the headers and libraries of mingw-w64 and LLVM's linker. Wine starts the result, with Mesa's software driver for Vulkan.
-- Before a merge somebody runs `tools/check.sh` here: types, tests, the comparison with the C program, network games, real keys in a window, both programs. [docs/development.md](docs/development.md#everything-before-a-merge) explains it. Say in the pull request what was run and what it said.
+- Before a merge somebody runs `tools/check.sh` here: types, tests, the comparison with the C program, network games, real keys in a window, the version for Windows with Wine. [docs/development.md](docs/development.md#everything-before-a-merge) explains it. Say in the pull request what was run and what it said.
 - `tools/release/make.sh` builds a release for both systems and tries it. [docs/releasing.md](docs/releasing.md) has the whole way.
 
 ## Leave nothing behind on a player's computer

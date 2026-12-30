@@ -116,7 +116,8 @@ WRONG    test-front        18 s   exit code 1, see out/check/test-front.log
 - **What is missing on your computer** it says before anything runs, with the package of Debian that has it. `tools/deps/all.sh check` fetches what no package has.
 - **The logs of the parts that went wrong** are in `out/check`, and what the parts keep: pictures of the game above all. Look at them, also when all is good.
 - **`-j 2`** runs two parts at a time. Without it there are as many as a third of your processors, and one for every 4 GB of free memory. With 12 threads everything takes about ten minutes. On a computer that others use too: `CAP_MB=12000 CAP_TASKS=2000 tools/heavy tools/check.sh -j 2`.
-- **Nothing gets lost.** The names of the tests, of the plays with real keys and of the network games come from the scripts that run them, so a new one is in a part by itself.
+- **The version for Windows** is built as well, and the parts that begin with `wine` [play it](#the-version-for-windows). Without Wine: `tools/check.sh -x wine`, and say so in the pull request.
+- **Nothing gets lost.** The names of the tests, of the plays with real keys, of the trials with Wine and of the network games come from the scripts that run them, so a new one is in a part by itself.
 - **Everything is compiled anew**, each part for itself, because of the bug above.
 - **`music`** runs only by name: `tools/check.sh music`, after a change in `tools/music` or `assets/qooked/music`. It needs Rust and fetches its packages from crates.io.
 
@@ -135,7 +136,7 @@ export QOOKED_DATA=~/.cache/qooked/librequake/full
 tools/windows/wine.sh 60 dist/qooked.exe -window             # starts it for a minute with Wine, on a screen that nobody sees
 ```
 
-`tools/windows/try.sh ZIP OUT` plays with the finished zip, as [make.sh](releasing.md) makes it: real keys, the menu, saved games, two games side by side, a server, and the messages when something is missing. It keeps pictures of everything. Wine is not Windows, though, and the top of that script lists what does not show in it. For whoever has a computer with Windows, `tools/release/windows/try.ps1` does the same there, and more.
+`tools/windows/try.sh ZIP OUT` plays from the finished zip, as [make.sh](releasing.md) makes it, or from the unpacked folder: real keys, the menu, saved games, two games side by side, a server, and the messages when something is missing. It keeps pictures of everything. Each of its parts is also a part of `tools/check.sh`. Wine is not Windows, though, and the top of that script lists what does not show in it. For whoever has a computer with Windows, `tools/release/windows/try.ps1` does the same there, and more.
 
 The tests of the source code run on Linux only.
 

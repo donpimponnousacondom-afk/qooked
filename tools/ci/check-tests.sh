@@ -84,7 +84,18 @@ says 'sudo apt install tea$'
 says 'tools/deps/kettle\.sh'
 silent '^ok'
 
+check 0 -x sad -x child -x grandchild
+says '^Left out: sad child grandchild\.$'
+says '^ok +kind-a '
+silent 'WRONG|not run'
+check 1 -x sad child      # what somebody needs cannot be left out
+says '^WRONG +sad '
+check 0 -x kind-a kind
+says '^ok +kind-b '
+silent 'kind-a +'
+
 check 64 nobody
+check 64 -x nobody
 check 64 -j none
 tests=$((tests + 1))
 mkdir -p "$work/foreign"

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Everything that has to pass before a change goes into main, on this computer: types, scripts, shaders, C and QuakeC, all tests, the comparison
-# with the C program, network games with it, the game played with real keys in a window, pictures drawn by the processor, and both programs.
+# with the C program, network games with it, the game played with real keys in a window, the one for Windows with Wine, and pictures drawn by
+# the processor.
 #
-#   tools/check.sh [-j N] [-o FOLDER] [PART...]
+#   tools/check.sh [-j N] [-o FOLDER] [-x PART]... [PART...]
 #   tools/check.sh --list           the parts, and what each of them looks at
 #   tools/check.sh --do PART        one part alone, right here, with all that it says: for finding out what is wrong. What it needs, such as a
 #                                   program, has to be there from the last time
 #
 #   PART        its name, or the beginning of several: `test` means test-base, test-server and so on. Without one it runs all, except the few
 #               that --list marks with "by name". What a part needs, such as a program to be built, comes along by itself
+#   -x PART     not this one, or not those that begin so. The last line says that it was left out
 #   -j N        so many parts at the same time. By default a third of the processors, and one for every 4 GB of free memory
 #   -o FOLDER   for logs and pictures, by default out/check. It is emptied first. NAME.log is there only if the part NAME went wrong; the folder
 #               NAME holds what the part itself keeps, for example pictures. Look at them
@@ -40,7 +42,7 @@ part() { # NAME SECONDS "PARTS THAT IT NEEDS" "THINGS THAT IT NEEDS" "WHAT IT LO
 # `test-base` is done by do_test with the word base, `types` by do_types.
 for n in "${names[@]}"; do declare -F "do_${n%%-*}" > /dev/null || stop "nobody does the part $n"; done
 
-out=out/check jobs='' only='' wanted=()
+out=out/check jobs='' only='' wanted=() without=()
 while [ $# -gt 0 ]; do
   case $1 in
     -h | --help) usage; exit 0 ;;
@@ -51,6 +53,7 @@ while [ $# -gt 0 ]; do
     -j) jobs=${2:-}; [[ $jobs =~ ^[1-9][0-9]*$ ]] || stop "-j needs a number"; shift ;;
     -j*) jobs=${1#-j}; [[ $jobs =~ ^[1-9][0-9]*$ ]] || stop "-j needs a number" ;;
     -o) out=${2:-}; [ -n "$out" ] || stop "-o needs a folder"; shift ;;
+    -x) without+=("${2:-}"); shift ;;
     -*) stop "I do not know the option $1, see --help" ;;
     *) wanted+=("$1") ;;
   esac
@@ -83,13 +86,21 @@ choose() { # NAME WHY
   chosen[$1]=yes
   for n in ${needs[$1]}; do choose "$n" "$1"; done
 }
+unwanted() { # NAME
+  local w
+  for w in ${without[@]+"${without[@]}"}; do case $1 in "$w" | "$w"-*) return 0 ;; esac; done
+  return 1
+}
 for n in "${names[@]}"; do
-  if [ ${#wanted[@]} = 0 ] && [ -z "${extra[$n]}" ]; then choose "$n" check.sh; fi
+  if [ ${#wanted[@]} = 0 ] && [ -z "${extra[$n]}" ] && ! unwanted "$n"; then choose "$n" check.sh; fi
+done
+for w in ${wanted[@]+"${wanted[@]}"} ${without[@]+"${without[@]}"}; do
+  found=
+  for n in "${names[@]}"; do case $n in "$w" | "$w"-*) found=yes ;; esac; done
+  [ -n "$found" ] || stop "there is no part \"$w\", see --list"
 done
 for w in ${wanted[@]+"${wanted[@]}"}; do
-  found=
-  for n in "${names[@]}"; do case $n in "$w" | "$w"-*) choose "$n" "$w"; found=yes ;; esac; done
-  [ -n "$found" ] || stop "there is no part \"$w\", see --list"
+  for n in "${names[@]}"; do case $n in "$w" | "$w"-*) if ! unwanted "$n"; then choose "$n" "$w"; fi ;; esac; done
 done
 todo=()
 for n in "${names[@]}"; do if [ -n "${chosen[$n]:-}" ]; then todo+=("$n"); fi; done
@@ -197,6 +208,7 @@ for n in ${wrong[@]+"${wrong[@]}"}; do
   tail -n 25 "$out/$n.log"
 done
 echo
+[ ${#without[@]} = 0 ] || echo "Left out: ${without[*]}."
 if [ ${#wrong[@]} = 0 ]; then echo "All good: $(count $good), after $SECONDS seconds."; exit 0; fi
 echo "$good good, ${#wrong[@]} wrong (${wrong[*]}), ${#left[@]} not run, after $SECONDS seconds."
 exit 1
