@@ -143,6 +143,9 @@ With drawing and ray structures that would be 8 to 10 ms at `r_quality 2` and 12
 which took a fifth more than was calculated for the other card, the L4 spent twice as much on compose and post, which move many large images, and a third on fog. For comparison, Quake II RTX, which traces more rays for each pixel, reached 44 to 57 pictures
 a second at 1080p on that card in [a result that somebody uploaded](https://openbenchmarking.org/result/2311187-MVRK-RX6700X52).
 
+The same count for the new skins, when a map loads: the smallest chip of AMD that traces rays, the one in Ryzen 7000 processors with two compute units (`raphael_mendocino`, 2.2 GHz), needs
+0.02 s for a skin of 2048 x 2048, on a real one perhaps twice as much. All twelve together would be 0.25 to 0.5 s in one piece. Windows resets a card after two seconds. So each goes on its own.
+
 What costs most, and what would still help:
 
 1. **Bounces and mirrors at `r_quality 4`**: two rays for every pixel instead of one for four. Level 3 costs a third of it.

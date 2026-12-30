@@ -178,6 +178,12 @@ mean light between 1.1 and 2 times as much, at least 0.9 times as colourful, bla
 | 3 | full | 1 | half size, 1 ray | 0.55 | medium | 4x |
 | 4 | full | 2 | full size, 2 rays | 0.7 | large | 4x |
 
+New skins (`assets/qooked/textures/list.txt`, `r_newtextures`) are as large as their files, 2048 x 2048 at the most, and below level 2 four times as wide as the old
+ones. All of them together may take an eighth of the card's memory, `Info.memory_mb`. If that is too little they are half as wide and high, a quarter of the bytes, and
+so on: twelve skins take 736 MB at full size (on cards with 6 GB and more), 184 MB at half and 35 MB at a quarter. The console says what came of it when the first map
+loads. Materials are made in portions: one submission has no more pixels than one such skin (`AT_ONCE` in `materials_make.blood`), and the next one waits for it, so that the working images
+of one skin at a time are alive and not those of a dozen, 0.7 GB.
+
 `r_skyhdr NAME` puts the panorama `gfx/env/NAME.hdr` in the place of every map's sky (menu: Graphics, Sky); `0` draws the sky from the map's texture.
 `tools/get-skies.sh` fetches four: `moon`, `night_clouds`, `storm`, `dusk`. Its sun or moon becomes the map's sun with real shadows and is taken out of the cube,
 so that it counts once. The whole is as strong as the drawn sky and the map's sun were for a floor in the open, so rooms stay as the mapper lit them. The ground of

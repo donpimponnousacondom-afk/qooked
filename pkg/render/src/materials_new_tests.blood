@@ -1,0 +1,107 @@
+// New skins and the memory of the card: how large they get, and how they go to the card.
+namespace render
+
+/// The list of new pictures and the files that it names.
+fn new_files(mut cx: q.Ctx) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in std.sys.Fs.list("assets/qooked/textures")? { cx.files.add_file("textures/${f.name}", std.sys.Fs.read("assets/qooked/textures/${f.name}")?) }
+}
+
+test "all new skins together take at most an eighth of the card's memory" {
+    provide { std.sys.Host } {
+        let cx: q.Ctx = q.Ctx.new()
+        new_files(mut cx)?
+        let whole: u64 = 0
+        // What cards say that are sold with 16, 12, 8, 4, 3, 2 and 1 GB, and one that does not say.
+        for (mb, side) in [(0u32, 2048u32), (16303, 2048), (12288, 2048), (8188, 2048), (4096, 1024), (3072, 1024), (2048, 1024), (1024, 512), (256, 256)] {
+            let m: Materials = Materials { card_mb: mb }
+            m.read_new(mut cx)
+            let (many, bytes, widest) = m.new_skins_at(cx, m.new_side)
+            // The skin of the saw is 512 wide as it is, and no new one is smaller than the old.
+            assert many == 12 && m.new_side == side && widest <= std.num.max(side, 512) && widest > side * 3 / 4
+            if mb == 0 { whole = bytes }
+            // As large as without a limit, or as small as it has to be.
+            assert (side == 2048) == (bytes == whole) && (mb == 0 || bytes <= mb.to_u64() * 1_048_576 / 8)
+            if side < 2048 {
+                let (_, more, _) = m.new_skins_at(cx, side * 2)
+                assert more > mb.to_u64() * 1_048_576 / 8
+            }
+            // The console tells it once, not with every map.
+            let said: str = cx.take_out()
+            assert said.contains("12 new skins, up to $widest pixels wide") && (mb == 0) != said.contains("of the $mb MB")
+            m.read_new(mut cx)
+            assert cx.take_out() == ""
+        }
+        // The two lowest settings of quality ask for less by themselves.
+        let _ = cx.cv.set_name("r_quality", "1")
+        let m: Materials = Materials { card_mb: 16303 }
+        m.read_new(mut cx)
+        let (_, bytes, _) = m.new_skins_at(cx, m.new_side)
+        assert m.new_side == 2048 && bytes < whole / 2
+        let _ = cx.cv.set_name("r_newtextures", "0")
+        let _ = cx.take_out()
+        m.read_new(mut cx)
+        assert m.new_list.is_empty() && cx.take_out() == ""
+    }
+}
+
+test "a new skin has the size that the card's memory allows" {
+    provide { std.sys.Host, gpu.Vk, Pod } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sh: Shaders = Shaders {}
+        let m: Materials = mat_open(mut cx, mut sh)?
+        new_files(mut cx)?
+        m.card_mb = 1024
+        m.read_new(mut cx)
+        let dog: model.Alias = mat_model("dog")?
+        let at: u32 = m.skin(mut cx, dog, 0, 0.0, .None)
+        // Twice the old size of 256 x 256, and not the enlarged old picture: that one has the same size, but no such small detail.
+        assert m.used_skins == material_bytes(256, 256, 2)
+        let new: Vec<u8> = read_back(m.list[at.to_u64()].albedo, 512, 512)
+        let _ = cx.cv.set_name("r_newtextures", "0")
+        m.read_new(mut cx)
+        m.models.clear()
+        let old: Vec<u8> = read_back(m.list[m.skin(mut cx, dog, 0, 0.0, .None).to_u64()].albedo, 512, 512)
+        let off: u64 = 0
+        for i in 0..512u64 * 512 { off += (new[i * 4].to_i32() - old[i * 4].to_i32()).abs().to_u64() }
+        assert off > 512 * 512 * 2
+        assert silent()
+        gpu.Vk.quit()
+    }
+}
+
+test "large pictures go to the card one at a time, and their working images go before the next one comes" {
+    provide { std.sys.Host, gpu.Vk, Pod } {
+        let cx: q.Ctx = q.Ctx.new()
+        let sh: Shaders = Shaders {}
+        let m: Materials = mat_open(mut cx, mut sh)?
+        let side: u64 = 2048
+        let px: Vec<u8> = Vec.filled(256 * 256, 100)
+        let whole: u64 = material_bytes(256, 256, 8)
+        // For one picture: its pixels, twice because of the way to the card, a working image with 8 bytes and one with 2 for each pixel, and their
+        // smaller sizes. A tenth more for what drivers round up.
+        let work: u64 = (side * side * 4 * 2 + side * side * 10 * 4 / 3) * 11 / 10
+        let before: gpu.Stats = gpu.Stats {}
+        let after: gpu.Stats = gpu.Stats {}
+        assert gpu.Vk.wait_idle() == 0
+        gpu.Vk.stats(mut before)
+        for i in 0u32..4 {
+            assert m.make(SKINS + i, px, 256, 256, 4, STUFF_METAL, MAT_SKIN, false, TruePicture { scale: 8, rgba: Vec.filled(side * side * 4, 90) }) == whole
+            assert m.run()
+            gpu.Vk.stats(mut after)
+            std.sys.Stdio.eprintln("picture $i: ${before.memory >> 20} MB before it, at most ${after.peak >> 20} MB, ${after.memory >> 20} MB after it")
+            // The first two also make the memory for uploads, which stays. Then only the three images of each picture stay.
+            if i >= 2 {
+                assert after.peak <= before.memory + whole * 11 / 10 + work
+                assert after.memory <= before.memory + whole * 11 / 10
+            }
+            before = after
+        }
+        // Small ones share: nothing is sent for one of them.
+        let sent: u64 = m.maker.unsent
+        assert m.make(SKINS + 4, px.view_of()[0..64 * 64], 64, 64, 2, STUFF_METAL, MAT_SKIN, false, TruePicture {}) > 0 && m.run()
+        assert sent == 0 && m.maker.unsent > 0
+        m.flush()
+        assert silent()
+        gpu.Vk.quit()
+    }
+}
