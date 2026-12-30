@@ -312,11 +312,11 @@ server() {
   [ -n "$line" ] || { wrong "README-WINDOWS.txt has no line for a server.bat"; return; }
   printf '%s\r\n' "$line" > "$game/server.bat"
   click bat "$game/server.bat"
-  sleep 1   # the .bat ends at once, the server that it has started does not
+  wait "$run"   # the .bat ends at once, the server that it has started does not
+  # That one has no number here. So whoever asks whether the program still runs asks about this shell, which lasts as long as this Windows.
+  run=$BASHPID
   written server.log || return
   window '^Qooked server' && console=$win || return
-  # `await` looks whether the program still runs. This one has no number here, so it asks for something that lasts as long as this Windows.
-  run=$BASHPID
   await '^The server runs: 8 places, map lqdm1, UDP port 26000' 30 && ok "$said"
   type_to_server status; await '^players: +0 active \(8 max\)' 20 && ok "its window takes commands"
   snap 01_status
