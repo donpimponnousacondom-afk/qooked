@@ -70,7 +70,8 @@ add_program() { # PROGRAM SDL3.dll
   cp "$2" "$dir/SDL3.dll"
   cp "$root/LICENSE" "$dir/LICENSE.txt"
   sed "s/@VERSION@/$version/g" "$here/README-WINDOWS.txt" | sed 's/$/\r/' > "$dir/README-WINDOWS.txt"
-  sed 's/\r*$/\r/' "$here/measure.bat" > "$dir/measure.bat"
+  local script
+  for script in "$here"/*.bat; do sed 's/\r*$/\r/' "$script" > "$dir/$(basename "$script")"; done
 }
 
 [ $# = 5 ] || usage
