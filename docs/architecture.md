@@ -158,16 +158,20 @@ When a game starts, `app/src/gamedir.blood` reads its folders into memory, in la
 
 1. `id1`, the game data
 2. `assets/qooked`, our own files: the chainsaw with its QuakeC, and the compiled shaders
-3. the player's folder for `id1`, with settings and demos: `~/.local/share/qooked/id1`
-4. for a mod its folder, and then the player's folder for it: `~/.local/share/qooked/<game>`
+3. the player's folder for `id1`, with settings and demos: `player/id1` beside the program
+4. for a mod its folder, and then the player's folder for it: `player/<game>`
 
 A later layer wins. Only compiled shaders come from `assets/qooked` alone, because the driver of a graphics card trusts them. Inside of a folder `pak` files win over loose files, as in Quake. After that the game reads only from memory (`cx.files`); what it wants to write goes through `wants`. That goes into the player's folder and nowhere else.
+
+**The player's folder** is `player` beside the program, on every system, or the one that `-savedir` names. The game writes into no other: whoever deletes the folder of the game has removed everything. `app/src/folders.blood` finds it. On Windows the log begins before Blood does, so `pkg/plat/src/windows.c` finds it too, and both have to agree. At the start the game tries whether it can write there. If not, it says so and ends; it never takes another place by itself. `tools/release/own-folder.sh` watches with `strace` that all of this is so, also for the libraries that we link and for the graphics driver, and `tools/windows/own-folder.sh` does the same for Windows with Wine.
+
+Versions up to 0.3.0-alpha.10 wrote into `~/.local/share/qooked` and `%APPDATA%\qooked`. `app/src/old_files.blood` copies the files of the player from there when there are none in the new folder. Until all of them are there, a mark lies beside them, so a copy that was cut off is done again and never counts as complete.
 
 ## Threads
 
 Game, renderer and mixer run after each other in one thread, and the graphics card works on up to two frames beside it. That keeps runs repeatable and the code simple. When a map loads, five seconds of sound are mixed ahead. Music that goes on afterwards takes up what nobody has heard of them, so it has no gap.
 
-Only the start has helpers: up to 16 threads have the graphics driver translate the shaders (`pkg/gpu/c/pipe.c`). Whoever uses a shader waits until it is there, so nothing depends on their order. The result stays in `~/.local/share/qooked/shaders.bin` for the next start.
+Only the start has helpers: up to 16 threads have the graphics driver translate the shaders (`pkg/gpu/c/pipe.c`). Whoever uses a shader waits until it is there, so nothing depends on their order. The result stays in `player/shaders.bin` for the next start. Mesa and NVIDIA's driver would keep it a second time, in the player's home, so on Linux `plat_leave_nothing` in `shim.c` switches those stores off for our process.
 
 ## How we know that it works
 

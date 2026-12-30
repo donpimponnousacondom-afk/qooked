@@ -132,9 +132,9 @@ pub fn alert(title: str, text: str) -> bool needs { Sdl } { Sdl.alert(title, tex
 
 /// The folder the program lies in, with `/` between the names and none at the end. Empty if the system does not say. Works without `Host`.
 pub fn program_folder() -> str needs { Sdl } { folder(sdl_text(Sdl.program_dir())) }
-/// Drivers of graphics cards on Linux keep translated shaders in the player's home. Not for this program, from here on: call it before the
-/// window opens. What cannot be switched off goes into `dir`. On Windows nothing can be done about it.
-pub fn driver_stores_off(dir: str) needs { Sdl } { Sdl.driver_stores_off(dir) }
+/// Keeps drivers and libraries of a Linux system from leaving files in the player's home: call it before a window opens. What they do not do
+/// without goes into `dir`. On Windows nothing can be done about it.
+pub fn leave_nothing(dir: str) needs { Sdl } { Sdl.leave_nothing(dir) }
 /// What came for a server on Windows since the last call: 0 from the file or the pipe that its commands were led from, 1 typed in its
 /// window. Never waits, so mostly "". `.None`: nothing will come any more. Elsewhere the program can ask the system itself.
 pub fn typed(which: u32) -> Option<str> needs { Windows } {

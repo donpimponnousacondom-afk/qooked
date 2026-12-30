@@ -10,6 +10,9 @@
 #include <SDL3/SDL_vulkan.h>
 #include <stdlib.h>
 #include <time.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include "plat.h"
 
 #define MAX_PADS 8
@@ -172,22 +175,6 @@ const char *plat_driver(uint32_t which) {
 }
 
 /* Vulkan -------------------------------------------------------------------------------------- */
-
-/* On Linux the drivers of graphics cards keep the shaders that they translated in stores of their own, in ~/.cache. The game keeps them
- * too, in shaders.bin, and is to leave nothing behind on a computer. So this switches the stores off for this process, those of Mesa and of
- * NVIDIA, unless the player has set these variables himself. `dir` is for what has no switch: Mesa before 25.0 stores the shaders that its
- * driver for AMD brings along, and looks only at XDG_CACHE_HOME for a place. On Windows a program cannot say anything about it.
- * Call it before a window or Vulkan is opened, for some drivers read this as soon as they are loaded. */
-void plat_driver_stores_off(const uint8_t *dir, size_t n) {
-#ifdef _WIN32
-    (void)dir, (void)n;
-#else
-    char path[4096];
-    setenv("MESA_SHADER_CACHE_DISABLE", "true", 0); /* 0: what is there stays */
-    setenv("__GL_SHADER_DISK_CACHE", "0", 0);
-    setenv("XDG_CACHE_HOME", zstr(path, sizeof path, dir, n), 1);
-#endif
-}
 
 static void *vk_proc(void *instance, const char *name) {
     typedef void *(*Get)(void *, const char *);
@@ -552,6 +539,32 @@ void plat_mute_unfocused(bool on) {
 float plat_audio_gain(void) { return g.audio ? SDL_GetAudioStreamGain(g.audio) : 0.0f; }
 
 /* Folders ------------------------------------------------------------------------------------- */
+
+/* Libraries of a Linux system and the drivers keep things in the home of the player, and the game is to leave nothing there. Call this
+ * before a window, sound or Vulkan is opened, for some of them read these variables as soon as they are loaded. `dir` is the player's
+ * folder of the game, for what cannot be switched off. What the player has set himself stays as it is, but for the place of caches. */
+void plat_leave_nothing(const uint8_t *dir, size_t n) {
+#ifdef _WIN32
+    (void)dir, (void)n; /* there is nothing that a program could say about it */
+#else
+    char here[4000], path[4096], old[4096];
+    zstr(here, sizeof here, dir, n);
+    /* Shaders that were translated: shaders.bin has them already. */
+    setenv("MESA_SHADER_CACHE_DISABLE", "true", 0);
+    setenv("__GL_SHADER_DISK_CACHE", "0", 0);
+    /* Mesa before 25.0 keeps those that its driver for AMD brings along, whatever is switched off, and GTK, which draws the frame of the
+     * window on some desktops, a list of the fonts. */
+    setenv("XDG_CACHE_HOME", here, 1);
+    /* libpulse makes a key for the sound server if there is none yet. A server on this computer does not ask for it. */
+    const char *home = getenv("HOME"), *config = getenv("XDG_CONFIG_HOME");
+    if (!home) return;
+    SDL_snprintf(path, sizeof path, "%s%s/pulse/cookie", config ? config : home, config ? "" : "/.config");
+    SDL_snprintf(old, sizeof old, "%s/.pulse-cookie", home);
+    if (!access(path, F_OK) || !access(old, F_OK)) return;
+    SDL_snprintf(path, sizeof path, "%s/pulse-cookie", here);
+    setenv("PULSE_COOKIE", path, 0);
+#endif
+}
 
 /* The folder the program lies in, with a separator at the end. */
 const char *plat_program_dir(void) {

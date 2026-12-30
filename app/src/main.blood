@@ -180,7 +180,7 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
     if std.os.target() is .Windows { qooked.folders.on_windows(mut p, plat.program_folder(), std.sys.Env.var("APPDATA") ?? "") }
     let player: str = qooked.folders.player(p)
     // Before anything that opens a window, a message too.
-    plat.driver_stores_off(player)
+    plat.leave_nothing(player)
     // Without this folder no saved game would stay, and not even the log could tell why.
     if qooked.folders.refuses(player) is .Some(why) {
         let code: u8 = refuse(o, cannot_write(p, why), EXIT_FAILED)

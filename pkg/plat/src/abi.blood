@@ -132,7 +132,6 @@ pub extern service Sdl {
     fn info(mut out: HostInfo) = "plat_info"
     fn driver(which: u32) -> Option<std.ffi.CStr> = "plat_driver"
     fn vk_hooks() -> u64 = "plat_vk_hooks"
-    fn driver_stores_off(dir: [u8]) = "plat_driver_stores_off"
     fn set_title(title: [u8]) -> bool = "plat_set_title"
     fn set_icon(argb: [u32], side: u32) -> bool = "plat_set_icon"
     fn set_fullscreen(on: bool) -> bool = "plat_set_fullscreen"
@@ -157,6 +156,7 @@ pub extern service Sdl {
     fn audio_clear() -> bool = "plat_audio_clear"
     fn audio_gain() -> f32 = "plat_audio_gain"
     fn mute_unfocused(on: bool) = "plat_mute_unfocused"
+    fn leave_nothing(dir: [u8]) = "plat_leave_nothing"
     fn program_dir() -> Option<std.ffi.CStr> = "plat_program_dir"
 }
 
@@ -185,6 +185,7 @@ pub extern service TestKit {
     fn pad_axis(a: u32, v: i32) -> bool = "plat_test_pad_axis"
     fn pad_rumbled() -> u32 = "plat_test_pad_rumbled"
     fn pad_detach() = "plat_test_pad_detach"
+    fn set_env(name: [u8], value: [u8]) -> bool = "plat_test_set_env"
     /// Instance, surface and devices through `vk_hooks`, in words.
     fn vulkan() -> std.ffi.CStr = "plat_test_vulkan"
 }
