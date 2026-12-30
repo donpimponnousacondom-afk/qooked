@@ -18,6 +18,13 @@ This comes first because agents have frozen the computer this project is built o
 
 To stop everything that runs under the limits at once: `sudo systemctl stop qooked.slice`.
 
+## Build and test on our own machines, never at GitHub
+
+GitHub keeps the source, the pull requests and the releases. It compiles and tests nothing: the owner switched GitHub Actions off on 30 December 2026, after two days with more than 230 runs. Do not switch it on again, do not add or start workflows, and do not rent other computers for builds.
+
+- Both the Linux and the Windows version are compiled here. Blood does it with `--target windows-x64`, together with the headers and libraries of mingw-w64 and LLVM's linker. Wine starts the result, with Mesa's software driver for Vulkan.
+- What a workflow under `.github/workflows` used to check, somebody has to run here before a merge. Say in the pull request what was run and what it said.
+
 ## Leave nothing behind on a player's computer
 
 The game, its server and every script in a release write only into the folder that they were unpacked into: the log, settings, saved games, pictures, demos, caches and downloads. They write nothing to `%APPDATA%`, the home folder, the registry or a temporary folder. Whoever deletes the folder has removed everything.
