@@ -100,7 +100,7 @@ Every download has its checksum in the script that fetches it, and `apt` checks 
 
 ### What nobody has tried then
 
-Wine is not Windows. It does not show whether Windows itself starts the program, how windows behave there while somebody drags them, what the firewall asks, and how a real graphics driver takes the shaders. The top of `tools/windows/try.sh` has the list. `tools/release/windows/try.ps1` does these trials on a real computer with Windows; whoever has one can run it by hand:
+Wine is not Windows. It does not show whether Windows itself starts the program, what a double click in the Explorer does differently, how windows behave there while somebody drags them, what the firewall asks, and how a real graphics driver takes the shaders. The top of `tools/windows/try.sh` has the list. `tools/release/windows/try.ps1` does these trials on a real computer with Windows; whoever has one can run it by hand:
 
 ```powershell
 tools\release\windows\try.ps1 -Part play -Zip qooked-v0.3.0-alpha.11-windows-x64.zip -Out pictures

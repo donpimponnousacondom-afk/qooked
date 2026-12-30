@@ -26,7 +26,7 @@ faults=(
   'campaign|pkg/sv/src/builtins.blood|s/changelevel \$\{sv\.vm\.gs\(progs\.OFS_PARM0\)\}/changelevel start/'
   'network-1|pkg/sv/src/main_send.blood|s/message\.short\(frags\.to_i32\(\)\)/message.short(frags.to_i32() + 1)/'
   'keys-play|app/src/play.blood|s/print\("Wrote /print("Lost /'
-  'wine-play|pkg/plat/src/windows.c|s/%s%s\.previous\.log/%s%s.older.log/'
+  'wine-server|pkg/plat/src/windows.c|s/InterlockedExchange\(&told, 1\)/InterlockedExchange(\&told, 0)/'
   'draw|pkg/gpu/c/image.c|s/\.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT \| /.usage = /'
 )
 
