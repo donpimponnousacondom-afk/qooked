@@ -9,6 +9,20 @@ test "losses count for a minute, whatever happens in between" {
     assert c.count(300 * s) == 1
 }
 
+test "a rescued game of an earlier start gets another name before the next one is saved" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-aside")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir: str = t.path()
+        assert put_aside(dir) == "" && put_aside("$dir/nowhere") == ""
+        std.sys.Fs.write("$dir/rescue.sav", std.bytes.of_str("a long game"))?
+        assert put_aside(dir) == "rescue-2" && !(std.sys.Fs.exists("$dir/rescue.sav")?)
+        std.sys.Fs.write("$dir/rescue.sav", std.bytes.of_str("another one"))?
+        assert put_aside(dir) == "rescue-3"
+        assert std.sys.Fs.read_text("$dir/rescue-2.sav")? == "a long game" && std.sys.Fs.read_text("$dir/rescue-3.sav")? == "another one"
+    }
+}
+
 test "the log says how far the card came" {
     let l: gpu.Loss = gpu.Loss { sent: 51, done: 50, told: 1, timed: 1, finished: 8, begun: 9 }
     assert how_far(l) == "It has done 50 of 51 jobs. In the picture that is not finished the last pass that was done is \"compose\", and it was busy with \"effects\"."

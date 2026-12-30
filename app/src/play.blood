@@ -263,6 +263,7 @@ priv fn Desk.report(d: Desk) -> str needs { plat.Host } {
     let set: str = if d.bench.all { "the levels of the menu" } else { "r_quality ${d.g.cx.cv.i(.RQuality)}, r_renderscale ${d.g.cx.cv.text(.RScale)}" }
     out.push("Settings       $set, ${if d.r.fr.rays { "ray tracing" } else { "no ray tracing" }}, vsync off, ${plat.Host.drivers()}\n")
     if d.o.validate { out.push("The validation layer was on: these numbers say nothing about speed.\n") }
+    if d.card.losses.len() > 0 { out.push("The graphics card gave up while this ran, and qooked.log says when. The numbers of that level say nothing about its speed.\n") }
     out.push("\n${if d.bench.all { qooked.bench.levels(d.bench.done) } else { qooked.bench.table(d.bench.done) }}")
     out.push("\nThe first ${qooked.bench.WARM} pictures of each demo do not count. CPU is the time the main thread worked, without waiting for the card;\ngame is the part of it that is not the renderer.\n")
     for r in d.bench.done {

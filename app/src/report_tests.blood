@@ -11,7 +11,7 @@ test "the head of the log says version, time, computer and command line" {
 test "the home folder is known in every spelling that a text may have" {
     assert spellings("/home/max/") == ["/home/max", "\\home\\max"]
     // The console knows only the letters of Quake's font.
-    assert spellings("C:\\Users\\Jörg") == ["C:/Users/Jörg", "C:\\Users\\Jörg", "C:/Users/${qooked.plain("Jörg")}", "C:\\Users\\${qooked.plain("Jörg")}"]
+    assert spellings("C:\\Users\\Jörg") == ["C:/Users/Jörg", "C:\\Users\\Jörg", "C:/Users/${qooked.plain("Jörg")}", "C:\\Users\\${qooked.plain("Jörg")}", "C:/Users/J?rg"]
     assert qooked.plain("Jörg") != "Jörg"
     // That would be in every path, or nowhere.
     assert spellings("/").is_empty() && spellings("").is_empty()

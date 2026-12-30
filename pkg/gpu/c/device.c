@@ -180,7 +180,7 @@ typedef struct {
     VkPhysicalDeviceAccelerationStructureFeaturesKHR as;
     VkPhysicalDeviceRayQueryFeaturesKHR rq;
     VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR pf;
-    bool ext_as, ext_pf, ext_swap, ext_hdr, ext_stats, ext_marks, ext_points, ext_faults;
+    bool ext_as, ext_pf, ext_swap, ext_hdr, ext_stats, ext_marks, ext_straight, ext_points, ext_faults;
     uint32_t family;
     int score;
     char missing[160], name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
@@ -222,6 +222,7 @@ static void probe(VkPhysicalDevice d, Probe *p) {
     p->ext_stats = has_ext(e, n, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
     p->ext_pf = p->ext_as && has_ext(e, n, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
     p->ext_marks = has_ext(e, n, VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
+    p->ext_straight = has_ext(e, n, VK_AMD_DEVICE_COHERENT_MEMORY_EXTENSION_NAME);
     p->ext_points = has_ext(e, n, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
     p->ext_faults = has_ext(e, n, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
     free(e);
@@ -330,7 +331,7 @@ static bool make_device(const Config *c) {
     w.as.accelerationStructure = w.as.descriptorBindingAccelerationStructureUpdateAfterBind = VK_TRUE;
     w.rq.rayQuery = w.pf.rayTracingPositionFetch = VK_TRUE;
 
-    const char *ext[12];
+    const char *ext[16];
     uint32_t next = 0;
     if (g.window) ext[next++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     if (g.hdr_meta) ext[next++] = VK_EXT_HDR_METADATA_EXTENSION_NAME;
@@ -346,11 +347,18 @@ static bool make_device(const Config *c) {
     if (g.stats) ext[next++] = VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
     const void *asked = g.stats ? (const void *)&pe : &w.f;
     VkPhysicalDeviceFaultFeaturesEXT df = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, .pNext = (void *)(uintptr_t)asked, .deviceFault = VK_TRUE };
+    VkPhysicalDeviceCoherentMemoryFeaturesAMD cm = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COHERENT_MEMORY_FEATURES_AMD };
     if (c->trail) {
         g.trail = TRAIL_ON | (p.ext_marks ? TRAIL_MARKS : p.ext_points ? TRAIL_POINTS : 0) | (p.ext_faults ? TRAIL_FAULTS : 0);
         if (g.trail & TRAIL_MARKS) ext[next++] = VK_AMD_BUFFER_MARKER_EXTENSION_NAME;
         if (g.trail & TRAIL_POINTS) ext[next++] = VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME;
         if (g.trail & TRAIL_FAULTS) ext[next++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME, asked = &df;
+        if ((g.trail & TRAIL_MARKS) && p.ext_straight) {
+            VkPhysicalDeviceFeatures2 has = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &cm };
+            vk.GetPhysicalDeviceFeatures2(g.phys, &has);
+            cm.pNext = (void *)(uintptr_t)asked;
+            if (cm.deviceCoherentMemory) ext[next++] = VK_AMD_DEVICE_COHERENT_MEMORY_EXTENSION_NAME, asked = &cm, g.trail |= TRAIL_STRAIGHT;
+        }
     }
     float prio = 1;
     VkDeviceQueueCreateInfo qi = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g.family, .queueCount = 1, .pQueuePriorities = &prio };

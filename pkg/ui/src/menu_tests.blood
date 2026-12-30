@@ -113,6 +113,10 @@ test "the game that was saved when the graphics card gave up is the last line of
         u.saves[20] = .Some("UQ_The_Slipgate_Complekills:_12/_31____")
         let text: str = page_text(mut cx, mut u, game)
         assert text.contains("The Slipgate Complex  kills:  3/ 20") && text.contains("rescue: UQ The Slipga kills: 12/ 31") && u.menu.hot.len() == 21
+        // A short name in bronze, whose letters have two bytes each.
+        u.saves[20] = .Some(q.from_bytes([197, 238, 228, '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', 'k', 'i', 'l', 'l', 's', ':', '_', '_', '1', '/', '_', '_', '2']))
+        text = page_text(mut cx, mut u, game)
+        assert text.contains("kills:  1/  2")
         // All lines are in the picture, and none lies over another or over the title.
         let k: Canvas = menu_canvas(cx, u)
         for i in 0..21 { assert u.menu.hot[i].y >= k.py(24.0) && u.menu.hot[i].y + u.menu.hot[i].h <= k.py(200.0) && (i == 0 || u.menu.hot[i].y >= u.menu.hot[i - 1].y + u.menu.hot[i - 1].h - 0.01) }

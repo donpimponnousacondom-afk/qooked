@@ -96,7 +96,7 @@ static void begin(File f) {
 
 /* Names that are nobody's business ------------------------------------------------------------- */
 
-static struct { char text[300]; size_t n; } hidden[4];
+static struct { char text[300]; size_t n; } hidden[5]; /* so many come from app/src/report.blood */
 static uint32_t nhidden;
 
 /* Wherever this folder stands in a text for the log, ~ takes its place. */
@@ -173,8 +173,10 @@ static void linef(const char *fmt, ...) {
 #define ROOM_PER_MINUTE (8u << 10)
 static double room = ROOM;
 static Uint64 room_at, left_out;
+static bool all; /* there is no such limit */
 
 static bool fits(size_t n) {
+    if (all) return true;
     Uint64 now = SDL_GetTicks();
     room = SDL_min((double)ROOM, room + (double)(now - room_at) * ROOM_PER_MINUTE / 60000.0);
     room_at = now;
@@ -348,9 +350,11 @@ static char name[40];
 const char *plat_log_name(void) { return file == NO_FILE ? "" : name; }
 
 #ifdef _WIN32
-/* windows.c opens it before main(), so that a message of the first line of Blood is not lost. */
-void plat_log_use(HANDLE f, const char *called) {
+/* windows.c opens it before main(), so that a message of the first line of Blood is not lost. The window of a server, and whoever reads its text,
+ * get that from this file, so all of it has to be there. */
+void plat_log_use(HANDLE f, const char *called, bool server) {
     SDL_strlcpy(name, called, sizeof name);
+    all = server;
     begin(f);
 }
 bool plat_log_open(const uint8_t *dir, size_t dir_len, const uint8_t *called, size_t called_len) {

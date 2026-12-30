@@ -199,6 +199,7 @@ The first version: all of Quake, for Linux.
 - You have no body of your own yet: you cast no shadow, and mirrors do not show you.
 - No replacement textures, no music as `.mp3`, `.flac` or `.opus`, no QuakeWorld.
 
+[0.3.0-alpha.12]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.12
 [0.3.0-alpha.11]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.11
 [0.3.0-alpha.10]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.10
 [0.3.0-alpha.9]: https://github.com/donpimponnousacondom-afk/qooked/releases/tag/v0.3.0-alpha.9

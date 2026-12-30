@@ -140,7 +140,7 @@ Files and packets are never trusted: whoever reads one checks the length first. 
 A shader ran for too long, a driver has a fault, or somebody installs a new one: the system stops the driver and starts it again. Every call of Vulkan fails from then on, and some never return. `app/src/play_card.blood` has the way back:
 
 1. The log gets what is known: the call, the `VkResult`, how many jobs the card has done, the pass that it was busy with, and what was in the picture.
-2. The settings are written, and the game of a single player is saved as `rescue`. The page Load shows it as a line of its own.
+2. The settings are written, and the game of a single player is saved as `rescue`. The page Load shows it as a line of its own. One from an earlier start gets another name first.
 3. The card is closed in a thread, because the driver may take its time or hang. After ten seconds nobody waits for it any more.
 4. Every half second another thread asks whether there is a card, for up to 15 seconds. In a computer with two it asks for the one that was lost, and only after ten seconds for any. Then the renderer starts again and loads the map anew.
 
@@ -189,7 +189,7 @@ A player sends `qooked.log` with a report, so it has to say by itself what someb
 - **A text is in the file when the call returns**, so no crash takes it away. A thread then has the system bring it to the disk, for a graphics driver can freeze the whole computer. No picture waits for the disk.
 - **It goes straight into the file, not through stdout.** The Explorer sets a flag in `STARTUPINFO` after a double click, and Windows 11 then gives a program no stdout, whatever it does. Up to 0.3.0-alpha.11 most of the log was lost that way.
 - **stderr leads into it as well.** There Blood says why it stops the program, in the same moment. On Linux a small process of ours, `qooked-log`, listens to that and ends with the game.
-- **A fault is written once and then counted**, after 10, 100 and 1000 times and at the end. The text of the console has 448 KB and 8 KB more for each minute. So an hour of play stays below a megabyte, whatever a mod prints.
+- **A fault is written once and then counted**, after 10, 100 and 1000 times and at the end. The text of the console has 448 KB and 8 KB more for each minute. So an hour of play stays below a megabyte, whatever a mod prints. A server on Windows has no such limit, for its window shows what stands in the log.
 - **The home folder becomes `~`**, because it often holds the name of the player.
 
 ## Threads

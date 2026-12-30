@@ -7,6 +7,8 @@ extern service GoneKit {
     fn said() -> std.ffi.CStr = "qvk_test_said"
     /// The card has markers for the trail, but gets no further than this command.
     fn reach(command: u32) = "qvk_test_reach"
+    /// So many of the next devices are lost while they are made.
+    fn stillborn(devices: u32) = "qvk_test_stillborn"
 }
 
 fn gone_init(trail: u32, mut info: Info) -> u32 needs { Vk, GoneKit } { Vk.init(Config { hooks: GoneKit.hooks(), width: 160, height: 100, trail }, mut info) }
@@ -85,6 +87,22 @@ fn gone_what(l: Loss) -> str {
     let n: u64 = 0
     while n < 128 && l.said[n] != 0 { n += 1 }
     std.text.from_utf8_slice(l.said[0..n]) ?? ""
+}
+
+test "a card that is lost while it is made gives a reason and no crash, also when another one was there before it" {
+    provide { Vk, TestKit, GoneKit, std.sys.Host } {
+        TestKit.lose_no_more()
+        let info: Info = Info {}
+        for trail in [0u32, 1] {
+            for _ in 0..2 {
+                GoneKit.stillborn(1)
+                assert gone_init(trail, mut info) == 1 && error_text().contains("vkCreateDevice: the graphics device was lost")
+                assert gone_said().contains("The graphics card is lost: vkCreateDevice: the graphics device was lost (VkResult -4)\n")
+                assert gone_init(trail, mut info) == 0 && Vk.frame_begin() == FRAME_OK && Vk.frame_end(0) == FRAME_OK
+                Vk.quit()
+            }
+        }
+    }
 }
 
 test "the trail names the command that the card was busy with, and has what the driver reports" {

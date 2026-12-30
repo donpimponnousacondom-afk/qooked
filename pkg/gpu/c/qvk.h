@@ -110,8 +110,9 @@ typedef struct {
 
 typedef struct { uint64_t id, lo, hi; bool write; } Xfer;
 
-/* What the driver offers for the trail. */
-enum { TRAIL_ON = 1, TRAIL_MARKS = 2, TRAIL_POINTS = 4, TRAIL_FAULTS = 8 };
+/* What the driver offers for the trail. STRAIGHT: memory that the card writes to past its caches, which nobody empties when it hangs. */
+enum { TRAIL_ON = 1, TRAIL_MARKS = 2, TRAIL_POINTS = 4, TRAIL_FAULTS = 8, TRAIL_STRAIGHT = 16 };
+enum { KIND_MARKS = KIND_NEAR + 1 }; /* one more kind of buffer, for the markers */
 
 struct Gpu {
     uint32_t trail; /* TRAIL_*, 0 without -trail */

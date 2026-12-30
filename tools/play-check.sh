@@ -383,6 +383,9 @@ logs() { # TEXT [FILE]: the log that a player would send has it
 }
 closes() { # CODE TEXT: the game says why it ends in a window of its own, and goes when somebody has read that
   await "$2" 240 || return 1
+  local n   # the game itself has no window any more, or one that is called something else
+  for ((n = 0; n < 50; n++)); do timeout 2 xdotool search --onlyvisible --name '^Qooked$' > /dev/null 2>&1 && break; sleep 0.1; done
+  [ $n -lt 50 ] || wrong "there is no message in a window"
   sleep 1; snap "$part.message"
   for _ in $(seq 40); do xd key Return; sleep 0.3; kill -0 "$run" 2>/dev/null || break; done
   finish "$1" 60

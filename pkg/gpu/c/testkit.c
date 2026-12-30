@@ -36,15 +36,24 @@ static VKAPI_ATTR VkResult VKAPI_CALL losing(VkQueue q, uint32_t n, const VkSubm
 static VKAPI_ATTR VkResult VKAPI_CALL absent(const VkInstanceCreateInfo *i, const VkAllocationCallbacks *a, VkInstance *out) {
     return gk_now_ms() < back ? VK_ERROR_INCOMPATIBLE_DRIVER : create(i, a, out);
 }
+/* A driver may also say it while the device is made, before there is anything that could be asked about it. */
+static uint32_t stillborn;
+static PFN_vkCreateDevice create_device;
+void qvk_test_stillborn(uint32_t devices) { stillborn = devices; }
+static VKAPI_ATTR VkResult VKAPI_CALL making(VkPhysicalDevice p, const VkDeviceCreateInfo *i, const VkAllocationCallbacks *a, VkDevice *out) {
+    if (!stillborn) return create_device(p, i, a, out);
+    stillborn--;
+    return VK_ERROR_DEVICE_LOST;
+}
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL find(VkInstance i, const char *name) {
     PFN_vkVoidFunction f = find_real(i, name);
-    if (strcmp(name, "vkCreateInstance") || !f) return f;
-    create = (PFN_vkCreateInstance)f;
-    return (PFN_vkVoidFunction)absent;
+    if (f && !strcmp(name, "vkCreateInstance")) return create = (PFN_vkCreateInstance)f, (PFN_vkVoidFunction)absent;
+    if (f && !strcmp(name, "vkCreateDevice")) return create_device = (PFN_vkCreateDevice)f, (PFN_vkVoidFunction)making;
+    return f;
 }
 
 PFN_vkGetInstanceProcAddr gk_test_driver(PFN_vkGetInstanceProcAddr real) {
-    if (!nplan || !real) return real;
+    if ((!nplan && !stillborn) || !real) return real;
     find_real = real;
     return find;
 }

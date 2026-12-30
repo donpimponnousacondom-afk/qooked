@@ -92,10 +92,10 @@ static HANDLE open_log(const char *name) {
  * it for stderr. The game writes its text into the file itself, not to stdout: when the Explorer starts a program for a double click, it sets
  * the flag 0x400 ("hStdOutput is the screen that was clicked on"), and then GetStdHandle(STD_OUTPUT_HANDLE) stays NULL on Windows 11, whatever
  * SetStdHandle was told. */
-static void write_to_log(const char *name) {
+static void write_to_log(const char *name, bool server) {
     log_file = open_log(name);
     if (log_file == INVALID_HANDLE_VALUE) return;
-    plat_log_use(log_file, log_name);
+    plat_log_use(log_file, log_name, server);
     int fd = _open_osfhandle((intptr_t)log_file, _O_APPEND | _O_BINARY);
     if (fd >= 0) {
         if (freopen("NUL", "w", stdout)) _dup2(fd, _fileno(stdout));
@@ -212,7 +212,7 @@ static void before_server(void) {
     /* Without the window nobody can type to a server, or end it as it should be. Only a program that reads its text and gives it commands
      * does not need that. */
     bool window = on_a_desktop() && !(out && typing[0].from) && AllocConsole();
-    write_to_log("server");
+    write_to_log("server", true);
     ending = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (window) {
         SetConsoleTitleW(L"Qooked server");
@@ -287,7 +287,7 @@ __attribute__((constructor)) static void before_main(void) {
             return;
         }
     HANDLE out = led(STD_OUTPUT_HANDLE), errors = led(STD_ERROR_HANDLE);
-    write_to_log("qooked");
+    write_to_log("qooked", false);
     /* Somebody led only one of them into a file or a pipe. The other one goes along, for there is no terminal that would show it. */
     if (!out) out = errors;
     if (!errors) errors = out;

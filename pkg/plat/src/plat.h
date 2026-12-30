@@ -75,7 +75,7 @@ void plat_leave(uint8_t code);
 uint32_t plat_system(uint8_t *out, size_t cap);
 
 #ifdef _WIN32 /* log.c for windows.c. The files are HANDLEs. */
-void plat_log_use(void *file, const char *called);
+void plat_log_use(void *file, const char *called, bool server);
 void plat_log_overhear(void *before);
 /* windows.c */
 bool plat_attended(void);

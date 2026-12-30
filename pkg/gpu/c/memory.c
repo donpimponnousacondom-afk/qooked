@@ -31,8 +31,8 @@ static uint64_t up(uint64_t x, uint64_t align) { return align ? (x + align - 1) 
 static uint32_t pick_type(uint32_t bits, uint32_t kind, uint32_t skip) {
     const uint32_t local = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, vis = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
                    coh = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, cached = VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
-                   odd = VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD |
-                         VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
+                   straight = VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD,
+                   odd = (kind == KIND_MARKS && g.trail & TRAIL_STRAIGHT ? 0 : straight) | VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
     uint32_t done = 0;
     for (;;) {
         int best = -1;
@@ -44,6 +44,7 @@ static uint32_t pick_type(uint32_t bits, uint32_t kind, uint32_t skip) {
             int s = kind == KIND_GPU      ? (f & local ? 8 : 0) + (f & vis ? 0 : 2)
                     : kind == KIND_UPLOAD ? (f & local ? 0 : 4) + (f & cached ? 0 : 1)
                     : kind == KIND_NEAR   ? (f & local ? 8 : 0) + (f & cached ? 0 : 1)
+                    : kind == KIND_MARKS  ? (f & straight ? 16 : 0) + (f & VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD ? 8 : 0) + (f & local ? 0 : 2)
                                           : (f & cached ? 8 : 0) + (f & local ? 0 : 2);
             if (s > best) best = s, at = i;
         }

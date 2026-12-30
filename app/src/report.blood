@@ -17,7 +17,8 @@ fn spellings(home: str) -> Vec<str> {
     while one.len() > 1 && one.ends_with("/") { one = one[..one.len() - 1].clone() }
     // The home of a service may be the root of the disk, and that is in every path.
     if one.len() < 3 { return out }
-    for name in [one.clone(), one.replace("/", "\\"), qooked.plain(one), qooked.plain(one.replace("/", "\\"))] { if !out.contains(name) { out.push(name.clone()) } }
+    // What is printed there from the outside has gone through `latin`, and all of it goes through `plain` into the log.
+    for name in [one.clone(), one.replace("/", "\\"), qooked.plain(one), qooked.plain(one.replace("/", "\\")), qooked.latin(one)] { if !out.contains(name) { out.push(name.clone()) } }
     out
 }
 

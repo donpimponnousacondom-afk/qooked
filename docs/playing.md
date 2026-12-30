@@ -455,7 +455,7 @@ In `player` itself lies what all games share. You may delete these files:
 | `history.txt` | what you typed in the console |
 | `shaders.bin` | makes the next start faster |
 
-When the graphics card stops answering while you play alone, Qooked saves your game as `rescue`. The page Load shows it below the 20 places; `load rescue` in the console does the same.
+When the graphics card stops answering while you play alone, Qooked saves your game as `rescue`. The page Load shows it below the 20 places; `load rescue` in the console does the same. If there was one from an earlier start, that is `rescue-2` then, or the next free number, and `load rescue-2` brings it back.
 
 Qooked writes nowhere else, neither in your home folder nor in one for temporary files. On Linux it also tells the drivers of Mesa and NVIDIA not to keep the shaders of this game in stores of their own, for `shaders.bin` does the same. (If you want them all the same, set `MESA_SHADER_CACHE_DISABLE=false` or `__GL_SHADER_DISK_CACHE=1`.) What other libraries of the system would leave in your home folder lies in `player` too, a folder `fontconfig` for example, which belongs to the frame of the window on some desktops.
 

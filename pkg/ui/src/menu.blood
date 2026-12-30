@@ -390,7 +390,8 @@ priv fn save_line(u: Ui, slot: u64) -> Option<str> {
     // Its name stands in front, so the name of the level gets fewer letters, and the kills stay where they are in the other lines.
     let b: Vec<u8> = q.to_bytes(line)
     let kills: u64 = std.num.min(b.len(), 22)
-    let level: Vec<u8> = q.to_bytes(q.pad_right("rescue: ${std.text.trim(q.from_bytes(b.view_of()[0..kills]))}", 21))
+    let level: Vec<u8> = q.to_bytes("rescue: ${std.text.trim(q.from_bytes(b.view_of()[0..kills]))}")
+    while level.len() < 21 { level.push(' ') }
     .Some("${q.from_bytes(level.view_of()[0..21])} ${q.from_bytes(b.view_of()[kills..])}")
 }
 

@@ -75,8 +75,7 @@ void gk_lost(const char *what, VkResult r) {
     loss = (Loss){ .sent = (uint32_t)g.sent };
     snprintf((char *)loss.said, sizeof loss.said, "%s: %s (VkResult %d)", what, r == VK_TIMEOUT ? "no answer for 20 seconds" : gk_result(r), (int)r);
     gk_note("The graphics card is lost: %s", (const char *)loss.said);
-    how_far();
-    gk_trail_dump();
+    if (g.timeline) how_far(), gk_trail_dump(); /* the making of the device may say it too, and then there is nobody to ask */
 }
 
 void qvk_loss(Loss *out) { *out = g.lost ? loss : (Loss){ 0 }; }

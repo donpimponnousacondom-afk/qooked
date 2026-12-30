@@ -19,6 +19,7 @@ typedef struct { uint32_t id; char text[60]; } Command;
 static Command *ring;
 static struct Funcs real;
 static GBuf marks; /* for each slot the last command that has begun, and the last that is done */
+static struct { uint64_t job; uint32_t id; } opened[MAX_SLOTS]; /* the first command of the last job of each slot */
 static uint32_t id, bound[2];
 static char pipe_names[PIPES][48];
 static uint64_t memory;
@@ -38,6 +39,7 @@ static void begins(VkCommandBuffer c, const char *fmt, ...) {
     vsnprintf(to->text, sizeof to->text, fmt, ap);
     va_end(ap);
     to->id = id;
+    if (opened[g.cur].job != g.sent + 1) opened[g.cur].job = g.sent + 1, opened[g.cur].id = id;
     if (g.trail & TRAIL_MARKS) real.CmdWriteBufferMarkerAMD(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, marks.h, g.cur * 8, id);
     if (g.trail & TRAIL_POINTS) real.CmdSetCheckpointNV(c, (void *)(uintptr_t)id);
 }
@@ -116,17 +118,18 @@ void gk_trail_begin(void) {
     if (!ring) { g.trail = 0; return; }
     memory = 0, last = spent = slowest = 0, pictures = 0, since = gk_now_ms();
     memset(&marks, 0, sizeof marks);
+    memset(opened, 0, sizeof opened);
     real = vk;
 #define T(n) vk.n = t_##n;
     T(CmdDispatch) T(CmdDispatchIndirect) T(CmdDraw) T(CmdDrawIndexed) T(CmdDrawIndexedIndirect) T(CmdCopyBuffer) T(CmdFillBuffer) T(CmdCopyBufferToImage) T(CmdCopyImageToBuffer)
     T(CmdCopyImage) T(CmdBlitImage) T(CmdClearColorImage) T(CmdClearDepthStencilImage) T(CmdBeginRendering) T(CmdEndRendering) T(CmdBindPipeline) T(AllocateMemory) T(QueueSubmit2)
     if (vk.CmdBuildAccelerationStructuresKHR) { T(CmdBuildAccelerationStructuresKHR) }
 #undef T
-    if ((g.trail & TRAIL_MARKS) && (!vk.CmdWriteBufferMarkerAMD || !gk_gbuf(256, KIND_READBACK, 0, &marks))) g.trail &= ~TRAIL_MARKS;
+    if ((g.trail & TRAIL_MARKS) && (!vk.CmdWriteBufferMarkerAMD || !gk_gbuf(256, KIND_MARKS, 0, &marks))) g.trail &= ~TRAIL_MARKS;
     if (!vk.CmdSetCheckpointNV || !vk.GetQueueCheckpointDataNV) g.trail &= ~TRAIL_POINTS;
     if (!vk.GetDeviceFaultInfoEXT) g.trail &= ~TRAIL_FAULTS;
     if (marks.m.map) memset(marks.m.map, 0, 256);
-    gk_note("trail: the driver has %s and %s", g.trail & TRAIL_MARKS ? "markers for every command" : g.trail & TRAIL_POINTS ? "checkpoints for every command" : "no markers",
+    gk_note("trail: the driver has %s and %s", g.trail & TRAIL_STRAIGHT ? "markers for every command, past its caches," : g.trail & TRAIL_MARKS ? "markers for every command" : g.trail & TRAIL_POINTS ? "checkpoints for every command" : "no markers",
             g.trail & TRAIL_FAULTS ? "reports of faults" : "no reports of faults");
 }
 
@@ -150,6 +153,7 @@ static void show_marks(void) {
         uint32_t a = m[s * 2], z = m[s * 2 + 1];
         gk_note("trail: slot %u, sent as job %llu: begun up to %u (%s), done up to %u (%s)", s, (unsigned long long)g.slot[s].value, a, command(a), z, command(z));
         if (a == z) continue;
+        if (z < opened[s].id) z = opened[s].id - 1; /* the job of before that one is done, and no command of this one */
         if (z < done) done = z;
         if (a > begun) begun = a;
     }
@@ -157,7 +161,7 @@ static void show_marks(void) {
     else gk_note("trail: all that was begun is done: the card died between two commands, or somewhere else");
 }
 
-/* The same for NVIDIA: the last checkpoint that each stage has passed. */
+/* The same for NVIDIA: the last checkpoint that each stage has passed. It stands before its command, so only what comes before it is done. */
 static void show_points(void) {
     VkCheckpointDataNV p[32];
     uint32_t n = 32, done = UINT32_MAX, begun = 0;
@@ -166,10 +170,10 @@ static void show_points(void) {
     for (uint32_t i = 0; i < n; i++) {
         uint32_t at = (uint32_t)(uintptr_t)p[i].pCheckpointMarker;
         gk_note("trail: stage %x came to %u (%s)", (unsigned)p[i].stage, at, command(at));
-        if (at < done) done = at;
+        if (at && at - 1 < done) done = at - 1;
         if (at > begun) begun = at;
     }
-    if (n) around(done, begun);
+    if (begun) around(done, begun);
 }
 
 static void show_faults(void) {
