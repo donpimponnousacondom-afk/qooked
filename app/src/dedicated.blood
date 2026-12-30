@@ -15,11 +15,11 @@ struct Typed {
 
 pub fn run(move r: qooked.Ready) -> u8 needs { std.sys.Host, plat.Sdl, plat.Windows } {
     let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
-    let base: str = r.setup.base.clone()
-    let qooked.Ready { o, setup, files } = move r
+    let qooked.Ready { o, setup, files, news } = move r
     let args: Vec<str> = o.args.clone()
     let g: host.Game = host.Game.new(move files, args)
-    g.mods = qooked.folders.games(base, setup.share)
+    g.mods = setup.mods()
+    g.cx.print(qooked.latin(news))
     g.paced = true
     // Without this a signal would end the program in the middle of a frame, and nobody would say goodbye to the players.
     let signals: Vec<std.sys.Signal> = [.Int, .Term]

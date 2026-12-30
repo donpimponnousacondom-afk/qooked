@@ -3,8 +3,9 @@
 #
 #   tools/release/package.sh VERSION PROGRAM OUT [ID1]
 #
-# makes OUT/qooked-VERSION-linux-x86_64.tar.gz with the program, our own game files, all licences and a script that fetches
-# LibreQuake. ID1 is the folder id1 of LibreQuake; with it there is a second archive, ...-librequake.tar.gz, ready to play.
+# makes OUT/qooked-VERSION-linux-x86_64.tar.gz with the program, our own game files, all licences, a script that fetches
+# LibreQuake and one that deletes what older versions left elsewhere. ID1 is the folder id1 of LibreQuake; with it there is a second
+# archive, ...-librequake.tar.gz, ready to play.
 #
 #   BLOOD=FOLDER             the unpacked Blood release, for its licences; by default the folder of `blood`
 #   SOURCE_DATE_EPOCH=TIME   date of all files; by default the day that CHANGELOG.md gives this version, or the newest day in it
@@ -18,7 +19,6 @@ version=$1 program=$2 out=$3 id1=${4:-}
 blood=${BLOOD:-$(dirname "$(readlink -f "$(command -v blood)")")}
 files=$root/tools/release/files
 sdl=$root/pkg/plat/.deps/sdl3/licenses
-id=org.qooked.Qooked
 stop() { echo "package.sh: $1" >&2; exit 1; }
 
 day=$(sed -nE "s/^## \[${version//./\\.}\] - ([0-9]{4}-[0-9]{2}-[0-9]{2})\$/\1/p" "$root/CHANGELOG.md")
@@ -72,9 +72,7 @@ mkdir -p "$dir/assets" "$dir/licenses"
 install -m 755 "$program" "$dir/qooked"
 cp -R "$root/assets/qooked" "$dir/assets/"
 rm -f "$dir/assets/qooked/shaders/sources.sha256"
-install -m 755 "$root/tools/get-data.sh" "$files/add-to-menu.sh" "$dir/"
-cp "$files/$id.desktop" "$dir/"
-cp "$root/assets/icon.svg" "$dir/$id.svg"
+install -m 755 "$root/tools/get-data.sh" "$files/remove-old-files.sh" "$dir/"
 cp "$root/LICENSE" "$root/CREDITS.md" "$dir/"
 cp "$sdl/SDL3-LICENSE.txt" "$dir/licenses/SDL3.txt"
 cp "$sdl/SDL3-PARTS.txt" "$dir/licenses/SDL3-parts.txt"

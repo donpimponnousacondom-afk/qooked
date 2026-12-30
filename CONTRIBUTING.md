@@ -9,7 +9,7 @@ Thank you for looking. The most useful help right now:
 
 ## Report a problem
 
-Open an [issue](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose). Start the game with `-condebug`, make it go wrong once more, and add the file `qconsole.log` from `~/.local/share/qooked/id1`. If the program ends with a line that begins with `blood trap:`, that line is the most important one.
+Open an [issue](https://github.com/donpimponnousacondom-afk/qooked/issues/new/choose). Start the game with `-condebug`, make it go wrong once more, and add the file `qconsole.log` from the folder `player/id1` beside the program. If the program ends with a line that begins with `blood trap:`, that line is the most important one.
 
 Holes in security do not belong in an issue. [SECURITY.md](SECURITY.md) says where they go.
 

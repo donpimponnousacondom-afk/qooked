@@ -1,0 +1,137 @@
+namespace qooked.old_files
+
+priv fn make(dir: str, files: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in files {
+        std.sys.Fs.make_dir_all(std.path.parent("$dir/$f") ?? ".")?
+        std.sys.Fs.write("$dir/$f", std.bytes.of_str(f))?
+        // Long ago, so that a copy with the time of today shows.
+        std.sys.Fs.set_times("$dir/$f", .Omit, .At(std.time.Timestamp { ns: 1_000_000_000_000_000_000 }))?
+    }
+}
+/// Every file below a folder: name, time and what is in it.
+priv fn all(dir: str, under: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list("$dir/$under")? {
+        let name: str = if under.is_empty() { e.name.clone() } else { "$under/${e.name}" }
+        if e.kind == .Dir { for f in all(dir, name)? { out.push(f.clone()) }; continue }
+        out.push("$name | ${std.sys.Fs.stat("$dir/$name")?.modified.ns} | ${q.from_bytes(std.sys.Fs.read("$dir/$name") ?? [])}")
+    }
+    out
+}
+priv fn names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for f in all(dir, "")? { out.push(f.split(" | ")[0].clone()) }
+    out
+}
+
+test "the first start takes along what belongs to the player and nothing else, and leaves the old folder as it was" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-old")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (old, new): (str, str) = ("${t.path()}/old", "${t.path()}/new")
+        make(old, ["history.txt", "shaders.bin", "qooked.log", "server.previous.log", "gamecontrollerdb.txt"
+            "id1/s0.sav", "id1/The Boss.SAV", "id1/run.dem", "id1/qooked0000.png", "id1/trips/far.sav", "id1/trips/on/way.dem"
+            "id1/my.cfg", "id1/keys.cfg", "id1/zoom90.cfg", "id1/pak0.pak", "id1/maps/x.bsp", "id1/music/track02.ogg", "id1/docs/COPYING"
+            "id1/qconsole.log", "id1/condump.txt", "id1/bench.txt", "id1/measure/report.txt", "id1/measure/demo1-low-200.png"
+            "mymod/config.cfg", "mymod/end.sav", "mymod/progs.dat", "mymod/gfx/skin.png", "empty/readme.txt"])?
+        std.sys.Fs.write("$old/id1/config.cfg", std.bytes.of_str("sensitivity 7\nbind \"x\" \"exec keys\"\n"))?
+        std.sys.Fs.write("$old/id1/autoexec.cfg", std.bytes.of_str("Exec My.cfg\n"))?
+        // On Windows the log is there before anything else.
+        make(new, ["qooked.log"])?
+        let before: Vec<str> = all(old, "")?
+        let got: Taken = take(old, new)?
+        assert names(new)? == ["history.txt", "id1/The Boss.SAV", "id1/autoexec.cfg", "id1/config.cfg", "id1/keys.cfg", "id1/my.cfg", "id1/qooked0000.png", "id1/run.dem", "id1/s0.sav"
+            "id1/trips/far.sav", "id1/trips/on/way.dem", "mymod/config.cfg", "mymod/end.sav", "qooked.log"]
+        // The same bytes with the same dates, and what the player did last in the old folder is no news there.
+        let after: Vec<str> = all(new, "")?
+        for f in after { assert before.contains(f) }
+        assert all(old, "")? == before
+        let said: str = got.text("/data")
+        assert said.contains("your settings, 4 saved games, 2 demos, 1 picture.") && said.contains("from $old\nto $new,") && said.contains("remove-old-files")
+        // From the second start on nothing comes from there any more, not even a saved game that the player has deleted.
+        std.sys.Fs.remove("$new/id1/s0.sav")?
+        std.sys.Fs.write("$new/id1/config.cfg", std.bytes.of_str("sensitivity 9\n"))?
+        after = all(new, "")?
+        assert take(old, new)?.text("/data") == "" && all(new, "")? == after
+    }
+}
+
+test "files of a copy that was cut off are never taken for all of them" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-old")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (old, new): (str, str) = ("${t.path()}/old", "${t.path()}/new")
+        make(old, ["history.txt", "id1/autoexec.cfg", "id1/config.cfg", "id1/s0.sav", "id1/s1.sav", "mymod/end.sav"])?
+        // A folder stands where the third file should go, as if the disk were full.
+        make(new, ["id1/s0.sav/x"])?
+        assert (try take(old, new)).is_err() && std.sys.Fs.exists("$new/id1/config.cfg")? && !std.sys.Fs.exists("$new/id1/s1.sav")?
+        // It stays so, however often he tries, until the reason is gone. A file may have stopped in its middle.
+        assert (try take(old, new)).is_err()
+        std.sys.Fs.write("$new/id1/config.cfg", std.bytes.of_str("half"))?
+        std.sys.Fs.remove_tree("$new/id1/s0.sav")?
+        assert take(old, new)?.text("").contains("your settings, 3 saved games.") && all(new, "")? == all(old, "")?
+        // Now it is complete.
+        std.sys.Fs.remove("$new/id1/s1.sav")?
+        assert take(old, new)?.from == "" && !std.sys.Fs.exists("$new/id1/s1.sav")?
+    }
+}
+
+test "without files of an older version nothing is said and nothing is made" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-old")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (old, new): (str, str) = ("${t.path()}/old", "${t.path()}/new")
+        make(new, ["qooked.log"])?
+        assert take("", new)?.text("") == "" && take(old, new)?.text("") == "" && names(new)? == ["qooked.log"] && !std.sys.Fs.exists(old)?
+        // Only things that nobody needs again.
+        make(old, ["shaders.bin", "id1/pak0.pak", "id1/qconsole.log"])?
+        assert take(old, new)?.text("") == "" && names(new)? == ["qooked.log"]
+    }
+}
+
+test "one file that cannot be read does not stop the others, and the player hears of it" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-old")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (old, new): (str, str) = ("${t.path()}/old", "${t.path()}/new")
+        make(old, ["mine/config.cfg", "id1/z.sav"])?
+        // Settings that somebody keeps elsewhere come along as a file, and a link to nowhere is told.
+        std.sys.Fs.symlink("../mine/config.cfg", "$old/id1/config.cfg")?
+        std.sys.Fs.symlink("nowhere", "$old/id1/gone.sav")?
+        let said: str = take(old, new)?.text("")
+        assert said.contains("could not be read: id1/gone.sav\n") && std.sys.Fs.read("$new/id1/config.cfg")? == std.bytes.of_str("mine/config.cfg")
+        assert std.sys.Fs.exists("$new/id1/z.sav")? && take(old, new)?.from == ""
+    }
+}
+
+test "the new version may lie in the old folder" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-old")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let old: str = t.path()
+        make(old, ["id1/config.cfg", "id1/pak0.pak", "assets/qooked/progs.dat", "player/qooked.log"])?
+        assert take(old, "$old/player")?.from == old && names("$old/player")? == ["id1/config.cfg", "qooked.log"]
+        assert take(old, "$old/player")?.from == "" && names("$old/player")? == ["id1/config.cfg", "qooked.log"]
+    }
+}
+
+test "the player hears what the old folder is still good for" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-old")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (old, data): (str, str) = ("${t.path()}/old", "${t.path()}/data")
+        make(old, ["id1/config.cfg", "id1/gfx.wad", "far/progs.dat", "far/s0.sav", "rogue/pak0.pak"])?
+        make(data, ["id1/pak0.pak", "Rogue/pak0.pak"])?
+        // The game data are still there.
+        let said: str = take(old, "${t.path()}/a")?.text(old)
+        assert said.contains("only reads the game data there") && !said.contains("remove-old-files") && !said.contains("mods")
+        // They are elsewhere now, but not every mod.
+        said = take(old, "${t.path()}/b")?.text(data)
+        assert said.contains("remove-old-files") && said.contains("still read there: far.") && !said.contains("maps for example")
+        // No game data, but a map of his own.
+        std.sys.Fs.remove("$old/id1/gfx.wad")?
+        make(old, ["id1/maps/mine.bsp"])?
+        assert take(old, "${t.path()}/c")?.text(data).contains("maps for example")
+    }
+}

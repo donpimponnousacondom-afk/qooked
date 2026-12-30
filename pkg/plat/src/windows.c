@@ -2,8 +2,8 @@
  * message of the first line of Blood is not lost.
  *
  * - No black window beside the game, and a stack as large as on Linux or larger: Windows gives 1 MB.
- * - Started with a double click there is nowhere to write to. Then all text of the game goes to
- *   %APPDATA%\qooked\qooked.log, and that of the time before stays as qooked.previous.log.
+ * - Started with a double click there is nowhere to write to. Then all text of the game goes to qooked.log in the player's folder,
+ *   and that of the time before stays as qooked.previous.log.
  * - A server (-dedicated) always writes to server.log, for whoever starts one often plays beside it. Threads copy that text to where it
  *   is wanted: into a console window, in which commands are typed, and into the file or the pipe that it was led to.
  * - Whoever signs out, or ends the program from outside without killing it, is heard, so that it can say goodbye.
@@ -13,10 +13,12 @@
 #include <SDL3/SDL.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
 #include <fcntl.h>
 #include <io.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <wchar.h>
 #include "plat.h"
 
 /* Blood 0.0.22 refuses these in ld_flags, so the object file asks for them. */
@@ -38,18 +40,40 @@ static HANDLE led(DWORD which) {
     return h;
 }
 
+/* The player's folder: the one after -savedir, or `player` beside the program. Everything that the game writes lies there. The log begins
+ * before Blood does, so this finds the same folder as app/src/folders.blood. It is made if it is missing. Ends with a separator, for
+ * SDL_free, or NULL. */
+static char *player_folder(void) {
+    char *named = NULL, *dir = NULL;
+    const char *program = SDL_GetBasePath();
+    int n = 0;
+    WCHAR **word = CommandLineToArgvW(GetCommandLineW(), &n);
+    for (int i = 2; word && i < n; i++) {
+        if (wcscmp(word[i - 1], L"-savedir") || !*word[i] || *word[i] == '-' || *word[i] == '+') continue;
+        SDL_free(named);
+        named = SDL_iconv_string("UTF-8", "UTF-16LE", (const char *)word[i], (wcslen(word[i]) + 1) * sizeof(WCHAR));
+    }
+    LocalFree(word);
+    if (named) SDL_asprintf(&dir, "%s\\", named);
+    else if (program) SDL_asprintf(&dir, "%splayer\\", program);
+    SDL_free(named);
+    if (dir) SDL_CreateDirectory(dir);
+    return dir;
+}
+
 /* The log ------------------------------------------------------------------------------------- */
 
-static char log_name[16] = "qooked";
+static char log_name[16] = "qooked", log_folder[900] = "?";
 static HANDLE log_file = INVALID_HANDLE_VALUE;
 
 /* NAME.log, and what was in it becomes NAME.previous.log. Where another Qooked still writes to that one, it is NAME-2.log, and so on. */
 static HANDLE open_log(const char *name) {
     char path[1024];
     WCHAR now[1024], before[1024];
-    char *dir = SDL_GetPrefPath("", "qooked");
+    char *dir = player_folder();
     HANDLE h = INVALID_HANDLE_VALUE;
     SDL_strlcpy(log_name, name, sizeof log_name);
+    if (dir) SDL_strlcpy(log_folder, dir, sizeof log_folder);
     for (int i = 2; dir && h == INVALID_HANDLE_VALUE && i < 10; i++) {
         SDL_snprintf(path, sizeof path, "%s%s.log", dir, log_name);
         int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, now, ARRAYSIZE(now));
@@ -229,7 +253,8 @@ bool plat_told_to_end(void) {
 }
 
 static LONG WINAPI crashed(EXCEPTION_POINTERS *e) {
-    static char path[1024], text[1600];
+    static char path[1024], text[2600];
+    static WCHAR shown[2600];
     void *at = e->ExceptionRecord->ExceptionAddress;
     HMODULE m = NULL;
     DWORD done;
@@ -241,8 +266,9 @@ static LONG WINAPI crashed(EXCEPTION_POINTERS *e) {
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, (DWORD)SDL_strlen(text), &done, NULL);
     plat_finish();
     size_t end = SDL_strlen(text);
-    SDL_snprintf(text + end, sizeof text - end, "\nPlease report it with the file %s.log. It is in the folder\n%%APPDATA%%\\qooked", log_name);
-    if (plat_attended()) MessageBoxA(NULL, text, "Qooked", MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+    SDL_snprintf(text + end, sizeof text - end, "\nPlease report it with the file %s.log. It is in the folder\n%s", log_name, log_folder);
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, shown, ARRAYSIZE(shown));
+    if (plat_attended()) MessageBoxW(NULL, shown, L"Qooked", MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
     return EXCEPTION_EXECUTE_HANDLER;
 }
 

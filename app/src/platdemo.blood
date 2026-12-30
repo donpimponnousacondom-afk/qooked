@@ -112,7 +112,7 @@ pub fn main() -> u8 {
         }
         try {
             provide { plat.Host.Sdl("Qooked platform demo", "org.qooked.Qooked", o.cfg) } {
-                std.sys.Stdio.write_out("drivers ${plat.Host.drivers()}\nsaves ${plat.Host.save_dir("", "qooked")?}\nprogram ${plat.Host.program_dir()?}\n")?
+                std.sys.Stdio.write_out("drivers ${plat.Host.drivers()}\nprogram ${plat.Host.program_dir()?}\n")?
                 std.sys.Stdio.write_out("vulkan ${plat.TestKit.vulkan().to_str() ?? "?"}\n")?
                 std.sys.Stdio.write_out(describe(plat.Host.info()))?
                 run(o)?

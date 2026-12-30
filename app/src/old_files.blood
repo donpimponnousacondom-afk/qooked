@@ -1,0 +1,138 @@
+// Versions up to 0.3.0-alpha.10 kept the files of the player in %APPDATA%\qooked or in ~/.local/share/qooked. Now they lie in the folder
+// `player` beside the program (folders.blood), and at the first start there this copies what belongs to the player.
+//
+// It only reads the old folder, because somebody may go on playing the older version. remove-old-files.sh and .bat delete it.
+namespace qooked.old_files
+
+/// What was taken along. Without a `from` there was nothing to do.
+pub struct Taken {
+    pub from: str = ""
+    to: str = ""
+    settings: u64 = 0
+    saves: u64 = 0
+    demos: u64 = 0
+    pictures: u64 = 0
+    /// Files that could not be read.
+    lost: Vec<str> = []
+}
+
+/// Lies in the new folder until everything is there. When the copying is cut off, the next start finds it and copies everything again,
+/// so half of the files never pass for all of them.
+const UNFINISHED: str = "old-files-unfinished.txt"
+
+/// Copies the files of the player, unless there are some in the new folder already. Fails if one of them cannot be written there.
+pub fn take(from: str, to: str) -> Taken needs { std.sys.Fs } fails { std.sys.IoError } {
+    let t: Taken = Taken { to: to.clone() }
+    let mark: str = "$to/$UNFINISHED"
+    let again: bool = std.sys.Fs.exists(mark) ?? false
+    if !again && played(to) { return t }
+    let files: Vec<str> = of_the_player(from, to)
+    if !files.is_empty() {
+        t.from = from.clone()
+        qooked.gamedir.store(mark, std.bytes.of_str("Qooked is copying your files from $from\nIf this file stays, something has stopped it. The next start does it again.\n"))?
+        for name in files {
+            let data: Vec<u8> = std.sys.Fs.read("$from/$name") catch { std.sys.IoError { .. } => { t.lost.push(name.clone()); continue } }
+            qooked.gamedir.store("$to/$name", data)?
+            // A folder of pictures is easier to look through when they keep their dates.
+            if (try std.sys.Fs.stat("$from/$name")).ok() is .Some(s) { std.sys.Fs.set_times("$to/$name", .Omit, .At(s.modified)) ?? () }
+            t.count(name)
+        }
+    }
+    // Another Qooked that began at the same moment may have been faster.
+    if std.sys.Fs.exists(mark) ?? false { std.sys.Fs.remove(mark) ?? () }
+    t
+}
+
+priv fn Taken.count(mut t: Taken, name: str) {
+    let small: str = std.text.ascii_lower_str(name)
+    if small.ends_with(".cfg") { t.settings += 1 }
+    if small.ends_with(".sav") { t.saves += 1 }
+    if small.ends_with(".dem") { t.demos += 1 }
+    if small.ends_with(".png") { t.pictures += 1 }
+}
+
+/// What was typed in the console, for all games.
+priv const HISTORY: str = "history.txt"
+/// Whether a file in the folder of a game belongs to the player: settings, saved games, demos and pictures. `small` is without capitals.
+priv fn theirs(small: str) -> bool {
+    small == "config.cfg" || small == "autoexec.cfg" || small.ends_with(".sav") || small.ends_with(".dem") || small.ends_with(".png")
+}
+
+/// Whether somebody has played with the new folder already. The log does not count, for on Windows it is there before anything else.
+priv fn played(dir: str) -> bool needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if e.name == HISTORY { return true }
+        if e.kind == .File { continue }
+        for f in std.sys.Fs.list("$dir/${e.name}") ?? [] { if f.kind != .Dir && theirs(std.text.ascii_lower_str(f.name)) { return true } }
+    }
+    false
+}
+
+/// The files of the player in the old folder, by their names in it. `but` is a folder that does not count: somebody may have unpacked the
+/// new version into the old folder.
+priv fn of_the_player(dir: str, but: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if dir.is_empty() { return out }
+    let not_this: str = std.sys.Fs.resolve(but) ?? ""
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if e.name == HISTORY { out.push(e.name.clone()) }
+        if e.kind == .File || e.name.starts_with(".") { continue }
+        if !not_this.is_empty() && (std.sys.Fs.resolve("$dir/${e.name}") ?? "") == not_this { continue }
+        of_a_game(mut out, dir, e.name)
+    }
+    out
+}
+priv fn of_a_game(mut out: Vec<str>, dir: str, game: str) needs { std.sys.Fs } {
+    let there: Vec<std.sys.DirEntry> = std.sys.Fs.list("$dir/$game") ?? []
+    let settings: str = ""
+    for e in there {
+        if e.kind == .Dir { saved_below(mut out, dir, "$game/${e.name}", 3); continue }
+        let small: str = std.text.ascii_lower_str(e.name)
+        if !theirs(small) { continue }
+        out.push("$game/${e.name}")
+        if small.ends_with(".cfg") { settings.push(std.text.ascii_lower_str(q.from_bytes(std.sys.Fs.read("$dir/$game/${e.name}") ?? []))) }
+    }
+    // Files of commands that those two run (exec) belong to them. Others may have come with the data of a game.
+    for e in there {
+        let small: str = std.text.ascii_lower_str(e.name)
+        if e.kind == .Dir || !small.ends_with(".cfg") || theirs(small) { continue }
+        let name: str = small[..small.len() - 4].clone()
+        if settings.contains("exec $name") || settings.contains("exec \"$name") { out.push("$game/${e.name}") }
+    }
+}
+/// `save` and `record` also take names with a folder in front. The pictures there belong to a mod, or to --measure.
+priv fn saved_below(mut out: Vec<str>, dir: str, under: str, deep: u32) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list("$dir/$under") ?? [] {
+        let small: str = std.text.ascii_lower_str(e.name)
+        if e.kind == .Dir { if deep > 1 { saved_below(mut out, dir, "$under/${e.name}", deep - 1) } }
+        else if small.ends_with(".sav") || small.ends_with(".dem") { out.push("$under/${e.name}") }
+    }
+}
+
+priv fn number(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+/// What the console and the log say about it. `base` is the folder with the game data.
+pub fn Taken.text(t: Taken, base: str) -> str needs { std.sys.Fs } {
+    if t.from.is_empty() { return "" }
+    let what: Vec<str> = []
+    if t.settings > 0 { what.push("your settings") }
+    if t.saves > 0 { what.push(number(t.saves, "saved game")) }
+    if t.demos > 0 { what.push(number(t.demos, "demo")) }
+    if t.pictures > 0 { what.push(number(t.pictures, "picture")) }
+    if what.is_empty() { what.push("what you typed in the console") }
+    let out: str = "From an older version Qooked has taken along: ${std.text.join(what, ", ")}.\n"
+    out.push("They were copied from ${t.from}\nto ${t.to}, where everything of yours lies now.\n")
+    if !t.lost.is_empty() { out.push("These could not be read: ${std.text.join(t.lost, ", ")}\n") }
+    let mods: Vec<str> = []
+    for name in qooked.folders.games([t.from.clone()]) { if qooked.folders.game(base, name).is_none() { mods.push(name.clone()) } }
+    if (std.sys.Fs.resolve(base) ?? base) == (std.sys.Fs.resolve(t.from) ?? t.from) {
+        out.push("In the old folder nothing was changed. Qooked only reads the game data there.\n")
+        return out
+    }
+    out.push("In the old folder nothing was changed, and Qooked no longer uses it. The script remove-old-files deletes it.\n")
+    if !mods.is_empty() { out.push("Only these mods are still read there: ${std.text.join(mods, ", ")}. Move them to the new folder before you delete the old one.\n") }
+    if qooked.folders.brings_files("${t.from}/id1") && qooked.folders.game(t.from, "id1").is_none() {
+        out.push("What you had put into its folder id1, maps for example, was not copied. Move it into id1 in the new folder if you want it.\n")
+    }
+    out
+}

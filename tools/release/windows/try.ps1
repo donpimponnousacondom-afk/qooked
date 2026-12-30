@@ -36,7 +36,7 @@ $fetch = if ($Part -notin "errors", "server") {
 Expand-Archive $Zip $work
 $game = (Get-ChildItem $work -Directory | Select-Object -First 1).FullName
 $exe = "$game\qooked.exe"
-$home_ = "$env:APPDATA\qooked"
+$home_ = "$game\player"
 $script:bad = 0
 function Wrong($t) { Write-Host "::error::$t"; $script:bad = 1 }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing

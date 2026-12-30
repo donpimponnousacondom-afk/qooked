@@ -28,12 +28,12 @@ cd qooked
 tools/deps/sdl3.sh          # SDL3 as a static library: two minutes, 300 MB of temporary files
 tools/deps/vulkan.sh        # Vulkan headers, shader compiler, validation layer: 15 MB
 tools/shaders.sh            # the shaders, into assets/qooked/shaders
-tools/get-data.sh           # LibreQuake for playing, into ~/.local/share/qooked
+tools/get-data.sh           # LibreQuake for playing, into build/id1, beside the program
 tools/get-data.sh --dev     # LibreQuake for the tests, and the link `data`
 tools/get-skies.sh          # if you like: four photographed skies, 20 MB
 ```
 
-`workspace.blood` names the version of Blood, and `blood` fetches it if yours is another one. The scripts check every download against a SHA-256 and install nothing outside of the checkout, `~/.local/share/qooked` and `~/.cache/qooked`. `tools/deps/sdl3.sh` uses `apt` to fetch the headers of X11, Wayland, PipeWire and others; on a system without `apt` build SDL 3.4.22 as a static library yourself and put it into `pkg/plat/.deps/sdl3` in the same way.
+`workspace.blood` names the version of Blood, and `blood` fetches it if yours is another one. The scripts check every download against a SHA-256 and install nothing outside of the checkout and `~/.cache/qooked`, where the data for the tests lie. `tools/deps/sdl3.sh` uses `apt` to fetch the headers of X11, Wayland, PipeWire and others; on a system without `apt` build SDL 3.4.22 as a static library yourself and put it into `pkg/plat/.deps/sdl3` in the same way.
 
 For Windows the steps are in `.github/workflows/windows.yml`, for the game and for its tests. The scripts run there in Git Bash. Nobody has tried them outside of GitHub yet.
 
@@ -43,6 +43,8 @@ Then build and play:
 blood build qooked.main --release -o build/qooked
 build/qooked
 ```
+
+Settings and saved games of this program are in `build/player`. For a second player, or a trial that shall not touch them, there is `-savedir FOLDER`; our own scripts use it too.
 
 If you share the computer with others, or run several builds at once, put `tools/heavy` in front of every build and test. [Good manners](#good-manners) says why.
 
@@ -88,6 +90,7 @@ Larger checks play whole games. CI runs all of them except the last on every pus
 | `tools/parity/check.py build/headless` | nine games and every map [against the C program](#comparing-with-the-c-program): ten seconds |
 | `DATA=~/.cache/qooked/librequake/full tools/mpcheck.sh` | network games between Qooked and QuakeSpasm, also over bad lines and against attackers: five minutes with `JOBS=8` ([multiplayer.md](multiplayer.md)). A busy computer does not make them fail: whatever goes wrong has a reason |
 | `tools/play-check.sh OUT` | starts the real program on a private display and plays it with real keys: menu, shooting, saving, the console, window sizes, a network game. Look at the pictures in the folder `OUT`. More parts have names, for example `late`: a window manager that takes two seconds for each answer. Needs Xvfb, xdotool, openbox, ffmpeg and lavapipe |
+| `tools/release/own-folder.sh GAME OUT` | plays whole sessions with an unpacked release under `strace`, and fails if the game, the server or a script writes anywhere but into its own folder. `tools/windows/own-folder.sh` does it for the Windows program with Wine. Run them when you add a library, a file that the game writes, or a script for players |
 | `build/soak --campaign` | goes from the first hall to the end of the last episode and writes a table: two minutes |
 | `build/soak --minutes 60` | a player who presses keys at random, for an hour of game time on each map: does it crash, hang or eat memory? That takes half a minute a map. `--map lq_e1m1` plays only one |
 

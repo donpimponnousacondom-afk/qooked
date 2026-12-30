@@ -54,7 +54,7 @@ test "files: our own over id1, a mod over both, the player's settings last, and 
         let f: q.Files = qooked.gamedir.load(s)?
         assert f.load_text("progs.dat") == .Some("own/progs.dat") && f.load_text("config.cfg") == .Some("save/config.cfg")
         assert !f.has("film.avi") && !f.has("s0.sav") && f.has("shaders/x.spv") && f.save_dir == "$root/save"
-        assert games("$root/b", "") == ["Mod"]
+        assert games(["$root/b"]) == ["Mod"]
         s.games = ["mod"]
         f = qooked.gamedir.load(s)?
         assert f.load_text("progs.dat") == .Some("b/Mod/progs.dat") && f.game == "mod"
@@ -87,20 +87,55 @@ test "compiled shaders come from our own folder and from no other" {
     }
 }
 
-test "on Windows: beside the program first, then the player's own folder, and nothing of Linux" {
+test "on Windows: beside the program first, then the data that an older version had, and nothing of Linux" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("qooked-folders")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root: str = t.path()
         make(root, ["game/id1/pak0.pak", "Roaming/qooked/id1/pak0.pak"])?
         let p: Places = Places { home: "$root/home" }
-        on_windows(mut p, "$root/game", "$root/Roaming/qooked")
+        on_windows(mut p, "$root/game", "$root\\Roaming")
         assert base(p).base == "$root/game"
-        assert save(p, "id1") == "$root/Roaming/qooked/id1"
+        assert save(p, "id1") == "$root/game/player/id1" && old(p) == "$root/Roaming/qooked"
         p.program = "$root/elsewhere"
         assert base(p).base == "$root/Roaming/qooked"
         p.share = "$root/nobody"
         for l in base(p).looked { assert !l.starts_with("/usr") }
+        // Without %APPDATA% there is no old folder, and least of all one in the root of the disk.
+        on_windows(mut p, "$root/game", "")
+        assert old(p) == "" && !base(p).looked.contains("/qooked")
+    }
+}
+
+test "everything is written beside the program, or where -savedir says" {
+    provide { std.sys.Host } {
+        let p: Places = places(["-window", "-basedir", "/data", "+map", "start"])
+        // The program is this test, and whoever runs it has a home folder.
+        assert p.given == "/data" && p.program.starts_with("/") && player(p) == "${p.program}/player" && !player(p).contains(".local/share")
+        assert save(p, "Id1") == "${player(p)}/id1"
+        p = places(["-savedir", "a", "-savedir", "/my own/folder//"])
+        assert player(p) == "/my own/folder" && save(p, "Hipnotic") == "/my own/folder/hipnotic"
+        assert places([]).savedir == "" && places(["-savedir"]).savedir == ""
+        // A system that does not say where the program lies: then there is no folder, and not one in the root of the disk.
+        assert player(Places {}) == "" && refuses("").is_some()
+        for l in base(Places {}).looked { assert l != "/player" }
+    }
+}
+
+test "a folder that cannot be written to is told, with the reason, and one that can is left as it was" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("qooked-write")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root: str = t.path()
+        make(root, ["game/readme", "game/player/id1/s0.sav"])?
+        assert refuses("$root/game/player").is_none() && refuses("$root/new/one").is_none()
+        assert std.sys.Fs.list("$root/game/player")?.len() == 1 && std.sys.Fs.list("$root/new/one")?.is_empty()
+        // A file has its name, or stands in the way to it.
+        assert refuses("$root/game/readme") == .Some("File exists") && refuses("$root/game/readme/player").is_some()
+        let said: str = qooked.cannot_write(Places { program: "$root/game" }, "Permission denied")
+        assert said.contains("$root/game/player\n(Permission denied)") && said.contains("move the whole folder of the game")
+        said = qooked.cannot_write(Places { program: "$root/game", savedir: "/cd" }, "Read-only file system")
+        assert said.contains("/cd\n(Read-only file system)") && !said.contains("move the whole folder")
     }
 }
 
@@ -111,7 +146,7 @@ test "the player's folder for id1 lies below every mod, and mods may lie beside 
         let root: str = t.path()
         make(root, ["b/id1/gfx.wad", "b/id1/config.cfg", "b/id1/autoexec.cfg", "b/Mod/autoexec.cfg", "b/Rogue/progs.dat", "b/looks/progs/player.mdl", "b/empty/readme",
             "share/id1/config.cfg", "share/id1/autoexec.cfg", "share/id1/maps/mine.bsp", "share/mod/s0.sav", "share/Mine/maps/x.bsp", "share/mine/demo9.dem"])?
-        assert games("$root/b", "$root/share") == ["Mine", "Mod", "Rogue", "looks"]
+        assert games(["$root/b", "$root/share"]) == ["Mine", "Mod", "Rogue", "looks"]
         let s: qooked.gamedir.Setup = qooked.gamedir.Setup { base: "$root/b", share: "$root/share", save: "$root/share/id1" }
         let f: q.Files = qooked.gamedir.load(s)?
         assert f.load_text("config.cfg") == .Some("share/id1/config.cfg") && f.has("maps/mine.bsp") && !f.rogue
