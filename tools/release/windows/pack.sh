@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Packs what players on Windows download: one zip with one folder, ready to play.
 #
-#   BLOOD=FOLDER tools/release/windows/pack.sh VERSION PROGRAM SDL3.dll ID1 OUT
+#   tools/release/windows/pack.sh VERSION PROGRAM SDL3.dll ID1 OUT
 #
-# ID1 is the folder id1 of LibreQuake (tools/get-data.sh), BLOOD the unpacked Blood release, for its licences.
-# Run tools/shaders.sh first. Makes OUT/qooked-vVERSION-windows-x64.zip. The same input gives the same bytes, see ../day.sh.
+# ID1 is the folder id1 of LibreQuake (tools/get-data.sh). Run tools/shaders.sh first. Makes OUT/qooked-vVERSION-windows-x64.zip. The same input
+# gives the same bytes, see ../day.sh.
+#
+#   BLOOD=FOLDER   the unpacked Blood release, for its licences; by default the folder of `blood`
+#   UNPACKED=1     leave the last step out: OUT/qooked-vVERSION-windows-x64 is the folder that is in the zip, for a quick trial
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 here=$root/tools/release/windows
+blood=${BLOOD:-$(dirname "$(readlink -f "$(command -v blood)")")}
 stop() { echo "pack.sh: $1" >&2; exit 1; }
 usage() { sed -n '2,/^set /s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 
@@ -40,9 +44,9 @@ add_assets() {
   cp -R "$root/assets/qooked" "$dir/assets/"
   rm -f "$dir/assets/qooked/shaders/sources.sha256"
   cp "$root/CREDITS.md" "$dir/licenses/Qooked-credits.md"
-  cp "$BLOOD/LICENSE" "$dir/licenses/Blood.txt"
-  cp "$BLOOD/THIRD-PARTY-NOTICES.md" "$dir/licenses/Blood-third-party.md"
-  cp "$BLOOD/UNICODE-LICENSE.txt" "$dir/licenses/Blood-Unicode.txt"
+  cp "$blood/LICENSE" "$dir/licenses/Blood.txt"
+  cp "$blood/THIRD-PARTY-NOTICES.md" "$dir/licenses/Blood-third-party.md"
+  cp "$blood/UNICODE-LICENSE.txt" "$dir/licenses/Blood-Unicode.txt"
   # Its libraries are linked into the program, and some of their authors want their notices to go along.
   cp "$here/mingw-w64.txt" "$dir/licenses/mingw-w64.txt"
 
@@ -84,6 +88,7 @@ cp -R "$4" "$dir/id1"
 add_assets
 add_program "$2" "$3"
 chmod -R u=rwX,go=rX "$dir"
+if [ -n "${UNPACKED:-}" ]; then rm -rf "${out:?}/$name"; mv "$dir" "$out/"; exit; fi
 find "$dir" -exec touch -d "@$when" {} +
 rm -f "$zip"
 # Always in the same order, and without the time zone of this computer and the numbers of its users.

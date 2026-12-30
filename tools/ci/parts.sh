@@ -81,11 +81,11 @@ do_build() { # PROGRAM
 part linux 5 "build-game" "readelf objdump" "what the game for Linux needs from a computer"
 do_linux() { tools/ci/check-linux-binary.sh build/qooked "$(getconf GNU_LIBC_VERSION | cut -d' ' -f2)"; }
 
-part windows 30 "" "blood SDL3-for-Windows vulkan-tools clang ld.lld mingw-w64 gcc-for-mingw objdump" "the game for Windows compiles, and what it needs from a computer"
+part windows 30 "" "blood SDL3-for-Windows vulkan-tools clang ld.lld mingw-w64 gcc-for-mingw objdump" "the game for Windows, into build/windows, and what it needs from a computer"
 do_windows() {
   blood_apart
-  tools/windows/build.sh qooked.main "$here/work/qooked.exe"
-  tools/ci/check-windows-binary.sh "$here/work/qooked.exe" "$here/work/SDL3.dll"
+  tools/windows/build.sh qooked.main build/windows/qooked.exe
+  tools/ci/check-windows-binary.sh build/windows/qooked.exe build/windows/SDL3.dll
 }
 
 # Whole games ---------------------------------------------------------------------------------
@@ -114,6 +114,17 @@ do_keys() { # PART
   QOOKED_DATA=$(librequake) VK_LAYER_PATH=${VK_LAYER_PATH:-$PWD/pkg/gpu/.deps/vulkan/layer} tools/play-check.sh "$here" "$1" || code=$?
   rm -f "$here"/*/{sound.raw,keys}   # the sound is large and was listened to, and a pipe is nothing to keep
   return $code
+}
+
+for k in $(tools/windows/try.sh --list); do
+  part "wine-$k" 70 "windows shaders" "wine wineserver Xvfb xdotool openbox import python3 LibreQuake SDL3-source lavapipe libvulkan.so.1" "the game for Windows, played with Wine: the part \"$k\" of tools/windows/try.sh"
+done
+do_wine() { # PART
+  draws
+  scratch
+  # The folder that players get in the zip.
+  UNPACKED=1 tools/release/windows/pack.sh 0 build/windows/{qooked.exe,SDL3.dll} "$(librequake)/id1" "$here/work"
+  tools/windows/try.sh "$here/work/qooked-v0-windows-x64" "$here" "$1"
 }
 
 part draw 60 "build-film shaders" "LibreQuake vulkan-tools lavapipe libvulkan.so.1" "pictures drawn by the processor, without a word from Vulkan's validation layer"

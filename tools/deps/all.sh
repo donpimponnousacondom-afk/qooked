@@ -13,6 +13,7 @@ what=" ${*:-check release} "
 
 tools/deps/vulkan.sh
 tools/deps/sdl3-windows.sh
+tools/deps/sdl3.sh --source
 if [[ $what == *" check "* ]]; then
   [ -f pkg/plat/.deps/sdl3/linux-x64/libSDL3.a ] || tools/deps/sdl3.sh
   tools/deps/qcc.sh
@@ -21,7 +22,6 @@ if [[ $what == *" check "* ]]; then
   [ -f data/maps/start.bsp ] || ZIP=$(tools/deps/librequake.sh) tools/get-data.sh --dev
 fi
 if [[ $what == *" release "* ]]; then
-  tools/deps/sdl3.sh --source
   tools/deps/librequake.sh
   tools/get-skies.sh
   tools/release/system.sh get

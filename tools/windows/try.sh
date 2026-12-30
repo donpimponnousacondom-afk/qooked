@@ -4,7 +4,7 @@
 #
 #   tools/capped tools/windows/try.sh ZIP OUT [play|title|mode|net|server|errors|measure]...
 #
-# Without a part all of them, side by side. Each gets the game in a folder of its own, and a Windows of its own that nobody has used before:
+# ZIP may also be the folder that is in the zip. Without a part all of them, side by side. Each gets the game in a folder of its own, and a Windows of its own that nobody has used before:
 #
 #   play     the first start, on a map: pictures that are not black, a saved game, the end by itself. Then a second start: is a setting
 #            that was changed still there?
@@ -48,7 +48,7 @@ wineserver=$(command -v wineserver || echo /usr/lib/wine/wineserver64)
 for p in "$wine" "$wineserver" Xvfb openbox xdotool import unzip python3; do
   command -v "$p" > /dev/null || { echo "try.sh: $p is missing. On Debian: sudo apt install wine64 xvfb openbox xdotool imagemagick unzip python3 mesa-vulkan-drivers" >&2; exit 69; }
 done
-[ -s "$zip" ] || { echo "try.sh: there is no zip $zip" >&2; exit 2; }
+[ -d "$zip" ] || [ -s "$zip" ] || { echo "try.sh: there is no zip $zip" >&2; exit 2; }
 if [ -z "${VK_DRIVER_FILES:-}" ]; then
   VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2> /dev/null | sed -n 1p)
   [ -n "$VK_DRIVER_FILES" ] || { echo "try.sh: there is no lavapipe. On Debian: sudo apt install mesa-vulkan-drivers" >&2; exit 69; }
@@ -71,7 +71,9 @@ trap all_end EXIT
 trap 'exit 143' TERM INT HUP
 
 # Once for all parts: the unpacked zip and a new Windows. Every part gets a copy of both that takes no room.
-unzip -q "$zip" -d "$work/zip" || { echo "try.sh: the zip cannot be unpacked" >&2; exit 1; }
+mkdir "$work/zip"
+if [ -d "$zip" ]; then cp -R "$zip" "$work/zip/"
+else unzip -q "$zip" -d "$work/zip" || { echo "try.sh: the zip cannot be unpacked" >&2; exit 1; }; fi
 name=$(ls "$work/zip")
 [ -f "$work/zip/$name/qooked.exe" ] || { echo "try.sh: the zip does not hold one folder with qooked.exe in it, but: $name" >&2; exit 1; }
 WINEPREFIX=$work/windows "$wine" wineboot --init > "$out/wineboot.txt" 2>&1 < /dev/null

@@ -114,12 +114,13 @@ says 'stopped'
 for _ in $(seq 50); do goes_on || break; sleep 0.1; done
 if goes_on; then wrong "a part goes on after check.sh was stopped"; fi
 
-# The real parts: every group of tests and every play with keys is one of them, both halves of the network games together are all of them, and
+# The real parts: every group of tests, every play with keys and every trial with Wine is one of them, both halves of the network games together are all of them, and
 # whatever is missing on a computer, there is a word about where to get it.
 tests=$((tests + 1))
 said=$(tools/check.sh --list 2>&1) || wrong "check.sh --list fails"
 for g in $(tools/ci/tests.sh --list | cut -d: -f1); do says "^test-$g "; done
 for k in $(tools/play-check.sh --list); do says "^keys-$k "; done
+for k in $(tools/windows/try.sh --list); do says "^wine-$k "; done
 halves=$(for k in $(sed -nE 's/^network-([0-9]+) .*/\1/p' <<< "$said"); do PART=$k/$(grep -c '^network-' <<< "$said") tools/mpcheck.sh --list; done | sort)
 [ "$halves" = "$(tools/mpcheck.sh --list | sort)" ] || wrong "not every network game is in one part, or one is in two"
 # shellcheck disable=SC2016 # another shell reads this

@@ -26,6 +26,7 @@ faults=(
   'campaign|pkg/sv/src/builtins.blood|s/changelevel \$\{sv\.vm\.gs\(progs\.OFS_PARM0\)\}/changelevel start/'
   'network-1|pkg/sv/src/main_send.blood|s/message\.short\(frags\.to_i32\(\)\)/message.short(frags.to_i32() + 1)/'
   'keys-play|app/src/play.blood|s/print\("Wrote /print("Lost /'
+  'wine-play|pkg/plat/src/windows.c|s/%s%s\.previous\.log/%s%s.older.log/'
   'draw|pkg/gpu/c/image.c|s/\.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT \| /.usage = /'
 )
 
@@ -48,7 +49,7 @@ one() { # PART FILE SED: says what happened, and fails if the part did not go wr
   # Links to the files cost no room. What changes a file in a copy makes a new one: sed here, and the scripts that write shaders and programs.
   shopt -s dotglob
   for name in *; do
-    case $name in .git | .blood | build | dist | out) ;; .deps) mkdir "$copy/.deps"; cp -al .deps/{lint,qcc,quakespasm} "$copy/.deps/" ;; *) cp -al "$name" "$copy/" ;; esac
+    case $name in .git | .blood | build | dist | out) ;; .deps) mkdir "$copy/.deps"; cp -al .deps/{downloads,lint,qcc,quakespasm} "$copy/.deps/" ;; *) cp -al "$name" "$copy/" ;; esac
   done
   cp "$file" "$copy/$file.new"
   sed -i -E "$how" "$copy/$file.new"
