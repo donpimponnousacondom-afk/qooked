@@ -66,11 +66,12 @@ priv fn first_mode(r: qooked.Ready) -> Mode {
 }
 
 /// Plays until the player has enough. Returns why it could not go on, or nothing.
-pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } {
+pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk, render.Pod } {
     let game: str = r.files.game.clone()
     let mode: Mode = first_mode(r)
     let vsync: i32 = if r.o.bench { 0 } else { stored(r).i(.VidVsync) }
     let base: str = r.setup.base.clone()
+    let _ = plat.Log.write(qooked.report.data(r.setup, r.files))
     let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
     let qooked.Ready { o, setup, files } = move r
     let args: Vec<str> = o.args.clone()
@@ -125,7 +126,7 @@ priv fn stored(r: qooked.Ready) -> q.Cvars {
     cv
 }
 
-priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
+priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk, render.Pod } fails { Broken } {
     let i: plat.HostInfo = plat.Host.info()
     d.w = i.px_w
     d.h = i.px_h
@@ -196,14 +197,14 @@ fn Desk.recall(mut d: Desk) needs { std.sys.Fs } {
 }
 
 /// The end, whatever happened before. The graphics card comes last, but before the window goes: after an error its driver may hang.
-fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, gpu.Vk } {
+fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk } {
     d.keep()
     if d.alive { d.r.close() }
     d.alive = false
 }
 
 /// Writes everything that has to stay, then says goodbye to other machines and on the terminal.
-fn Desk.keep(mut d: Desk) needs { std.sys.Host, plat.Host } {
+fn Desk.keep(mut d: Desk) needs { std.sys.Host, plat.Host, plat.Log } {
     d.g.shutdown()
     // A measurement leaves the settings of the player alone.
     if d.bench.on { d.g.wants.clear() }
@@ -215,8 +216,8 @@ fn Desk.keep(mut d: Desk) needs { std.sys.Host, plat.Host } {
     if report.len() > 0 {
         let file: str = if d.bench.all { REPORT } else { "bench.txt" }
         let kept: bool = qooked.gamedir.write(mut d.g, file, std.bytes.of_str(report))
-        std.sys.Stdio.write_out("\n$report\n") ?? ()
-        if kept { std.sys.Stdio.write_out("This report is also in ${d.g.cx.files.save_dir}/$file\n") ?? () }
+        qooked.logfile.tell("\n$report\n")
+        if kept { qooked.logfile.tell("This report is also in ${d.g.cx.files.save_dir}/$file\n") }
     }
     net.farewell(mut d.g.net, mut d.sock, d.g.cx.realtime)
     d.sock.close()
@@ -230,13 +231,7 @@ priv fn Desk.new_game(mut d: Desk) needs { plat.Host } {
     plat.Host.set_title(if name == "id1" { "Qooked" } else { "Qooked: $name" }) ?? ()
 }
 
-/// Console text goes to the terminal and, with -condebug, to a file.
-priv fn Desk.say(mut d: Desk) needs { std.sys.Stdio, std.sys.Fs } {
-    if d.g.log.is_empty() { return }
-    let text: str = qooked.plain(d.g.log)
-    std.sys.Stdio.write_out(text) ?? ()
-    d.log.add(text)
-}
+priv fn Desk.say(d: Desk) needs { std.sys.Stdio, std.sys.Fs, plat.Log } { d.log.say(d.g.log) }
 
 /// r_speeds: once a second what the passes cost on average.
 priv fn Desk.tell_speeds(mut d: Desk, now: u64) needs { gpu.Vk } {

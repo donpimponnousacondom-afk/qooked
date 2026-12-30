@@ -1,0 +1,57 @@
+namespace qooked.report
+
+test "the head of the log says version, time, computer and command line" {
+    let text: str = head("2026-12-30 05:12:33 +0100\nWindows 11 24H2, build 10.0.26100.2605\nAMD Ryzen 7 7840U, 16 threads, 31870 MB of memory", "D:/Games/qooked", ["-window", "+name", "Max Power", "+exec", ""])
+    let lines: Vec<str> = text.lines()
+    assert lines[0] == "Qooked ${ui.VERSION}, 2026-12-30 05:12:33 +0100" && lines[1].starts_with("Windows 11") && lines[2].starts_with("AMD Ryzen")
+    assert lines[3] == "Program: D:/Games/qooked" && lines[4] == "Options: -window +name \"Max Power\" +exec \"\"" && lines.len() == 5
+    assert head("x", "x", []).ends_with("Options: none\n")
+}
+
+test "the home folder is known in every spelling that a text may have" {
+    assert spellings("/home/max/") == ["/home/max", "\\home\\max"]
+    // The console knows only the letters of Quake's font.
+    assert spellings("C:\\Users\\Jörg") == ["C:/Users/Jörg", "C:\\Users\\Jörg", "C:/Users/${qooked.plain("Jörg")}", "C:\\Users\\${qooked.plain("Jörg")}"]
+    assert qooked.plain("Jörg") != "Jörg"
+    // That would be in every path, or nowhere.
+    assert spellings("/").is_empty() && spellings("").is_empty()
+}
+
+test "settings are told when they are not as the log knows them, and only then" {
+    let cv: q.Cvars = q.Cvars.new()
+    let k: Known = Known {}
+    assert k.news(cv).is_empty()
+    cv.set(.Fov, "100")
+    cv.set(.RSkyhdr, "a \"moon\"")
+    assert k.news(cv) == "fov \"100\", r_skyhdr \"a 'moon'\""
+    assert k.news(cv).is_empty()
+    cv.set(.Volume, "0.3")
+    // One that somebody makes up at the console.
+    cv.add("my_own", "1", false, false)
+    assert k.news(cv) == "volume \"0.3\""
+    cv.set(.Fov, "90")
+    let _ = cv.set_name("my_own", "2")
+    assert k.news(cv) == "fov \"90\", my_own \"2\""
+
+    // Whoever starts with settings of his own sees them all at once.
+    let first: Known = Known {}
+    assert first.news(cv) == "volume \"0.3\", r_skyhdr \"a 'moon'\", my_own \"2\""
+}
+
+test "times are easy to read" {
+    assert span(0) == "0.00 s" && span(354_000_000) == "0.35 s" && span(12_900_000_000) == "12 s" && span(185_000_000_000) == "3 min 5 s"
+}
+
+test "the log says which game data that is" {
+    let s: qooked.gamedir.Setup = qooked.gamedir.Setup { base: "/games/quake", save: "/games/qooked/player/id1" }
+    let f: q.Files = q.Files.new()
+    assert data(s, f).starts_with("Game: unknown data in /games/quake, no mods\nOver it: nothing of our own\n")
+    f.add_file("maps/e1m1.bsp", [1])
+    assert data(s, f).starts_with("Game: the shareware of Quake in")
+    f.add_file("gfx/pop.lmp", [1])
+    s.games = ["rogue", "mymod"]
+    s.own = "/games/qooked/assets/qooked"
+    assert data(s, f) == "Game: Quake in /games/quake, with rogue, mymod\nOver it: /games/qooked/assets/qooked\nSaved games and settings: /games/qooked/player/id1\n"
+    f.add_file("maps/lq_e1m1.bsp", [1])
+    assert data(s, f).starts_with("Game: LibreQuake in")
+}

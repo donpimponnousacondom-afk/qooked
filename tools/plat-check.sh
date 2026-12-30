@@ -105,5 +105,15 @@ print(f'sound: {len(a) / 96000:.1f} s recorded, longest silence {longest / 48000
 if longest < 48000: print('the sound went on without focus'); ok = False
 sys.exit(0 if ok else 1)
 P
+# The last words of Blood have to be in the log and where stderr leads, however quickly the program is gone. Twenty times, for luck is no proof.
+mkdir -p "$out/trap"
+for n in $(seq 20); do
+  rm -f "$out"/trap/*
+  "$demo" --trap "$out/trap" > /dev/null 2> "$out/trap/stderr.txt"; code=$?
+  sleep 0.1
+  for f in platdemo.log stderr.txt; do
+    [ $code = 101 ] && grep -q '^blood trap: bounds_check' "$out/trap/$f" || { echo "a trap, time $n: exit code $code, and in $f: $(cat "$out/trap/$f")"; bad=1; }
+  done
+done
 [ $bad = 0 ] && echo "platform check passed"
 exit $bad

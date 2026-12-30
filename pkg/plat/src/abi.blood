@@ -131,6 +131,7 @@ pub extern service Sdl {
     fn error() -> std.ffi.CStr = "plat_error"
     fn info(mut out: HostInfo) = "plat_info"
     fn driver(which: u32) -> Option<std.ffi.CStr> = "plat_driver"
+    fn screens(mut out: [u8]) -> u32 = "plat_screens"
     fn vk_hooks() -> u64 = "plat_vk_hooks"
     fn set_title(title: [u8]) -> bool = "plat_set_title"
     fn set_icon(argb: [u32], side: u32) -> bool = "plat_set_icon"
@@ -160,16 +161,44 @@ pub extern service Sdl {
     fn program_dir() -> Option<std.ffi.CStr> = "plat_program_dir"
 }
 
+/// src/log.c: qooked.log, or server.log, which a player sends along with a report. Without an open log all of this does nothing.
+pub extern service Log {
+    /// NAME.log in this folder, which has to be there; what was in it becomes NAME.previous.log. From then on it also has what anybody writes
+    /// to stderr. False if nothing can be written there. On Windows the log is open before `main`, and this only tells whether it is.
+    fn open(folder: [u8], name: [u8]) -> bool = "plat_log_open"
+    /// Wherever this folder stands in a text for the log, ~ takes its place.
+    fn hide(folder: [u8]) = "plat_log_hide"
+    /// Text of the console, as it is. When there is far too much of it, some is left out, and the log says so. False if there is no log.
+    fn write(text: [u8]) -> bool = "plat_log_write"
+    /// The same for what belongs on stderr; it goes there as well.
+    fn error(text: [u8]) -> bool = "plat_log_error"
+    /// A line for the log alone, with the time in front of it.
+    fn note(text: [u8]) = "plat_log_note"
+    /// The name of its file without ".log", empty if there is none.
+    fn name() -> std.ffi.CStr = "plat_log_name"
+    /// How often each fault has happened, for those that did so more than once.
+    fn sum_up() = "plat_log_sum_up"
+    /// The last thing that the program does.
+    fn finish() = "plat_finish"
+    /// Ends the program at once and waits for nobody, not even for a thread that hangs in a driver.
+    fn leave(code: u8) = "plat_leave"
+    /// src/about.c: the time, the system, the processor and the memory, and where the program lies in it, a line for each.
+    fn system(mut out: [u8]) -> u32 = "plat_system"
+}
+
 /// src/windows.c: what only Windows needs. Elsewhere there is no such function, so a call stands behind `std.os.target() is .Windows`.
 @target(os: "windows")
 pub extern service Windows {
     fn typed(which: u32, mut out: [u8]) -> i64 = "plat_typed"
     fn told_to_end() -> bool = "plat_told_to_end"
-    fn finish() = "plat_finish"
 }
 
 /// src/testkit.c: input made by software, for tests and for platdemo.
 pub extern service TestKit {
+    /// A fault of the parts in C, and text for stderr by the way that a library takes. For the log.
+    fn fault(text: [u8]) = "plat_test_fault"
+    fn say(text: [u8]) = "plat_test_say"
+    fn forget_log() = "plat_log_forget"
     fn fill(mut e: HostEvent, mut i: HostInfo, mut p: PadState) = "plat_test_fill"
     fn config(c: HostConfig) -> bool = "plat_test_config"
     fn key(scancode: u32, down: bool) -> bool = "plat_test_key"

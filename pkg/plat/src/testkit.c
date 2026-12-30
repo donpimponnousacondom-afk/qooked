@@ -1,7 +1,18 @@
 /* For tests and platdemo only: input made by software, and the first steps of a Vulkan program through
  * plat_vk_hooks(), as pkg/gpu does them. */
 #include <SDL3/SDL.h>
+#include <stdio.h>
 #include "plat.h"
+
+void plat_test_fault(const uint8_t *text, size_t n) {
+    char t[400];
+    SDL_snprintf(t, sizeof t, "%.*s", (int)n, (const char *)text);
+    plat_fault(t);
+}
+void plat_test_say(const uint8_t *text, size_t n) {
+    fprintf(stderr, "%.*s", (int)n, (const char *)text);
+    fflush(stderr);
+}
 
 /* Fills every field with a number of its own, so that Blood can check that both sides agree. */
 void plat_test_fill(HostEvent *e, HostInfo *i, PadState *p) {

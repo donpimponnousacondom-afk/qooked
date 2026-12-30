@@ -58,6 +58,8 @@ pub struct Options {
     pub measure: bool = false
     pub demos: Vec<str> = []
     pub validate: bool = false
+    /// Errors show on a terminal.
+    pub terminal: bool = false
     pub help: bool = false
     pub version: bool = false
 }
@@ -141,9 +143,13 @@ pub struct Ready {
 priv struct Ended { code: u8 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, plat.Sdl, plat.Windows, gpu.Vk, render.Pod } {
+    provide { std.sys.Host, plat.Sdl, plat.Windows, plat.Log, gpu.Vk, render.Pod } {
+        let began: u64 = std.sys.Clock.now()
         let code: u8 = try {
-            let r: Ready = start(options(std.os.args())?)?
+            let asked: Options = options(std.os.args())?
+            // Before the log begins: from then on it reads along what is written there, and what leads to it is no terminal any more.
+            asked.terminal = std.sys.Stdio.is_tty(2)
+            let r: Ready = start(asked)?
             if r.o.dedicated { qooked.dedicated.run(move r) } else {
                 let o: Options = r.o.clone()
                 let failed: str = ""
@@ -156,26 +162,28 @@ pub fn main() -> u8 {
             }
         } catch {
             Usage { why } => {
-                std.sys.Stdio.eprintln("qooked: $why\nTry  qooked --help")
+                qooked.logfile.complain("$why\nTry  qooked --help")
                 if std.os.target() is .Windows { let _ = plat.alert("Qooked", why) }
                 EXIT_USAGE
             }
             Ended { code } => code
         }
-        plat.finish()
+        qooked.report.end(code, std.sys.Clock.now() - began)
+        plat.Log.finish()
         code
     }
 }
 
 /// Reads the command line and the game files.
-priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, plat.Sdl } fails { Ended } {
-    if o.help { std.sys.Stdio.write_out("$HELP\n") ?? (); fail Ended { code: EXIT_OK } }
-    if o.version { std.sys.Stdio.write_out("Qooked ${ui.VERSION}, a port of Quake 1.09 to Blood\n") ?? (); fail Ended { code: EXIT_OK } }
+priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, plat.Sdl, plat.Log } fails { Ended } {
+    if o.help { qooked.logfile.tell("$HELP\n"); fail Ended { code: EXIT_OK } }
+    if o.version { qooked.logfile.tell("Qooked ${ui.VERSION}, a port of Quake 1.09 to Blood\n"); fail Ended { code: EXIT_OK } }
     let p: qooked.folders.Places = qooked.folders.places(o.args)
     if std.os.target() is .Windows { qooked.folders.on_windows(mut p, plat.program_folder(), plat.save_folder("qooked")) }
+    let share: str = std.path.parent(qooked.folders.save(p, "id1")) ?? ""
+    qooked.report.begin(o, p.program, share)
     let found: qooked.folders.Found = qooked.folders.base(p)
     if found.base.is_empty() { fail Ended { code: refuse(o, no_data(p, found), EXIT_NO_DATA) } }
-    let share: str = std.path.parent(qooked.folders.save(p, "id1")) ?? ""
     for name in o.games {
         if qooked.folders.game(found.base, name).is_none() && qooked.folders.game(share, name).is_none() {
             let there: str = std.text.join(qooked.folders.games(found.base, share), ", ")
@@ -207,10 +215,10 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
 }
 
 /// Says why the program does not start, or cannot go on: on the terminal, and in a window for those who have none.
-pub fn refuse(o: Options, text: str, code: u8) -> u8 needs { std.sys.Stdio, plat.Sdl } {
-    std.sys.Stdio.eprintln("qooked: $text")
+pub fn refuse(o: Options, text: str, code: u8) -> u8 needs { std.sys.Stdio, plat.Sdl, plat.Log } {
+    qooked.logfile.complain(text)
     // On Windows nobody has one, and `alert` knows whether somebody is there.
-    if !o.bench && (std.os.target() is .Windows || (!o.dedicated && !std.sys.Stdio.is_tty(2))) { let _ = plat.alert("Qooked", text) }
+    if !o.bench && (std.os.target() is .Windows || (!o.dedicated && !o.terminal)) { let _ = plat.alert("Qooked", text) }
     code
 }
 
