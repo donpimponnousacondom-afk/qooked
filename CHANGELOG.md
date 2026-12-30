@@ -19,6 +19,11 @@ What changed, for people who play Qooked and for those who build on it. The form
 - Windows: old gamepads that speak only DirectInput are off, because Windows notes every program that uses it in its registry. With the variable `SDL_JOYSTICK_DIRECTINPUT=1` they work.
 - Nothing is made anew on the graphics card any more when you take or fire a weapon for the first time, when a shot first leaves a mark, or when air first shimmers. All of it is ready with the map.
 
+### Changed
+
+- Windows: the game needs only what is part of Windows 11. Nobody has to install `VCRUNTIME140.dll` any more.
+- We build all downloads on computers of our own now, and no longer at GitHub. `SHA256SUMS` covers the zip for Windows too. The signed record that came with the downloads for Linux is gone; [Releases](https://github.com/donpimponnousacondom-afk/qooked/blob/main/docs/releasing.md#check-a-download) says how to check a file instead.
+
 ### Fixed
 
 - The chainsaw no longer takes the graphics driver down with it on AMD cards. Where its running chain lay beside a puff of smoke, the driver's own code for that effect read from a wild address. The same trap is gone from flashes and lightning, from fences and fading things, and from the letters and pictures over the game.

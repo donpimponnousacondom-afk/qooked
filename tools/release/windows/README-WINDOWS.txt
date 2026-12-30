@@ -20,7 +20,7 @@ Start
   folder. Leave everything in there together and double click qooked.exe.
 
   Windows will warn you, because the program is not signed: click "More info", then "Run anyway".
-@RUNTIME@
+
   The first start takes longer, because the graphics driver translates the shaders.
 
   Solo, New Game is Quake as it was. Solo, ULTRAQOOKED, the red line, is a mode of its own: half as fast again, with a wide
@@ -104,13 +104,13 @@ Something is wrong?
 
 What was checked
 
-  This version was built on a Windows computer of GitHub and started there with a software driver for Vulkan, which draws on
-  the processor: the title and its demos, a map, screenshots, a saved game, settings kept for the next start, the messages
-  when something is missing, and the first level of measure.bat in a small window. Two programs played together, in a game from
-  the menu and on a server, and a second, virtual computer came in through the firewall. The tests of the source code ran there
-  too, except those that need a graphics card.
-  Nobody listened to the sound. We did not start it on a real graphics card under Windows ourselves, and nobody has played
-  between two real computers with Windows yet, or over the Internet.
+  This version was compiled for Windows on a computer with Linux and started there with Wine, which stands in for Windows, and
+  with a software driver for Vulkan, which draws on the processor: the title and its demos, a map, ULTRAQOOKED from the menu,
+  screenshots, a saved game, settings kept for the next start, the messages when something is missing, and the first level of
+  measure.bat in a small window. Two programs played together, in a game from the menu and on a server.
+  Wine is not Windows: how windows behave there, the firewall and real drivers do not show in it. Nobody listened to the sound.
+  We did not start this version on a real graphics card under Windows ourselves, and nobody has played between two real
+  computers with Windows yet, or over the Internet.
 
 
 Licences
@@ -120,7 +120,8 @@ Licences
   above, under the tag v@VERSION@. That includes the QuakeC of assets/qooked/progs.dat, in the folder qc.
 
   assets/qooked/CREDITS says where the files there come from. The folder licenses holds the terms of SDL 3 (zlib licence, with
-  parts by others), which is SDL3.dll, and of Blood's standard library (MIT, with parts by others), which is in qooked.exe.
+  parts by others), which is SDL3.dll, and of Blood's standard library (MIT, with parts by others) and the runtime of mingw-w64,
+  which are in qooked.exe.
   The photographed skies (menu: Graphics, Sky) are from Poly Haven, licence CC0; licenses/Qooked-credits.md names the people.
 
   The game data in id1 is LibreQuake v0.09-beta: BSD-3-Clause, its game code progs.dat and pop.lmp are GPL-2.0-or-later. Its

@@ -1,30 +1,19 @@
 #!/usr/bin/env bash
-# Checks the workflows with actionlint and the shell scripts with shellcheck, both fetched by SHA-256 on the first run, and that CI forgets
-# nothing, see complete.sh.
+# Checks all shell scripts with shellcheck, always the same version, which is fetched on the first run.
 #
 #   tools/ci/lint.sh
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-bin=.deps/lint
-get() { # PROGRAM SHA256 URL: the program out of an archive
-  [ -x "$bin/$1" ] && return
-  mkdir -p "$bin/new"
-  curl -fsSL --proto '=https' --retry 6 -o "$bin/new/a" "$3"
-  echo "$2  $bin/new/a" | sha256sum -c --quiet -
-  tar -xf "$bin/new/a" -C "$bin/new"
-  find "$bin/new" -name "$1" -type f -exec mv {} "$bin/$1" \;
-  rm -rf "$bin/new"
-}
-get actionlint 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 \
-  https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-get shellcheck 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 \
-  https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
-
-# As strict as for the scripts below. Shellcheck reads this variable.
-SHELLCHECK_OPTS=--severity=warning "$bin/actionlint" -shellcheck "$bin/shellcheck" -color
-echo "actionlint: the workflows are fine"
-# Every file that starts like a shell script, new ones too.
-mapfile -t scripts < <(git grep --untracked -lIE '^#!.*\b(ba)?sh$' -- . ':!.claude')
-"$bin/shellcheck" --severity=warning "${scripts[@]}"
+shellcheck=.deps/lint/shellcheck
+if [ ! -x $shellcheck ]; then
+  archive=$(tools/deps/fetch.sh shellcheck-v0.12.0.tar.xz 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 \
+    https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz)
+  mkdir -p .deps/lint
+  tar -xf "$archive" -C .deps/lint --strip-components=1 shellcheck-v0.12.0/shellcheck
+fi
+# Every file that starts like a shell script, new ones too, whether git is here or not. What git ignores belongs to others.
+mapfile -t scripts < <(find . \( -name .git -o -name .blood -o -name .deps -o -name .claude -o -path ./build -o -path ./dist -o -path ./out \) -prune \
+  -o -type f -print0 | xargs -0 grep -lIE '^#!.*\b(ba)?sh$' | sort)
+[ ${#scripts[@]} -gt 30 ] || { echo "lint.sh: there are only ${#scripts[@]} scripts here, and that cannot be" >&2; exit 1; }
+$shellcheck --severity=warning "${scripts[@]}"
 echo "shellcheck: ${#scripts[@]} scripts are fine"
-tools/ci/complete.sh

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs groups of tests, one after the other, compiled from nothing. CI gives them to several computers, see .github/workflows/ci.yml.
+# Runs groups of tests, one after the other, compiled from nothing. tools/check.sh runs all groups side by side.
 #
 #   tools/ci/tests.sh GROUP...   base, server, client, front, host, scenes, vulkan or rest
 #   tools/ci/tests.sh --list     which packages are in which group

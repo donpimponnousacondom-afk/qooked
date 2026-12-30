@@ -20,18 +20,7 @@ CROSS_CLANG=$clang tools/windows/cc.sh --target=x86_64-pc-windows-msvc -c -o dis
   { echo "build.sh: lld or the libraries of mingw-w64 are missing, see the top of this file" >&2; exit 1; }
 rm -f dist/.try.*
 
-# SDL's own files for Windows. The headers are those that the build for Linux uses too.
-sdl=SDL3-3.4.22 at=pkg/plat/.deps/sdl3/windows-x64
-if [ ! -f $at/SDL3.dll ]; then
-  mkdir -p $at.new
-  curl -fsSL --retry 5 --retry-delay 10 -o $at.new/sdl.zip "https://github.com/libsdl-org/SDL/releases/download/release-${sdl#SDL3-}/SDL3-devel-${sdl#SDL3-}-VC.zip"
-  echo "8e2abf2c6a0d91593b1cc9af6da5368f916da7fc8defae1bb1921247ba30954b  $at.new/sdl.zip" | sha256sum -c --quiet
-  unzip -q -j $at.new/sdl.zip "$sdl/lib/x64/SDL3.lib" "$sdl/lib/x64/SDL3.dll" -d $at.new
-  [ -d pkg/plat/.deps/sdl3/include ] || unzip -q $at.new/sdl.zip "$sdl/include/*" -d $at.new
-  [ ! -d "$at.new/$sdl" ] || mv "$at.new/$sdl/include" pkg/plat/.deps/sdl3/include
-  rm -rf $at $at.new/sdl.zip "${at:?}.new/$sdl"
-  mv $at.new $at
-fi
+tools/deps/sdl3-windows.sh
 mkdir -p "$(dirname "$out")"
 CROSS_CLANG=$clang BLOOD_CC=$PWD/tools/windows/cc.sh blood build "$entry" --release --target windows-x64 -o "$out"
-cp $at/SDL3.dll "$(dirname "$out")/"
+cp pkg/plat/.deps/sdl3/windows-x64/SDL3.dll "$(dirname "$out")/"

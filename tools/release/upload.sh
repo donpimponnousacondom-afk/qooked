@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Puts files into the release of a tag, whether it is a draft or public. release.yml and windows.yml use it.
+# Puts files into the release of a tag, whether it is a draft or public. docs/releasing.md says when.
 #
 #   GH_REPO=OWNER/NAME tools/release/upload.sh TAG FILE...
 #
@@ -17,7 +17,7 @@ for file; do
   name=${file##*/} sum=$(sha256sum < "$file")
   case $there in
     *$'\n'"$name uploaded sha256:${sum%% *}"*) echo "$name is there already, byte for byte" ;;
-    false*$'\n'"$name uploaded "*) echo "::error::$tag is public and has another $name. What is public is never replaced"; exit 1 ;;
+    false*$'\n'"$name uploaded "*) echo "upload.sh: $tag is public and has another $name. What is public is never replaced" >&2; exit 1 ;;
     *) new+=("$file") ;;
   esac
 done

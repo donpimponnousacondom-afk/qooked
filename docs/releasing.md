@@ -1,24 +1,27 @@
 # Releases
 
-How to check a version of Qooked that you downloaded, and how to make a new one. GitHub builds and tries it. A person decides when, and has the last look.
+How to check a version of Qooked that you downloaded, and how to make a new one. A script builds and tries it on a computer of ours. A person decides when, and has the last look. GitHub only keeps the files.
 
 ## Check a download
 
-Every [release](https://github.com/donpimponnousacondom-afk/qooked/releases) for Linux comes with a file `SHA256SUMS`. Put it beside the archive. This tells whether the download is complete:
+Every [release](https://github.com/donpimponnousacondom-afk/qooked/releases) comes with a file `SHA256SUMS`. Put it beside the archive. This tells whether the download is complete:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-GitHub also signs these archives. This tells whether one was made from the code in this repository, by its release workflow and by nobody else:
+On Windows `Get-FileHash NAME.zip` in PowerShell shows the checksum of your download; compare it with the one in the file.
+
+The files are not signed. (Up to 0.3.0 alpha 10 GitHub built those for Linux and signed a record of it.) But the same source gives the same archives, byte for byte. So whoever wants to know that a file was made from the source here, and from nothing else, makes it again and compares the checksums. For the zip that holds only with the same versions of clang, LLD and mingw-w64: ours are those of Debian 13.
 
 ```sh
-gh attestation verify qooked-0.1.0-linux-x86_64.tar.gz --repo donpimponnousacondom-afk/qooked
+git clone --branch v0.3.0-alpha.11 https://github.com/donpimponnousacondom-afk/qooked && cd qooked
+tools/deps/all.sh release
+tools/release/make.sh 0.3.0-alpha.11 out/release text      # makes the archives and leaves out the trials
+cat build/release/archives/SHA256SUMS
 ```
 
-It needs the [GitHub CLI](https://cli.github.com) and an account that is logged in (`gh auth login`). The answer names the tag.
-
-The alphas for Windows are not signed yet. Their checksum stands at the end of the text of the release, and `Get-FileHash NAME.zip` in PowerShell shows the one of your download.
+[Development](development.md#set-up-a-computer) says what your computer needs for that, and the script names what is missing.
 
 ## Versions
 
@@ -28,92 +31,87 @@ The numbers are those of [Semantic Versioning](https://semver.org), seen by a pl
 |---|---|
 | 0.1.0 to 0.1.1 | faults are gone, everything of yours goes on working |
 | 0.1.1 to 0.2.0 | something new. Before 1.0.0 that may break old saved games or settings; the changelog then says so |
-| 0.2.0-rc1 | a try before 0.2.0. The release workflow marks its draft as a pre-release |
+| 0.3.0-alpha.11 | a version for testers on the way to 0.3.0 |
 
 A tag is the number with a `v` in front: `v0.1.0`.
 
+We publish an alpha as the latest release, not as a pre-release: the front page of the repository shows only the latest one, and players took an old version from there.
+
 ## Changelog
 
-[CHANGELOG.md](../CHANGELOG.md) is written by hand, for players, along with the change itself. The newest section is on top and says "unreleased" until its day comes. Its text becomes the text of the release, so read it as a player would.
+[CHANGELOG.md](../CHANGELOG.md) is written by hand, for players, along with the change itself. The newest section is on top and says "unreleased" until its day comes. Its text goes into the text of the release, so read it as a player would.
+
+The rest of that text is `tools/release/windows/NOTES.md`, for Windows and Linux: which file to take, how to start, what was checked. Read it before every release, for some of it gets old. `REHEARSAL=1 tools/release/notes.sh VERSION` prints both together.
 
 ## Make a release
 
-1. Everything is in `main`, and [CI](https://github.com/donpimponnousacondom-afk/qooked/actions) is green.
+1. Everything is in `main`, and [`tools/check.sh`](development.md#everything-before-a-merge) is green there.
 2. Do what no machine does: play a map on a real computer, with sound. Save, load, change the quality, take a picture. After large changes let the [random player](development.md#tests) run for a night.
 3. Make one commit with
-   - the number in `pkg/ui/src/screen.blood` (`VERSION`), which the console and `--version` show. It has to be that of the tag, with all three parts: `0.1.0`,
+   - the number in `pkg/ui/src/screen.blood` (`VERSION`), which the console and `--version` show, with all its parts: `0.3.0-alpha.11`,
    - the date in the changelog instead of "unreleased". The heading has to look exactly like this: `## [0.1.0] - 2026-12-24`,
-   - what is no longer true in the readme and the [roadmap](roadmap.md).
-4. Rehearse on the branch, before it goes into `main`: on GitHub open Actions, Release, "Run workflow" and choose the branch, or type `gh workflow run release.yml --ref BRANCH`. It does everything except the signature and the draft. The archives stay with the run for seven days. If the tag then has exactly the same files, [nobody waits for the tests and the trial a second time](#what-has-passed-already).
-5. Tag it:
+   - what is no longer true in the readme, the [roadmap](roadmap.md) and `NOTES.md`.
+4. Make the archives:
 
    ```sh
-   git tag -a v0.1.0 -m "Qooked 0.1.0"
-   git push origin v0.1.0
+   tools/release/make.sh 0.3.0-alpha.11 out/release
    ```
 
-6. After about three minutes, or four without a rehearsal, there is a draft under [Releases](https://github.com/donpimponnousacondom-afk/qooked/releases) that only the maintainers see. Read its text, download an archive, start it. Then press "Publish release".
-7. Begin the next section of the changelog.
+   It takes five to ten minutes and ends with an error if anything is wrong. Before the changelog has its date, `REHEARSAL=1` in front of it does the same.
+5. Look at the pictures in `out/release/trial`. Take the zip to a computer with Windows if you have one, unpack it and play.
+6. Tag the commit that the archives were made from. If they were made on another computer, `git rev-parse HEAD^{tree}` has to say the same as the part `source` there: that is the checksum of all files together.
 
-## What the workflow does
+   ```sh
+   git tag -a v0.3.0-alpha.11 -m "Qooked 0.3.0-alpha.11"
+   git push origin v0.3.0-alpha.11
+   ```
 
-`.github/workflows/release.yml` starts with a tag that begins with `v`. Each step waits for the ones it needs, and any fault ends it.
+7. Make a draft with them, read it on the page of the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases), download one file and compare its checksum, and publish it as the latest release:
 
-| Step | What happens |
+   ```sh
+   cd out/release
+   gh release create v0.3.0-alpha.11 --verify-tag --draft --title "Qooked 0.3.0 alpha 11" --notes-file NOTES.md ./*.tar.gz ./*.zip SHA256SUMS
+   gh release edit v0.3.0-alpha.11 --draft=false --latest
+   ```
+
+8. Begin the next section of the changelog.
+
+## What the script does
+
+`tools/release/make.sh` first compares three numbers: the one that you gave, `VERSION`, and the changelog, which must have a date for it. It also wants everything to be committed. Then `tools/check.sh` runs these parts side by side, one line for each, and any fault ends in no release:
+
+| Part | What happens |
 |---|---|
-| Tests | all that CI does on every push: types, tests, the comparison with the C program, network games with it, real keys in a window, pictures |
-| Build | first compares three numbers: tag, `VERSION` and the changelog, which must have a date for it. Then compiles SDL3 and the game from nothing on Debian 11, for any 64-bit PC. A program built there starts on every Linux since 2020 (glibc 2.31). A script checks that it needs nothing but the C library, and that no path of the building machine is in it. The program without a window that tries the archives is built beside it in the same way |
-| Shaders, skies | compiles the shaders, fetches four photographed skies and compares their checksums, and looks for an earlier rehearsal |
-| Pack | fetches LibreQuake and compares its checksum, collects the licences, and makes two archives, one with LibreQuake and one without. The same files give the same archives, byte for byte: everything in them has the date of the version in the changelog |
-| Play in a window | on a bare Ubuntu 24.04, drawn by the CPU, and keeps a picture of it. It takes longest, so it does not wait until everything is compressed: it plays from the tar inside the archive, and a run in which the two differ fails |
-| Try | unpacks both archives on a bare Ubuntu, 24.04 and 22.04. Fetches the data as a player would, adds the menu entry, plays three demos, runs a server |
-| Draft | only for a tag, and only if everything has passed: signs the archives and puts them with `SHA256SUMS` and the text into a draft |
+| `source` | copies the source as it is committed, twice. Nothing that was compiled before is in these copies |
+| `build-linux` | compiles SDL3 and the game on Debian 11, for any 64-bit PC. A program built there starts on every Linux since 2020 (glibc 2.31). A script checks that it needs nothing but the C library, and that no path of the building computer is in it |
+| `build-windows` | compiles the game [for Windows](development.md#the-version-for-windows), and checks that it needs only what is part of Windows 11, besides SDL3 |
+| `shaders`, `data` | compiles the shaders, and unpacks LibreQuake from its archive |
+| `pack-linux`, `pack-windows` | collects the licences and makes the archives: two for Linux, one with LibreQuake and one without, and the zip for Windows. Everything in them has the date of the version |
+| `text` | `SHA256SUMS` and `NOTES.md` |
+| `try-debian-11` | unpacks the archive on a bare Debian 11, plays three demos and runs a server |
+| `try-ubuntu-24.04` | the same with the archive without data, on Ubuntu 24.04: does it say what is missing, and does `get-data.sh` bring it? |
+| `try-window` | plays in a window there, drawn by the processor, and keeps a picture |
+| `try-windows-...` | the parts of `tools/windows/try.sh` play from the zip with Wine: the first and the second start, the title, ULTRAQOOKED from the menu, two games that find each other, a server with commands, `measure.bat`, and the messages when something is missing. Then it looks whether anything is left behind outside of the folder |
+| `try-folder-linux`, `try-folder-windows` | play whole sessions as somebody who had an older version, while `strace` notes every file. Whatever the game, a server or a script writes outside of its own folder is a fault: `tools/release/own-folder.sh`, `tools/windows/own-folder.sh` |
 
-Nothing that was compiled earlier gets into an archive; only the tests take SDL3 from a cache. Every download has its checksum in the script that fetches it, `apt` checks its packages itself, and the actions of others are named by commit, not by tag.
+The other systems are folders with the files of Debian and Ubuntu, in `.deps/systems`. `tools/release/system.sh` gets them from Docker's public registry and starts commands in them, without Docker and without anybody being root. They see nothing of the computer but one folder, and have no network. So whatever an archive needs and does not say shows there.
 
-### What has passed already
+Every download has its checksum in the script that fetches it, and `apt` checks its packages itself. `tools/deps/all.sh release` fetches everything beforehand; after that a release needs no network.
 
-A tag usually has exactly the files of the branch that was merged before it, and all of them have been tested there. So the workflows ask GitHub whether that is so, and leave out what would only be repeated:
+### What nobody has tried then
 
-| What is left out | When |
-|---|---|
-| the tests, for a tag or a rehearsal | CI has passed with the same files |
-| the trial of the archives for Linux, for a tag | a rehearsal has passed with the same files **and** made archives with the same checksums |
-| building and trying the zip for Windows, when it is published | `windows.yml` has passed with the same files in the last 14 days, and its zip has all skies. That zip is published |
+Wine is not Windows. It does not show whether Windows itself starts the program, how windows behave there while somebody drags them, what the firewall asks, and how a real graphics driver takes the shaders. The top of `tools/windows/try.sh` has the list. `tools/release/windows/try.ps1` does these trials on a real computer with Windows; whoever has one can run it by hand:
 
-"The same files" means that git has the same checksum for all files together, the workflows among them. `tools/ci/proven.sh` looks for the run and believes only what GitHub says about it: it belongs to this repository and to no fork, its commit has these files, and every job has passed. One changed letter, a job that failed or a question without an answer, and everything runs as if there had been no rehearsal. The archives for Linux are always built from nothing and signed in the run of the tag.
-
-So the shortest way is: let CI, the rehearsal and `windows.yml` pass on the last commit of an up-to-date branch, merge it, and tag the merge.
-
-All of this is for Linux on x86-64. Windows is on the [roadmap](roadmap.md), but it already gets the alphas.
-
-## Alphas
-
-An alpha is a version for testers. It has a number like `0.3.0-alpha.7`. For Linux it is made like every other version: number, changelog and tag as above. We publish it as the latest release, not as a pre-release: the front page of the repository shows only the latest one, and players took an old version from there.
-
-The zip for Windows comes from a workflow of its own, `.github/workflows/windows.yml`. It takes about three and a half minutes:
-
-| Step | What happens |
-|---|---|
-| Build, Shaders, Pack | builds the game on Windows, compiles the shaders and fetches LibreQuake on Linux, and makes the zip that players get. Meanwhile another computer builds the player without a window for the trials |
-| Test | the tests of all packages on Windows, on three computers, except `pkg/gpu` and `pkg/render`, which need a graphics driver and the validation layer |
-| Try | `tools/release/windows/try.ps1` unpacks the zip and plays with real keys, on a software driver for Vulkan. Each part has a computer of its own. `play`, `title`, `mode`, `window`, `errors` and `measure` start one program at a time. `net` starts two: one lets others join from its menu, the other finds that game and joins it. `join` does the same with a server, and ends with a player who signs out of Windows. `server` does with `-dedicated` what people do: types into its console window and marks text there, leads text and commands into and out of files, starts a second server, lets players come and be killed, and ends it in every way from Ctrl+C to signing out. It also measures the pace of the server, and looks whom a search asks |
-| Publish | only if you ask for it. Then a first job looks for [a run that has passed with the same files](#what-has-passed-already), and if there is one, its zip is published after half a minute, or as soon as the draft is there |
-
-What only Linux checks: `pkg/gpu` and `pkg/render`, nine games and every map against the C program, network games with it, the demos and the whole campaign of LibreQuake, and `tools/play-check.sh`.
-
-1. Put the number into `VERSION` in that file, and what is new into `tools/release/windows/NOTES.md`: it becomes the text of the release. If the number is forgotten, publishing stops: the zip goes only to a tag with exactly the same files.
-2. Rehearse on the last commit of the branch: `gh workflow run windows.yml --ref BRANCH`, or push it to `project/windows`. Nothing is published. Look at the pictures of the trials: if the tag gets the same files, this is the zip that players get.
-3. Bring it into `main` and push the tag as above. That makes the draft with the archives for Linux.
-4. At once ask for the zip of the same tag, beside the archives: `gh workflow run windows.yml --ref v0.3.0-alpha.7 -f publish=true`. It takes the zip of the rehearsal, or builds and tries one if no run has passed with these files. Then it waits for the draft, adds the zip and replaces the text, which names the commit that the zip was built from.
-5. Read the text, download everything, compare the checksums, and publish the draft as the latest release: `gh release edit v0.3.0-alpha.7 --draft=false --prerelease=false --latest`.
-
-An alpha for Windows alone needs no tag, only a new number in `VERSION`. Push a commit whose message holds `[publish]` to `project/windows`, and the zip becomes a pre-release of its own, with a new tag. It is a draft until zip and checksum are in it. If the run fails in between, repeat it and it goes on with that draft. If you give the number up instead, delete the draft: `gh release delete v0.3.0-alpha.7 --yes`.
+```powershell
+tools\release\windows\try.ps1 -Part play -Zip qooked-v0.3.0-alpha.11-windows-x64.zip -Out pictures
+```
 
 ## When something goes wrong
 
-- **A step fails.** If only a download or a machine of GitHub's failed, repeat that step: "Re-run failed jobs" on the page of the run, or `gh run rerun RUN --failed` with the number of the run. The steps that waited for it follow. The steps that fill a release may run as often as you like: what is there stays, and what is missing is added. If the fault is ours, take the tag back, for nothing is published yet: `git push --delete origin v0.1.0`, then `git tag -d v0.1.0`. If the draft is there already, delete it too: `gh release delete v0.1.0 --yes`. Repair `main` and tag again.
-- **A fault shows after the release.** A published archive never changes, not even for a small thing, and the workflows refuse to replace one. Release the next number, and add a sentence to the text of the old one.
+- **A part fails.** Its log is in `out/release/trial`, and its end on the screen. The programs and archives as far as they were made are in `build/release`. `out/release` gets no archives.
+- **The upload breaks off.** `GH_REPO=donpimponnousacondom-afk/qooked tools/release/upload.sh v0.3.0-alpha.11 FILE...` adds what is missing to the draft, as often as you like. What is there already stays, and in a public release it refuses to replace anything.
+- **The fault shows only in the draft.** Nothing is published yet: `gh release delete v0.3.0-alpha.11 --yes`, take the tag back with `git push --delete origin v0.3.0-alpha.11` and `git tag -d v0.3.0-alpha.11`, repair `main` and begin again.
+- **A fault shows after the release.** A published archive never changes, not even for a small thing. Release the next number, and add a sentence to the text of the old one.
 - **It is a security hole.** Follow [SECURITY.md](../SECURITY.md): prepare the new version in private, publish it, then the advisory.
 
 ## Newer versions of what we build with
@@ -122,10 +120,11 @@ They stay as they are until a person changes them, each in a commit of its own t
 
 | What | Where |
 |---|---|
-| Blood | `toolchain` in `workspace.blood`, and the checksum in `tools/ci/blood.sh`. On Windows its own installer compares the checksum. The skill in `.claude/skills/blood` has to be the one of the same version |
-| SDL3 | `tools/deps/sdl3.sh`, and for Windows `tools/release/windows/tools.sh` and `pack.sh` |
-| the software driver and the Vulkan loader for the trials on Windows | `tools/release/windows/try.ps1` |
+| Blood | `toolchain` in `workspace.blood`. Its own installer compares the checksum. The skill in `.claude/skills/blood` has to be the one of the same version |
+| SDL3 | `tools/deps/sdl3.sh`, and for Windows `tools/deps/sdl3-windows.sh` |
 | shader compiler, Vulkan headers, validation layer | `tools/deps/vulkan.sh` |
 | the QuakeC compiler FTEQCC | `tools/deps/qcc.sh`. Compile `progs.dat` again in the same commit |
 | LibreQuake | `tools/get-data.sh`: version, checksums and the list of its files. Its maps are what the tests play, so expect new expected values |
-| GitHub's actions | Dependabot opens a pull request once a week |
+| the systems for building and trying | the images in `tools/release/system.sh`, their packages in `tools/release/systems` |
+| ShellCheck | `tools/ci/lint.sh` |
+| mingw-w64 and Wine | those of your computer. `tools/release/windows/mingw-w64.txt` has to be the notice of the same version. Another version gives another zip |
