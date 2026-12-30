@@ -31,7 +31,7 @@ pub fn take(from: str, to: str) -> Taken needs { std.sys.Fs } fails { std.sys.Io
         t.from = from.clone()
         qooked.gamedir.store(mark, std.bytes.of_str("Qooked is copying your files from $from\nIf this file stays, something has stopped it. The next start does it again.\n"))?
         for name in files {
-            let data: Vec<u8> = std.sys.Fs.read("$from/$name") catch { _ => { t.lost.push(name.clone()); continue } }
+            let data: Vec<u8> = std.sys.Fs.read("$from/$name") catch { std.sys.IoError { .. } => { t.lost.push(name.clone()); continue } }
             qooked.gamedir.store("$to/$name", data)?
             // A folder of pictures is easier to look through when they keep their dates.
             if (try std.sys.Fs.stat("$from/$name")).ok() is .Some(s) { std.sys.Fs.set_times("$to/$name", .Omit, .At(s.modified)) ?? () }
