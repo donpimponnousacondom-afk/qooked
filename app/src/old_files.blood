@@ -25,8 +25,7 @@ pub fn take(from: str, to: str) -> Taken needs { std.sys.Fs } fails { std.sys.Io
     let t: Taken = Taken { to: to.clone() }
     let mark: str = "$to/$UNFINISHED"
     let again: bool = std.sys.Fs.exists(mark) ?? false
-    // The log does not count, for on Windows it is there before anything else.
-    if !again && !of_the_player(to, "").is_empty() { return t }
+    if !again && played(to) { return t }
     let files: Vec<str> = of_the_player(from, to)
     if !files.is_empty() {
         t.from = from.clone()
@@ -52,15 +51,31 @@ priv fn Taken.count(mut t: Taken, name: str) {
     if small.ends_with(".png") { t.pictures += 1 }
 }
 
-/// The files of a player in such a folder, by their names in it: what was typed in the console, and from the folder of each game the
-/// settings, saved games, demos and pictures. `but` is a folder that does not count: somebody may have unpacked the new version into the
-/// old folder.
+/// What was typed in the console, for all games.
+priv const HISTORY: str = "history.txt"
+/// Whether a file in the folder of a game belongs to the player: settings, saved games, demos and pictures. `small` is without capitals.
+priv fn theirs(small: str) -> bool {
+    small == "config.cfg" || small == "autoexec.cfg" || small.ends_with(".sav") || small.ends_with(".dem") || small.ends_with(".png")
+}
+
+/// Whether somebody has played with the new folder already. The log does not count, for on Windows it is there before anything else.
+priv fn played(dir: str) -> bool needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if e.name == HISTORY { return true }
+        if e.kind == .File { continue }
+        for f in std.sys.Fs.list("$dir/${e.name}") ?? [] { if f.kind != .Dir && theirs(std.text.ascii_lower_str(f.name)) { return true } }
+    }
+    false
+}
+
+/// The files of the player in the old folder, by their names in it. `but` is a folder that does not count: somebody may have unpacked the
+/// new version into the old folder.
 priv fn of_the_player(dir: str, but: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     if dir.is_empty() { return out }
     let not_this: str = std.sys.Fs.resolve(but) ?? ""
     for e in std.sys.Fs.list(dir) ?? [] {
-        if e.name == "history.txt" && e.kind != .Dir { out.push(e.name.clone()) }
+        if e.name == HISTORY { out.push(e.name.clone()) }
         if e.kind == .File || e.name.starts_with(".") { continue }
         if !not_this.is_empty() && (std.sys.Fs.resolve("$dir/${e.name}") ?? "") == not_this { continue }
         of_a_game(mut out, dir, e.name)
@@ -73,17 +88,16 @@ priv fn of_a_game(mut out: Vec<str>, dir: str, game: str) needs { std.sys.Fs } {
     for e in there {
         if e.kind == .Dir { saved_below(mut out, dir, "$game/${e.name}", 3); continue }
         let small: str = std.text.ascii_lower_str(e.name)
-        if small == "config.cfg" || small == "autoexec.cfg" {
-            out.push("$game/${e.name}")
-            settings.push(std.text.ascii_lower_str(q.from_bytes(std.sys.Fs.read("$dir/$game/${e.name}") ?? [])))
-        }
-        if small.ends_with(".sav") || small.ends_with(".dem") || small.ends_with(".png") { out.push("$game/${e.name}") }
+        if !theirs(small) { continue }
+        out.push("$game/${e.name}")
+        if small.ends_with(".cfg") { settings.push(std.text.ascii_lower_str(q.from_bytes(std.sys.Fs.read("$dir/$game/${e.name}") ?? []))) }
     }
     // Files of commands that those two run (exec) belong to them. Others may have come with the data of a game.
     for e in there {
         let small: str = std.text.ascii_lower_str(e.name)
-        if e.kind == .Dir || !small.ends_with(".cfg") || small == "config.cfg" || small == "autoexec.cfg" { continue }
-        if settings.contains("exec ${small[..small.len() - 4]}") || settings.contains("exec \"$small") { out.push("$game/${e.name}") }
+        if e.kind == .Dir || !small.ends_with(".cfg") || theirs(small) { continue }
+        let name: str = small[..small.len() - 4].clone()
+        if settings.contains("exec $name") || settings.contains("exec \"$name") { out.push("$game/${e.name}") }
     }
 }
 /// `save` and `record` also take names with a folder in front. The pictures there belong to a mod, or to --measure.

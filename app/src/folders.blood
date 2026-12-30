@@ -192,9 +192,12 @@ pub fn refuses(dir: str) -> Option<str> needs { std.sys.Fs } {
     let probe: str = "$dir/.try-$process-$turn"
     try {
         std.sys.Fs.make_dir_all(dir)?
+        let fd: std.os.Fd = std.sys.Fs.open(probe, .CreateNew)?
         // Some bytes, for a full disk still takes an empty file.
-        std.sys.Fs.write_atomic(probe, std.bytes.of_str("Can Qooked write here?"))?
-        std.sys.Fs.remove(probe)?
-        .None
+        let wrote: Result<(), std.sys.IoError> = try std.sys.Fs.write_all(fd, std.bytes.of_str("Can Qooked write here?"))
+        std.sys.Fs.close(move fd)?
+        // On Windows a virus scanner may hold a new file for a moment. That is no reason not to play.
+        std.sys.Fs.remove(probe) ?? ()
+        match wrote { .Ok(_) => .None, .Err(e) => .Some(e.kind.message()) }
     } catch { std.sys.IoError { kind, .. } => .Some(kind.message()) }
 }

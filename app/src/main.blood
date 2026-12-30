@@ -179,14 +179,15 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
     let p: qooked.folders.Places = qooked.folders.places(o.args)
     if std.os.target() is .Windows { qooked.folders.on_windows(mut p, plat.program_folder(), std.sys.Env.var("APPDATA") ?? "") }
     let player: str = qooked.folders.player(p)
-    // Before anything else: without this folder no saved game would stay, and not even the log could tell why.
+    // Before anything that opens a window, a message too.
+    plat.driver_stores_off(player)
+    // Without this folder no saved game would stay, and not even the log could tell why.
     if qooked.folders.refuses(player) is .Some(why) {
         let code: u8 = refuse(o, cannot_write(p, why), EXIT_FAILED)
         // The terminal may be gone with the program, and this one has to be read.
         if std.sys.Stdio.is_tty(2) && !o.dedicated && !(std.os.target() is .Windows) { let _ = plat.alert("Qooked", cannot_write(p, why)) }
         fail Ended { code }
     }
-    plat.driver_stores_off(player)
     // Whoever names a folder wants it as it is.
     let taken: qooked.old_files.Taken = if p.savedir.is_empty() {
         qooked.old_files.take(qooked.folders.old(p), player) catch {
