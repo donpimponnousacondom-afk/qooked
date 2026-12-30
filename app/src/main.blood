@@ -137,6 +137,8 @@ pub struct Ready {
     pub o: Options
     pub setup: qooked.gamedir.Setup
     pub files: q.Files
+    /// The first text of the console, if there is something to tell.
+    pub news: str = ""
 }
 /// The program ends with this code; the player knows why.
 priv struct Ended { code: u8 }
@@ -185,7 +187,20 @@ priv fn start(o: Options) -> Ready needs { std.sys.Fs, std.sys.Env, std.sys.Stdi
         fail Ended { code }
     }
     plat.driver_stores_off(player)
-    read_game(o, p) catch { Refused { why, code } => fail Ended { code: refuse(o, why, code) } }
+    // Whoever names a folder wants it as it is.
+    let taken: qooked.old_files.Taken = if p.savedir.is_empty() {
+        qooked.old_files.take(qooked.folders.old(p), player) catch {
+            std.sys.IoError { kind, path } => fail Ended { code: refuse(o, "Qooked could not copy your files from ${qooked.folders.old(p)}\nto $player\n($path: ${kind.message()})\n\nThe old ones are as they were. The next start tries it again.", EXIT_FAILED) }
+        }
+    } else { qooked.old_files.Taken {} }
+    let r: Ready = read_game(o, p) catch {
+        Refused { why, code } => {
+            std.sys.Stdio.write_out(taken.text("")) ?? ()
+            fail Ended { code: refuse(o, why, code) }
+        }
+    }
+    r.news = taken.text(r.setup.base)
+    r
 }
 
 /// Looks for the game data and reads it.

@@ -71,10 +71,11 @@ pub fn run(move r: qooked.Ready) -> str needs { std.sys.Host, plat.Host, gpu.Vk,
     let mode: Mode = first_mode(r)
     let vsync: i32 = if r.o.bench { 0 } else { stored(r).i(.VidVsync) }
     let log: qooked.logfile.Log = qooked.logfile.open(r.o.condebug, r.setup.save)
-    let qooked.Ready { o, setup, files } = move r
+    let qooked.Ready { o, setup, files, news } = move r
     let args: Vec<str> = o.args.clone()
     let d: Desk = Desk { g: host.Game.new(move files, args), o: move o, setup: move setup, mode, vsync, log }
     d.g.paced = true
+    d.g.cx.print(qooked.latin(news))
     if d.o.bench { d.bench = qooked.bench.Bench.new(d.o.demos, d.o.measure) }
     d.g.mods = d.setup.mods()
     d.g.saved = qooked.gamedir.saved_games(d.g, d.setup)
