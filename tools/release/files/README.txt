@@ -8,7 +8,7 @@ Start
 
       ./qooked
 
-  ./qooked --help lists the options. ./add-to-menu.sh puts Qooked into the menu of your desktop, and with --remove takes it out.
+  ./qooked --help lists the options. There is nothing to install.
 
   Solo, New Game is Quake as it was. Solo, ULTRAQOOKED, the red line, is a mode of its own: half as fast again, with a wide view and
   electro and techno. Hold Space there, and you hop on and on, faster with every hop.
@@ -41,7 +41,17 @@ What you need
 
 Your files
 
-  Settings, saved games and pictures are in ~/.local/share/qooked. To remove Qooked, delete that folder and this one.
+  Everything that Qooked writes lies in the folder "player" here: settings, saved games, pictures and demos in player/id1, for a mod in
+  a folder of its own beside that, and the log in player/qooked.log. It writes nowhere else on your computer. To remove Qooked, delete
+  this folder.
+
+  So keep this folder where you may write: in your home folder for example, not in /opt.
+
+  A newer version: move the folder "player" from the old one into the new one.
+
+  Versions up to 0.3.0-alpha.10 kept your files in ~/.local/share/qooked. At the first start this one copies settings, saved games,
+  demos and pictures from there and tells you so in the console. ./remove-old-files.sh then deletes the old folder, and the entry in the
+  menu of your desktop if you had one. It shows what is there and asks first.
 
 
 Licences

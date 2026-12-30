@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Gets the free game data that Qooked plays with: LibreQuake.
 #
-#   tools/get-data.sh [FOLDER]         to play: FOLDER/id1, by default ~/.local/share/qooked/id1
+#   tools/get-data.sh [FOLDER]         to play: FOLDER/id1, by default beside the program. In a release that is the folder of this script,
+#                                      in the source code build/
 #   tools/get-data.sh --dev [FOLDER]   for tests: FOLDER/librequake, by default in ~/.cache/qooked, and the link `data` here
 #                                      (on Windows, in Git Bash, `full` too, and Windows has to allow you to make links)
 #
 # Downloads 116 MB from LibreQuake's release page, checks them against the SHA-256 below and unpacks 242 MB (--dev: 430 MB).
-# Run it as often as you like: what is already there stays, what is missing is put back. Your settings and saved games in
-# FOLDER/id1 are not touched. LibreQuake's licences are part of the data and end up in id1/docs.
+# Run it as often as you like: what is already there stays, what is missing is put back. Other files in FOLDER/id1 are not touched, and
+# nothing is written anywhere else. LibreQuake's licences are part of the data and end up in id1/docs.
 #
 #   ZIP=FILE   take the download from this file, or keep it there for the next time
 #
@@ -39,11 +40,15 @@ for word; do
     *) [ -z "$folder" ] || stop "one folder is enough. Try --help."; folder=$word ;;
   esac
 done
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+beside=$here                                                       # the folder of the program
+if [ ! -e "$here/qooked" ] && [ -f "$here/../workspace.blood" ]; then beside=$here/../build; fi
 if [ -n "$dev" ]; then
+  [ "$beside" != "$here" ] || stop "--dev is for the source code, and this is a release."
   base=${folder:-${XDG_CACHE_HOME:-$HOME/.cache}/qooked}/librequake
   game=$base/full/id1
 else
-  base=${folder:-${XDG_DATA_HOME:-$HOME/.local/share}/qooked}
+  base=${folder:-$beside}
   game=$base/id1
 fi
 mkdir -p "$game"
@@ -119,7 +124,7 @@ for name, (pak, at, length) in want.items():
     new += 1
 print(f"{len(want)} files from its paks are in {to}, {new} of them new.")
 P
-  link=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/data
+  link=$(cd "$here/.." && pwd)/data
   if [ -L "$link" ] || [ ! -e "$link" ]; then
     # Git Bash copies instead of making a link, unless it is told otherwise.
     export MSYS=winsymlinks:nativestrict

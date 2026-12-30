@@ -68,7 +68,7 @@ On Windows: update the graphics driver, double click `measure.bat` and wait abou
 
 ### Something is wrong?
 
-Please [report it](https://github.com/donpimponnousacondom-afk/qooked/issues) with the name of your graphics card and the log. On Windows it is `qooked.log` in `%APPDATA%\qooked` (press Windows+R and open that); your settings and saved games are there too, in the folder `id1`.
+Please [report it](https://github.com/donpimponnousacondom-afk/qooked/issues) with the name of your graphics card and the log. It is `qooked.log` in the folder `player` beside the program; your settings and saved games are there too, in the folder `id1`.
 
 ### What was checked
 
