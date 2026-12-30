@@ -15,9 +15,9 @@ On Windows `Get-FileHash NAME.zip` in PowerShell shows the checksum of your down
 The files are not signed. (Up to 0.3.0 alpha 10 GitHub built those for Linux and signed a record of it.) But the same source gives the same archives, byte for byte. So whoever wants to know that a file was made from the source here, and from nothing else, makes it again and compares the checksums. For the zip that holds only with the same versions of clang, LLD and mingw-w64: ours are those of Debian 13.
 
 ```sh
-git clone --branch v0.3.0-alpha.11 https://github.com/donpimponnousacondom-afk/qooked && cd qooked
+git clone --branch v0.3.0-alpha.12 https://github.com/donpimponnousacondom-afk/qooked && cd qooked
 tools/deps/all.sh release
-tools/release/make.sh 0.3.0-alpha.11 out/release text      # makes the archives and leaves out the trials
+tools/release/make.sh 0.3.0-alpha.12 out/release text      # makes the archives and leaves out the trials
 cat build/release/archives/SHA256SUMS
 ```
 
@@ -31,7 +31,7 @@ The numbers are those of [Semantic Versioning](https://semver.org), seen by a pl
 |---|---|
 | 0.1.0 to 0.1.1 | faults are gone, everything of yours goes on working |
 | 0.1.1 to 0.2.0 | something new. Before 1.0.0 that may break old saved games or settings; the changelog then says so |
-| 0.3.0-alpha.11 | a version for testers on the way to 0.3.0 |
+| 0.3.0-alpha.12 | a version for testers on the way to 0.3.0 |
 
 A tag is the number with a `v` in front: `v0.1.0`.
 
@@ -48,13 +48,13 @@ The rest of that text is `tools/release/windows/NOTES.md`, for Windows and Linux
 1. Everything is in `main`, and [`tools/check.sh`](development.md#everything-before-a-merge) is green there.
 2. Do what no machine does: play a map on a real computer, with sound. Save, load, change the quality, take a picture. After large changes let the [random player](development.md#tests) run for a night.
 3. Make one commit with
-   - the number in `pkg/ui/src/screen.blood` (`VERSION`), which the console and `--version` show, with all its parts: `0.3.0-alpha.11`,
+   - the number in `pkg/ui/src/screen.blood` (`VERSION`), which the console and `--version` show, with all its parts: `0.3.0-alpha.12`,
    - the date in the changelog instead of "unreleased". The heading has to look exactly like this: `## [0.1.0] - 2026-12-24`,
    - what is no longer true in the readme, the [roadmap](roadmap.md) and `NOTES.md`.
 4. Make the archives:
 
    ```sh
-   tools/release/make.sh 0.3.0-alpha.11 out/release
+   tools/release/make.sh 0.3.0-alpha.12 out/release
    ```
 
    It takes five to ten minutes and ends with an error if anything is wrong. Before the changelog has its date, `REHEARSAL=1` in front of it does the same.
@@ -62,16 +62,16 @@ The rest of that text is `tools/release/windows/NOTES.md`, for Windows and Linux
 6. Tag the commit that the archives were made from. If they were made on another computer, `git rev-parse HEAD^{tree}` has to say the same as the part `source` there: that is the checksum of all files together.
 
    ```sh
-   git tag -a v0.3.0-alpha.11 -m "Qooked 0.3.0-alpha.11"
-   git push origin v0.3.0-alpha.11
+   git tag -a v0.3.0-alpha.12 -m "Qooked 0.3.0-alpha.12"
+   git push origin v0.3.0-alpha.12
    ```
 
 7. Make a draft with them, read it on the page of the [releases](https://github.com/donpimponnousacondom-afk/qooked/releases), download one file and compare its checksum, and publish it as the latest release:
 
    ```sh
    cd out/release
-   gh release create v0.3.0-alpha.11 --verify-tag --draft --title "Qooked 0.3.0 alpha 11" --notes-file NOTES.md ./*.tar.gz ./*.zip SHA256SUMS
-   gh release edit v0.3.0-alpha.11 --draft=false --latest
+   gh release create v0.3.0-alpha.12 --verify-tag --draft --title "Qooked 0.3.0 alpha 12" --notes-file NOTES.md ./*.tar.gz ./*.zip SHA256SUMS
+   gh release edit v0.3.0-alpha.12 --draft=false --latest
    ```
 
 8. Begin the next section of the changelog.
@@ -103,14 +103,14 @@ Every download has its checksum in the script that fetches it, and `apt` checks 
 Wine is not Windows. It does not show whether Windows itself starts the program, what a double click in the Explorer does differently, how windows behave there while somebody drags them, what the firewall asks, and how a real graphics driver takes the shaders. The top of `tools/windows/try.sh` has the list. `tools/release/windows/try.ps1` does these trials on a real computer with Windows; whoever has one can run it by hand:
 
 ```powershell
-tools\release\windows\try.ps1 -Part play -Zip qooked-v0.3.0-alpha.11-windows-x64.zip -Out pictures
+tools\release\windows\try.ps1 -Part play -Zip qooked-v0.3.0-alpha.12-windows-x64.zip -Out pictures
 ```
 
 ## When something goes wrong
 
 - **A part fails.** Its log is in `out/release/trial`, and its end on the screen. The programs and archives as far as they were made are in `build/release`. `out/release` gets no archives.
-- **The upload breaks off.** `GH_REPO=donpimponnousacondom-afk/qooked tools/release/upload.sh v0.3.0-alpha.11 FILE...` adds what is missing to the draft, as often as you like. What is there already stays, and in a public release it refuses to replace anything.
-- **The fault shows only in the draft.** Nothing is published yet: `gh release delete v0.3.0-alpha.11 --yes`, take the tag back with `git push --delete origin v0.3.0-alpha.11` and `git tag -d v0.3.0-alpha.11`, repair `main` and begin again.
+- **The upload breaks off.** `GH_REPO=donpimponnousacondom-afk/qooked tools/release/upload.sh v0.3.0-alpha.12 FILE...` adds what is missing to the draft, as often as you like. What is there already stays, and in a public release it refuses to replace anything.
+- **The fault shows only in the draft.** Nothing is published yet: `gh release delete v0.3.0-alpha.12 --yes`, take the tag back with `git push --delete origin v0.3.0-alpha.12` and `git tag -d v0.3.0-alpha.12`, repair `main` and begin again.
 - **A fault shows after the release.** A published archive never changes, not even for a small thing. Release the next number, and add a sentence to the text of the old one.
 - **It is a security hole.** Follow [SECURITY.md](../SECURITY.md): prepare the new version in private, publish it, then the advisory.
 

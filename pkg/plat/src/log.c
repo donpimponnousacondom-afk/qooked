@@ -1,7 +1,7 @@
 /* qooked.log and server.log: what the game says, what its parts in C complain about, and what anybody writes to stderr.
  *
- * - A text is in the file when the call returns, so no crash takes it away. A thread then has it brought to the disk at once, for a graphics
- *   driver can freeze the whole computer. The game does not wait for that.
+ * - A text is in the file when the call returns, so no crash takes it away. A thread then has it brought to the disk within a third of a second,
+ *   for a graphics driver can freeze the whole computer. The game does not wait for that.
  * - Whatever goes to stderr is in the log too. This is how the last words of Blood get there: "blood trap: ...".
  * - The name of the player's home folder becomes ~, for he sends this file to strangers.
  * - An hour of play stays below a megabyte, whatever a mod or a driver has to say. */
@@ -72,11 +72,14 @@ static File file = NO_FILE, before = NO_FILE; /* the log, and where stderr led b
 static SDL_Mutex *lock;
 static SDL_Semaphore *fresh; /* something was written that is not on the disk yet */
 
-/* A disk may need a tenth of a second for this, and a picture is due every few milliseconds. */
+/* A disk may need a tenth of a second for this, and a picture is due every few milliseconds. Windows lets whoever writes to the file wait
+ * meanwhile. So this begins when nobody has written for a moment, but not later than a third of a second after the first text. */
 static int SDLCALL keep(void *nothing) {
     (void)nothing;
     for (;;) {
         SDL_WaitSemaphore(fresh);
+        Uint64 last = SDL_GetTicks() + 300;
+        while (SDL_GetTicks() < last && SDL_WaitSemaphoreTimeout(fresh, 30)) {}
         while (SDL_TryWaitSemaphore(fresh)) {}
         to_disk(file);
     }

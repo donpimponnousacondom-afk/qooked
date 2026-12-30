@@ -188,7 +188,8 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk
                 if d.bench.all { qooked.gamedir.write(mut d.g, REPORT, std.bytes.of_str(d.report())) }
             }
             if over { return }
-        } else {
+        } else if d.alive {
+            // While a lost card is being closed nobody may ask it for times.
             if d.g.cx.cv.on(.RSpeeds) { d.tell_speeds(now) }
             d.watch_quality(past, if d.auto.on { gpu_time() } else { 0.0 })
         }

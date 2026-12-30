@@ -4,7 +4,7 @@ What changed, for people who play Qooked and for those who build on it. The form
 
 ## [Unreleased]
 
-## [0.3.0-alpha.12] - unreleased
+## [0.3.0-alpha.12] - 2026-12-30
 
 A trial version, for Linux and Windows 11: a log that says what a report needs, and a game that goes on when the graphics card gives up. For your settings and saved games move the folder `player` over from alpha 11.
 
@@ -21,7 +21,7 @@ A trial version, for Linux and Windows 11: a log that says what a report needs, 
 
 ### Fixed
 
-- Windows: `qooked.log` was nearly empty when the game was started with a double click on Windows 11. Now it is as full as after any other start, and each line is on the disk at once.
+- Windows: `qooked.log` was nearly empty when the game was started with a double click on Windows 11. Now it is as full as after any other start, and what it says is on the disk within a moment.
 - Windows: after a crash the game says so again, and where the log is. Before, it was just gone.
 
 ## [0.3.0-alpha.11] - 2026-12-30
