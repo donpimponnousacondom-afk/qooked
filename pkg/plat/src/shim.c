@@ -119,6 +119,9 @@ bool plat_open(const uint8_t *title, size_t title_len, const uint8_t *app_id, si
     SDL_SetAppMetadata(name, NULL, id);
     SDL_SetHint(SDL_HINT_APP_NAME, name); /* what the sound mixer of the desktop shows */
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, "game");
+    /* DirectInput makes a key in the registry of Windows for every program that uses it, and the game leaves nothing behind there. Only
+     * old gamepads need it. SDL_JOYSTICK_DIRECTINPUT=1 in the environment wins over this. */
+    SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "0");
     if (cfg->headless) { /* SDL_VIDEO_DRIVER and SDL_AUDIO_DRIVER in the environment win over these */
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen,dummy");
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
