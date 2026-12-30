@@ -303,6 +303,7 @@ static void overhear(pid_t game) {
         if (!p.revents) continue;
         size_t n = get(heard, t, sizeof t);
         if (!n) break;
+        if (!most && SDL_strnstr(t, "blood ", n)) most = 32u << 10; /* but the last words of Blood always count */
         if (most) emit(t, n);
         if (most && n >= most) line("(Too much on stderr for this log. The rest is missing here.)", 59);
         if (before != NO_FILE) put(before, t, n);
@@ -316,6 +317,7 @@ static void overhear_stderr(void) {
     int p[2];
     pid_t game = getpid();
     before = fcntl(2, F_DUPFD_CLOEXEC, 3);
+    if (game == 1) return; /* in a container the system ends everybody else together with the first process, so nobody would hear it out */
     if (pipe(p)) return;
     heard = p[0];
     fcntl(heard, F_SETFD, FD_CLOEXEC);
@@ -370,12 +372,18 @@ bool plat_log_open(const uint8_t *dir, size_t dir_len, const uint8_t *called, si
     char now[1100], old[1100];
     if (file != NO_FILE) return true;
     if (dir_len > 1000 || called_len > 16) return false;
+    /* Whoever starts it with one of the first three files closed (`<&-`) would have the log or the pipe in that place. */
+    int spare;
+    do spare = open("/dev/null", O_RDWR);
+    while (spare >= 0 && spare < 3);
+    if (spare >= 0) close(spare);
     for (int i = 1; i < 10; i++) {
         struct stat s;
         SDL_snprintf(name, sizeof name, i > 1 ? "%.*s-%d" : "%.*s", (int)called_len, (const char *)called, i);
         SDL_snprintf(now, sizeof now, "%.*s/%s.log", (int)dir_len, (const char *)dir, name);
         SDL_snprintf(old, sizeof old, "%.*s/%s.previous.log", (int)dir_len, (const char *)dir, name);
         int f = open_file(now);
+        if (f < 0 && errno == EACCES) continue; /* it belongs to somebody else, after a start with sudo for example */
         if (f < 0) return false;
         /* Whoever writes to it holds this lock until he ends, however he ends. A disk that knows no locks gives another reason. */
         if (flock(f, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK) {
