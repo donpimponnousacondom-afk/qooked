@@ -176,8 +176,8 @@ pub fn serve(mut g: host.Game, mut s: Setup) -> Left needs { std.sys.Fs } {
             }
             .Saves => {
                 let texts: Vec<Option<str>> = []
-                for i in 0..20 {
-                    match read_saved(g, s, "s$i.sav") {
+                for i in 0..21 {
+                    match read_saved(g, s, if i == 20 { "${host.RESCUE}.sav" } else { "s$i.sav" }) {
                         .Some(d) => texts.push(.Some(q.from_bytes(d)))
                         .None => texts.push(.None)
                     }

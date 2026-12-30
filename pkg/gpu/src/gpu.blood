@@ -12,7 +12,7 @@
 //     binding 2  samplers, index = SAMPLER_*
 //     binding 3  acceleration structures, index = tlas handle
 //   Push constants: up to 128 bytes, given as `[u32]`.
-// - Everything is called from one thread.
+// - Everything is called from one thread, and between `quit_apart` and the end of that nothing but `quitting`.
 namespace gpu
 
 // Buffer kinds.
@@ -210,6 +210,23 @@ pub struct Stats {
     pub errors: u32 = 0
 }
 
+/// What is known about a card that was lost. The log has it already, but for the names of the marks.
+@repr(C)
+pub struct Loss {
+    /// The call that heard of it first and what it said, "vkQueueSubmit2: the graphics device was lost (VkResult -4)", ended by a 0. Empty if the
+    /// card is not lost.
+    pub said: [u8; 128] = [0; 128]
+    /// How many jobs the card has got. If `told` is 1 the driver could still say how many of them are `done`.
+    pub sent: u32 = 0
+    pub done: u32 = 0
+    pub told: u32 = 0
+    /// 1: there are time stamps of the oldest picture that was not finished. `finished` is the last mark that the card passed in it, and `begun`
+    /// the next one; 0: none.
+    pub timed: u32 = 0
+    pub finished: u32 = 0
+    pub begun: u32 = 0
+}
+
 /// A new image. `depth` above 1 makes it 3D, `layers` above 1 or `array` 1 an array, `cube` 1 a cube with 6 layers.
 @repr(C) @derive(Copy)
 pub struct ImageDesc {
@@ -295,6 +312,19 @@ pub extern service Vk {
     // Start and end
     fn init(config: Config, mut info: Info) -> u32 = "qvk_init"
     fn quit() = "qvk_quit"
+    /// The same in a thread of its own, for a card that was lost: its driver may take its time, or never come back.
+    fn quit_apart() = "qvk_quit_apart"
+    /// 1 as long as that takes.
+    fn quitting() -> u32 = "qvk_quitting"
+    fn loss(mut out: Loss) = "qvk_loss"
+    /// Asks the driver whether there is a card, for one that was lost. With the hooks of [[Config]], after `quit`. This too has a thread.
+    fn ask(hooks: u64) = "qvk_ask"
+    /// 0: no answer yet, 1: there is a card, 2: there is none.
+    fn answer() -> u32 = "qvk_answer"
+    /// 1: one of these threads has not come back yet. If that is at the end of the program, nobody should wait for it.
+    fn stuck() -> u32 = "qvk_stuck"
+    /// Ids, limits and memory of the card, lines for the log. `gpu.about()` gives it as `str`.
+    fn about(mut out: [u8]) -> u32 = "qvk_about"
     /// Where the validation layer lies if it is not installed: a folder with its .json file. Call it before `init`.
     /// `tools/deps/vulkan.sh` puts it into pkg/gpu/.deps/vulkan/layer.
     fn layer_path(folder: [u8]) = "qvk_layer_path"
@@ -420,6 +450,27 @@ pub extern service Vk {
     fn mark_names(mut names: [u32]) -> u32 = "qvk_mark_names"
     /// Shows up in debuggers such as RenderDoc.
     fn label(name: [u8]) = "qvk_label"
+}
+
+// What the driver does when a card is closed that was lost on purpose.
+pub const LOSE_ONLY: u32 = 0
+/// It never comes back from that.
+pub const LOSE_HANG: u32 = 1
+pub const LOSE_CRASH: u32 = 2
+
+/// c/testkit.c: losses of the card on purpose, for tests and for `qooked --lose`.
+pub extern service TestKit {
+    /// So long after its first job the card says that it is lost, and then no driver answers for some time. May be called again for more of
+    /// them, before `init`. `how`: LOSE_*.
+    fn lose(at_ms: u32, away_ms: u32, how: u32) = "qvk_test_lose"
+    fn lose_no_more() = "qvk_test_lose_no_more"
+}
+
+/// `Vk.about()` as text.
+pub fn about() -> str needs { Vk } {
+    let b: [u8; 3000] = [0; 3000]
+    let n: u64 = Vk.about(mut b).to_u64()
+    std.text.from_utf8_lossy(b[..n])
 }
 
 /// `Vk.error()` as text.

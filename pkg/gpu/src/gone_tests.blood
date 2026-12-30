@@ -1,0 +1,86 @@
+// A card that gives up, on purpose: what is known about it, the end that does not wait, and the question whether it is back.
+namespace gpu
+
+extern service GoneKit {
+    /// A window that nobody sees and a log that is empty at first, for `Config.hooks`, and what the log has got.
+    fn hooks() -> u64 = "qvk_test_hooks"
+    fn said() -> std.ffi.CStr = "qvk_test_said"
+}
+
+fn gone_init(mut info: Info) -> u32 needs { Vk, GoneKit } { Vk.init(Config { hooks: GoneKit.hooks(), width: 160, height: 100 }, mut info) }
+fn gone_said() -> str needs { GoneKit } { GoneKit.said().to_str() ?? "?" }
+/// Until one of the threads is done.
+fn gone_wait(seconds: u64, done: () -> bool) -> bool needs { std.sys.Clock } {
+    let end: u64 = std.sys.Clock.now() + seconds * 1_000_000_000
+    while std.sys.Clock.now() < end {
+        if done() { return true }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+    false
+}
+
+/// A picture with two marks. The card needs some time for it.
+fn gone_picture(pipe: u32, a: u32, b: u32, img: u32) -> u32 needs { Vk } {
+    let st: u32 = Vk.frame_begin()
+    if st != FRAME_OK { return st }
+    let from: u64 = Vk.buf_addr(a)
+    let to: u64 = Vk.buf_addr(b)
+    for _ in 0..20 { Vk.dispatch(pipe, 4096, 1, 1, [lo(from), hi(from), lo(to), hi(to), 65536, 3]); Vk.barrier() }
+    Vk.mark(4)
+    for _ in 0..20 { Vk.dispatch(pipe, 4096, 1, 1, [lo(from), hi(from), lo(to), hi(to), 65536, 3]); Vk.barrier() }
+    Vk.mark(8)
+    Vk.frame_end(img)
+}
+
+test "a card that is lost says what is known, closes in a thread, stays away and comes back" {
+    provide { Vk, TestKit, GoneKit, std.sys.Host } {
+        TestKit.lose_no_more()
+        TestKit.lose(300, 700, LOSE_ONLY)
+        let info: Info = Info {}
+        assert gone_init(mut info) == 0
+        let pipe: u32 = Vk.compute_new(shader("add.comp")?)
+        let (a, b): (u32, u32) = (Vk.buf_new(262144, GPU), Vk.buf_new(262144, GPU))
+        let img: u32 = Vk.img_new(ImageDesc { w: 160, h: 100, usage: USE_STORAGE })
+        let n: u32 = 0
+        let st: u32 = FRAME_OK
+        while st == FRAME_OK && n < 100_000 { st = gone_picture(pipe, a, b, img); n += 1 }
+        assert st == FRAME_LOST
+        let l: Loss = Loss {}
+        Vk.loss(mut l)
+        let what: str = "vkQueueSubmit2: the graphics device was lost (VkResult -4)"
+        assert gone_what(l) == what && l.told == 1 && l.done <= l.sent && l.sent > 0
+        // The time stamps of the picture that was under way, if the card had not finished it yet.
+        if l.timed == 1 { assert (l.finished == 0 && (l.begun == 0 || l.begun == 4)) || (l.finished == 4 && l.begun == 8) || (l.finished == 8 && l.begun == 0) }
+        assert gone_said().split("The graphics card is lost: $what\n").len() == 2
+        // From now on every call fails at once, and nobody writes that down again.
+        let long: u64 = gone_said().len()
+        assert Vk.frame_begin() == FRAME_LOST && Vk.wait_idle() == 1 && Vk.buf_put_u32(b, 0, [1]) == 1 && gone_said().len() == long
+        assert error_text().contains("was lost")
+
+        Vk.quit_apart()
+        assert gone_wait(10) { => Vk.quitting() == 0 } && Vk.stuck() == 0
+        Vk.loss(mut l)
+        assert l.said[0] == 0
+        // Its driver is away for a while, and then there again.
+        let hooks: u64 = GoneKit.hooks()
+        Vk.ask(hooks)
+        assert gone_wait(5) { => Vk.stuck() == 0 } && Vk.answer() == 2 && Vk.answer() == 2
+        assert gone_said().contains("The driver is not back yet: vkCreateInstance: no compatible driver (VkResult -9)")
+        assert gone_init(mut info) == 1
+        std.sys.Clock.sleep(std.time.millis(800))
+        Vk.ask(hooks)
+        let answer: u32 = 0
+        for _ in 0..5000 { answer = Vk.answer(); if answer != 0 { break }; std.sys.Clock.sleep(std.time.millis(2)) }
+        assert answer == 1
+        assert gone_init(mut info) == 0 && Vk.frame_begin() == FRAME_OK && Vk.frame_end(0) == FRAME_OK
+        // A card that works closes the same way.
+        Vk.quit_apart()
+        assert gone_wait(10) { => Vk.quitting() == 0 }
+        TestKit.lose_no_more()
+    }
+}
+fn gone_what(l: Loss) -> str {
+    let n: u64 = 0
+    while n < 128 && l.said[n] != 0 { n += 1 }
+    std.text.from_utf8_slice(l.said[0..n]) ?? ""
+}

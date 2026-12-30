@@ -137,7 +137,7 @@ static void settle(void) {
 
 void gk_pipes_quit(void) {
     stop_helpers();
-    if (cache_file[0] && unsaved && g.cache) write_cache(cache_file);
+    if (cache_file[0] && unsaved && g.cache && !g.lost) write_cache(cache_file);
     unsaved = false;
     for (uint32_t i = 0; i < npipes; i++)
         if (pipes[i].live) vk.DestroyPipeline(g.dev, pipes[i].h, NULL);

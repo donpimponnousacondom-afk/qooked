@@ -14,6 +14,7 @@ typedef struct {
     uint64_t memory;
     uint32_t buffers, images, pipes, blases, tlases, allocations, garbage, validation, errors;
 } Stats;
+typedef struct { uint8_t said[128]; uint32_t sent, done, told, timed, finished, begun; } Loss;
 typedef struct { uint32_t w, h, d, mips, layers, format, usage, cube, array; } ImageDesc;
 typedef struct {
     uint32_t color_formats[6], colors, depth_format, topology, cull, front_cw, depth_test, depth_write, depth_compare, blend[6];

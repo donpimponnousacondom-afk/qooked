@@ -33,6 +33,7 @@ usage: qooked [options] [+command ...]
   --bench [DEMO]     play the demos as fast as possible and write a report
   --measure [DEMO]   the same with demo1 at every level of quality, and take pictures: folder measure beside the settings
   --validate         check the use of Vulkan (for developers; needs the validation layer)
+  --lose S[+A][,...] pretend that the graphics card gives up after S seconds and stays away for A (for developers)
   --help, --version
 
 Saved games, settings and pictures lie in $$XDG_DATA_HOME/qooked, usually ~/.local/share/qooked,
@@ -58,6 +59,8 @@ pub struct Options {
     pub measure: bool = false
     pub demos: Vec<str> = []
     pub validate: bool = false
+    /// Losses of the graphics card on purpose: after how many milliseconds, for how many there is none, and what the driver does (gpu.TestKit).
+    pub losses: Vec<[u32; 3]> = []
     /// Errors show on a terminal.
     pub terminal: bool = false
     pub help: bool = false
@@ -80,6 +83,24 @@ priv fn number(args: Vec<str>, i: u64) -> u32 fails { Usage } {
     let n: u64 = std.num.parse_u64(v) catch { _ => fail Usage { why: "${args[i]} needs a number, not \"$v\"" } }
     if n == 0 || n > 65535 { fail Usage { why: "${args[i]} $v is out of range" } }
     n.to_u32()
+}
+
+/// "5,8.5+6,12+hang": the card gives up after 5, 8.5 and 12 seconds. The second time its driver comes back after 6, the third time closing the
+/// card never ends. With "crash" the driver takes the program down there.
+priv fn losses(text: str) -> Vec<[u32; 3]> fails { Usage } {
+    let out: Vec<[u32; 3]> = []
+    for one in text.split(",") {
+        let p: Vec<str> = one.split("+")
+        let how: u32 = match if p.len() == 2 { p[1].clone() } else { "" } { "hang" => gpu.LOSE_HANG, "crash" => gpu.LOSE_CRASH, _ => gpu.LOSE_ONLY }
+        let ms: [u32; 2] = [0, 0]
+        for i in 0..std.num.min(p.len(), 2) {
+            if i == 1 && how != gpu.LOSE_ONLY { break }
+            let s: f64 = std.num.parse_f64(p[i]) catch { _ => fail Usage { why: "--lose needs seconds, not \"$one\"" } }
+            ms[i] = (s * 1000.0).to_u32()
+        }
+        out.push([ms[0], ms[1], how])
+    }
+    out
 }
 
 pub fn options(args: Vec<str>) -> Options fails { Usage } {
@@ -122,6 +143,7 @@ pub fn options(args: Vec<str>) -> Options fails { Usage } {
                 while value(args, i + used - 1) is .Some(d) { o.demos.push(d.clone()); used += 1 }
             }
             "--validate" => o.validate = true
+            "--lose" => { o.losses = losses(needed(args, i)?)?; used = 2 }
             _ => fail Usage { why: "unknown option \"$a\"" }
         }
         i += used
@@ -153,8 +175,13 @@ pub fn main() -> u8 {
             if r.o.dedicated { qooked.dedicated.run(move r) } else {
                 let o: Options = r.o.clone()
                 let failed: str = ""
+                provide { gpu.TestKit } { for l in o.losses { gpu.TestKit.lose(l[0], l[1], l[2]) } }
                 try {
-                    provide { plat.Host.Sdl("Qooked", "org.qooked.Qooked", qooked.play.window_config(r)) } { failed = qooked.play.run(move r) }
+                    provide { plat.Host.Sdl("Qooked", "org.qooked.Qooked", qooked.play.window_config(r)) } {
+                        failed = qooked.play.run(move r)
+                        // A thread hangs in the driver of the graphics card. Whoever closes the window or ends the program as usual waits for it.
+                        if gpu.Vk.stuck() != 0 { leave(o, failed, began) }
+                    }
                 } catch {
                     plat.HostError { why } => { failed = qooked.play.no_window(why) }
                 }
@@ -172,6 +199,14 @@ pub fn main() -> u8 {
         plat.Log.finish()
         code
     }
+}
+
+/// The end without asking anybody.
+priv fn leave(o: Options, failed: str, began: u64) needs { std.sys.Stdio, std.sys.Clock, plat.Sdl, plat.Log } {
+    let code: u8 = if failed.is_empty() { EXIT_OK } else { refuse(o, failed, EXIT_FAILED) }
+    qooked.report.end(code, std.sys.Clock.now() - began)
+    plat.Log.finish()
+    plat.Log.leave(code)
 }
 
 /// Reads the command line and the game files.

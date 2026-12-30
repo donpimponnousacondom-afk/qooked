@@ -21,6 +21,8 @@ uint32_t gk_fail(const char *fmt, ...) {
     vsnprintf(g.error, sizeof g.error, fmt, ap);
     va_end(ap);
     g.errors++;
+    /* That the card is lost stands in the log already. */
+    if (g.hooks.fault && !g.lost) g.hooks.fault(g.error);
     return 0;
 }
 
@@ -45,9 +47,9 @@ const char *gk_result(VkResult r) {
 
 bool gk_ok(VkResult r, const char *what) {
     if (r == VK_SUCCESS) return true;
-    if (r == VK_ERROR_DEVICE_LOST) g.lost = true;
     const char *t = gk_result(r);
-    if (t) gk_fail("%s: %s", what, t);
+    if (r == VK_ERROR_DEVICE_LOST) gk_lost(what, r);
+    if (t) gk_fail("%s: %s (VkResult %d)", what, t, (int)r);
     else gk_fail("%s: VkResult %d", what, (int)r);
     return false;
 }
@@ -76,7 +78,7 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL on_message(VkDebugUtilsMessageSeverityFlag
     return VK_FALSE;
 }
 
-static PFN_vkGetInstanceProcAddr open_library(void) {
+PFN_vkGetInstanceProcAddr gk_loader(void) {
 #ifdef _WIN32
     HMODULE m = LoadLibraryExA("vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!m) { gk_fail("Vulkan is not installed (vulkan-1.dll): update the graphics driver"); return NULL; }
@@ -351,6 +353,7 @@ static bool make_device(const Config *c) {
     QVK_DEVICE_OPT(X)
 #undef X
     if (g.dry) gk_dry();
+    gk_test_device();
     vk.GetDeviceQueue(g.dev, g.family, 0, &g.queue);
     return true;
 }
@@ -393,6 +396,34 @@ static void describe(void) {
     i->memory_mb = (uint32_t)(best >> 20);
 }
 
+/* What a report has to say about the card and Info does not: some lines for the log. Returns how many bytes they are. */
+uint32_t qvk_about(uint8_t *out, size_t n) {
+    static const char *kinds[] = { "of another kind", "in the processor", "a card of its own", "of a virtual computer", "the processor itself" };
+    static const char *flags[] = { "own", "visible", "coherent", "cached", "lazy", "protected", "AMD coherent", "AMD uncached" };
+    size_t at = 0;
+    const Info *i = &g.info;
+    VkPhysicalDeviceProperties2 p = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+    if (!g.up) return 0;
+#define PUT(...) do { int len = snprintf((char *)out + at, n - at, __VA_ARGS__); if (len < 0 || (size_t)len >= n - at) return (uint32_t)at; at += (size_t)len; } while (0)
+    vk.GetPhysicalDeviceProperties2(g.phys, &p);
+    PUT("Card %04x:%04x, %s, driver version %08x, Vulkan %u.%u.%u, subgroups of %u, corners of hit triangles %s, compressed images %s, time stamps %s, allocations up to %llu MB\n",
+        i->vendor, p.properties.deviceID, i->device_type < 5 ? kinds[i->device_type] : kinds[0], i->driver_version, VK_API_VERSION_MAJOR(i->api_version),
+        VK_API_VERSION_MINOR(i->api_version), VK_API_VERSION_PATCH(i->api_version), i->subgroup, i->position_fetch ? "yes" : "no", i->bc ? "yes" : "no",
+        i->timestamps ? "yes" : "no", (unsigned long long)(g.max_buffer >> 20));
+    for (uint32_t h = 0; h < g.mem.memoryHeapCount; h++) {
+        PUT("Memory %u: %llu MB%s;", h, (unsigned long long)(g.mem.memoryHeaps[h].size >> 20), g.mem.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ? " of the card" : "");
+        for (uint32_t t = 0; t < g.mem.memoryTypeCount; t++) {
+            if (g.mem.memoryTypes[t].heapIndex != h) continue;
+            PUT(" type %u", t);
+            for (uint32_t f = 0; f < 8; f++) if (g.mem.memoryTypes[t].propertyFlags >> f & 1) PUT(" %s", flags[f]);
+            PUT(",");
+        }
+        out[at - 1] = '\n';
+    }
+#undef PUT
+    return (uint32_t)at;
+}
+
 /* VK_ADD_LAYER_PATH adds to the places where the loader looks, it replaces none. */
 void qvk_layer_path(const uint8_t *folder, size_t n) {
     char path[1000];
@@ -407,7 +438,9 @@ void qvk_layer_path(const uint8_t *folder, size_t n) {
 
 void qvk_quit(void) {
     if (g.dev) {
-        vk.DeviceWaitIdle(g.dev);
+        /* Nothing runs on a card that is lost, and a driver may never come back from this then. */
+        if (!g.lost) vk.DeviceWaitIdle(g.dev);
+        else gk_test_settle();
         gk_accel_quit();
         gk_image_quit();
         gk_frames_quit();
@@ -438,7 +471,8 @@ uint32_t qvk_init(const Config *c, Info *info) {
     if (g.hooks.get_instance_proc_addr) {
         void *(*f)(void *, const char *) = g.hooks.get_instance_proc_addr;
         memcpy(&gipa, &f, sizeof gipa);
-    } else gipa = open_library();
+    } else gipa = gk_loader();
+    gipa = gk_test_driver(gipa);
     bool ok = gipa && make_instance(c, gipa);
     if (ok && c->hooks == 1) {
         VkHeadlessSurfaceCreateInfoEXT hi = { .sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT };

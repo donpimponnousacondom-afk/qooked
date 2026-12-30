@@ -41,8 +41,10 @@ pub struct Desk {
     /// For r_speeds: the passes since the last line, and when that was.
     speeds: qooked.bench.Speeds = qooked.bench.Speeds {}
     told: u64 = 0
-    /// How often the device was lost without a good picture in between.
-    lost: u32 = 0
+    /// A card that was lost, and the way back: play_card.blood.
+    card: Card = Card {}
+    /// What the log has heard already: play_log.blood.
+    heard: Heard = Heard {}
 }
 
 /// Why the game cannot go on, in words for the player.
@@ -138,7 +140,7 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk
     }
     if d.setup.own.is_empty() { d.g.cx.warn("our own files (assets/qooked) were not found: there is no chainsaw\n") }
     d.start_sound(i)
-    d.start_renderer()?
+    d.open_card() catch { render.RenderError { why } => fail Broken { why: no_vulkan(why) } }
     d.opened()
     d.last = plat.Host.now_ns()
     let first: bool = true
@@ -151,10 +153,13 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk
         if d.input.quit { return }
         d.fit()
         d.speaker.before(mut d.g, qooked.pace.step(past))
+        d.bring_back()?
+        if d.card.state != .Works && d.alone() { continue }
         net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
         let _ = d.g.frame(qooked.pace.step(past))
         net.pump(mut d.g.net, mut d.sock, d.g.cx.realtime)
         let played: u64 = plat.Host.now_ns() - now
+        d.watch_map(now)
         if first && !d.g.halted {
             // The settings files have been read: the command line has the last word.
             first = false
@@ -163,11 +168,13 @@ priv fn Desk.play(mut d: Desk) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk
         }
         d.say()
         let left: qooked.gamedir.Left = qooked.gamedir.serve(mut d.g, mut d.setup)
-        if left.changed { d.new_game(); first = true; d.restart_renderer()? }
+        if left.changed { d.new_game(); first = true; d.reopen_card()? }
         if d.g.quit { return }
         if d.g.halted { continue }
         d.window(left.video)?
+        d.tell_settings(now)
         d.picture(now, left.shots)?
+        d.tell_quality(now)
         d.speaker.after(mut d.g)
         if d.bench.on {
             if d.input.hidden { fail Broken { why: "The window was hidden, so there is nothing to measure. Leave it in view while --bench runs." } }
@@ -199,8 +206,7 @@ fn Desk.recall(mut d: Desk) needs { std.sys.Fs } {
 /// The end, whatever happened before. The graphics card comes last, but before the window goes: after an error its driver may hang.
 fn Desk.end(mut d: Desk) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk } {
     d.keep()
-    if d.alive { d.r.close() }
-    d.alive = false
+    d.let_go()
 }
 
 /// Writes everything that has to stay, then says goodbye to other machines and on the terminal.
@@ -226,7 +232,7 @@ fn Desk.keep(mut d: Desk) needs { std.sys.Host, plat.Host, plat.Log } {
 }
 
 /// A mod was loaded with `game`, or id1 again.
-priv fn Desk.new_game(mut d: Desk) needs { plat.Host } {
+fn Desk.new_game(d: Desk) needs { plat.Host } {
     let name: str = d.g.cx.files.game.clone()
     plat.Host.set_title(if name == "id1" { "Qooked" } else { "Qooked: $name" }) ?? ()
 }
@@ -270,11 +276,11 @@ priv fn Desk.report(d: Desk) -> str needs { plat.Host } {
 // Time ------------------------------------------------------------------------------------------------------------------------------
 
 /// Others may play on our server: then it goes on at full pace, whatever happens to the window.
-priv fn Desk.hosting(d: Desk) -> bool { d.g.sv.active && d.g.sv.maxclients > 1 }
+fn Desk.hosting(d: Desk) -> bool { d.g.sv.active && d.g.sv.maxclients > 1 }
 
 /// Waits until the next frame is due.
 priv fn Desk.wait(mut d: Desk) needs { plat.Host } {
-    if d.g.cl.cls.timedemo || d.bench.on { return }
+    if (d.g.cl.cls.timedemo || d.bench.on) && d.alive { return }
     let each: u64 = qooked.pace.interval(d.g.cx.cv.f(.HostMaxfps))
     if (!d.input.focused || d.input.hidden) && !d.hosting() { each = std.num.max(each, SLOW) }
     let rest: u64 = d.pace.wait(plat.Host.now_ns(), each)
@@ -323,7 +329,7 @@ fn Desk.fit(mut d: Desk) needs { plat.Host } {
 }
 
 /// Mouse and keyboard as the game needs them now, and the size and mode of the window.
-fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
+fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk, render.Pod } fails { Broken } {
     // While a demo plays nobody looks around, so the mouse stays free.
     let looks: bool = ui.wants_mouse(d.g.ui) && !d.g.cl.cls.playing
     if looks != d.grab { d.grab = looks; plat.Host.grab_mouse(looks) ?? () }
@@ -336,11 +342,11 @@ fn Desk.window(mut d: Desk, restart: bool) needs { std.sys.Host, plat.Host, gpu.
     d.arrange(restart)
 
     let hdr: bool = wants_hdr(d.g.cx.cv, plat.Host.info())
-    if hdr != d.hdr { d.restart_renderer()? }
+    if hdr != d.hdr { d.reopen_card()? }
     else if d.vsync_now() != d.vsync && !d.bench.on {
         d.vsync = d.vsync_now()
         d.r.cfg.vsync = vsync_of(d.vsync)
-        if d.alive && gpu.Vk.resize(d.w, d.h, d.r.cfg.vsync, d.r.cfg.hdr, mut d.r.info) != 0 { fail Broken { why: gpu.error_text() } }
+        if d.alive && gpu.Vk.resize(d.w, d.h, d.r.cfg.vsync, d.r.cfg.hdr, mut d.r.info) != 0 { d.lose(gpu.error_text())? }
     }
 }
 
@@ -351,7 +357,8 @@ priv fn vsync_of(v: i32) -> u32 { if v == 0 { 0 } else if v < 0 { 2 } else { 1 }
 
 // The picture -----------------------------------------------------------------------------------------------------------------------
 
-priv fn Desk.start_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod } fails { Broken } {
+/// Starts the renderer, also after a loss.
+fn Desk.open_card(mut d: Desk) needs { plat.Host, plat.Log, gpu.Vk, render.Pod } fails { render.RenderError } {
     let i: plat.HostInfo = plat.Host.info()
     d.hdr = wants_hdr(d.g.cx.cv, i)
     if d.o.validate { gpu.Vk.layer_path("pkg/gpu/.deps/vulkan/layer") }
@@ -361,8 +368,15 @@ priv fn Desk.start_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod }
         hooks: plat.Host.vk_hooks(), width: d.w, height: d.h, vsync: vsync_of(d.vsync), hdr: if d.hdr { 1 } else { 0 }, validate: if d.o.validate { 1 } else { 0 }
         device: d.o.gpu.to_i32() - 1
     }
-    d.r = render.Renderer.new(mut d.g.cx, cfg) catch { render.RenderError { why } => fail Broken { why: no_vulkan(why) } }
+    d.r = render.Renderer.new(mut d.g.cx, cfg) catch {
+        render.RenderError { why } => {
+            // Whatever is open already goes.
+            gpu.Vk.quit()
+            fail render.RenderError { why }
+        }
+    }
     d.alive = true
+    d.tell_card()
     let rays: str = if d.r.info.ray_query != 0 { "with ray tracing" } else { "without ray tracing: light comes from the light maps" }
     d.g.cx.print("${text_of(d.r.info.name)}, ${text_of(d.r.info.driver)}, $rays\n")
     d.g.cx.print("${screen_text(d.r.info, i)}\n")
@@ -384,32 +398,31 @@ priv fn no_vulkan(why: str) -> str {
 /// Text up to the first 0.
 pub fn text_of(b: [u8; 256]) -> str { q.cstr(b, 0) }
 
-priv fn Desk.restart_renderer(mut d: Desk) needs { plat.Host, gpu.Vk, render.Pod } fails { Broken } {
-    if d.alive { d.r.close() }
+/// Another kind of picture, or the files of another game: the renderer starts again.
+priv fn Desk.reopen_card(mut d: Desk) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk, render.Pod } fails { Broken } {
+    // On the way back after a loss that happens by itself.
+    if !d.alive { return }
+    d.r.close()
     d.alive = false
-    d.start_renderer()?
+    let why: str = try {
+        d.open_card()?
+        ""
+    } catch { render.RenderError { why } => why }
+    if !why.is_empty() { d.lose(why)? }
 }
 
 /// Draws this frame, unless nobody can see it.
-priv fn Desk.picture(mut d: Desk, now: u64, shots: Vec<str>) needs { std.sys.Fs, plat.Host, gpu.Vk, render.Pod } fails { Broken } {
-    if d.input.hidden || d.w == 0 || d.h == 0 { return }
+priv fn Desk.picture(mut d: Desk, now: u64, shots: Vec<str>) needs { std.sys.Host, plat.Host, plat.Log, gpu.Vk, render.Pod } fails { Broken } {
+    if !d.alive || d.input.hidden || d.w == 0 || d.h == 0 { return }
     if !d.input.focused && !d.bench.on && shots.is_empty() && now - d.drawn < SLOW - 1_000_000 { return }
     d.drawn = now
+    let why: str = ""
     let st: u32 = d.r.frame(mut d.g.cx, d.g.cl.models, d.g.scene, d.g.quads, d.g.ui.pics, d.w, d.h) catch {
-        render.RenderError { why } => {
-            if d.lost > 2 { fail Broken { why: "The graphics card failed.\n$why" } }
-            d.g.cx.print("The renderer failed and starts again: $why\n")
-            gpu.FRAME_LOST
-        }
+        render.RenderError { why: said } => { why = said.clone(); gpu.FRAME_LOST }
     }
-    if st == gpu.FRAME_LOST {
-        d.lost += 1
-        if d.lost > 3 { fail Broken { why: "The graphics card was lost again and again.\n${gpu.error_text()}" } }
-        d.restart_renderer()?
-        return
-    }
+    if st == gpu.FRAME_LOST { d.lose(if why.is_empty() { gpu.error_text() } else { why })?; return }
     if st != gpu.FRAME_OK { return }
-    d.lost = 0
+    d.tell_map(now)
     for name in shots { d.shot(name) }
 }
 

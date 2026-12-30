@@ -99,7 +99,7 @@ typedef struct { GarbageKind kind; uint64_t when, h; Mem m; } Garbage;
 typedef struct {
     VkCommandPool pool;
     VkCommandBuffer cmd, show; /* the frame, and its copy to the window */
-    uint64_t value;            /* what the timeline reads when the GPU is done with this slot */
+    uint64_t value;            /* what the timeline reads when the GPU is done with this slot; 0: nothing of it is under way */
     VkSemaphore acquired;
     Ring up, scratch;
     VkQueryPool queries;
@@ -167,9 +167,12 @@ struct Gpu {
 extern struct Gpu g;
 
 /* device.c */
-uint32_t gk_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* keeps the reason, returns 0 */
+uint32_t gk_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* keeps the reason and tells the log, returns 0 */
 bool gk_ok(VkResult r, const char *what);                                      /* false and an error unless VK_SUCCESS */
+PFN_vkGetInstanceProcAddr gk_loader(void);                                     /* without a window that has one */
 const char *gk_result(VkResult r);
+void qvk_quit(void);
+uint32_t qvk_wait_idle(void);
 bool gk_grow(void *list, uint32_t *cap, uint32_t need, size_t size); /* list: address of the pointer */
 
 /* memory.c */
@@ -207,6 +210,16 @@ void qvk_pipe_free(uint32_t h);
 void gk_began(VkCommandBuffer cmd); /* state at the start of a command buffer */
 #define ID_BUF(h) ((uint64_t)(h))
 #define ID_IMG(h) ((uint64_t)(h) | 1ull << 40)
+
+/* gone.c */
+void gk_note(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* a line for the log */
+void gk_lost(const char *what, VkResult r);                               /* the card is lost: this call has said so */
+double gk_now_ms(void);
+
+/* testkit.c. Without a loss on purpose they do nothing. */
+PFN_vkGetInstanceProcAddr gk_test_driver(PFN_vkGetInstanceProcAddr find);
+void gk_test_device(void);
+void gk_test_settle(void);
 
 /* frame.c */
 bool gk_frames_init(void);
