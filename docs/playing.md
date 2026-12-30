@@ -236,7 +236,7 @@ Fewer pixels does not mean a small picture: the missing ones come from the frame
 | `r_skyhdr` | 0 | the name of a photographed sky for every map, see below; 0 keeps the sky of the map |
 | `r_fog`, `r_fog_density` | 1 | air that catches the light, and how thick it is |
 | `r_pom` | 1 | gaps between stones look deep |
-| `r_newtextures` | 1 | true-colour pictures from `textures/` in the place of the old ones, where there are any; 0 keeps the old ones. The new skins are smaller on a card with less than 6 GB of memory, and the console says how large they are |
+| `r_newtextures` | 1 | true-colour pictures from `textures/` in the place of the old ones, where there are any; 0 keeps the old ones. The new skins are smaller on a card with less than about 6 GB of memory, and the console says how large they are |
 | `r_taa` | 1 | clean edges from several frames. Without it a low `r_renderscale` looks coarse |
 | `r_sharpen` | 0.4 | makes up for the softness of that |
 | `r_motionblur` | 0.5 | smears what moves fast, 0 is off |

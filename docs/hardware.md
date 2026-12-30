@@ -26,8 +26,9 @@ your card, please report the text it prints; on Windows `measure.bat` in the gam
   left out or searched in the picture. `r_rt 0` gives the same on any card.
 - **Without an HDR screen** the picture is shown as usual. `vid_hdr` turns HDR on where the screen and the system offer it.
 - **Two cards**: the fast one is taken (a card of its own before one inside of the processor, with rays before without, more memory before less). `-gpu 2` takes the second.
-- **Memory**: the game asks for 0.6 GB at 1080p and `r_quality 2`, 1 GB at 3 (LibreQuake's first level; at 3 and 4 textures are twice as large in each direction). With 2 GB on the
-  card take 2 or less.
+- **Memory**: the game asks for 1.4 GB at 1080p and `r_quality 2`, 1.9 GB at 3 (LibreQuake's first level; at 3 and 4 textures are twice as large in each direction). 0.7 GB of
+  that are the new skins. On a card with less than about 6 GB they take 0.2 GB, with less than 1.5 GB still less, and none with `r_newtextures 0`. With 2 GB on the card take
+  `r_quality 2` or less.
 - **Too slow?** `r_quality 1` or `r_renderscale 0.6`. `r_speeds 1` prints what each pass costs.
 
 ## What the program asks of Vulkan
@@ -94,7 +95,8 @@ Measured on two server cards without a window. The NVIDIA L4 at 1920 x 1080 with
 That is enough for 60 pictures a second (16.7 ms) at 1080p: at levels 1 to 3 in every view that was measured, at 4 in the only one. What the processor does for a frame, and showing it,
 come on top. The views stand still, without sparks, smoke and
 monsters on the move, and none has water all over the picture: a fight costs more. Level 0 took 4.2 ms at start, more than 1, because it computes every pixel; it is meant for cards
-without rays. At 2560 x 1440 the same place took 9 ms at level 2, 14 at 3 and 26 at 4. After five maps the renderer held 0.6 GB of the card's memory at level 1 and 1.1 GB at 3.
+without rays. At 2560 x 1440 the same place took 9 ms at level 2, 14 at 3 and 26 at 4. After five maps the renderer held 0.6 GB of the card's memory at level 1 and 1.1 GB at 3
+(there were no new skins yet).
 
 Six places of a running game at level 4, with the gun in the hands, took 15 to 18 ms. The player's own body is nearly free in them: with `r_body` 1 and 0 the same
 picture took between 0.2 ms less and 0.5 ms more.

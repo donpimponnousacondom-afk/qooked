@@ -57,6 +57,7 @@ If you share the computer with others, or run several builds at once, put `tools
 | `blood build qooked.main -o build/qooked` | the game, built fast for trying things |
 | `blood build qooked.main --release -o build/qooked` | the game as players get it |
 | `tools/shaders.sh` | after a change in `pkg/render/shaders` |
+| `tools/ci/discard.sh` | after a change in `tools/shaders.sh`: does it still refuse what takes AMD's driver down? |
 | `blood lint pkg/sv` | hints; not all of them fit a port of C |
 
 Run commands from the top folder of the checkout, one Blood command at a time in each checkout. For a second branch use `git worktree`, and `cp -rl` for the folders `.deps` (Blood refuses links in the paths of C libraries).
