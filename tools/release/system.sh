@@ -16,8 +16,8 @@
 # A command changes nothing but /work: all other files are read-only, and what it writes to /tmp, /home and the like is in memory and gone
 # afterwards. It has no network, only itself (127.0.0.1). Whatever it leaves running ends with it. It believes to be root and is not: it can do
 # what the person can who called this.
-# Needs unshare (util-linux) and ip (iproute2), `get` also curl and python3. Ubuntu forbids all this to ordinary people since 23.10, until
-# somebody types: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+# Needs unshare (util-linux) and ip (iproute2), `get` also curl and python3. Ubuntu forbids it to ordinary people since 23.10; the message says how
+# to allow it.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 systems=${SYSTEMS:-$(cd "$here/../.." && pwd)/.deps/systems}
@@ -37,7 +37,11 @@ there() { [ "$(cat "$systems/$1/.made" 2> /dev/null)" = "$(stamp "$1")" ]; }
 # Runs a script, which gets the words behind it, where it may put file systems together. In a container somebody may be root already, and then
 # the kernel does not let him become it once more.
 apart() { # SCRIPT WORD...: the options for unshare stand in `ways`
-  [ "$(id -u)" = 0 ] || ways+=(--user --map-root-user)
+  if [ "$(id -u)" != 0 ]; then
+    unshare --user --map-root-user true 2> /dev/null ||
+      stop "this computer does not let you do that. On Ubuntu: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0"
+    ways+=(--user --map-root-user)
+  fi
   exec unshare "${ways[@]}" --mount --pid --ipc --fork --kill-child bash -euc "$1" system.sh "${@:2}"
 }
 # What every system gets from this computer: its processes, and devices that anybody may use.
