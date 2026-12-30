@@ -4,7 +4,8 @@
 #
 #   tools/check.sh [-j N] [-o FOLDER] [PART...]
 #   tools/check.sh --list           the parts, and what each of them looks at
-#   tools/check.sh --do PART        one part alone, right here, with all that it says: for finding out what is wrong
+#   tools/check.sh --do PART        one part alone, right here, with all that it says: for finding out what is wrong. What it needs, such as a
+#                                   program, has to be there from the last time
 #
 #   PART        its name, or the beginning of several: `test` means test-base, test-server and so on. Without one it runs all, except the few
 #               that --list marks with "by name". What a part needs, such as a program to be built, comes along by itself
@@ -102,7 +103,7 @@ for n in "${todo[@]}"; do
 done
 if [ ${#order[@]} -gt 0 ]; then
   packages=() scripts=()
-  echo "This computer lacks something, so nothing was checked:"
+  echo "This computer lacks something, so nothing has begun:"
   for t in "${order[@]}"; do
     where=$(from "$t")
     printf '  %-22s %-46s for %s\n' "$t" "$where" "$(cut -c1-60 <<< "${lacks[$t]}")"

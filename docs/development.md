@@ -102,7 +102,7 @@ GitHub compiles and tests nothing here: whoever wants to bring a change into `ma
 tools/check.sh                      # all of it, side by side. Exit code 0 only if everything is good
 tools/check.sh --list               # the parts, and what each of them looks at
 tools/check.sh types test           # some parts: `test` means all whose name begins so
-tools/check.sh --do keys-mode       # one part alone, right here, with everything that it says
+tools/check.sh --do keys-mode       # one part alone, right here, with everything that it says, when its program is built already
 ```
 
 It writes one line for each part, with its time:

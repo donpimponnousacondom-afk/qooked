@@ -29,7 +29,7 @@ has() { # THING
 }
 from() { # THING: the package of Debian, or the script that gets it
   case $1 in
-    blood) echo "the installer of blood-lang.org, see docs/development.md" ;;
+    blood) echo "see docs/development.md" ;;
     gcc | clang | git | zip | unzip | openbox | ffmpeg | xdotool | python3 | cargo | hostname) echo "package $1" ;;
     unshare) echo "package util-linux" ;;
     ip) echo "package iproute2" ;;

@@ -6,7 +6,7 @@
 #   PART=K/N   only part K of N. Every game is in one of the parts
 #
 # The games run in real time and need little of the processor, so eight run side by side. None should fail by chance. If one goes wrong all
-# the same, it plays once more, alone, because such a machine can stop a program for many seconds. Wrong twice is wrong.
+# the same, it plays once more, alone, because such a machine can stop a program for many seconds. Wrong twice is wrong, and so are many at once.
 # OUT/first and OUT/second keep the reports and logs of the games that went wrong, also when the second try was good: there is a reason in
 # them. If all were good at once, nothing stays.
 set -euo pipefail
@@ -33,6 +33,8 @@ round() { # NAME JOBS [GAME...]
 if round first 8; then rm -rf "$out"/first "$out"/first.txt; exit 0; fi
 grep -q '^something is wrong' "$out/first.txt" || { echo "network.sh: it ended before the last result" >&2; exit 1; }
 mapfile -t games < <(wrong first)
+# A busy machine spoils a game or two. More at once have another reason, and playing them all again, one by one, would take a quarter of an hour.
+if [ ${#games[@]} -gt 5 ]; then echo "network.sh: ${#games[@]} games are wrong, and that is no accident" >&2; exit 1; fi
 echo
 echo "Once more, alone: ${games[*]}"
 part=1/1

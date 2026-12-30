@@ -50,7 +50,10 @@ mkdir -p "$ARCHIVES"
 for old in "$out"/qooked-*.tar.gz "$out"/qooked-*.zip "$out"/SHA256SUMS "$out"/NOTES.md; do
   if [ -f "$old" ]; then rm "$old"; fi
 done
-PARTS=tools/release/parts.sh tools/check.sh -o "$out/trial" "$@" || stop "there is no release. What was made is in ${MADE#"$PWD"/}"
+code=0
+PARTS=tools/release/parts.sh tools/check.sh -o "$out/trial" "$@" || code=$?
+[ $code != 69 ] || exit 69   # something is missing here, and that is said already
+[ $code = 0 ] || stop "there is no release. What was made is in ${MADE#"$PWD"/}"
 if [ ! -f "$ARCHIVES/SHA256SUMS" ] || [ -n "$(sed -E 's/-j ?[0-9]+//; s/ //g' <<< "$*")" ]; then
   echo "Only some parts have run, so this is no release. What they made is in ${MADE#"$PWD"/}."
   exit 0
