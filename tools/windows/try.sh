@@ -13,7 +13,7 @@
 #   net      two games side by side: one lets others join from the menu, the other finds it there. They go on to the next map together, the
 #            guest leaves and comes back, and hears it when the host ends
 #   server   the server.bat of README-WINDOWS.txt: its window takes commands, a player comes and hears the goodbye. Then a server with its
-#            commands from a file and its text into one, and a second one for the same port
+#            commands from a file and its text into one, a second one for the same port, `taskkill`, and an owner who signs out of Windows
 #   errors   no game data, a wrong option, no driver for Vulkan, no Vulkan at all: a message has to appear, and the exit code has to fit
 #   measure  measure.bat in a small window, until the first level is in the report
 #
@@ -25,7 +25,7 @@
 #   - how windows behave there: messages while somebody drags or maximizes a window, the whole screen, several screens, scaling, HDR. The
 #     windows here belong to an X server and to openbox. tools/play-check.sh looks at sizes and the whole screen, but for Linux
 #   - drivers of real graphics cards and sound cards, and their speed
-#   - the question of the firewall, sleep mode, and what happens when somebody signs out
+#   - the question of the firewall, and what becomes of a game when the computer sleeps
 # tools/release/windows/try.ps1 does the same and more on a real Windows. Nobody runs it by itself any more.
 #
 # OUT gets pictures and logs. Look at the pictures. Needs wine64, Xvfb, openbox, xdotool, ImageMagick, unzip, python3 and lavapipe.
@@ -352,9 +352,18 @@ server() {
   (cd "$game" && timeout 60 "$wine" qooked.exe -dedicated 8 < /dev/null > "$here/two.txt" 2>&1); code=$?
   [ $code = 1 ] && grep -q 'port 26000 is in use' "$here/two.txt" && ok "a second one says that the port is in use" || wrong "a second server ends with $code: $(tail -2 "$here/two.txt")"
   echo status >&8; await '^players: +0 active' 20 && ok "a program that gives commands through a pipe needs no window"
-  echo quit >&8; exec 8>&-
-  ended 0 30 "quit through a pipe"
+  "$wine" taskkill /IM qooked.exe > /dev/null 2>&1
+  await '^The server ends' 20 && ok "taskkill lets it say goodbye"
+  exec 8>&-
+  ended 0 30 taskkill
   rm "$here/keys"
+
+  # Somebody signs out of Windows, and that ends every program as soon as it has answered.
+  rm "$mine/server.log"
+  click bat-2 "$game/server.bat"; wait "$run"; run=$BASHPID
+  written server.log && await '^The server runs' 60 || return
+  timeout 60 "$wine" wineboot --end-session > /dev/null 2>&1
+  await '^The server ends' 10 && ok "a server says goodbye when its owner signs out"
 }
 
 message() { # NAME CODE [OPTION...]: a window with words appears, goes away with Return, and the program ends with this code

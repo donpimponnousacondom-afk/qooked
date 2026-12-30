@@ -80,6 +80,6 @@ Please [report it](https://github.com/donpimponnousacondom-afk/qooked/issues) wi
 
 **Windows:** the game was compiled for Windows on a computer with Linux. There it started with Wine, which stands in for Windows, and with a software driver for Vulkan, which draws on the processor: the title and its demos, a map, ULTRAQOOKED from the menu with hops and its music, screenshots, saved games, settings kept for the next start, the messages when something is missing, and the first level of `measure.bat` in a small window. Two programs played ULTRAQOOKED together on one computer, in a game from the menu and on a server with a window of its own: they found it, went along to the next map, left and came back.
 
-Wine is not Windows. How windows behave there, signing out, the question of the firewall and real drivers do not show in it, and the tests of the source code ran on Linux only. Nobody has played between two real computers with Windows yet, or over the internet.
+Wine is not Windows. How windows behave there, the question of the firewall and real drivers do not show in it, and the tests of the source code ran on Linux only. Nobody has played between two real computers with Windows yet, or over the internet.
 
 The renderer also ran on two rented server cards under Linux, an NVIDIA L4 and an RTX PRO 6000 (the same generation as the GeForce RTX 50 series). **We did not start it on a player's graphics card ourselves,** and nobody has listened to the sound from start to end.
