@@ -6,12 +6,10 @@ What changed, for people who play Qooked and for those who build on it. The form
 
 ### Added
 
-- New skins for the weapons in your hand and for the dog, several times finer than the old ones. They were made from the old pictures with an image model and fitted by scripts. `r_newtextures 0` shows the old ones again.
+- New skins for the weapons in your hand and for the dog, several times finer than the old ones. They were made from the old pictures with an image model and fitted by scripts. All of them together take at most an eighth of the graphics card's memory: with less than about 6 GB they are half as wide and high, below 1.5 GB a quarter. The console says what was chosen. `r_newtextures 0` shows the old ones again.
 
 ### Changed
 
-- The new skins fit the graphics card: all of them together take at most an eighth of its memory. On cards with less than about 6 GB they are therefore half as wide and high, below 1.5 GB a quarter. The console says what was chosen.
-- Loading a map needs up to 0.9 GB less graphics memory on the way, because the new skins are made one after the other.
 - Nothing is made anew on the graphics card any more when you take or fire a weapon for the first time, when a shot first leaves a mark, or when air first shimmers. All of it is ready with the map.
 
 ### Fixed
