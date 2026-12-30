@@ -44,6 +44,9 @@ test "the last words tell in plain words what happened, where the game is saved 
     assert text.starts_with("The graphics card stopped answering three times within a minute, so Qooked ends.\nWhat its driver says: vkQueueSubmit2")
     assert text.contains("under Solo, Load, in the last line:\nD:\\Games\\qooked\\player\\id1\\rescue.sav\n")
     assert text.contains("https://github.com/donpimponnousacondom-afk/qooked/issues\nand add this file, which says what the card was doing:\nD:\\Games\\qooked\\player\\qooked.log\n")
+    assert !text.contains("from before")
+    c.older = "rescue-2"
+    assert card_words(c, "", false, true).contains("rescue.sav\nThe one from before is still there. In the console  load rescue-2  brings it back.\n")
     // That advice is for a card that never worked.
     assert !text.contains("It needs Vulkan") && no_vulkan("x").contains("It needs Vulkan 1.3. Update the driver")
 

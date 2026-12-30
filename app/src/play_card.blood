@@ -28,9 +28,10 @@ struct Card {
     /// Why it was lost, and whether the card itself was, not only a picture of ours.
     why: str = ""
     gone: bool = false
-    /// The file with the saved game, and the folder in which that of an earlier start was put aside.
+    /// The file with the saved game, the folder in which that of an earlier start was put aside, and its name there.
     rescued: str = ""
     aside: str = ""
+    older: str = ""
 }
 
 const MINUTE: u64 = 60_000_000_000
@@ -112,8 +113,8 @@ priv fn Desk.rescue(mut d: Desk) -> str needs { std.sys.Fs, plat.Log } {
     // One from an earlier start may be the only copy of a long game.
     if d.card.aside != d.g.cx.files.save_dir {
         d.card.aside = d.g.cx.files.save_dir.clone()
-        let other: str = put_aside(d.card.aside)
-        if !other.is_empty() { d.g.saved.push(other.clone()); plat.Log.note("The game that was saved like that before is called $other now.") }
+        d.card.older = put_aside(d.card.aside)
+        if !d.card.older.is_empty() { d.g.saved.push(d.card.older.clone()); plat.Log.note("The game that was saved like that before is called ${d.card.older} now.") }
     }
     if !qooked.gamedir.write(mut d.g, "${host.RESCUE}.sav", q.to_bytes(text)) { return "" }
     if !d.g.saved.contains(host.RESCUE) { d.g.saved.push(host.RESCUE.clone()) }
@@ -195,6 +196,7 @@ fn card_words(c: Card, log: str, quake: bool, windows: bool) -> str {
     else { out.push("The graphics card stopped answering and did not come back, so Qooked ends.\nWhat its driver says: ${c.why}") }
     if !c.rescued.is_empty() {
         out.push("\n\nYour game is saved. You find it in the menu under ${if quake { "Single Player" } else { "Solo" }}, Load, in the last line:\n${c.rescued}")
+        if !c.older.is_empty() { out.push("\nThe one from before is still there. In the console  load ${c.older}  brings it back.") }
     }
     if !log.is_empty() { out.push("\n\nPlease report it at\nhttps://github.com/donpimponnousacondom-afk/qooked/issues\nand add this file, which says what the card was doing:\n$log") }
     out.push("\n\nOften a new start is enough. If not, try the newest driver\nof your card, or a lower quality (Options, Graphics).")
