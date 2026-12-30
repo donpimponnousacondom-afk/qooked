@@ -32,22 +32,27 @@ stop() { echo "check.sh: $1" >&2; exit 64; }
 
 # What there is to do. parts.sh calls `part` for each, and its functions do the work.
 names=()
-declare -A seconds needs things about extra
-part() { # NAME SECONDS "PARTS THAT IT NEEDS" "THINGS THAT IT NEEDS" "WHAT IT LOOKS AT" [by-name]
+declare -A seconds needs things about ways
+part() { # NAME SECONDS "PARTS THAT IT NEEDS" "THINGS THAT IT NEEDS" "WHAT IT LOOKS AT" ["by-name", "online" or both: it runs only when it is named, it needs the network]
   names+=("$1")
-  seconds[$1]=$2 needs[$1]=$3 things[$1]=$4 about[$1]=$5 extra[$1]=${6:-}
+  seconds[$1]=$2 needs[$1]=$3 things[$1]=$4 about[$1]=$5 ways[$1]=" ${6:-} "
 }
+by_name() { [[ ${ways[$1]} == *" by-name "* ]]; }
 # shellcheck source=tools/ci/parts.sh
 . "${PARTS:-tools/ci/parts.sh}"
 # `test-base` is done by do_test with the word base, `types` by do_types.
-for n in "${names[@]}"; do declare -F "do_${n%%-*}" > /dev/null || stop "nobody does the part $n"; done
+width=16
+for n in "${names[@]}"; do
+  declare -F "do_${n%%-*}" > /dev/null || stop "nobody does the part $n"
+  if [ ${#n} -gt $width ]; then width=${#n}; fi
+done
 
 out=out/check jobs='' only='' wanted=() without=()
 while [ $# -gt 0 ]; do
   case $1 in
     -h | --help) usage; exit 0 ;;
     --list)
-      for n in "${names[@]}"; do printf '%-16s %s%s\n' "$n" "${about[$n]}" "${extra[$n]:+ (by name)}"; done
+      for n in "${names[@]}"; do printf "%-${width}s %s%s\n" "$n" "${about[$n]}" "$(by_name "$n" && echo ' (by name)')"; done
       exit 0 ;;
     --do) only=${2:-}; [ -n "${seconds[$only]:-}" ] || stop "there is no part \"$only\", see --list"; shift ;;
     -j) jobs=${2:-}; [[ $jobs =~ ^[1-9][0-9]*$ ]] || stop "-j needs a number"; shift ;;
@@ -92,7 +97,7 @@ unwanted() { # NAME
   return 1
 }
 for n in "${names[@]}"; do
-  if [ ${#wanted[@]} = 0 ] && [ -z "${extra[$n]}" ] && ! unwanted "$n"; then choose "$n" check.sh; fi
+  if [ ${#wanted[@]} = 0 ] && ! by_name "$n" && ! unwanted "$n"; then choose "$n" check.sh; fi
 done
 for w in ${wanted[@]+"${wanted[@]}"} ${without[@]+"${without[@]}"}; do
   found=
@@ -157,7 +162,7 @@ end() { # whatever still runs ends too, with all that it has started
 }
 trap end EXIT
 trap 'echo "check.sh: stopped"; exit 130' INT TERM HUP
-line() { printf '%-8s %-16s %5s   %s\n' "$@" | sed 's/ *$//'; }
+line() { printf "%-8s %-${width}s %5s   %s\n" "$@" | sed 's/ *$//'; }
 
 count() { if [ "$1" = 1 ]; then echo "1 part"; else echo "$1 parts"; fi; }
 echo "$(count ${#todo[@]}), $jobs at a time. What goes wrong leaves its log in ${out#"$root"/}."
@@ -175,8 +180,10 @@ while :; do
     done
     if [ -z "$ready" ]; then continue; fi
     mkdir "$out/$n"
-    # A group of its own, which `timeout` makes, so that all of it can be stopped.
-    PART_FOLDER=$out/$n timeout -k 20 "${LIMIT:-1800}" "$self" --do "$n" > "$out/$n.log" 2>&1 < /dev/null &
+    # With a network of its own, for many parts open the same port. And as a group of its own, which `timeout` makes, so that all of it can be stopped.
+    alone=(tools/ci/alone.sh)
+    if [[ ${ways[$n]} == *" online "* ]]; then alone=(); fi
+    PART_FOLDER=$out/$n timeout -k 20 "${LIMIT:-1800}" ${alone[@]+"${alone[@]}"} "$self" --do "$n" > "$out/$n.log" 2>&1 < /dev/null &
     process[$!]=$n state[$n]=runs began[$n]=$SECONDS running=$((running + 1))
   done
   if [ $running = 0 ]; then

@@ -17,7 +17,8 @@ The files are not signed. (Up to 0.3.0 alpha 10 GitHub built those for Linux and
 ```sh
 git clone --branch v0.3.0-alpha.11 https://github.com/donpimponnousacondom-afk/qooked && cd qooked
 tools/deps/all.sh release
-tools/release/make.sh 0.3.0-alpha.11 out/release
+tools/release/make.sh 0.3.0-alpha.11 out/release text      # makes the archives and leaves out the trials
+cat build/release/archives/SHA256SUMS
 ```
 
 [Development](development.md#set-up-a-computer) says what your computer needs for that, and the script names what is missing.
@@ -56,7 +57,7 @@ The rest of that text is `tools/release/windows/NOTES.md`, for Windows and Linux
    tools/release/make.sh 0.3.0-alpha.11 out/release
    ```
 
-   It takes about five minutes and ends with an error if anything is wrong. Before the changelog has its date, `REHEARSAL=1` in front of it does the same.
+   It takes five to ten minutes and ends with an error if anything is wrong. Before the changelog has its date, `REHEARSAL=1` in front of it does the same.
 5. Look at the pictures in `out/release/trial`. Take the zip to a computer with Windows if you have one, unpack it and play.
 6. Tag the commit that the archives were made from. If they were made on another computer, `git rev-parse HEAD^{tree}` has to say the same as the part `source` there: that is the checksum of all files together.
 
@@ -90,7 +91,7 @@ The rest of that text is `tools/release/windows/NOTES.md`, for Windows and Linux
 | `try-debian-11` | unpacks the archive on a bare Debian 11, plays three demos and runs a server |
 | `try-ubuntu-24.04` | the same with the archive without data, on Ubuntu 24.04: does it say what is missing, and does `get-data.sh` bring it? |
 | `try-window` | plays in a window there, drawn by the processor, and keeps a picture |
-| `try-windows` | `tools/windows/try.sh` plays from the zip with Wine: the first and the second start, the title, ULTRAQOOKED from the menu, two games that find each other, a server with commands, `measure.bat`, and the messages when something is missing. Then it looks whether anything is left behind outside of the folder |
+| `try-windows-...` | the parts of `tools/windows/try.sh` play from the zip with Wine: the first and the second start, the title, ULTRAQOOKED from the menu, two games that find each other, a server with commands, `measure.bat`, and the messages when something is missing. Then it looks whether anything is left behind outside of the folder |
 | `try-folder-linux`, `try-folder-windows` | play whole sessions as somebody who had an older version, while `strace` notes every file. Whatever the game, a server or a script writes outside of its own folder is a fault: `tools/release/own-folder.sh`, `tools/windows/own-folder.sh` |
 
 The other systems are folders with the files of Debian and Ubuntu, in `.deps/systems`. `tools/release/system.sh` gets them from Docker's public registry and starts commands in them, without Docker and without anybody being root. They see nothing of the computer but one folder, and have no network. So whatever an archive needs and does not say shows there.

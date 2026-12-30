@@ -43,6 +43,7 @@ parts=("$@")
 for part in "${parts[@]}"; do
   case " ${known[*]} " in *" $part "*) ;; *) echo "try.sh: there is no part $part" >&2; exit 64 ;; esac
 done
+mapfile -t parts < <(for part in "${known[@]}"; do case " ${parts[*]} " in *" $part "*) echo "$part" ;; esac; done)
 wine=$(command -v wine64 || command -v wine || echo /usr/lib/wine/wine64)
 wineserver=$(command -v wineserver || echo /usr/lib/wine/wineserver64)
 for p in "$wine" "$wineserver" Xvfb openbox xdotool import unzip python3; do
@@ -424,6 +425,8 @@ behind() {
 runs=() all=0
 for part in "${parts[@]}"; do
   (
+    # Both let others join on the same port, so one of them waits for the other.
+    if [ "$part" = server ] && [ -n "${after:-}" ]; then while kill -0 "$after" 2> /dev/null; do sleep 0.5; done; fi
     here=$out/$part
     rm -rf "$here"; mkdir -p "$here" "$work/$part"
     trap 'stop; "$wineserver" -k 2> /dev/null' EXIT
@@ -438,6 +441,7 @@ for part in "${parts[@]}"; do
     exit $bad
   ) > "$out/$part.log" 2>&1 & runs+=($!)
   pids+=($!)
+  if [ "$part" = net ]; then after=$!; fi
 done
 for r in "${runs[@]}"; do wait "$r" || all=1; done
 pids=()

@@ -30,6 +30,12 @@ do_slow() { sleep 543.21 & echo $! > "$here/pid"; wait; }
 part long-a 1 "" "" "two seconds" by-name
 part long-b 1 "" "" "two seconds" by-name
 do_long() { sleep 2; }
+# Two that open the same port at the same time, and one that is not cut off from the network.
+part port-a 1 "" "" "takes a port" by-name
+part port-b 1 "" "" "takes the same port" by-name
+do_port() { python3 -I -c 'import socket, time; s = socket.socket(); s.bind(("127.0.0.1", 26000)); time.sleep(1)'; readlink /proc/self/ns/net > "$here/network"; }
+part online 1 "" "" "needs the network" "by-name online"
+do_online() { readlink /proc/self/ns/net > "$here/network"; }
 has() { return 1; }
 from() { case $1 in teapot) echo "package tea" ;; *) echo "tools/deps/kettle.sh" ;; esac; }
 PARTS
@@ -113,6 +119,14 @@ check 0 -j 2 long
 start=$SECONDS
 check 0 -j 1 long
 [ $((SECONDS - start)) -ge 4 ] || wrong "two parts run at once although only one may"
+
+if [ "$(tools/ci/alone.sh ip -o link 2> /dev/null | wc -l)" != 1 ]; then echo "This computer allows no network for each part, so that is not tested."
+else
+  check 0 -j 2 port online
+  networks=$(cat "$work"/out/{port-a,port-b,online}/network | sort -u | wc -l)
+  [ "$networks" = 3 ] || wrong "three parts have $networks networks"
+  [ "$(cat "$work/out/online/network")" = "$(readlink /proc/self/ns/net)" ] || wrong "a part that needs the network does not get it"
+fi
 
 # Whoever stops it stops everything.
 tests=$((tests + 1))

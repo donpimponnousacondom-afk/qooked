@@ -79,7 +79,9 @@ do_text() {
 part try-debian-11 20 "pack-linux" "system:debian-11 unshare ip hostname" "the archive with LibreQuake on a bare Debian 11, the oldest system: demos and a server"
 part try-ubuntu-24.04 20 "pack-linux" "system:ubuntu-24.04 LibreQuake-archive unshare ip hostname" "the archive without data on Ubuntu 24.04: its words, get-data.sh, demos, a server"
 part try-window 90 "pack-linux" "system:ubuntu-24.04 unshare ip hostname" "the archive with LibreQuake in a window on Ubuntu 24.04"
-part try-windows 150 "pack-windows" "wine wineserver Xvfb openbox xdotool import unzip python3 lavapipe libvulkan.so.1" "the zip for Windows with Wine, see tools/windows/try.sh"
+for k in $(tools/windows/try.sh --list); do
+  part "try-windows-$k" 80 "pack-windows" "wine wineserver Xvfb openbox xdotool import unzip python3 lavapipe libvulkan.so.1" "the zip for Windows with Wine: the part \"$k\" of tools/windows/try.sh"
+done
 # Whoever deletes the folder of the game has removed everything. strace sees every file that the game, a server or a script writes.
 part try-folder-linux 150 "pack-linux" "strace Xvfb xdotool xwininfo python3 LibreQuake-archive lavapipe libvulkan.so.1" "the archives for Linux write only into their own folder, see tools/release/own-folder.sh"
 part try-folder-windows 200 "pack-windows" "wine wineserver strace Xvfb xdotool xwininfo unzip python3 lavapipe libvulkan.so.1" "and so does the zip for Windows, see tools/windows/own-folder.sh"
@@ -102,7 +104,7 @@ do_try() { # WHERE
       cp tools/release/try.sh "$folder/"
       tools/release/system.sh run ubuntu-24.04 "$folder" env LOAD=600 PLAY=20 ./try.sh game pictures || { cp "$folder"/pictures/* "$here/"; exit 1; }
       cp "$folder"/pictures/* "$here/" ;;
-    windows) tools/windows/try.sh "$ARCHIVES/qooked-v$VERSION-windows-x64.zip" "$here" ;;
+    windows-*) tools/windows/try.sh "$ARCHIVES/qooked-v$VERSION-windows-x64.zip" "$here" "${1#windows-}" ;;
     folder-linux)
       draws
       mkdir "$folder"/{all,alone}

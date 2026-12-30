@@ -142,7 +142,7 @@ do_draw() {
 # The songs -----------------------------------------------------------------------------------
 
 # Only the finished songs belong to the game, so this is for changes in tools/music and assets/qooked/music. Its packages come from crates.io.
-part music 200 "" "cargo ffmpeg" "the program that writes the songs of ULTRAQOOKED, and the songs" by-name
+part music 200 "" "cargo ffmpeg" "the program that writes the songs of ULTRAQOOKED, and the songs" "by-name online"
 do_music() {
   local target=$PWD/build/music
   cd tools/music

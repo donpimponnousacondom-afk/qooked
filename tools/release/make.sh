@@ -20,7 +20,7 @@
 # names, the ones for Linux on Debian 11, and everything has the date of the version. Whoever wants to know whether an archive was made from
 # this source makes it again and compares SHA256SUMS.
 #
-# It takes about five minutes with 12 threads. Once `tools/deps/all.sh release` has been here it needs no network. It needs no Docker, and nobody
+# It takes five to ten minutes with 12 threads. Once `tools/deps/all.sh release` has been here it needs no network. It needs no Docker, and nobody
 # has to be root. tools/release/parts.sh has the steps; tools/check.sh runs them side by side and says what is missing.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
