@@ -18,6 +18,14 @@ This comes first because agents have frozen the computer this project is built o
 
 To stop everything that runs under the limits at once: `sudo systemctl stop qooked.slice`.
 
+## Leave nothing behind on a player's computer
+
+The game, its server and every script in a release write only into the folder that they were unpacked into: the log, settings, saved games, pictures, demos, caches and downloads. They write nothing to `%APPDATA%`, the home folder, the registry or a temporary folder. Whoever deletes the folder has removed everything.
+
+- If the game cannot write into its folder, it says so. It does not choose another place by itself.
+- Never tell a player to look for a file outside of that folder.
+- Versions up to 0.3.0 alpha 10 still write to `%APPDATA%\qooked` and `~/.local/share/qooked`. The next version has to stop that and take the player's settings and saved games along.
+
 ## Before you write Blood
 
 Blood is weeks old and changes almost daily, so what you remember about it is probably wrong or missing. Read `.claude/skills/blood/SKILL.md` first. It is the copy that shipped with the compiler version this project uses.
