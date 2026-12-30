@@ -54,7 +54,7 @@ one() { # PART FILE SED: says what happened, and fails if the part did not go wr
   sed -i -E "$how" "$copy/$file.new"
   if cmp -s "$file" "$copy/$file.new"; then echo "GONE     $part: there is no place for its fault in $file any more"; rm -rf "${copy:?}"; return 1; fi
   mv "$copy/$file.new" "$copy/$file"
-  (cd "$copy" && env -u here tools/check.sh -j 2 "$part") > "$place/$part.log" 2>&1 || code=$?
+  (cd "$copy" && tools/check.sh -j 2 "$part") > "$place/$part.log" 2>&1 || code=$?
   rm -rf "${copy:?}"
   if [ $code = 1 ] && grep -q "^WRONG *$part " "$place/$part.log"; then echo "noticed  $part, after $((SECONDS - start)) s"; return; fi
   echo "MISSED   $part ends with $code, see build/spoil/$part.log"
@@ -72,8 +72,8 @@ for line in "${faults[@]}"; do
 done
 while [ $running -gt 0 ]; do wait -n || bad=1; running=$((running - 1)); done
 
-# A new kind of part needs a fault as well.
-for kind in $(tools/check.sh --list | grep -v '(by name)$' | cut -d' ' -f1 | sed 's/-.*//' | sort -u); do
+# A new kind of part needs a fault as well. The hints of Blood's linter are only for information.
+for kind in $(tools/check.sh --list | grep -v -e '(by name)$' -e '^hints ' | cut -d' ' -f1 | sed 's/-.*//' | sort -u); do
   [[ $kinds == *" $kind "* ]] || { echo "MISSED   nobody plants a fault for the parts $kind"; bad=1; }
 done
 if [ $bad = 0 ]; then echo "tools/check.sh notices every fault."; fi

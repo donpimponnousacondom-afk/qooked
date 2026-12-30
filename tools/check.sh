@@ -59,14 +59,16 @@ done
 
 # No part may open a window on the desktop of whoever calls this. Those that need a screen make one for themselves.
 unset DISPLAY WAYLAND_DISPLAY
-if [ -z "${here:-}" ]; then
+if [ -z "${PART_FOLDER:-}" ]; then
   mkdir -p "$out"
   out=$(cd "$out" && pwd)
   [ -z "$(ls -A "$out")" ] || [ -f "$out/.check" ] || stop "$out holds other things, name an empty or a new folder"   # it will be emptied
   : > "$out/.check"
 fi
 if [ -n "$only" ]; then
-  export here=${here:-$out/$only}
+  # shellcheck disable=SC2034 # for the parts
+  here=${PART_FOLDER:-$out/$only}
+  unset PART_FOLDER   # nothing that a part starts is this part
   mkdir -p "$here"
   "do_${only%%-*}" "$(sed -n 's/^[^-]*-//p' <<< "$only")"
   exit
@@ -121,7 +123,7 @@ if [ -z "$jobs" ]; then
 fi
 find "$out" -mindepth 1 ! -name .check -delete
 
-# The way to the end is shortest if that begins first which is long, with all that waits for it.
+# The end comes soonest if that begins first which takes longest, together with all that waits for it.
 declare -A rank
 weigh() { # NAME: sets rank[NAME]
   local n most=0
@@ -146,7 +148,8 @@ trap end EXIT
 trap 'echo "check.sh: stopped"; exit 130' INT TERM HUP
 line() { printf '%-8s %-16s %5s   %s\n' "$@" | sed 's/ *$//'; }
 
-echo "${#todo[@]} parts, $jobs at a time. What goes wrong leaves its log in ${out#"$root"/}."
+count() { if [ "$1" = 1 ]; then echo "1 part"; else echo "$1 parts"; fi; }
+echo "$(count ${#todo[@]}), $jobs at a time. What goes wrong leaves its log in ${out#"$root"/}."
 while :; do
   for n in "${todo[@]}"; do
     if [ $running -ge "$jobs" ]; then break; fi
@@ -162,7 +165,7 @@ while :; do
     if [ -z "$ready" ]; then continue; fi
     mkdir "$out/$n"
     # A group of its own, which `timeout` makes, so that all of it can be stopped.
-    here=$out/$n timeout -k 20 "${LIMIT:-1800}" "$self" --do "$n" > "$out/$n.log" 2>&1 < /dev/null &
+    PART_FOLDER=$out/$n timeout -k 20 "${LIMIT:-1800}" "$self" --do "$n" > "$out/$n.log" 2>&1 < /dev/null &
     process[$!]=$n state[$n]=runs began[$n]=$SECONDS running=$((running + 1))
   done
   if [ $running = 0 ]; then
@@ -194,6 +197,6 @@ for n in ${wrong[@]+"${wrong[@]}"}; do
   tail -n 25 "$out/$n.log"
 done
 echo
-if [ ${#wrong[@]} = 0 ]; then echo "All $good parts are good, after $SECONDS seconds."; exit 0; fi
+if [ ${#wrong[@]} = 0 ]; then echo "All good: $(count $good), after $SECONDS seconds."; exit 0; fi
 echo "$good good, ${#wrong[@]} wrong (${wrong[*]}), ${#left[@]} not run, after $SECONDS seconds."
 exit 1

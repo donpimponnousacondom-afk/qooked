@@ -14,6 +14,17 @@
 part types 5 "" "blood" "types and ownership of all Blood code"
 do_types() { blood_apart; blood check; }
 
+part hints 10 "" "blood" "what Blood's linter says, only for information"
+do_hints() {
+  local code=0
+  blood_apart
+  # It has opinions that a port of C does not always share, such as "do not drop a failure" where Quake does just that.
+  blood lint > "$here/lint.txt" 2>&1 || code=$?
+  grep -oE '(advice|warning|error) lint\[[a-z_]+\]' "$here/lint.txt" | sort | uniq -c | sort -rn
+  [ $code -le 1 ] || { tail -20 "$here/lint.txt"; exit 1; }
+  echo "note: $(grep -cE '(advice|warning|error) lint\[' "$here/lint.txt") hints, see ${here#"$PWD"/}/lint.txt"
+}
+
 part scripts 10 "" "shellcheck" "the shell scripts, those for a release, and this check itself with parts that go wrong on purpose"
 do_scripts() {
   tools/ci/lint.sh

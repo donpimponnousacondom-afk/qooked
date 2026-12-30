@@ -131,6 +131,7 @@ It is compiled on Linux. Blood makes code for Windows (`--target windows-x64`), 
 ```sh
 sudo apt install clang lld mingw-w64-x86-64-dev gcc-mingw-w64-x86-64-posix wine64 xvfb
 tools/windows/build.sh                                       # dist/qooked.exe and dist/SDL3.dll, in half a minute
+export QOOKED_DATA=~/.cache/qooked/librequake/full
 tools/windows/wine.sh 60 dist/qooked.exe -window             # starts it for a minute with Wine, on a screen that nobody sees
 ```
 

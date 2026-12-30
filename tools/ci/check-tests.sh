@@ -38,8 +38,7 @@ check() { # CODE [ARGUMENT...]: runs those parts and wants this exit code. What 
   local want=$1 code=0
   shift
   tests=$((tests + 1))
-  # `here` belongs to the part in which these tests run.
-  said=$(env -u here PARTS="$work/parts.sh" LIMIT="${LIMIT:-60}" tools/check.sh -o "$work/out" "$@" 2>&1) || code=$?
+  said=$(PARTS="$work/parts.sh" LIMIT="${LIMIT:-60}" tools/check.sh -o "$work/out" "$@" 2>&1) || code=$?
   [ $code = "$want" ] || wrong "check.sh $* ends with $code instead of $want"
 }
 wrong() { echo "WRONG: $1"; sed 's/^/    /' <<< "$said"; bad=1; }
@@ -54,7 +53,7 @@ goes_on() { kill -0 "$(cat "$work/out/slow/pid")" 2> /dev/null; }
 
 check 0 fine
 says '^ok +fine +[0-9]+ s$'
-says '^All 1 parts are good'
+says '^All good: 1 part, after'
 silent sad
 kept ""
 
@@ -90,7 +89,7 @@ check 64 -j none
 tests=$((tests + 1))
 mkdir -p "$work/foreign"
 echo mine > "$work/foreign/letter"
-said=$(env -u here PARTS="$work/parts.sh" tools/check.sh -o "$work/foreign" fine 2>&1) && wrong "it takes a folder that belongs to somebody else"
+said=$(PARTS="$work/parts.sh" tools/check.sh -o "$work/foreign" fine 2>&1) && wrong "it takes a folder that belongs to somebody else"
 [ -s "$work/foreign/letter" ] || wrong "it has emptied a folder that belongs to somebody else"
 
 LIMIT=1 check 1 slow
@@ -106,7 +105,7 @@ check 0 -j 1 long
 
 # Whoever stops it stops everything.
 tests=$((tests + 1))
-env -u here PARTS="$work/parts.sh" tools/check.sh -o "$work/out" slow > "$work/said" 2>&1 & pid=$!
+PARTS="$work/parts.sh" tools/check.sh -o "$work/out" slow > "$work/said" 2>&1 & pid=$!
 for _ in $(seq 100); do if [ -s "$work/out/slow/pid" ]; then break; fi; sleep 0.1; done
 kill -TERM $pid
 wait $pid && wrong "it was stopped and calls that good"
