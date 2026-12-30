@@ -120,10 +120,18 @@ uint32_t qvk_quitting(void) { return __atomic_load_n(&ending, __ATOMIC_ACQUIRE);
 
 /* The question ------------------------------------------------------------------------------------- */
 
+/* The card that the game draws with. Where there is a second one, perhaps in the processor, that answers all the time. So the question is for ours,
+ * and only when it has not come back after so many of them for any. */
+#define PATIENCE 20
+static uint32_t vendor, device, asked;
+void gk_ours(uint32_t v, uint32_t d) { vendor = v, device = d, asked = 0; }
+
 /* It has nothing to do with `g`. If the driver never answers, the thread keeps this for itself. */
 typedef struct {
     PFN_vkGetInstanceProcAddr find;
     void (*fault)(const char *text);
+    uint32_t vendor, device;
+    bool any;
     uint32_t answer;
 } Question;
 static Question *question;
@@ -142,14 +150,18 @@ static bool answers(const Question *q) {
 #define F(name) PFN_vk##name name = (PFN_vk##name)q->find(inst, "vk" #name)
         F(DestroyInstance);
         F(EnumeratePhysicalDevices);
+        F(GetPhysicalDeviceProperties);
         F(CreateDevice);
         F(GetDeviceProcAddr);
 #undef F
         what = "vkEnumeratePhysicalDevices";
         r = EnumeratePhysicalDevices(inst, &n, card);
-        if (r == VK_INCOMPLETE) r = VK_SUCCESS;
-        if (r == VK_SUCCESS && !n) r = VK_ERROR_INCOMPATIBLE_DRIVER;
-        for (uint32_t i = 0; r == VK_SUCCESS && i < n; i++) {
+        if (r != VK_SUCCESS && r != VK_INCOMPLETE) n = 0;
+        else r = VK_ERROR_INCOMPATIBLE_DRIVER; /* until one of them works */
+        for (uint32_t i = 0; r != VK_SUCCESS && i < n; i++) {
+            VkPhysicalDeviceProperties p;
+            GetPhysicalDeviceProperties(card[i], &p);
+            if (!q->any && (p.vendorID != q->vendor || p.deviceID != q->device)) continue;
             float first = 1;
             VkDeviceQueueCreateInfo qi = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &first };
             VkDeviceCreateInfo di = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi };
@@ -184,7 +196,7 @@ void qvk_ask(uint64_t hooks) {
     if (!question) return;
     if (h.get_instance_proc_addr) memcpy(&question->find, &h.get_instance_proc_addr, sizeof question->find);
     else question->find = gk_loader();
-    question->fault = h.fault;
+    question->fault = h.fault, question->vendor = vendor, question->device = device, question->any = ++asked > PATIENCE;
     question->find = gk_test_driver(question->find);
     if (!question->find || !start(ask, question)) question->answer = 2;
 }

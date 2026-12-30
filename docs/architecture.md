@@ -142,7 +142,7 @@ A shader ran for too long, a driver has a fault, or somebody installs a new one:
 1. The log gets what is known: the call, the `VkResult`, how many jobs the card has done, the pass that it was busy with, and what was in the picture.
 2. The settings are written, and the game of a single player is saved as `rescue`. The page Load shows it as a line of its own.
 3. The card is closed in a thread, because the driver may take its time or hang. After ten seconds nobody waits for it any more.
-4. Every half second another thread asks whether there is a card, for up to 15 seconds. Then the renderer starts again and loads the map anew.
+4. Every half second another thread asks whether there is a card, for up to 15 seconds. In a computer with two it asks for the one that was lost, and only after ten seconds for any. Then the renderer starts again and loads the map anew.
 
 Meanwhile the window answers. Alone the world waits; a game with others goes on without a picture, so nobody is thrown out. The third loss within a minute ends the program with a message, and so does a driver that does not come back. A good picture in between does not count, for a fault that comes back every few seconds shows many of them.
 

@@ -392,6 +392,7 @@ static void describe(void) {
     snprintf((char *)i->name, sizeof i->name, "%s", pr.properties.deviceName);
     snprintf((char *)i->driver, sizeof i->driver, "%.100s %.150s", v12.driverName, v12.driverInfo);
     i->vendor = pr.properties.vendorID;
+    gk_ours(pr.properties.vendorID, pr.properties.deviceID);
     i->device_type = pr.properties.deviceType;
     i->driver_version = pr.properties.driverVersion;
     i->api_version = pr.properties.apiVersion;

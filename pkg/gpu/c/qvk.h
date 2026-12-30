@@ -220,6 +220,7 @@ void gk_began(VkCommandBuffer cmd); /* state at the start of a command buffer */
 /* gone.c */
 void gk_note(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* a line for the log */
 void gk_lost(const char *what, VkResult r);                               /* the card is lost: this call has said so */
+void gk_ours(uint32_t vendor, uint32_t device);                           /* the card that is used now */
 double gk_now_ms(void);
 
 /* trail.c, only with -trail */
