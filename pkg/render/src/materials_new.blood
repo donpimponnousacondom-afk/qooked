@@ -291,7 +291,8 @@ fn Materials.fit_new_skins(mut m: Materials, mut cx: q.Ctx) {
     if all.0 == 0 { return }
     let card: str = if m.card_mb > 0 { " of the ${m.card_mb} MB of the graphics card" } else { "" }
     let say: str = "${all.0} new skins, up to ${all.2} pixels wide, take ${(all.1 + 524_288) / 1_048_576} MB$card\n"
-    if say != m.new_said { cx.print(say) }
+    // The first picture of a map makes them, when the game has begun already.
+    if say != m.new_said { cx.note(say) }
     m.new_said = say
 }
 

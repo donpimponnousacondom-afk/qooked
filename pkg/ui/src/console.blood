@@ -217,6 +217,9 @@ pub fn print(mut cx: q.Ctx, mut u: Ui, s: str) {
     put(mut u.con, bytes, std.f64.max(cx.realtime, 0.001))
 }
 
+/// Text for the console that does not show over the game (cx.aside).
+pub fn print_aside(mut u: Ui, s: str) { put(mut u.con, q.to_bytes(s), 0.0) }
+
 /// Con_Quakebar: a line of `len` characters, with a newline unless it fills the width.
 pub fn quakebar(u: Ui, len: u64) -> str {
     let n: u64 = std.num.max(std.num.min(std.num.min(len, 40), u.con.width), 2)

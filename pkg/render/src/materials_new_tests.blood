@@ -25,7 +25,8 @@ test "all new skins together take at most an eighth of the card's memory" {
                 let (_, more, _) = m.new_skins_at(cx, side * 2)
                 assert more > mb.to_u64() * 1_048_576 / 8
             }
-            // The console tells it once, not with every map.
+            // The console tells it once, not with every map, and never over the game.
+            assert cx.out == ""
             let said: str = cx.take_out()
             assert said.contains("12 new skins, up to $widest pixels wide") && (mb == 0) != said.contains("of the $mb MB")
             m.read_new(mut cx)

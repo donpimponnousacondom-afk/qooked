@@ -429,6 +429,16 @@ test "notify lines fade and go" {
     cx.realtime += 1.0
     frames(mut cx, mut u, c, mut out, 1)
     assert out.is_empty()
+    // What stands aside is in the console, and never over the game.
+    print_aside(mut u, "")
+    print_aside(mut u, "six\n")
+    frames(mut cx, mut u, c, mut out, 1)
+    assert out.is_empty() && q.from_bytes(con_dump(u.con)).contains("five\nsix\n")
+    // Whoever takes everything gets both.
+    cx.print("seven\n")
+    cx.note("eight\n")
+    let all: str = cx.take_out()
+    assert all.contains("seven\n") && all.contains("eight\n") && cx.take_out() == ""
 }
 
 test "without game data there is no text, but nothing breaks" {
