@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Builds the C side of tools/mpcheck.sh: QuakeSpasm's code with its network, without window, sound and GPU.
 #   tools/mpcheck/build.sh [folder]     default: build/mpcheck, result: <folder>/mpref
-# QS=<folder of quakespasm> (default build/quakespasm) is only read.
+# QS=<folder of quakespasm> (default .deps/quakespasm) is only read.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 to=${1:-$root/build/mpcheck}
-qs=${QS:-$root/build/quakespasm}
-[ -f "$qs/Quake/host.c" ] || { echo "no QuakeSpasm source in $qs: copy or link it there, or set QS" >&2; exit 1; }
+qs=${QS:-$root/.deps/quakespasm}
+[ -f "$qs/Quake/host.c" ] || { echo "no QuakeSpasm source in $qs: run tools/deps/quakespasm.sh, or set QS" >&2; exit 1; }
 rm -rf "$to/src" "$to/obj"
 mkdir -p "$to/src" "$to/obj"
 cp "$qs"/Quake/*.[ch] "$qs"/Quake/progdefs.q1 "$to/src/"
