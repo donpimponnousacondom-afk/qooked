@@ -209,11 +209,25 @@ pub fn Geometry.load_map(mut g: Geometry, mut cx: q.Ctx, mut fr: Frame, models: 
     for b in 0..models.bsps.len() { g.need_bsp(mut cx, models, b.to_u32(), mut mats)? }
     for i in 0..models.alias.len() {
         g.need_alias(models, i.to_u32())?
-        for s in 0..models.alias[i].skins.len() { let _ = mats.skin(mut cx, models.alias[i], s.to_u32(), 0.0, .None) }
+        for s in 0..models.alias[i].skins.len() {
+            // All pictures of a skin that moves, not only the first.
+            for k in 0..std.num.max(models.alias[i].skins[s].pics.len(), 1) {
+                let _ = mats.skin(mut cx, models.alias[i], s.to_u32(), (k.to_f64() + 0.5) * models.alias[i].skins[s].interval.to_f64(), .None)
+            }
+        }
+        g.keep_slots(models.alias[i], i.to_u32())?
     }
+    for s in models.sprites { fx_sprite_pictures(mut cx, s, mut mats) }
+    for i in 0u64..2 { g.dyn_verts[i].reserve(POSED_MOST)? }
+    g.inst_buf.reserve(INSTS_MOST)?
     g.seen_from = 0xffff_fffe
     if g.trace && gpu.Vk.blas_compact() != 0 { fail RenderError { why: gpu.error_text() } }
 }
+
+/// Room for the posed corners and the things of a frame, made with the map: 8 MB and 0.6 MB. On the maps of LibreQuake at most 36,000
+/// corners are in sight at once (lq_e1m4). For a mod with more the tables grow in the frame that needs it.
+priv const POSED_MOST: u64 = 131_072
+priv const INSTS_MOST: u64 = 4096
 
 /// Makes sure that a file with faces is on the GPU.
 pub fn Geometry.need_bsp(mut g: Geometry, mut cx: q.Ctx, models: model.Models, at: u32, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {

@@ -229,6 +229,31 @@ test "a thing that flies out of the world still finds its light" {
     assert still_cell(q.v3(-1.0, 40.0, 0.0)) == (4095u64 | 4097u64 << 13 | 4096u64 << 26)
 }
 
+test "the picture is copied for hot air that one sees, and for no other" {
+    let fr: Frame = Frame {}
+    fr.d.size = [FXW, FXH]
+    fx_camera(mut fr.d, q.v3(100.0, 0.0, 70.0), 0.0)
+    // Ahead, half in the picture, right before the eye; then behind the eye (large as it is), too near, beside, above and below the picture.
+    for (at, size, sees) in [
+        (q.v3(300.0, 0.0, 70.0), 40.0f32, true), (q.v3(200.0, 100.0, 70.0), 40.0, true), (q.v3(102.0, 0.0, 70.0), 60.0, true)
+        (q.v3(90.0, 0.0, 70.0), 60.0, false), (q.v3(101.4, 0.0, 70.0), 60.0, false), (q.v3(200.0, 125.0, 70.0), 40.0, false)
+        (q.v3(200.0, -125.0, 70.0), 40.0, false), (q.v3(200.0, 0.0, 175.0), 40.0, false), (q.v3(200.0, 0.0, -35.0), 40.0, false)
+    ] {
+        let e: Effects = Effects {}
+        e.items.push(FxItem { pos: at, size, kind: FX_HEAT, a: 1 })
+        // Another thing of that size shows how it was: it may reach before the eye.
+        e.items.push(FxItem { pos: at, size, kind: FX_AURA })
+        e.sort(fr)
+        assert (e.heats == 1) == sees
+        assert e.sorted.len() == if sees { 2 } else { 1 }
+    }
+    // With a status bar the middle of the view lies higher, and the picture goes farther down behind the bar.
+    let low: FxItem = FxItem { pos: q.v3(200.0, 0.0, 0.0), size: 5.0, kind: FX_HEAT }
+    assert !hot_in_view(fr.d, low)
+    fr.d.shift = [0.0, -0.2]
+    assert hot_in_view(fr.d, low)
+}
+
 test "of too many particles the near ones show, not the oldest" {
     let e: Effects = Effects { palette: Vec.filled(256, q.Vec3 {}) }
     let sc: q.Scene = q.Scene {}

@@ -400,6 +400,15 @@ priv fn Effects.add_aura(mut e: Effects, d: q.DrawEnt, sc: q.Scene) {
 
 // --- Sprites ---------------------------------------------------------------------------------------------------------------------
 
+/// Makes the materials of a sprite with the map, not when it is first seen. Bubbles and explosions are drawn without their pictures.
+pub fn fx_sprite_pictures(mut cx: q.Ctx, s: model.Sprite, mut mats: Materials) needs { gpu.Vk } {
+    if s.name.ends_with("s_bubble.spr") || s.name.ends_with("s_explod.spr") { return }
+    for f in 0..s.frames.len() {
+        for k in 0..s.frames[f].pics.len() { let _ = mats.sprite(mut cx, picture_name(s, f, k), s.frames[f].pics[k]) }
+    }
+}
+priv fn picture_name(s: model.Sprite, frame: u64, pic: u64) -> str { "${s.name}_${frame}_$pic" }
+
 /// R_GetSpriteFrame and R_DrawSpriteModel
 priv fn Effects.add_sprite(mut e: Effects, mut cx: q.Ctx, fr: Frame, s: model.Sprite, d: q.DrawEnt, mut mats: Materials) needs { gpu.Vk, Pod } fails { RenderError } {
     if s.name.ends_with("s_bubble.spr") {
@@ -447,13 +456,12 @@ priv fn Effects.add_sprite(mut e: Effects, mut cx: q.Ctx, fr: Frame, s: model.Sp
         _ => {}
     }
     if right.is_zero() { return }
-    let name: str = "${s.name}_${frame}_$pic"
     let p: view model.SpritePic = s.frames[frame].pics[pic]
     let half_w: f32 = (p.right - p.left) * 0.5 * d.scale
     let half_h: f32 = (p.up - p.down) * 0.5 * d.scale
     let mid: q.Vec3 = d.org.ma((p.right + p.left) * 0.5 * d.scale, right).ma((p.up + p.down) * 0.5 * d.scale, up)
     let shines: bool = s.name.ends_with("s_light.spr")
-    let mat: u32 = mats.sprite(mut cx, name, p)
+    let mat: u32 = mats.sprite(mut cx, picture_name(s, frame, pic), p)
     e.items.push(FxItem {
         pos: mid, dir: right.scale(half_w), color: up.scale(half_h), size: std.f32.max(half_w, half_h), life: d.alpha
         glow: if shines { 5.0 } else { d.glow }, kind: FX_PICTURE, seed: d.id, a: mat, b: e.still_light(d.org)

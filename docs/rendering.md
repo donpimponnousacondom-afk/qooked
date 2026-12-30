@@ -67,6 +67,11 @@ same light; it is fast: 60 frames a second at 1080p on an RTX 3060 or RX 6700 XT
   instead, which leaves the picture as it was (`fx_saw.frag`).
 - `tools/shaders.sh` compiles everything into `assets/qooked/shaders/`; the game loads `shaders/<name>.spv` from its game files. `check_headers.comp`
   uses every shared header, so a broken header shows at once.
+- **Nothing new in the middle of a fight.** To make an image, a buffer or a ray structure takes time just when a player has none to spare. So images are
+  made with the size of the picture (`resize`), and with the map come the materials of all that it may show, the room for posed corners, and ray
+  structures for the player's own body and for what flies. `gpu.Vk.stats` counts everything that was ever made in `made`; `build/shot --play --made`
+  names each picture that made something. `renderer_made_tests.blood` takes and fires every weapon and wants nothing new. What is left: a ray
+  structure for a monster that comes into sight, the skin of a player who joins with other colours, and tables that a mod outgrows.
 - **Buffers** that change every frame have one part for each `gpu.Vk.frame_index()`, or are GPU buffers filled with `put_*`.
 - Images stay in one layout; call `gpu.Vk.barrier()` after a pass whose results the next one reads (`over()` does).
 

@@ -44,7 +44,7 @@ pub struct Effects {
     pub fire_pipe: u32 = 0
     pub heat_pipe: u32 = 0
     pub noise: u32 = 0
-    /// The picture before the effects, made when something bends it.
+    /// The picture before the effects, for hot air that bends it.
     pub copy: u32 = 0
     pub copy_size: [u32; 2] = [0; 2]
     pub booms: Vec<FxBoom> = []
@@ -73,6 +73,22 @@ pub fn Effects.new(mut cx: q.Ctx, mut sh: Shaders) -> Effects needs { gpu.Vk, Po
     gpu.Vk.dispatch(sh.compute(cx, "fx_noise.comp")?, 16, 16, 16, [0, 0, e.noise])
     gpu.Vk.barrier()
     e
+}
+
+/// Makes the images of the rendered size together with all others of that size. The moment when air first gets hot, or a wall is first
+/// hit, is the middle of a fight.
+pub fn Effects.resize(mut e: Effects, mut cx: q.Ctx, mut fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
+    e.fit_copy(fr)?
+    if cx.cv.on(.RDecals) { e.fit_marks(fr)? }
+}
+
+/// The image for the picture before the effects, if it is not there in this size.
+priv fn Effects.fit_copy(mut e: Effects, fr: Frame) needs { gpu.Vk } fails { RenderError } {
+    if e.copy != 0 && e.copy_size[0] == fr.d.size[0] && e.copy_size[1] == fr.d.size[1] { return }
+    if e.copy != 0 { gpu.Vk.img_free(e.copy) }
+    e.copy = 0
+    e.copy = new_image(fr.d.size[0], fr.d.size[1], gpu.FMT_RGBA16F, gpu.USE_SAMPLED)?
+    e.copy_size = fr.d.size
 }
 
 /// Draws over `hdr`: what the shader returns is added, its alpha hides what was there.
@@ -137,6 +153,7 @@ fn Effects.sort(mut e: Effects, fr: Frame) {
         let z: f32 = e.items[i].pos.sub(eye).dot(fwd)
         // Large things reach in front of the eye though their middle lies behind it.
         if z + e.items[i].size * 2.0 < 1.0 { continue }
+        if e.items[i].kind == FX_HEAT && !hot_in_view(fr.d, e.items[i]) { continue }
         let far: u64 = (std.f32.clamp(65536.0 - z, 0.0, 131072.0) * 1024.0).to_u64()
         let last: u64 = if e.items[i].kind == FX_HEAT { 0 } else { 1 }
         e.keys.push(last << 63 | far << 32 | i)
@@ -150,6 +167,20 @@ fn Effects.sort(mut e: Effects, fr: Frame) {
         if it.kind == FX_HEAT { e.heats += 1 }
         e.sorted.push(it)
     }
+}
+
+/// Hot air is a square that faces the eye, all of it at one depth (fx_shape.vert). Whether a part of it lies in the picture: for what one
+/// cannot see the picture need not be copied. Up to 1.5 units before the eye fx_visible() hides it.
+priv fn hot_in_view(d: FrameData, it: FxItem) -> bool {
+    let to: q.Vec3 = it.pos.sub(d.eye)
+    let z: f32 = to.dot(d.fwd)
+    if z <= 1.5 { return false }
+    // Its middle and half its width where the picture goes from -1 to 1, and a pixel more, because the jitter moves everything by half of one.
+    let x: f32 = d.shift[0] + to.dot(d.right) / (z * d.tan_x)
+    let y: f32 = d.shift[1] - to.dot(d.up) / (z * d.tan_y)
+    let wide: f32 = it.size / (z * d.tan_x) + 2.0 / std.num.max(d.size[0], 1).to_f32()
+    let high: f32 = it.size / (z * d.tan_y) + 2.0 / std.num.max(d.size[1], 1).to_f32()
+    std.f32.abs(x) < 1.0 + wide && std.f32.abs(y) < 1.0 + high
 }
 
 /// Light of the map around a place, packed for fx_unpack(). One look at the map for each cube of 32 units.
@@ -188,11 +219,7 @@ priv fn pack_light(v: f32) -> u32 {
 pub fn Effects.draw(mut e: Effects, mut cx: q.Ctx, fr: Frame) needs { gpu.Vk, Pod } fails { RenderError } {
     if e.sorted.is_empty() || fr.d.img.hdr == 0 || fr.d.img.gb_viewz == 0 { return }
     if e.heats > 0 {
-        if e.copy == 0 || e.copy_size[0] != fr.d.size[0] || e.copy_size[1] != fr.d.size[1] {
-            if e.copy != 0 { gpu.Vk.img_free(e.copy) }
-            e.copy = new_image(fr.d.size[0], fr.d.size[1], gpu.FMT_RGBA16F, RW)?
-            e.copy_size = fr.d.size
-        }
+        e.fit_copy(fr)?
         gpu.Vk.img_copy(fr.d.img.hdr, e.copy)
     }
     let at: u64 = gpu.Vk.buf_addr(e.buf) + gpu.Vk.frame_index().to_u64() * FX_MAX * FX_BYTES

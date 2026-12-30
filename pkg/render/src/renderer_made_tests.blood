@@ -1,0 +1,87 @@
+// A fight makes nothing new on the card: whatever weapons need is there when the map has been loaded. The stage of geometry_tests.blood.
+namespace render
+
+const MADE_GUNS: [str; 9] = ["v_shot", "v_saw", "v_shot2", "v_nail", "v_nail2", "v_rock", "v_rock2", "v_light", "v_saw"]
+
+const MADE_SHOTS: [str; 7] = ["spike", "spike", "s_spike", "s_spike", "missile", "grenade", "gib1"]
+
+struct Fight { s: GeoStage, frame: u32, world: u32, player: u32, saw: u32, boom: u32, shots: Vec<u32> }
+
+fn fight_open() -> Fight needs { gpu.Vk, Pod, std.sys.Fs } fails { RenderError, std.sys.IoError } {
+    let s: GeoStage = geo_open(["lq_e1m1"], ["v_axe", "v_shot", "v_shot2", "v_nail", "v_nail2", "v_rock", "v_rock2", "v_light", "player", "spike", "s_spike", "missile", "grenade", "gib1"])?
+    for n in ["v_saw.mdl", "g_saw.mdl"] { s.cx.files.add_file("progs/$n", std.sys.Fs.read("assets/qooked/progs/$n")?) }
+    for n in ["s_explod.spr", "s_light.spr"] { s.cx.files.add_file("progs/$n", std.sys.Fs.read("data/progs/$n")?) }
+    // As in a game: the server has named every model before the first picture.
+    let .Some(world) = s.models.load_world(mut s.cx, "maps/lq_e1m1.bsp") else { fail RenderError { why: "no map" } }
+    for n in ["v_axe", "v_shot", "v_shot2", "v_nail", "v_nail2", "v_rock", "v_rock2", "v_light", "v_saw"] { let _ = s.models.load(mut s.cx, "progs/$n.mdl") }
+    let _ = s.models.load(mut s.cx, "progs/s_light.spr")
+    let shots: Vec<u32> = []
+    for n in MADE_SHOTS { shots.push(s.models.load(mut s.cx, "progs/$n.mdl")) }
+    Fight { shots, world, player: s.models.load(mut s.cx, "progs/player.mdl"), saw: s.models.load(mut s.cx, "progs/g_saw.mdl"), boom: s.models.load(mut s.cx, "progs/s_explod.spr"), s: s, frame: 0 }
+}
+
+/// One frame at the place of the fight with this weapon in the hands. `fires`: its flash, a hit on the wall, an explosion, and all that can fly;
+/// the saw bites.
+fn Fight.draw(mut f: Fight, gun: str, fires: bool) needs { gpu.Vk, Pod } fails { RenderError } {
+    let v: q.View = TURN_VIEW
+    let a: q.Axes = q.angle_vectors(v.angles)
+    f.frame += 1
+    let sc: q.Scene = q.Scene { world: .Some(f.world), map_serial: 1, time: 1.0 + f.frame.to_f64() * 0.02, dt: 0.02, view: v }
+    sc.gun = .Some(q.DrawEnt { id: 300000, model: f.s.models.load(mut f.s.cx, "progs/$gun.mdl"), org: v.org, angles: q.v3(0.0 - v.angles.x, v.angles.y, 0.0) })
+    sc.body = .Some(q.DrawEnt { id: 1, model: f.player, org: v.org.add(q.v3(0.0, 0.0, -22.0)), angles: q.v3(0.0, v.angles.y, 0.0), pose_a: 12, pose_b: 13, lerp: 0.5, effects: if fires { 2 } else { 0 } })
+    if gun == "v_saw" {
+        sc.body_saw = .Some(q.DrawEnt { id: 600001, model: f.saw, org: v.org, scale: 0.85 })
+        let at: q.Vec3 = v.org.ma(60.0, a.forward)
+        sc.saws.push(q.Saw { own: true, root: v.org.ma(20.0, a.forward).ma(-8.0, a.up), ahead: a.forward, left: a.right.neg(), up: a.up, rev: 1.0, load: 1.0, pace: 60.0, blood: 0.5, heat: 1.0, pop: 1.0, bites: fires, at, wall: at, normal: a.forward.neg() })
+    }
+    if fires {
+        for i in 0u32..10 { sc.parts.push(q.Particle { org: v.org.ma(100.0, a.forward), seed: f.frame * 100 + i }) }
+        sc.ents.push(q.DrawEnt { id: 40, model: f.boom, org: v.org.ma(80.0, a.forward) })
+        for i in 0..f.shots.len() { sc.ents.push(q.DrawEnt { id: 50 + i.to_u32(), model: f.shots[i], org: v.org.ma(70.0, a.forward).ma(i.to_f32() * 6.0 - 18.0, a.right) }) }
+    }
+    if f.s.r.frame(mut f.s.cx, f.s.models, sc, [], [], GEO_W, GEO_H)? != gpu.FRAME_OK { fail RenderError { why: "no frame" } }
+}
+
+/// How many things were made on the card since the start.
+fn made_so_far() -> u32 needs { gpu.Vk } {
+    let st: gpu.Stats = gpu.Stats {}
+    gpu.Vk.stats(mut st)
+    st.made
+}
+
+/// Loads the map, then takes and fires one weapon after the other: nothing new, not even a ray structure for what flies.
+fn check_guns(quality: str) needs { gpu.Vk, Pod, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { RenderError, std.sys.IoError } {
+    let f: Fight = fight_open()?
+    let _ = f.s.cx.cv.set_name("r_quality", quality)
+    // Every frame in flight needs its memory for uploads once.
+    for _ in 0..4 { f.draw("v_axe", false)? }
+    let before: u32 = made_so_far()
+    std.sys.Stdio.eprintln("r_quality $quality: $before things on the card with the map")
+    for gun in MADE_GUNS {
+        for n in 0..4 { f.draw(gun, n >= 2)? }
+        let now: u32 = made_so_far()
+        if now != before { std.sys.Stdio.eprintln("$gun: ${now - before} new things") }
+        assert now == before
+    }
+    // The explosions and the saw do heat the air here.
+    assert f.s.r.fx.heats > 0 && f.s.r.fx.marks.shown.len() > 0
+    // Long after, when what nobody used has been given back.
+    for _ in 0..2 { f.draw("v_axe", false)? }
+    f.s.r.geo.count += 5000
+    f.s.r.geo.sweep_slots()
+    for _ in 0..4 { f.draw("v_saw", true)? }
+    assert made_so_far() == before
+    turn_end(mut f.s)
+}
+
+@tag("scenes")
+@timeout(ms: 120000)
+test "scene: a weapon that is taken for the first time makes nothing new on the card, with rays" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_guns("1")? }
+}
+
+@tag("scenes")
+@timeout(ms: 120000)
+test "scene: a weapon that is taken for the first time makes nothing new on the card, without rays" {
+    provide { gpu.Vk, Pod, std.sys.Host } { check_guns("0")? }
+}
