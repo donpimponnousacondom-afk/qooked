@@ -38,7 +38,8 @@ do_shaders() {
   tools/shaders.sh
   scratch
   tools/shaders.sh -f pkg/gpu/test "$here/work/test"
-  for f in "$here"/work/test/*; do cmp "$f" "pkg/gpu/test/$(basename "$f")"; done
+  diff -r -x '*.glsl' -x '*.comp' -x '*.vert' -x '*.frag' "$here/work/test" pkg/gpu/test ||
+    { echo "Run tools/shaders.sh -f pkg/gpu/test pkg/gpu/test and commit what it changes."; exit 1; }
 }
 
 part c 10 "" "gcc clang SDL3 vulkan-tools" "the C code compiles without a single warning"
