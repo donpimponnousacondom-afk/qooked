@@ -292,6 +292,7 @@ static uint32_t add_job(const Job *from) {
     pipes[i] = (Pipe){ .raster = j->raster, .live = true, .waits = true };
     j->pipe = i + 1;
     open_jobs++;
+    g.made++;
     if (nhelpers) {
         Job **at = &first;
         while (*at) at = &(*at)->next;

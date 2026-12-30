@@ -23,6 +23,7 @@ static Buf *bufs;
 static uint32_t nbufs, bufs_cap;
 static Garbage *trash;
 static uint32_t ntrash, trash_cap;
+static uint64_t used, peak; /* bytes that are handed out, and the most of them since somebody asked */
 
 static uint64_t up(uint64_t x, uint64_t align) { return align ? (x + align - 1) / align * align : x; }
 
@@ -68,6 +69,8 @@ static bool take(uint32_t b, uint64_t size, uint64_t align, Mem *out) {
         else if (rest) k->free[i] = (Range){ at + size, rest };
         else memmove(k->free + i, k->free + i + 1, (--k->nfree - i) * sizeof(Range));
         *out = (Mem){ b, at, size, k->mem, k->map ? k->map + at : NULL };
+        used += size;
+        if (used > peak) peak = used;
         return true;
     }
     return false;
@@ -99,6 +102,7 @@ bool gk_alloc(VkMemoryRequirements r, uint32_t kind, bool linear, Mem *out) {
             if (last == VK_SUCCESS || ai.allocationSize == r.size) break;
         }
         if (last != VK_SUCCESS) continue;
+        g.made++;
         void *map = NULL;
         if (kind != KIND_GPU && !gk_ok(vk.MapMemory(g.dev, m, 0, VK_WHOLE_SIZE, 0, &map), "vkMapMemory")) {
             vk.FreeMemory(g.dev, m, NULL);
@@ -115,6 +119,7 @@ bool gk_alloc(VkMemoryRequirements r, uint32_t kind, bool linear, Mem *out) {
 
 void gk_mem_free(Mem *m) {
     if (!m->mem) return;
+    used -= m->size;
     Block *k = &blocks[m->block];
     uint32_t i = 0;
     while (i < k->nfree && k->free[i].at < m->at) i++;
@@ -164,6 +169,7 @@ bool gk_gbuf(uint64_t size, uint32_t kind, VkBufferUsageFlags extra, GBuf *out) 
     VkBufferDeviceAddressInfo ai = { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = out->h };
     out->addr = vk.GetBufferDeviceAddress(g.dev, &ai);
     out->size = bi.size;
+    g.made++;
     return true;
 }
 
@@ -354,6 +360,7 @@ void gk_memory_quit(void) {
     free(blocks), free(bufs), free(trash);
     blocks = NULL, bufs = NULL, trash = NULL;
     nblocks = blocks_cap = nbufs = bufs_cap = ntrash = trash_cap = 0;
+    used = peak = 0;
 }
 
 void gk_memory_stats(Stats *s) {
@@ -365,4 +372,6 @@ void gk_memory_stats(Stats *s) {
     }
     for (uint32_t i = 0; i < nbufs; i++) s->buffers += bufs[i].live;
     s->garbage = ntrash;
+    s->peak = peak;
+    peak = used;
 }

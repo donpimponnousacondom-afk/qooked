@@ -153,6 +153,7 @@ static uint32_t make(const ImageDesc *want, bool none) {
         return 0;
     }
     m->live = true;
+    g.made++;
     nlive += !none;
     fresh[nfresh++] = h;
     describe(h);
@@ -182,6 +183,7 @@ uint32_t qvk_img_view(uint32_t img, uint32_t mip) {
     m->sampled = m->storage = m->target = VK_NULL_HANDLE;
     m->parent = img, m->mip = mip;
     if (!make_views(m, mip, 1)) { destroy(m); taken[h] = false; return 0; }
+    g.made++;
     nlive++;
     describe(h);
     return h;

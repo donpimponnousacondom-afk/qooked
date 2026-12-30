@@ -15,7 +15,8 @@ void qvk_test_fill(Config *c, Info *i, Stats *s, ImageDesc *d, RasterDesc *r, Pa
     *c = (Config){ .hooks = 1, .width = 2, .height = 3, .vsync = 4, .hdr = 5, .validate = 6, .device = -7, .frames = 8, .careful = 9, .dry = 10 };
     *i = (Info){ .name = { 1 }, .driver = { 2 }, .vendor = 3, .device_type = 4, .driver_version = 5, .api_version = 6, .ray_query = 7, .position_fetch = 8, .swap_w = 9,
                  .swap_h = 10, .swap_hdr = 11, .hdr_offered = 12, .max_nits = 13, .memory_mb = 14, .validation = 15, .bc = 16, .subgroup = 17, .timestamps = 18, .devices = 19 };
-    *s = (Stats){ .memory = 1, .buffers = 2, .images = 3, .pipes = 4, .blases = 5, .tlases = 6, .allocations = 7, .garbage = 8, .validation = 9, .errors = 10 };
+    *s = (Stats){ .memory = 1, .peak = 12, .buffers = 2, .images = 3, .pipes = 4, .blases = 5, .tlases = 6, .allocations = 7, .garbage = 8, .validation = 9, .errors = 10,
+                  .made = 11 };
     *d = (ImageDesc){ .w = 1, .h = 2, .d = 3, .mips = 4, .layers = 5, .format = 6, .usage = 7, .cube = 8, .array = 9 };
     *r = (RasterDesc){ .color_formats = { 1, 0, 0, 0, 0, 2 }, .colors = 3, .depth_format = 4, .topology = 5, .cull = 6, .front_cw = 7, .depth_test = 8, .depth_write = 9,
                        .depth_compare = 10, .blend = { 11, 0, 0, 0, 0, 12 }, .depth_bias = 13, .depth_bias_slope = 14, .wire = 15 };

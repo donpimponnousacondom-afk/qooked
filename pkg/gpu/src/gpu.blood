@@ -196,6 +196,8 @@ pub struct Info {
 @repr(C) @derive(Copy)
 pub struct Stats {
     pub memory: u64 = 0
+    /// The most that `memory` has been since the last call of `Vk.stats`.
+    pub peak: u64 = 0
     pub buffers: u32 = 0
     pub images: u32 = 0
     pub pipes: u32 = 0
@@ -208,6 +210,9 @@ pub struct Stats {
     pub validation: u32 = 0
     /// Calls that failed.
     pub errors: u32 = 0
+    /// Everything that was made since `init`, whether it still lives or not: blocks of memory, buffers, images, views, pipelines, ray
+    /// structures. While a game goes on this number should stand still.
+    pub made: u32 = 0
 }
 
 /// A new image. `depth` above 1 makes it 3D, `layers` above 1 or `array` 1 an array, `cube` 1 a cube with 6 layers.
