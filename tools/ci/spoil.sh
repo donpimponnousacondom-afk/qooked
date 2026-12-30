@@ -21,7 +21,7 @@ faults=(
   'build-film|app/src/film.blood|s/^pub fn main\(\) -> u8 \{/&\n    let planted: u32 = "this is no number"/'
   'linux|app/src/main.blood|s,^usage: qooked \[options\],usage: /home/somebody/qooked [options],'
   'windows|pkg/plat/src/windows.c|s,/SUBSYSTEM:WINDOWS,/SUBSYSTEM:CONSOLE,'
-  'parity|pkg/q/src/cvar.blood|s/"sv_gravity", "800"/"sv_gravity", "801"/'
+  'parity|pkg/q/src/cvar.blood|s/"sv_friction", "4"/"sv_friction", "5"/'
   'demos|pkg/cl/src/parse.blood|s/t < 1\.0e8/t < 1.0/'
   'campaign|pkg/sv/src/builtins.blood|s/changelevel \$\{sv\.vm\.gs\(progs\.OFS_PARM0\)\}/changelevel start/'
   'network-1|pkg/sv/src/main_send.blood|s/message\.short\(frags\.to_i32\(\)\)/message.short(frags.to_i32() + 1)/'

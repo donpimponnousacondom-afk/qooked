@@ -14,8 +14,13 @@
 part types 5 "" "blood" "types and ownership of all Blood code"
 do_types() { blood_apart; blood check; }
 
-part scripts 10 "" "shellcheck" "the shell scripts, and this check itself with parts that go wrong on purpose"
-do_scripts() { tools/ci/lint.sh; scratch; tools/ci/check-tests.sh "$here/work"; }
+part scripts 10 "" "shellcheck" "the shell scripts, those for a release, and this check itself with parts that go wrong on purpose"
+do_scripts() {
+  tools/ci/lint.sh
+  scratch
+  tools/ci/check-tests.sh "$here/work/check"
+  tools/release/release-tests.sh "$here/work/release"
+}
 
 part shaders 15 "" "vulkan-tools" "the shaders compile and are valid, and those of the tests in the repository belong to their sources"
 do_shaders() {
